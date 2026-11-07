@@ -2,6 +2,7 @@ import { createWorkspaceStorage, WorkspaceContext, useWorkspace } from './lib/st
 import { Suspense, lazy, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Authentication } from './components/Authentication';
 import Home from './components/Home';
+import DocEditor from './editors/doc/DocEditor';
 import { UiProvider, useUi } from './components/ui';
 import {
   estimateStorage,
@@ -18,7 +19,7 @@ import { importDocx } from './lib/docxConvert';
 import { isEncryptedOffice, decryptOfficeFile, DEFAULT_EXCEL_PASSWORD } from './lib/officeCrypto';
 import { downloadBlob } from './lib/download';
 
-const DocEditor = lazy(() => import('./editors/doc/DocEditor'));
+
 const SheetEditor = lazy(() => import('./editors/sheet/SheetEditor'));
 const PdfEditor = lazy(() => import('./editors/pdf/PdfEditor'));
 
@@ -28,6 +29,8 @@ function MainApp() {
   const [files, setFiles] = useState<FileMeta[]>([]);
   const [activeMeta, setActiveMeta] = useState<FileMeta | null>(null);
   const [activeContent, setActiveContent] = useState<FileContent | null>(null);
+  const activeFileId = useRef(activeMeta?.id);
+  activeFileId.current = activeMeta?.id;
   const [storageInfo, setStorageInfo] = useState<{ usage: number; quota: number } | null>(null);
   const initialized = useRef(false);
 
@@ -433,8 +436,10 @@ function MainApp() {
   // Save current active document or sheet
   const handleSaveActive = async (meta: FileMeta, content: FileContent) => {
     await saveFile(meta, content);
-    setActiveMeta(meta);
-    setActiveContent(content);
+    if (activeFileId.current === meta.id) {
+      setActiveMeta(meta);
+      setActiveContent(content);
+    }
     await refreshFiles();
   };
 
