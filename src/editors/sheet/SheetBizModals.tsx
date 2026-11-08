@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useCallback, useState, useMemo } from 'react';
 import {
   QrCode,
   Sparkles,
@@ -16,9 +16,9 @@ import {
   FileSpreadsheet,
 } from 'lucide-react';
 import { ProDialog } from './SheetProModals';
+import { VietQrPanel } from '../../components/VietQrPanel';
+import type { VietQrCard } from '../../lib/vietQrCard';
 import {
-  VIETNAMESE_BANKS,
-  generateVietQrUrl,
   fuzzyMatch,
   runSheetSql,
   type SheetSqlResult,
@@ -28,151 +28,33 @@ import {
 // 1. VIETQR MODAL
 // -------------------------------------------------------------
 export function VietQrModal({
-  initialAmount,
   onInsertQr,
   onClose,
 }: {
-  initialAmount?: number;
-  onInsertQr: (url: string, altText: string) => void;
+  onInsertQr: (card: VietQrCard) => void;
   onClose: () => void;
 }) {
-  const [bankBin, setBankBin] = useState('970436'); // Vietcombank default
-  const [accountNumber, setAccountNumber] = useState('');
-  const [accountName, setAccountName] = useState('');
-  const [amount, setAmount] = useState<string>(initialAmount ? String(initialAmount) : '');
-  const [memo, setMemo] = useState('');
-  const [template, setTemplate] = useState<'compact2' | 'compact' | 'qr_only' | 'print'>('compact2');
-
-  const previewUrl = useMemo(() => {
-    if (!accountNumber.trim()) return '';
-    return generateVietQrUrl({
-      bankBin,
-      accountNumber,
-      accountName,
-      amount: amount ? Number(amount) : undefined,
-      memo,
-      template,
-    });
-  }, [bankBin, accountNumber, accountName, amount, memo, template]);
-
-  const handleApply = () => {
-    if (!previewUrl) return;
-    const bankObj = VIETNAMESE_BANKS.find((b) => b.bin === bankBin);
-    const alt = `VietQR - ${bankObj?.shortName ?? ''} ${accountNumber} ${amount ? `${Number(amount).toLocaleString('vi-VN')} VND` : ''}`.trim();
-    onInsertQr(previewUrl, alt);
-    onClose();
-  };
+  const [card, setCard] = useState<VietQrCard | null>(null);
+  const keepCard = useCallback((next: VietQrCard | null) => setCard(next), []);
 
   return (
     <ProDialog
       title="Tạo mã VietQR chuyển khoản (NAPAS 247)"
-      subtitle="Tự động sinh mã QR thanh toán chuẩn ngân hàng chèn vào bảng tính hoặc phiếu in"
-      width={600}
+      subtitle="Mã QR thanh toán chuẩn ngân hàng, chèn thành ảnh vào ô đang chọn"
+      width={620}
       onClose={onClose}
       actions={
         <>
           <button className="btn" onClick={onClose}>
             Hủy
           </button>
-          <button className="btn btn-primary" onClick={handleApply} disabled={!previewUrl}>
-            <QrCode size={16} /> Chèn VietQR vào ô
+          <button className="btn btn-primary" onClick={() => card && onInsertQr(card)} disabled={!card}>
+            <QrCode size={16} /> Chèn mã QR vào trang tính
           </button>
         </>
       }
     >
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 220px', gap: 16 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <label className="input-group">
-            <span className="input-label">Ngân hàng thụ hưởng</span>
-            <select
-              value={bankBin}
-              onChange={(e) => setBankBin(e.target.value)}
-              className="select-input"
-              style={{ width: '100%', padding: '6px 8px' }}
-            >
-              {VIETNAMESE_BANKS.map((b) => (
-                <option key={b.bin} value={b.bin}>
-                  {b.shortName} - {b.name}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="input-group">
-            <span className="input-label">Số tài khoản nhận</span>
-            <input
-              type="text"
-              placeholder="Ví dụ: 0011002233445"
-              value={accountNumber}
-              onChange={(e) => setAccountNumber(e.target.value)}
-              style={{ width: '100%', padding: '6px 8px' }}
-            />
-          </label>
-
-          <label className="input-group">
-            <span className="input-label">Tên chủ tài khoản (không dấu)</span>
-            <input
-              type="text"
-              placeholder="Ví dụ: NGUYEN VAN A"
-              value={accountName}
-              onChange={(e) => setAccountName(e.target.value)}
-              style={{ width: '100%', padding: '6px 8px' }}
-            />
-          </label>
-
-          <label className="input-group">
-            <span className="input-label">Số tiền (VND)</span>
-            <input
-              type="number"
-              placeholder="Để trống nếu không cố định số tiền"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              style={{ width: '100%', padding: '6px 8px' }}
-            />
-          </label>
-
-          <label className="input-group">
-            <span className="input-label">Nội dung chuyển khoản (Memo)</span>
-            <input
-              type="text"
-              placeholder="Ví dụ: Thanh toan HD 102"
-              value={memo}
-              onChange={(e) => setMemo(e.target.value)}
-              style={{ width: '100%', padding: '6px 8px' }}
-            />
-          </label>
-
-          <label className="input-group">
-            <span className="input-label">Kiểu khung QR</span>
-            <select
-              value={template}
-              onChange={(e) => setTemplate(e.target.value as any)}
-              className="select-input"
-              style={{ width: '100%', padding: '6px 8px' }}
-            >
-              <option value="compact2">Khung hiện đại (Compact 2 - Có logo & số TK)</option>
-              <option value="compact">Khung tiêu chuẩn (Compact)</option>
-              <option value="qr_only">Chỉ mã QR (Không viền)</option>
-              <option value="print">Bản in hóa đơn (Print)</option>
-            </select>
-          </label>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', background: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0', padding: 8 }}>
-          {previewUrl ? (
-            <img
-              src={previewUrl}
-              alt="VietQR Preview"
-              style={{ maxWidth: '100%', maxHeight: 240, objectFit: 'contain', borderRadius: 4 }}
-            />
-          ) : (
-            <div style={{ textAlign: 'center', color: '#94a3b8', fontSize: 13, padding: 20 }}>
-              <QrCode size={40} style={{ opacity: 0.3, marginBottom: 8 }} />
-              <div>Nhập số tài khoản để xem trước mã QR</div>
-            </div>
-          )}
-        </div>
-      </div>
+      <VietQrPanel onCard={keepCard} />
     </ProDialog>
   );
 }
@@ -188,7 +70,7 @@ export function DataCleaningModal({
 }: {
   headers: string[];
   rows: (string | number | boolean | null)[][];
-  onApplyCleaned: (cleanedHeaders: string[], cleanedRows: (string | number | boolean | null)[][]) => void;
+  onApplyCleaned: (cleanedHeaders: string[], cleanedRows: (string | number | boolean | null)[][], columnSources: number[]) => void;
   onClose: () => void;
 }) {
   const [activeTab, setActiveTab] = useState<'dedup' | 'normalize' | 'split'>('dedup');
@@ -230,8 +112,7 @@ export function DataCleaningModal({
       seen.add(key);
       return true;
     });
-    onApplyCleaned(headers, newRows);
-    onClose();
+    onApplyCleaned(headers, newRows, headers.map((_, i) => i));
   };
 
   const handleApplyNormalize = () => {
@@ -255,8 +136,7 @@ export function DataCleaningModal({
         return s;
       })
     );
-    onApplyCleaned(headers, newRows);
-    onClose();
+    onApplyCleaned(headers, newRows, headers.map((_, i) => i));
   };
 
   const handleApplySplit = () => {
@@ -286,8 +166,12 @@ export function DataCleaningModal({
       return copy;
     });
 
-    onApplyCleaned(newHeaders, newRows);
-    onClose();
+    const sources = [
+      ...headers.slice(0, splitColIdx).map((_, i) => i),
+      ...insertHeaders.map(() => -1),
+      ...headers.slice(splitColIdx + 1).map((_, i) => splitColIdx + 1 + i),
+    ];
+    onApplyCleaned(newHeaders, newRows, sources);
   };
 
   return (
@@ -302,7 +186,7 @@ export function DataCleaningModal({
             Hủy
           </button>
           {activeTab === 'dedup' && (
-            <button className="btn btn-primary" onClick={handleApplyDedup}>
+            <button className="btn btn-primary" onClick={handleApplyDedup} disabled={!selectedCols.some(Boolean) || duplicateInfo.dupCount === 0} title={selectedCols.some(Boolean) ? undefined : 'Hãy chọn ít nhất một cột để so trùng'}>
               Xóa {duplicateInfo.dupCount} dòng trùng lặp
             </button>
           )}
@@ -603,7 +487,7 @@ export function SheetSqlModal({
   onExportQueryResults: (resHeaders: string[], resRows: (string | number | boolean | null)[][]) => void;
   onClose: () => void;
 }) {
-  const [query, setQuery] = useState(`SELECT * WHERE ${headers[0] ?? 'Col'} IS NOT NULL LIMIT 20`);
+  const [query, setQuery] = useState(`SELECT * WHERE "${headers[0] ?? 'Col'}" IS NOT NULL LIMIT 20`);
   const [result, setResult] = useState<SheetSqlResult | null>(null);
 
   const handleRun = () => {
@@ -620,7 +504,7 @@ export function SheetSqlModal({
   return (
     <ProDialog
       title="Truy vấn dữ liệu bằng SQL (In-Sheet SQL Engine)"
-      subtitle="Chạy câu lệnh SELECT, WHERE, ORDER BY, LIMIT trực tiếp trên bảng tính"
+      subtitle="SELECT, WHERE (AND/OR, LIKE, IS NULL), GROUP BY với SUM/COUNT/AVG/MIN/MAX, ORDER BY, LIMIT"
       width={680}
       onClose={onClose}
       actions={
@@ -649,9 +533,18 @@ export function SheetSqlModal({
           ))}
         </div>
 
+        <div style={{ fontSize: 12, color: '#64748b' }}>
+          Tên cột có dấu cách thì đặt trong ngoặc kép, ví dụ <code>"Số tiền"</code>. Chuỗi đặt trong nháy đơn, ví dụ <code>'Hà Nội'</code>. Ctrl+Enter để chạy.
+        </div>
         <textarea
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+              e.preventDefault();
+              handleRun();
+            }
+          }}
           rows={3}
           style={{ width: '100%', fontFamily: 'Consolas, monospace', fontSize: 13, padding: 8, borderRadius: 6, border: '1px solid #cbd5e1' }}
         />
@@ -1656,6 +1549,11 @@ export function PythonSheetModal({
 // -------------------------------------------------------------
 // 10. TABLE SLICER MODAL (Slicer lọc bảng trực quan)
 // -------------------------------------------------------------
+export const slicerKey = (value: unknown) => {
+  const text = value === null || value === undefined ? '' : String(value).trim();
+  return text || '(Trống)';
+};
+
 export function TableSlicerModal({
   headers,
   rows,
@@ -1673,8 +1571,8 @@ export function TableSlicerModal({
   const uniqueItems = useMemo(() => {
     const counts = new Map<string, number>();
     rows.forEach((r) => {
-      const val = r[selectedCol] !== null && r[selectedCol] !== undefined ? String(r[selectedCol]).trim() : '(Trống)';
-      if (val) counts.set(val, (counts.get(val) || 0) + 1);
+      const val = slicerKey(r[selectedCol]);
+      counts.set(val, (counts.get(val) || 0) + 1);
     });
     return Array.from(counts.entries()).map(([value, count]) => ({ value, count }));
   }, [rows, selectedCol]);
@@ -1693,7 +1591,7 @@ export function TableSlicerModal({
 
   const matchedCount = useMemo(() => {
     return rows.filter((r) => {
-      const val = r[selectedCol] !== null && r[selectedCol] !== undefined ? String(r[selectedCol]).trim() : '(Trống)';
+      const val = slicerKey(r[selectedCol]);
       return selectedValues.has(val);
     }).length;
   }, [rows, selectedCol, selectedValues]);
@@ -1731,8 +1629,8 @@ export function TableSlicerModal({
               // Tự chọn tất cả giá trị mới
               const counts = new Map<string, number>();
               rows.forEach((r) => {
-                const val = r[col] !== null && r[col] !== undefined ? String(r[col]).trim() : '(Trống)';
-                if (val) counts.set(val, 1);
+                const val = slicerKey(r[col]);
+                counts.set(val, 1);
               });
               setSelectedValues(new Set(counts.keys()));
             }}
