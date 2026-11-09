@@ -1,6 +1,8 @@
-import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { GlobalWorkerOptions, Util, getDocument, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { pdfDataUrlToBytes } from './pdfBytes';
+import type { TextPiece } from './pdfText';
+import type { RasterPage } from './pdfOps';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -59,4 +61,41 @@ export async function renderPageThumbnail(doc: PDFDocumentProxy, pageNumber: num
   const canvas = document.createElement('canvas');
   await renderPageToCanvas(doc, pageNumber, canvas, width, 2, () => false, viewRotation);
   return canvas.toDataURL('image/jpeg', 0.8);
+}
+
+export async function readPageTextPieces(doc: PDFDocumentProxy, pageNumber: number): Promise<TextPiece[]> {
+  const page = await doc.getPage(pageNumber);
+  const viewport = page.getViewport({ scale: 1 });
+  const content = await page.getTextContent();
+  const pieces: TextPiece[] = [];
+  for (const item of content.items) {
+    if (!('str' in item) || !item.str.trim()) continue;
+    const m = Util.transform(viewport.transform, item.transform);
+    const height = Math.hypot(m[2], m[3]) || Math.abs(item.height);
+    pieces.push({ text: item.str, x: m[4], y: m[5] - height, width: item.width * viewport.scale, height });
+  }
+  return pieces;
+}
+
+export type PagePaint = (context: CanvasRenderingContext2D, scale: number) => void;
+
+export async function renderPageImage(
+  doc: PDFDocumentProxy,
+  pageNumber: number,
+  options: { scale: number; mime: 'image/png' | 'image/jpeg'; quality?: number; paint?: PagePaint },
+): Promise<RasterPage & { canvas: HTMLCanvasElement }> {
+  const page = await doc.getPage(pageNumber);
+  const base = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: options.scale });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(viewport.width));
+  canvas.height = Math.max(1, Math.round(viewport.height));
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Canvas 2D không khả dụng');
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvas, viewport, background: '#ffffff' }).promise;
+  options.paint?.(context, options.scale);
+  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => (value ? resolve(value) : reject(new Error('Không tạo được ảnh trang'))), options.mime, options.quality));
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: options.mime, widthPt: base.width, heightPt: base.height, canvas };
 }
