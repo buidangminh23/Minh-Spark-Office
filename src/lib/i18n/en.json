@@ -9026,5 +9026,6 @@
  "Mỗi tệp cần có ít nhất một trang.": "Each file needs at least one page.",
  "Chọn ít nhất một trang để ghép.": "Choose at least one page to combine.",
  "Các trang cần ghép phải cùng định dạng.": "Pages to combine must have the same format.",
- "Xong": "Done"
+ "Xong": "Done",
+ "Hỗ trợ {0}": "Supports {0}"
 }

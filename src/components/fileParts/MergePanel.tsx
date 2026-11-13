@@ -3,10 +3,10 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Eye, FilePlus2, Maximize
 import { formatBytes } from '../../lib/download';
 import { conversionBaseName } from '../../lib/conversionTypes';
 import { mergeFiles, mergePages, partFileName, partsAccept, partsFormat } from '../../lib/fileParts';
-import { FormatLogo } from '../FormatLogo';
+import { FormatBadges } from './FormatBadges';
 import { PageCard } from './PageCard';
 import { usePartPages } from './usePartPages';
-import { colorAt, FORMAT_BADGES, UNIT_NOUN, type DoneResult, type QueueItem } from './shared';
+import { colorAt, UNIT_NOUN, type DoneResult, type QueueItem } from './shared';
 
 type Pick = { id: number; index: number };
 
@@ -113,7 +113,7 @@ export function MergePanel({ running, setRunning, onDone, onCancel }: Props) {
         <strong>Kéo các tệp cần gộp vào đây</strong>
         <span>Tất cả tệp phải cùng một định dạng. Sắp xếp lại thứ tự sau khi thêm.</span>
         <button type="button" className="btn primary" onClick={() => input.current?.click()}><Plus size={18} aria-hidden="true" />Chọn tệp từ máy</button>
-        <span className="fp-formats">{Object.values(FORMAT_BADGES).map((badge) => <span key={badge.text}><FormatLogo badge={badge} size={20} />{badge.text}</span>)}</span>
+        <FormatBadges />
         {picker}
       </div>
       {error && <p role="alert" className="conversion-error">{error}</p>}

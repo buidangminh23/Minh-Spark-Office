@@ -5,6 +5,7 @@ import { conversionBaseName } from '../../lib/conversionTypes';
 import { canMeasureWordPages } from '../../lib/desktopWordPages';
 import { partRanges, partsAccept, partsFormat, splitParts, type WordSplitUnit } from '../../lib/fileParts';
 import { FormatLogo } from '../FormatLogo';
+import { FormatBadges } from './FormatBadges';
 import { PageCard } from './PageCard';
 import { usePartPages } from './usePartPages';
 import { colorAt, FORMAT_BADGES, pageRangeText, UNIT_NOUN, type DoneResult } from './shared';
@@ -135,7 +136,7 @@ export function SplitPanel({ running, setRunning, onDone, onCancel }: Props) {
         <strong>Kéo tệp cần tách vào đây</strong>
         <span>Chọn một tệp. Sau đó bấm vào các trang để chia thành tệp mới.</span>
         <button type="button" className="btn primary" onClick={() => input.current?.click()}><Plus size={18} aria-hidden="true" />Chọn tệp từ máy</button>
-        <span className="fp-formats">{Object.values(FORMAT_BADGES).map((badge) => <span key={badge.text}><FormatLogo badge={badge} size={20} />{badge.text}</span>)}</span>
+        <FormatBadges />
         {picker}
       </div>
       {error && <p role="alert" className="conversion-error">{error}</p>}

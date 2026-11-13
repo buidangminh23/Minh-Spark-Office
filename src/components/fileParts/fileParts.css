@@ -130,8 +130,7 @@
 .fp-drop > span:not(.fp-drop-icon):not(.fp-formats) { font-size: 14px; color: var(--fp-muted); max-width: 420px; line-height: 1.5; }
 .fp-drop-icon { width: 64px; height: 64px; border-radius: 16px; display: flex; align-items: center; justify-content: center; background: #fff; color: var(--fp-accent); box-shadow: 0 4px 12px #2563eb1f; }
 .fp-drop .btn { min-height: 44px; padding: 0 20px; font-size: 14px; }
-.fp-formats { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 16px; font-size: 12px; font-weight: 600; color: var(--fp-muted); }
-.fp-formats > span { display: inline-flex; align-items: center; gap: 6px; }
+.fp-formats { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 4px; }
 
 .fp-done-head { display: flex; align-items: center; gap: 12px; color: #15803d; }
 .fp-done-head div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
