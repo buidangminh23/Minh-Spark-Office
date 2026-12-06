@@ -17,6 +17,12 @@ const MAX_METADATA_LENGTH = 4_000_000;
 const MAX_PAGE_SIZE = 20_000;
 const MAX_LINES = 10_000;
 const MAX_TEXT_LENGTH = 10_000;
+const SIZE_GROUP_RATIO = 1.5;
+const SIZE_STEP_RATIO = 1.1;
+const MAX_SIZE_GROWTH = 1.25;
+const MAX_STRETCH = 1.3;
+const LONG_TEXT_LENGTH = 6;
+const MIN_WIDTH_RATIO = 0.6;
 const fontBytes = new Map<string, Promise<Uint8Array>>();
 const invalidMetadata = () => new Error('Dữ liệu chỉnh sửa OCR trong PDF không hợp lệ.');
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
@@ -122,34 +128,62 @@ function getFont(doc: PDFDocument, cache: FontCache, line: EditablePdfLine, load
   return font;
 }
 
+type LineLayout = { font: PDFFont; unitsPerEm: number; minX: number; maxX: number; maxY: number; fitSize: number };
+
+async function measureLine(doc: PDFDocument, cache: FontCache, line: EditablePdfLine, loader: PdfOcrFontLoader): Promise<LineLayout> {
+  const { font, metrics } = await getFont(doc, cache, line, loader);
+  let pen = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const glyph of metrics.layout(line.text || 'M').glyphs) {
+    if (glyph.bbox.width > 0 && glyph.bbox.height > 0) {
+      minX = Math.min(minX, pen + glyph.bbox.minX); maxX = Math.max(maxX, pen + glyph.bbox.maxX);
+      minY = Math.min(minY, glyph.bbox.minY); maxY = Math.max(maxY, glyph.bbox.maxY);
+    }
+    pen += glyph.advanceWidth;
+  }
+  if (!Number.isFinite(minY)) { minX = 0; maxX = pen || metrics.unitsPerEm; minY = 0; maxY = metrics.ascent; }
+  return { font, unitsPerEm: metrics.unitsPerEm, minX, maxX, maxY, fitSize: line.height * metrics.unitsPerEm / (maxY - minY) };
+}
+
+function pageSizes(lines: EditablePdfLine[], layouts: LineLayout[]): number[] {
+  const widthFit = layouts.map((layout, index) => lines[index].width * layout.unitsPerEm / (layout.maxX - layout.minX));
+  const ratios = layouts.flatMap((layout, index) => lines[index].text.length >= LONG_TEXT_LENGTH ? [Math.min(1, widthFit[index] / layout.fitSize)] : []).sort((a, b) => a - b);
+  const ratio = ratios.length ? Math.max(MIN_WIDTH_RATIO, ratios[Math.floor(ratios.length / 2)]) : 1;
+  return layouts.map((layout, index) => Math.min(MAX_PAGE_SIZE, lines[index].text.length >= LONG_TEXT_LENGTH ? Math.min(layout.fitSize, widthFit[index]) : layout.fitSize * ratio));
+}
+
+export function harmonizeSizes(sizes: number[]): number[] {
+  const order = sizes.map((_, index) => index).sort((a, b) => sizes[a] - sizes[b]);
+  const result = [...sizes];
+  for (let start = 0; start < order.length;) {
+    let end = start + 1;
+    while (end < order.length && sizes[order[end]] <= sizes[order[end - 1]] * SIZE_STEP_RATIO && sizes[order[end]] <= sizes[order[start]] * SIZE_GROUP_RATIO) end++;
+    const median = sizes[order[start + Math.floor((end - start) / 2)]];
+    for (let index = start; index < end; index++) result[order[index]] = Math.min(median, sizes[order[index]] * MAX_SIZE_GROWTH);
+    start = end;
+  }
+  return result;
+}
+
 async function renderPage(doc: PDFDocument, page: PDFPage, meta: Metadata, cache: FontCache, loader: PdfOcrFontLoader, preserveScale: boolean) {
   const operators: PDFOperator[] = drawImage(PDFName.of(meta.background), {
     x: 0, y: 0, width: meta.width, height: meta.height, rotate: degrees(0), xSkew: degrees(0), ySkew: degrees(0),
   });
+  const layouts: LineLayout[] = [];
+  for (const line of meta.lines) layouts.push(await measureLine(doc, cache, line, loader));
+  if (!preserveScale) meta.sizes = harmonizeSizes(pageSizes(meta.lines, layouts));
   for (const [index, line] of meta.lines.entries()) {
-    const { font, metrics } = await getFont(doc, cache, line, loader);
-    let pen = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const glyph of metrics.layout(line.text || 'M').glyphs) {
-      if (glyph.bbox.width > 0 && glyph.bbox.height > 0) {
-        minX = Math.min(minX, pen + glyph.bbox.minX); maxX = Math.max(maxX, pen + glyph.bbox.maxX);
-        minY = Math.min(minY, glyph.bbox.minY); maxY = Math.max(maxY, glyph.bbox.maxY);
-      }
-      pen += glyph.advanceWidth;
-    }
-    if (!Number.isFinite(minY)) { minX = 0; maxX = pen || metrics.unitsPerEm; minY = 0; maxY = metrics.ascent; }
-    const fitSize = line.height * metrics.unitsPerEm / (maxY - minY);
-    const size = preserveScale ? Math.min(meta.sizes[index], fitSize) : Math.min(MAX_PAGE_SIZE, fitSize);
-    if (!preserveScale) meta.sizes[index] = size;
-    const baseline = meta.height - line.y - maxY * size / metrics.unitsPerEm;
-    const width = (maxX - minX) * size / metrics.unitsPerEm;
+    const { font, unitsPerEm, minX, maxX, maxY, fitSize } = layouts[index];
+    const size = preserveScale ? Math.min(meta.sizes[index], fitSize) : meta.sizes[index];
+    const baseline = meta.height - line.y - line.height * (1 - size / fitSize) / 2 - maxY * size / unitsPerEm;
+    const width = (maxX - minX) * size / unitsPerEm;
     const fit = width > 0 ? line.width / width : 1;
-    const scale = preserveScale ? Math.min(meta.scales[index], fit) : Math.min(1000, fit);
+    const scale = preserveScale ? Math.min(meta.scales[index], fit) : Math.min(MAX_STRETCH, fit);
     if (!preserveScale) meta.scales[index] = scale;
     if (!line.text.length) continue;
     const name = page.node.newFontDictionary(font.name, font.ref);
     operators.push(pushGraphicsState(), beginText(), setFillingRgbColor(...line.color), setFontAndSize(name, size),
       setTextRenderingMode(TextRenderingMode.Fill), setCharacterSqueeze(scale * 100),
-      setTextMatrix(1, 0, 0, 1, line.x - minX * size / metrics.unitsPerEm * scale, baseline), showText(font.encodeText(line.text)), endText(), popGraphicsState());
+      setTextMatrix(1, 0, 0, 1, line.x - minX * size / unitsPerEm * scale, baseline), showText(font.encodeText(line.text)), endText(), popGraphicsState());
   }
   const stream = PDFContentStream.of(doc.context.obj({}), operators);
   page.node.set(PDFName.of('Contents'), doc.context.register(stream));

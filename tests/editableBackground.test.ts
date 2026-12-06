@@ -85,3 +85,44 @@ test('editable OCR does not create duplicate text where ink cannot be separated'
   assert.deepEqual(result.pixels, image.data);
   assert.equal(result.warnings.length, 1);
 });
+
+test('editable OCR keeps neighbouring lines intact when a padded box overlaps them', () => {
+  const image = raster(120, 80, [255, 255, 255]);
+  for (const x of [24, 44, 70]) {
+    fill(image, x, 12, x + 6, 24, [20, 20, 20]);
+    fill(image, x, 46, x + 6, 58, [20, 20, 20]);
+  }
+  fill(image, 24, 30, 30, 42, [20, 20, 20]);
+  fill(image, 44, 30, 50, 42, [20, 20, 20]);
+  fill(image, 46, 26, 49, 28, [20, 20, 20]);
+  const result = prepareEditableBackground(image, [{ ...line, bbox: { x0: 20, y0: 21, x1: 100, y1: 50 } }], 120, 80);
+  for (const x of [24, 29, 44, 49, 70, 75]) {
+    assert.deepEqual(colorAt(result.pixels, 120, x, 22), [20, 20, 20, 255]);
+    assert.deepEqual(colorAt(result.pixels, 120, x, 48), [20, 20, 20, 255]);
+  }
+  assert.deepEqual(colorAt(result.pixels, 120, 26, 35), [255, 255, 255, 255]);
+  assert.deepEqual(colorAt(result.pixels, 120, 47, 27), [255, 255, 255, 255]);
+  assert.equal(result.lines.length, 1);
+  assert.equal(result.lines[0].y, 26);
+  assert.equal(result.lines[0].height, 16);
+});
+
+test('editable OCR clears punctuation and marks that sit beside or just above the letters', () => {
+  const image = raster(120, 80, [255, 255, 255]);
+  fill(image, 24, 30, 30, 42, [20, 20, 20]);
+  fill(image, 25, 25, 29, 27, [20, 20, 20]);
+  fill(image, 34, 39, 37, 42, [20, 20, 20]);
+  fill(image, 44, 30, 50, 42, [20, 20, 20]);
+  const result = prepareEditableBackground(image, [line], 120, 80);
+  for (const [x, y] of [[26, 26], [35, 40], [46, 35]]) assert.deepEqual(colorAt(result.pixels, 120, x, y), [255, 255, 255, 255]);
+  assert.equal(result.lines[0].y, 25);
+});
+
+test('editable OCR takes the text colour from the darkest ink, not its blurred edge', () => {
+  const image = raster(120, 80, [255, 255, 255]);
+  fill(image, 23, 29, 51, 43, [170, 170, 170]);
+  fill(image, 26, 31, 32, 41, [10, 10, 10]);
+  fill(image, 42, 31, 48, 41, [10, 10, 10]);
+  const result = prepareEditableBackground(image, [line], 120, 80);
+  assert.ok(result.lines[0].color.every((value) => value < 0.2));
+});

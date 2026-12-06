@@ -147,3 +147,10 @@ test('page changes after OCR cannot be silently overwritten by a later text edit
     await assert.rejects(updateEditablePdfText(modified, 0, 'amount', 'Replaced', fontLoader), /nhận dạng lại/i);
   }
 });
+
+test('lines of one text size share a font size while headings keep their own', async () => {
+  const { harmonizeSizes } = await import('../src/lib/pdfOcrDocument.ts');
+  const sizes = harmonizeSizes([10, 10.6, 9.7, 11, 20, 10.2]);
+  assert.equal(new Set([sizes[0], sizes[1], sizes[2], sizes[3], sizes[5]]).size, 1);
+  assert.equal(sizes[4], 20);
+});

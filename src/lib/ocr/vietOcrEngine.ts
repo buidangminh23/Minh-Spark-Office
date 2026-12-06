@@ -1,4 +1,5 @@
 import { flattenBackground, mapBoxToSource, rotateGray, uprightAngle, type GrayImage, type OcrBox, type PageGeometry } from './pagePrep';
+import { ownInk } from './editableBackground';
 import { boxesFromProbability, detectorInput, type DetectedBox } from './textBoxes';
 
 export type TensorLike = { data: ArrayLike<number> | ArrayLike<bigint>; dims: readonly number[] };
@@ -22,6 +23,11 @@ const MAX_TOKENS = 128;
 const PAD_Y = 4;
 const PAD_X = 6;
 const ORIENTATION_SAMPLES = 3;
+const INK_LEVEL = 160;
+const WEAK_TOKEN = 0.35;
+const MAX_WHOLE_ASPECT = 36;
+const WHOLE_LENGTH_SHARE = 0.9;
+const FOREIGN_HALO = 2;
 
 export function decodeTokens(ids: number[]): string {
   return ids.filter((id) => id >= CHAR_OFFSET).map((id) => VOCAB_CHARS[id - CHAR_OFFSET] ?? '').join('');
@@ -48,6 +54,33 @@ export function cropLine(image: GrayImage, box: OcrBox): GrayImage {
     }
   }
   return { width, height, data };
+}
+
+export function cropOwnLine(image: GrayImage, box: OcrBox): GrayImage {
+  const x0 = Math.max(0, Math.floor(box.x0)), y0 = Math.max(0, Math.floor(box.y0));
+  const x1 = Math.min(image.width, Math.ceil(box.x1)), y1 = Math.min(image.height, Math.ceil(box.y1));
+  const width = x1 - x0, height = y1 - y0;
+  if (width < 1 || height < 1) return cropLine(image, box);
+  const inkMask = new Uint8Array(width * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) inkMask[y * width + x] = image.data[(y0 + y) * image.width + x0 + x] < INK_LEVEL ? 1 : 0;
+  const darkOutside = (x: number, outsideRow: number) => {
+    const y = y0 + outsideRow;
+    if (y < 0 || y >= image.height) return false;
+    for (let sx = Math.max(0, x0 + x - 1); sx <= Math.min(image.width - 1, x0 + x + 1); sx++) if (image.data[y * image.width + sx] < INK_LEVEL) return true;
+    return false;
+  };
+  const { own } = ownInk(inkMask, width, height, darkOutside);
+  if (!own.includes(1)) return cropLine(image, box);
+  const cleaned = new Uint8ClampedArray(width * height);
+  for (let y = 0; y < height; y++) cleaned.set(image.data.subarray((y0 + y) * image.width + x0, (y0 + y) * image.width + x1), y * width);
+  for (let index = 0; index < inkMask.length; index++) {
+    if (!inkMask[index] || own[index]) continue;
+    const x = index % width, y = (index - x) / width;
+    for (let ny = Math.max(0, y - FOREIGN_HALO); ny <= Math.min(height - 1, y + FOREIGN_HALO); ny++) {
+      for (let nx = Math.max(0, x - FOREIGN_HALO); nx <= Math.min(width - 1, x + FOREIGN_HALO); nx++) if (!own[ny * width + nx]) cleaned[ny * width + nx] = 255;
+    }
+  }
+  return cropLine({ width, height, data: cleaned }, { x0: 0, y0: 0, x1: width, y1: height });
 }
 
 export function lineTensorData(line: GrayImage): { data: Float32Array; width: number } {
@@ -113,7 +146,9 @@ export function splitLongBox(image: GrayImage, box: OcrBox): OcrBox[] {
   return [...splitLongBox(image, { ...box, x1: best }), ...splitLongBox(image, { ...box, x0: best })];
 }
 
-async function recognizeCrop(runtime: OcrRuntime, crop: GrayImage): Promise<{ text: string; confidence: number }> {
+type CropReading = { text: string; confidence: number; certainty: number };
+
+async function recognizeCrop(runtime: OcrRuntime, crop: GrayImage): Promise<CropReading> {
   const { data, width } = lineTensorData(crop);
   const encoded = await runtime.run('encoder', { image: runtime.tensor('float32', data, [1, 3, LINE_HEIGHT, width]) });
   const memoryTensor = encoded.memory;
@@ -129,8 +164,26 @@ async function recognizeCrop(runtime: OcrRuntime, crop: GrayImage): Promise<{ te
     if (best === EOS) break;
     probabilities.push(probs[best]);
   }
-  const confidence = probabilities.length ? probabilities.reduce((sum, value) => sum + value, 0) / probabilities.length : 0;
-  return { text: decodeTokens(ids.slice(1)), confidence };
+  const weakest = probabilities.length ? Math.min(...probabilities) : 0;
+  const confidence = weakest < WEAK_TOKEN ? weakest : probabilities.reduce((sum, value) => sum + value, 0) / probabilities.length;
+  const certainty = probabilities.length ? Math.exp(probabilities.reduce((sum, value) => sum + Math.log(Math.max(value, 1e-6)), 0) / probabilities.length) : 0;
+  return { text: decodeTokens(ids.slice(1)), confidence, certainty };
+}
+
+async function recognizeBox(runtime: OcrRuntime, page: GrayImage, box: OcrBox): Promise<CropReading> {
+  const parts = splitLongBox(page, box);
+  const readings: CropReading[] = [];
+  for (const part of parts) readings.push(await recognizeCrop(runtime, cropOwnLine(page, part)));
+  const joined: CropReading = {
+    text: readings.map((reading) => reading.text).join(' '),
+    confidence: Math.min(...readings.map((reading) => reading.confidence)) < WEAK_TOKEN ? Math.min(...readings.map((reading) => reading.confidence)) : readings.reduce((sum, reading) => sum + reading.confidence, 0) / readings.length,
+    certainty: Math.min(...readings.map((reading) => reading.certainty)),
+  };
+  const aspect = (box.x1 - box.x0) / Math.max(1, box.y1 - box.y0);
+  if (parts.length !== 2 || aspect > MAX_WHOLE_ASPECT) return joined;
+  const whole = await recognizeCrop(runtime, cropOwnLine(page, box));
+  const complete = whole.text.length >= joined.text.replace(/\s+/g, ' ').trim().length * WHOLE_LENGTH_SHARE;
+  return complete && whole.certainty > joined.certainty ? whole : joined;
 }
 
 async function detect(runtime: OcrRuntime, image: GrayImage): Promise<DetectedBox[]> {
@@ -172,16 +225,9 @@ export async function recognizePage(runtime: OcrRuntime, source: GrayImage, opti
   let index = 0;
   for (const box of boxes) {
     if (options.isCancelled?.()) throw new DOMException('Đã hủy nhận dạng văn bản.', 'AbortError');
-    const parts = splitLongBox(page, box);
-    const texts: string[] = [];
-    let confidence = 0;
-    for (const part of parts) {
-      const result = await recognizeCrop(runtime, cropLine(page, part));
-      texts.push(result.text);
-      confidence += result.confidence;
-    }
-    const text = texts.join(' ').replace(/\s+/g, ' ').trim();
-    if (text) lines.push({ text, bbox: mapBoxToSource(box, geometry), confidence: (confidence / parts.length) * 100 });
+    const reading = await recognizeBox(runtime, page, box);
+    const text = reading.text.replace(/\s+/g, ' ').trim();
+    if (text) lines.push({ text, bbox: mapBoxToSource(box, geometry), confidence: reading.confidence * 100 });
     options.onProgress?.(++index, boxes.length);
   }
   const weight = lines.reduce((sum, line) => sum + line.text.length, 0);
