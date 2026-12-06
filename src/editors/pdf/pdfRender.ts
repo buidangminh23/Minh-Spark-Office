@@ -1,6 +1,7 @@
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { pdfDataUrlToBytes } from './pdfBytes';
+import { browserPdfjsAssetOptions } from './pdfjsAssets';
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -9,7 +10,7 @@ export type PdfPageSize = { width: number; height: number };
 export type OpenedPdf = { doc: PDFDocumentProxy; close: () => Promise<void> };
 
 export function openPdfDocument(dataUrl: string): { opened: Promise<OpenedPdf>; close: () => Promise<void> } {
-  const task = getDocument({ data: pdfDataUrlToBytes(dataUrl) });
+  const task = getDocument({ data: pdfDataUrlToBytes(dataUrl), ...browserPdfjsAssetOptions() });
   const close = () => task.destroy();
   return { opened: task.promise.then((doc) => ({ doc, close })), close };
 }

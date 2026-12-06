@@ -322,8 +322,9 @@ export async function convertMediaFile(file: File, target: string, options: Conv
   if (/\.pdf$/i.test(file.name)) {
     await import('../editors/pdf/pdfRender');
     const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const { browserPdfjsAssetOptions } = await import('../editors/pdf/pdfjsAssets');
     originalPdf = await file.arrayBuffer();
-    const task = getDocument({ data: new Uint8Array(originalPdf.slice(0)) });
+    const task = getDocument({ data: new Uint8Array(originalPdf.slice(0)), ...browserPdfjsAssetOptions() });
     const cancel = () => { void task.destroy(); };
     options.signal?.addEventListener('abort', cancel, { once: true });
     try {

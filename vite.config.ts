@@ -1,7 +1,7 @@
 import react from '@vitejs/plugin-react'
 import './scripts/patch-sheet-line-gap.mjs'
 import { templateContent } from './scripts/template-content.mjs'
-import { createReadStream, readFileSync } from 'node:fs'
+import { createReadStream, readdirSync, readFileSync } from 'node:fs'
 import { defaultClientConditions, defineConfig, type Plugin } from 'vite'
 
 const appVersion = (JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string }).version
@@ -44,6 +44,30 @@ function officeLayoutEngine(): Plugin {
       for (const name of assets) this.emitFile({ type: 'asset', fileName: prefix.slice(1) + name, source: name === workerName ? worker : name === engineName ? engine : readFileSync(source(name)) });
     },
   };
+}
+
+function pdfjsAssets(): Plugin {
+  const installed = (JSON.parse(readFileSync(new URL('./node_modules/pdfjs-dist/package.json', import.meta.url), 'utf8')) as { version: string }).version
+  const PDFJS_ASSET_PREFIX = `/pdfjs/${installed}/`
+  const PDFJS_ASSET_FOLDERS = ['wasm', 'cmaps', 'standard_fonts', 'iccs']
+  const source = (relative: string) => new URL(`./node_modules/pdfjs-dist/${relative}`, import.meta.url)
+  const files = PDFJS_ASSET_FOLDERS.flatMap((folder) => readdirSync(source(folder)).map((name) => `${folder}/${name}`))
+  const types: Record<string, string> = { wasm: 'application/wasm', js: 'text/javascript', bcmap: 'application/octet-stream' }
+  return {
+    name: 'pdfjs-assets',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const path = req.url?.split('?')[0] ?? ''
+        const relative = path.startsWith(PDFJS_ASSET_PREFIX) ? path.slice(PDFJS_ASSET_PREFIX.length) : ''
+        if (!files.includes(relative)) return next()
+        res.setHeader('Content-Type', types[relative.split('.').pop() ?? ''] ?? 'application/octet-stream')
+        createReadStream(source(relative)).on('error', next).pipe(res)
+      })
+    },
+    generateBundle() {
+      for (const relative of files) this.emitFile({ type: 'asset', fileName: PDFJS_ASSET_PREFIX.slice(1) + relative, source: readFileSync(source(relative)) })
+    },
+  }
 }
 
 function mosContent(): Plugin {
@@ -100,7 +124,7 @@ function marketApiInDev(): Plugin {
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), marketApiInDev(), mosContent(), templateContent(), officeLayoutEngine(), webBuildInfo()],
+  plugins: [react(), marketApiInDev(), mosContent(), templateContent(), officeLayoutEngine(), pdfjsAssets(), webBuildInfo()],
   build: { rollupOptions: { input: { index: 'index.html', layout: 'office-layout.html' } } },
   define: { __APP_VERSION__: JSON.stringify(appVersion), __APP_BUILD__: JSON.stringify(appBuild) },
   resolve: { conditions: ['onnxruntime-web-use-extern-wasm', ...defaultClientConditions] },
