@@ -347,10 +347,10 @@ function deploy(version) {
   symlinkSync(join(root, 'node_modules'), modules, 'junction');
   try {
     run('npm', ['run', 'build'], { cwd: site });
+    deployCloudflare(site, { installers });
   } finally {
     unlinkSync(modules);
   }
-  deployCloudflare(site, { installers });
   pruneOldInstallers(version);
 }
 
