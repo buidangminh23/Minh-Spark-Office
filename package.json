@@ -110,10 +110,12 @@
       "image-size": "^2.0.3"
     },
     "exceljs": {
-      "uuid": "^11.1.1"
+      "uuid": "^11.1.1",
+      "unzipper": "^0.12.5"
     },
     "@firebase/firestore": {
       "@grpc/grpc-js": "^1.14.7"
-    }
+    },
+    "websocket-driver": "^0.8.3"
   }
 }
