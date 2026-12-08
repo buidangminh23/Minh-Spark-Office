@@ -3,6 +3,7 @@ import * as download from '../api/download.js';
 import * as inviteMail from '../api/invite-mail.js';
 import * as market from '../api/market.js';
 import * as stats from '../api/stats.js';
+import type { StatsBindings } from '../api/_shared/stats.js';
 import site from '../vercel.json' with { type: 'json' };
 import { headerRulesFor, type HeaderRule } from './headers.js';
 
@@ -20,9 +21,9 @@ interface R2Bucket {
 }
 interface Fetcher { fetch(request: Request): Promise<Response> }
 interface ExecutionContext { waitUntil(promise: Promise<unknown>): void }
-interface Env { ASSETS: Fetcher; LARGE_FILES: R2Bucket }
+interface Env extends StatsBindings { ASSETS: Fetcher; LARGE_FILES: R2Bucket }
 
-type Handler = (request: Request) => Response | Promise<Response>;
+type Handler = (request: Request, env: Env) => Response | Promise<Response>;
 type Module = Partial<Record<'GET' | 'POST' | 'OPTIONS', Handler>>;
 
 const API: Record<string, Module> = {
@@ -34,11 +35,12 @@ const API: Record<string, Module> = {
 };
 const FIREBASE_ORIGIN = 'https://minh-spark-office.firebaseapp.com';
 const FIREBASE_PREFIXES = ['/__/auth/', '/__/firebase/'];
+const PUBLIC_FILE_PREFIXES = ['/downloads/', '/updates/', '/layout-engine/', '/ocr/'];
 const DEFAULT_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
 const RULES: HeaderRule[] = site.headers;
 const TEXT_TYPE = /^(text\/|application\/(json|javascript|manifest\+json|xml)|image\/svg\+xml)/i;
 
-async function callApi(request: Request, module: Module, context: ExecutionContext) {
+async function callApi(request: Request, module: Module, context: ExecutionContext, env: Env) {
   const method = request.method === 'HEAD' ? 'GET' : request.method;
   const handler = module[method as keyof Module];
   if (!handler) return new Response('Method Not Allowed', { status: 405, headers: { Allow: Object.keys(module).join(', ') } });
@@ -46,7 +48,7 @@ async function callApi(request: Request, module: Module, context: ExecutionConte
   const cacheKey = new Request(request.url, { method: 'GET' });
   const cached = cache ? await cache.match(cacheKey) : undefined;
   if (cached) return cached;
-  const response = await handler(request);
+  const response = await handler(request, env);
   const sharedAge = /s-maxage=(\d+)/.exec(response.headers.get('cache-control') ?? '')?.[1];
   if (cache && sharedAge && response.status === 200 && !response.headers.get('vary')?.toLowerCase().includes('origin')) {
     const stored = new Response(response.clone().body, response);
@@ -71,8 +73,14 @@ async function proxyFirebase(request: Request, url: URL) {
 
 async function serveLargeFile(request: Request, url: URL, env: Env) {
   if (request.method !== 'GET' && request.method !== 'HEAD') return null;
-  const key = decodeURIComponent(url.pathname.slice(1));
-  if (!key || key.includes('..')) return null;
+  if (!PUBLIC_FILE_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) return null;
+  let key: string;
+  try {
+    key = decodeURIComponent(url.pathname.slice(1));
+  } catch {
+    return null;
+  }
+  if (key.includes('..') || key.includes('\\')) return null;
   const object = request.method === 'HEAD'
     ? await env.LARGE_FILES.head(key)
     : await env.LARGE_FILES.get(key, { range: request.headers, onlyIf: request.headers });
@@ -107,10 +115,9 @@ function withSiteHeaders(response: Response, pathname: string) {
   return result;
 }
 
-async function route(request: Request, env: Env, context: ExecutionContext) {
-  const url = new URL(request.url);
+async function route(request: Request, url: URL, env: Env, context: ExecutionContext) {
   const api = API[url.pathname.replace(/\/$/, '')];
-  if (api) return callApi(request, api, context);
+  if (api) return callApi(request, api, context, env);
   if (FIREBASE_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) return proxyFirebase(request, url);
   const assetUrl = url.pathname.endsWith('/') ? new URL(`${url.pathname}index.html${url.search}`, url) : url;
   const asset = await env.ASSETS.fetch(assetUrl === url ? request : new Request(assetUrl, request));
@@ -131,7 +138,12 @@ function staticResponse(response: Response) {
 
 export default {
   async fetch(request: Request, env: Env, context: ExecutionContext) {
-    const response = await route(request, env, context);
-    return withSiteHeaders(response, new URL(request.url).pathname);
+    const url = new URL(request.url);
+    if (url.protocol === 'http:') {
+      url.protocol = 'https:';
+      return Response.redirect(url, 308);
+    }
+    const response = await route(request, url, env, context);
+    return withSiteHeaders(response, url.pathname);
   },
 };

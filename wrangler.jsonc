@@ -6,6 +6,9 @@
   "workers_dev": true,
   "routes": [{ "pattern": "office.minhspark.com", "custom_domain": true }],
   "preview_urls": false,
+  "ratelimits": [
+    { "name": "STATS_RATE_LIMIT", "namespace_id": "23122026", "simple": { "limit": 1, "period": 60 } }
+  ],
   "assets": {
     "directory": "dist",
     "binding": "ASSETS",

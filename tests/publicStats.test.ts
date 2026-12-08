@@ -1,6 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { incrementCounter, installerCounter, isBot, readStats } from '../api/_shared/stats.ts';
+import { clientIp } from '../api/_shared/clientIp.ts';
+import { countEvent, incrementCounter, installerCounter, isBot, readStats } from '../api/_shared/stats.ts';
 
 describe('download and usage counters', () => {
   test('only release installers map to a platform counter', () => {
@@ -24,6 +25,95 @@ describe('download and usage counters', () => {
     assert.equal(isBot('Googlebot/2.1'), true);
     assert.equal(isBot('curl/8.4.0'), true);
     assert.equal(isBot(null), true);
+  });
+
+  test('the runtime determines which IP header is authoritative', () => {
+    const previous = process.env.VERCEL;
+    try {
+      const request = new Request('https://office.example', { headers: {
+        'cf-connecting-ip': '192.0.2.1', 'x-forwarded-for': '192.0.2.2', 'x-vercel-forwarded-for': '192.0.2.3',
+      } });
+      delete process.env.VERCEL;
+      assert.equal(clientIp(request), null);
+      process.env.VERCEL = '1';
+      assert.equal(clientIp(request), '192.0.2.3');
+      Object.assign(request, { cf: {} });
+      assert.equal(clientIp(request), '192.0.2.1');
+      request.headers.delete('cf-connecting-ip');
+      assert.equal(clientIp(request), null);
+      request.headers.set('cf-connecting-ip', '192.0.2.1, 192.0.2.3');
+      assert.equal(clientIp(request), null);
+    } finally {
+      if (previous === undefined) delete process.env.VERCEL;
+      else process.env.VERCEL = previous;
+    }
+  });
+
+  test('concurrent duplicate increments share a cooldown per IP and counter', async (t) => {
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    let writes = 0;
+    const config = { projectId: 'unit', apiKey: 'k', fetch: async () => { writes++; return new Response(); } };
+    const request = Object.assign(new Request('https://office.example', { headers: { 'user-agent': 'Mozilla/5.0', 'cf-connecting-ip': '192.0.2.10' } }), { cf: {} });
+    const duplicate = () => countEvent(config, request, 'users');
+    assert.deepEqual(await Promise.all([duplicate(), duplicate()]), [true, false]);
+    assert.equal(await countEvent(config, request, 'downloadsMac'), true);
+    now += 59_999;
+    assert.equal(await duplicate(), false);
+    now++;
+    assert.equal(await duplicate(), true);
+    assert.equal(writes, 3);
+  });
+
+  test('edge rate limits gate writes and fail closed while HEAD probes skip counting', async () => {
+    let writes = 0;
+    const config = { projectId: 'unit', apiKey: 'k', fetch: async () => { writes++; return new Response(); } };
+    const keys: string[] = [];
+    const bindings = { STATS_RATE_LIMIT: { limit: async ({ key }: { key: string }) => {
+      keys.push(key);
+      return { success: false };
+    } } };
+    const request = Object.assign(new Request('https://office.example', { headers: { 'user-agent': 'Mozilla/5.0', 'cf-connecting-ip': '2001:db8::1' } }), { cf: {} });
+    assert.equal(await countEvent(config, request, 'users', bindings), false);
+    assert.equal(await countEvent(config, Object.assign(new Request(request, { method: 'HEAD' }), { cf: {} }), 'downloadsMac', bindings), false);
+    assert.deepEqual(keys, ['office-stats:users:2001:db8::1']);
+    assert.equal(await countEvent(config, request, 'users', { STATS_RATE_LIMIT: { limit: async () => { throw new Error('unavailable'); } } }), false);
+    request.headers.set('user-agent', 'curl/8.4.0');
+    assert.equal(await countEvent(config, request, 'users', bindings), false);
+    assert.equal(keys.length, 1);
+    assert.equal(writes, 0);
+  });
+
+  test('stats and download routes both honor the edge limit and keep installer redirects usable', async (t) => {
+    const previous = process.env.FIREBASE_API_KEY;
+    process.env.FIREBASE_API_KEY = 'unit-test';
+    try {
+      const [stats, download] = await Promise.all([import('../api/stats.ts'), import('../api/download.ts')]);
+      let writes = 0;
+      t.mock.method(globalThis, 'fetch', async () => { writes++; return new Response(); });
+      const user = Object.assign(new Request('https://office.example/api/stats?event=user', {
+        method: 'POST', headers: { 'user-agent': 'Mozilla/5.0', 'cf-connecting-ip': '192.0.2.12' },
+      }), { cf: {} });
+      const file = 'MinhSparkOffice-0.3.19-linux-x64.deb';
+      const installer = Object.assign(new Request('https://office.example/api/download?file=' + file, { headers: user.headers }), { cf: {} });
+      const seen = new Set<string>();
+      const bindings = { STATS_RATE_LIMIT: { limit: async ({ key }: { key: string }) => {
+        const success = !seen.has(key);
+        seen.add(key);
+        return { success };
+      } } };
+      assert.equal((await stats.POST(user, bindings)).status, 204);
+      assert.equal((await stats.POST(user, bindings)).status, 202);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const redirect = await download.GET(installer, bindings);
+        assert.equal(redirect.status, 302);
+        assert.equal(redirect.headers.get('location'), '/downloads/' + file);
+      }
+      assert.equal(writes, 2);
+    } finally {
+      if (previous === undefined) delete process.env.FIREBASE_API_KEY;
+      else process.env.FIREBASE_API_KEY = previous;
+    }
   });
 
   test('increment sends one atomic transform and survives a failing network', async () => {

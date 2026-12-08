@@ -45,6 +45,12 @@ const inlineScripts = (html: string) => [...html.matchAll(/<script(\s[^>]*)?>([\
 
 const externalScripts = (html: string) => [...html.matchAll(/<script\s[^>]*src="([^"]+)"/g)].map((match) => match[1]);
 
+test('all Vercel routes send one year of HSTS including subdomains', () => {
+  for (const path of ['/', '/api/ai', '/__/auth/handler', '/downloads/setup.exe', '/missing']) {
+    assert.deepEqual(headersFor(path, 'Strict-Transport-Security'), ['max-age=31536000; includeSubDomains']);
+  }
+});
+
 test('the bundled layout engine runs isolated while the app keeps its sign-in popup policy', () => {
   const helper = '/office-layout.html';
   const worker = '/layout-engine/2.3.1/browser.worker.global.js';

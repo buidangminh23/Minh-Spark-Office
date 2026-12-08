@@ -1,3 +1,5 @@
+import { clientIp } from './clientIp.js';
+
 export const COUNTERS = ['downloadsWindows', 'downloadsMac', 'downloadsLinux', 'users'] as const;
 export type Counter = (typeof COUNTERS)[number];
 export type Stats = Record<Counter, number | null>;
@@ -7,8 +9,12 @@ const BOT = /bot|crawl|spider|slurp|preview|facebookexternalhit|headless|monitor
 const TIMEOUT_MS = 1500;
 const READ_TIMEOUT_MS = 3500;
 const READ_ATTEMPTS = 2;
+const RECENT_LIMIT = 8192;
+const COUNTER_WINDOW_MS = 60_000;
+const recent = new Map<string, number>();
 
 export type StatsConfig = { projectId: string; apiKey: string | undefined; fetch: typeof fetch };
+export type StatsBindings = { STATS_RATE_LIMIT?: { limit(options: { key: string }): Promise<{ success: boolean }> } };
 
 export function installerCounter(file: string | null): Counter | null {
   const match = file ? INSTALLER.exec(file) : null;
@@ -19,6 +25,33 @@ export function installerCounter(file: string | null): Counter | null {
 
 export function isBot(userAgent: string | null) {
   return !userAgent || BOT.test(userAgent);
+}
+
+function allowLocalIncrement(key: string, now: number) {
+  for (const [stored, expires] of recent) {
+    if (expires > now) break;
+    recent.delete(stored);
+  }
+  if (recent.has(key) || recent.size >= RECENT_LIMIT) return false;
+  recent.set(key, now + COUNTER_WINDOW_MS);
+  return true;
+}
+
+export async function countEvent(config: StatsConfig, request: Request, counter: Counter, bindings?: StatsBindings) {
+  if (!config.apiKey || request.method === 'HEAD' || isBot(request.headers.get('user-agent'))) return false;
+  const address = clientIp(request);
+  if (!address) return false;
+  const key = `office-stats:${counter}:${address}`;
+  if (bindings?.STATS_RATE_LIMIT) {
+    try {
+      if (!(await bindings.STATS_RATE_LIMIT.limit({ key })).success) return false;
+    } catch {
+      return false;
+    }
+  } else if (!allowLocalIncrement(key, Date.now())) {
+    return false;
+  }
+  return incrementCounter(config, counter);
 }
 
 function documentsUrl(config: StatsConfig) {

@@ -2,8 +2,56 @@ import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { headerRulesFor, type HeaderRule } from '../worker/headers.ts';
+import worker from '../worker/index.ts';
 
 const rules = (JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')) as { headers: HeaderRule[] }).headers;
+
+const context = { waitUntil() {} };
+
+function missingAssets() {
+  const lookups: string[] = [];
+  const lookup = async (key: string) => {
+    lookups.push(key);
+    return null;
+  };
+  const env = {
+    ASSETS: { fetch: async () => new Response(null, { status: 404 }) },
+    LARGE_FILES: { head: lookup, get: lookup },
+  };
+  return { env, lookups };
+}
+
+test('HTTP requests redirect before dispatch and keep the encoded path and query', async () => {
+  const request = new Request('http://office.example/api/stats?event=user&next=%2Fabc', { method: 'POST' });
+  const response = await worker.fetch(request, missingAssets().env, context);
+  assert.equal(response.status, 308);
+  assert.equal(response.headers.get('Location'), 'https://office.example/api/stats?event=user&next=%2Fabc');
+});
+
+test('HTTPS API and static responses include HSTS even on error', async () => {
+  for (const [pathname, status] of [['/missing', 404], ['/api/ai', 405]] as const) {
+    const response = await worker.fetch(new Request('https://office.example' + pathname), missingAssets().env, context);
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get('Strict-Transport-Security'), 'max-age=31536000; includeSubDomains');
+  }
+});
+
+test('only valid public file paths reach R2 on GET and HEAD cache misses', async () => {
+  const { env, lookups } = missingAssets();
+  for (const method of ['GET', 'HEAD']) {
+    for (const path of ['/downloads/bad%ZZ', '/layout-engine/%E0%A4', '/private/data', '/downloads/..%2Fprivate/data', '/downloads%2Fsecret']) {
+      const response = await worker.fetch(new Request('https://office.example' + path, { method }), env, context);
+      assert.equal(response.status, 404, path);
+    }
+  }
+  assert.deepEqual(lookups, []);
+  for (const key of ['downloads/setup.exe', 'updates/latest.json', 'ocr/vietocr/model.onnx', 'layout-engine/2.3.1/engine.wasm']) {
+    for (const method of ['GET', 'HEAD']) {
+      await worker.fetch(new Request('https://office.example/' + key, { method }), env, context);
+      assert.equal(lookups.pop(), key);
+    }
+  }
+});
 
 function headersFor(pathname: string) {
   const result = new Map<string, string>();
