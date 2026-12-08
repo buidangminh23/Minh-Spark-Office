@@ -318,3 +318,41 @@ test('the app relaunches itself after an update everywhere except Windows, whose
   assert.equal(relaunchesAfterInstall('MacIntel'), true);
   assert.equal(relaunchesAfterInstall('Win32'), false);
 });
+
+test('exit saves every registered editor and one failure blocks the exit without skipping the others', async () => {
+  const registry = createDocumentCloseRegistry();
+  const saved: string[] = [];
+  let tabsSucceed = false;
+  registry.register(async (navigate) => { assert.equal(navigate, false); saved.push('tabs'); return tabsSucceed; });
+  registry.register(async () => { saved.push('embedded'); return true; });
+  registry.register(async () => { saved.push('throwing'); throw new Error('Quota exceeded'); });
+  assert.equal(await registry.save(false, true), false);
+  assert.deepEqual(saved, ['throwing', 'embedded', 'tabs']);
+  const second = createDocumentCloseRegistry();
+  const order: string[] = [];
+  second.register(async () => { order.push('tabs'); return true; });
+  second.register(async () => { order.push('embedded'); return true; });
+  assert.equal(await second.save(false, true), true);
+  assert.deepEqual(order, ['embedded', 'tabs']);
+  tabsSucceed = true;
+});
+
+test('an installer that returns without ending the app releases the exit lock and reports a stall', async () => {
+  const lifecycle = createWorkspaceLifecycle();
+  const target = new EventTarget();
+  let installed = false;
+  const pending = installAfterDocumentSave({
+    acquire: () => acquireWorkspaceExit(lifecycle, target),
+    prepare() {},
+    save: async () => true,
+    install: async () => { installed = true; },
+    exitTimeoutMs: 20,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(installed, true);
+  assert.equal(lifecycle.isBlocked(), true);
+  assert.equal(target.dispatchEvent(new Event('keydown', { cancelable: true })), false);
+  assert.equal(await pending, 'stalled');
+  assert.equal(lifecycle.isBlocked(), false);
+  assert.equal(target.dispatchEvent(new Event('keydown', { cancelable: true })), true);
+});

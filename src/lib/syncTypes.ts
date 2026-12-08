@@ -20,7 +20,8 @@ export class RemoteConflictError extends Error {
 
 export type SyncStatus = { state: 'connecting' | 'syncing' | 'synced' | 'offline' | 'error'; pending: number; message?: string };
 export type PendingRecord = { generation: number; record: RemoteRecord; baseRevision?: string | null; editor?: boolean };
-export type SyncState = { bases: Record<string, string>; pending: Record<string, PendingRecord>; generation: number; incoming?: Record<string, RemoteRecord> };
+export type LostPending = Omit<PendingRecord, 'record'>;
+export type SyncState = { bases: Record<string, string>; pending: Record<string, PendingRecord>; generation: number; incoming?: Record<string, RemoteRecord>; lost?: Record<string, LostPending> };
 export interface SyncStateStore { read(): Promise<SyncState>; write(state: SyncState): Promise<void> }
 export type SyncedWorkspace = WorkspaceStorage & {
   start(): () => void;

@@ -2,7 +2,8 @@ import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createWorkspaceStorage, defaultPage, type DocContent, type FileMeta } from '../src/lib/storage.ts';
-import { createSyncedWorkspace, createSyncStateStore } from '../src/lib/syncEngine.ts';
+import { createStore, delMany, keys } from 'idb-keyval';
+import { createSyncedWorkspace, createSyncStateStore, sameRecord } from '../src/lib/syncEngine.ts';
 import { RemoteConflictError, type RemoteRecord, type RemoteWorkspace } from '../src/lib/syncTypes.ts';
 import { saveAccountSnapshot } from '../src/lib/accountSnapshots.ts';
 
@@ -677,4 +678,103 @@ test('a permission error is retried later instead of blocking the change for goo
   assert.equal(device.workspace.getStatus().state, 'error');
   await device.reopen().syncNow();
   assert.deepEqual(remote.records.get('denied')?.content, content('body'));
+});
+
+test('a change whose local write failed is never uploaded or overwritten before this device holds it', async () => {
+  const remote = new FakeRemote();
+  const device = `device-${++sequence}`;
+  const base = createWorkspaceStorage(device);
+  let failing = false;
+  const local = { ...base, replaceFile: async (...args: Parameters<typeof base.replaceFile>) => {
+    if (failing) throw Object.assign(new Error('The quota has been exceeded.'), { name: 'QuotaExceededError' });
+    return base.replaceFile(...args);
+  } };
+  const workspace = createSyncedWorkspace('same-account', local, remote, createSyncStateStore(device));
+  await workspace.saveFile(meta('quota'), content('first'));
+  await workspace.syncNow();
+  failing = true;
+  await assert.rejects(workspace.saveFile(meta('quota'), content('second')), /quota/i);
+  assert.equal(workspace.getStatus().state, 'error');
+  assert.match(workspace.getStatus().message ?? '', /Chưa lưu được thay đổi/);
+  await workspace.syncNow();
+  assert.deepEqual(remote.records.get('quota')?.content, content('first'));
+  await assert.rejects(workspace.updateMeta('quota', { name: 'renamed' }), /quota/i);
+  failing = false;
+  await workspace.updateMeta('quota', { name: 'renamed' });
+  assert.deepEqual(await workspace.loadContent('quota'), content('second'));
+  await workspace.syncNow();
+  assert.deepEqual(remote.records.get('quota')?.content, content('second'));
+  assert.equal(remote.records.get('quota')?.meta?.name, 'renamed');
+  failing = true;
+  await assert.rejects(workspace.saveFile(meta('quota'), content('third')), /quota/i);
+  failing = false;
+  await workspace.syncNow();
+  assert.deepEqual(remote.records.get('quota')?.content, content('third'));
+  assert.deepEqual(await workspace.loadContent('quota'), content('third'));
+});
+
+test('a queued change whose outbox record went missing is rebuilt from the local copy instead of being dropped', async () => {
+  const remote = new FakeRemote();
+  const device = `device-${++sequence}`;
+  const local = createWorkspaceStorage(device);
+  const first = createSyncedWorkspace('same-account', local, remote, createSyncStateStore(device));
+  await first.saveFile(meta('lost'), content('synced'));
+  await first.syncNow();
+  remote.online = false;
+  await first.saveFile(meta('lost'), content('edited offline'));
+  const outbox = createStore(`minh-office-sync:${device}`, 'outbox');
+  const records = (await keys(outbox)).filter((key) => typeof key === 'string' && key.startsWith('record:'));
+  assert.ok(records.length > 0);
+  await delMany(records, outbox);
+  remote.online = true;
+  const reopened = createSyncedWorkspace('same-account', local, remote, createSyncStateStore(device));
+  const states: string[] = [];
+  reopened.subscribe(() => { states.push(reopened.getStatus().state); });
+  assert.deepEqual(await reopened.loadContent('lost'), content('edited offline'));
+  assert.ok(states.includes('error'));
+  await reopened.syncNow();
+  assert.deepEqual(remote.records.get('lost')?.content, content('edited offline'));
+  assert.match(reopened.getStatus().message ?? '', /dựng lại từ bản lưu trên máy/);
+  const other = client(remote).workspace;
+  await other.syncNow();
+  assert.deepEqual(await other.loadContent('lost'), content('edited offline'));
+});
+
+test('record comparison matches the serialized form without building it', () => {
+  const reference = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(reference);
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, reference(item)]));
+    return value;
+  };
+  const serialized = (record: RemoteRecord) => JSON.stringify(reference({ ...record, revision: '' }));
+  const record = (patch: Record<string, unknown> = {}, revision = 'r1'): RemoteRecord => ({ id: 'file', meta: meta('file'), content: content('text'), versions: [], deleted: false, revision, ...patch } as RemoteRecord);
+  const big = 'data:image/png;base64,' + 'A'.repeat(200_000);
+  const variants: RemoteRecord[] = [
+    record(), record({}, 'r2'), record({ deleted: true }), record({ meta: null }), record({ content: undefined }), record({ content: content('other') }),
+    record({ meta: { ...meta('file'), name: 'x' } }), record({ meta: { preview: '', size: 1, deletedAt: null, starred: false, openedAt: 1, updatedAt: 1, createdAt: 1, kind: 'doc', name: 'file.docx', id: 'file' } }),
+    record({ versions: [{ id: 'v', fileId: 'file', timestamp: 1, label: 'l', content: content('text') }] }),
+    record({ versions: [{ label: 'l', timestamp: 1, fileId: 'file', id: 'v', content: content('text') }] }),
+    record({ content: { ...content('text'), comments: undefined } }), record({ content: { ...content('text'), comments: [] } }),
+    record({ content: { ...content('text'), extra: [undefined, null, Number.NaN, 0, -0, 'a'] } }), record({ content: { ...content('text'), extra: [null, null, null, 0, 0, 'a'] } }),
+    record({ content: { ...content('text'), extra: [null, null, null, 0, 0] } }), record({ content: { ...content('text'), extra: { 0: null, 1: null } } }),
+    record({ content: { kind: 'image', imageDataUrl: big, mimeType: 'image/png' } }), record({ content: { kind: 'image', imageDataUrl: big + 'B', mimeType: 'image/png' } }),
+    record({ content: { kind: 'image', imageDataUrl: big.slice(0, -1) + 'B', mimeType: 'image/png' } }),
+  ];
+  for (const a of variants) for (const b of variants) assert.equal(sameRecord(a, b), serialized(a) === serialized(b), `${variants.indexOf(a)} vs ${variants.indexOf(b)}`);
+  assert.equal(sameRecord(record(), record({}, 'r2')), true);
+  assert.equal(sameRecord(record(), record({ content: content('other') })), false);
+});
+
+test('an image held as a blob URL is stored and queued as portable data', async () => {
+  const remote = new FakeRemote();
+  const { workspace } = client(remote);
+  const bytes = new Uint8Array([73, 73, 42, 0, 8, 0, 0, 0]);
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'image/tiff' }));
+  const imageMeta: FileMeta = { ...meta('scan'), kind: 'image', name: 'scan.tiff' };
+  await workspace.saveFile(imageMeta, { kind: 'image', imageDataUrl: url, mimeType: 'image/tiff' });
+  URL.revokeObjectURL(url);
+  const expected = `data:image/tiff;base64,${Buffer.from(bytes).toString('base64')}`;
+  assert.equal((await workspace.loadContent('scan') as { imageDataUrl: string }).imageDataUrl, expected);
+  await workspace.syncNow();
+  assert.equal((remote.records.get('scan')?.content as { imageDataUrl: string }).imageDataUrl, expected);
 });

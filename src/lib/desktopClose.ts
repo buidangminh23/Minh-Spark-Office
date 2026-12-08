@@ -1,6 +1,7 @@
 import type { WorkspaceExitLease } from './workspaceLifecycle';
 
 export const EXIT_SAVE_TIMEOUT_MS = 30_000;
+export const INSTALL_EXIT_TIMEOUT_MS = 60_000;
 
 export const relaunchesAfterInstall = (platform: string) => !/Win/i.test(platform);
 
@@ -65,7 +66,8 @@ export async function installAfterDocumentSave(options: {
   save: () => Promise<boolean>;
   install: () => Promise<void>;
   saveTimeoutMs?: number;
-}): Promise<'installing' | 'blocked' | 'save-failed' | 'install-failed'> {
+  exitTimeoutMs?: number;
+}): Promise<'installing' | 'blocked' | 'save-failed' | 'install-failed' | 'stalled'> {
   const lease = options.acquire();
   if (!lease) return 'blocked';
   let saved = false;
@@ -82,7 +84,10 @@ export async function installAfterDocumentSave(options: {
   }
   try {
     await options.install();
-    return 'installing';
+    if (options.exitTimeoutMs === undefined) return 'installing';
+    await new Promise((resolve) => setTimeout(resolve, options.exitTimeoutMs));
+    lease.release();
+    return 'stalled';
   } catch {
     lease.release();
     return 'install-failed';

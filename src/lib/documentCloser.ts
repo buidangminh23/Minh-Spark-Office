@@ -15,9 +15,15 @@ export function createDocumentCloseRegistry() {
     },
     save(close: boolean, allowEmpty = false): Promise<boolean> {
       if (pending) return pending;
-      const closer = closers[closers.length - 1] ?? null;
-      if (!closer) return Promise.resolve(allowEmpty);
-      pending = Promise.resolve().then(() => closer(close)).catch(() => false).finally(() => { pending = null; });
+      if (!closers.length) return Promise.resolve(allowEmpty);
+      const targets = close ? closers.slice(-1) : [...closers].reverse();
+      pending = (async () => {
+        let saved = true;
+        for (const closer of targets) {
+          if (!(await Promise.resolve().then(() => closer(close)).catch(() => false))) saved = false;
+        }
+        return saved;
+      })().finally(() => { pending = null; });
       return pending;
     },
   };

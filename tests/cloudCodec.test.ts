@@ -139,3 +139,13 @@ test('the orphan journal only releases old, idle revisions and stays bounded', (
   assert.deepEqual(parseOrphanJournal({ [first]: { fileId: 'x', chunkCount: 1, since: 1, attempts: 0 }, 'not-a-uuid': { fileId: 'y', chunkCount: 1, since: 1, attempts: 0 }, [second]: { fileId: 'z', chunkCount: 'many', since: 1, attempts: 0 } }), { [first]: { fileId: 'x', chunkCount: 1, since: 1, attempts: 0 } });
   assert.deepEqual(parseOrphanJournal('garbage'), {});
 });
+
+test('an image that only exists as a blob URL on this device is refused for upload', async () => {
+  const meta = { ...metadata(), kind: 'image' as const };
+  const deviceOnly: FileContent = { kind: 'image', imageDataUrl: 'blob:https://office.minhspark.com/3f0c', mimeType: 'image/tiff' };
+  const portable: FileContent = { kind: 'image', imageDataUrl: 'data:image/png;base64,iVBORw0KGgo=', mimeType: 'image/png' };
+  await assert.rejects(encodeCloudPayload(deviceOnly, [], meta), /cloud\/invalid-data/);
+  await assert.rejects(encodeCloudPayload(portable, [{ id: 'v1', fileId: meta.id, timestamp: 1, label: 'old', content: deviceOnly }], meta), /cloud\/invalid-data/);
+  const encoded = await encodeCloudPayload(portable, [], meta);
+  assert.deepEqual((await decodeCloudPayload(encoded, meta)).content, portable);
+});

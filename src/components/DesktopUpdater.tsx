@@ -5,7 +5,7 @@ import { getVersion } from '@tauri-apps/api/app';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { isDesktop, isMobileApp } from '../lib/desktop';
 import { saveActiveDocumentForExit } from '../lib/documentCloser';
-import { installAfterDocumentSave, relaunchesAfterInstall, withTimeout } from '../lib/desktopClose';
+import { INSTALL_EXIT_TIMEOUT_MS, installAfterDocumentSave, relaunchesAfterInstall, withTimeout } from '../lib/desktopClose';
 import { acquireWorkspaceExit } from '../lib/workspaceLifecycle';
 import { clearDockProgress, requestDockAttention, showDockProgress } from '../lib/desktopProgress';
 import { UpdateProgressRing, type RingMode } from './UpdateProgressRing';
@@ -177,8 +177,10 @@ export function DesktopUpdater({ editing }: { editing: boolean }) {
         await selectedUpdate.install({ restartAfterInstall: true });
         if (relaunchesAfterInstall(navigator.platform)) await relaunch();
       },
+      exitTimeoutMs: INSTALL_EXIT_TIMEOUT_MS,
     });
     if (result !== 'installing') {
+      if (!mounted.current) { busy.current = false; return; }
       setPostponed(true);
       setPhase('downloaded');
       setError(result === 'blocked' ? 'Đang xử lý tài liệu nên chưa cài. Hãy chờ thao tác hoàn tất rồi thử lại.' : result === 'save-failed' ? 'Chưa lưu được tài liệu đang mở nên chưa cài. Hãy lưu tài liệu rồi thử lại.' : 'Chưa khởi chạy được bộ cài. Hãy thử lại.');

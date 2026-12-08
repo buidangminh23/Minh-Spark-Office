@@ -451,32 +451,46 @@ export function createWorkspaceStorage(userId: string | null): WorkspaceStorage 
 export function createDraftWorkspaceStorage(): WorkspaceStorage {
   const rawStore = createStore('minh-office-drafts', 'workspace');
   const migrationKey = 'legacy-migration-v1';
+  const progressKey = 'legacy-migration-v1-progress';
   let initialization: Promise<void> | undefined;
+
+  const migrateFile = (file: FileMeta, copy: { content: FileContent | undefined; versions: FileVersion[] } | null) => rawStore('readwrite', (store) => {
+    const marker = store.get(migrationKey);
+    marker.onsuccess = () => {
+      if (marker.result) return;
+      const progress = store.get(progressKey);
+      progress.onsuccess = () => {
+        const handled: string[] = progress.result ?? [];
+        if (handled.includes(file.id)) return;
+        const index = store.get(INDEX_KEY);
+        index.onsuccess = () => {
+          const files: FileMeta[] = index.result ?? [];
+          if (copy && !files.some((item) => item.id === file.id)) {
+            files.push(file);
+            if (copy.content) store.put(copy.content, contentKey(file.id));
+            store.put(copy.versions, versionsKey(file.id));
+            store.put(files, INDEX_KEY);
+          }
+          store.put([...handled, file.id], progressKey);
+        };
+      };
+    };
+    return promisifyRequest(store.transaction);
+  });
 
   const migrate = async () => {
     if (await get<boolean>(migrationKey, rawStore)) return;
     const legacy = createWorkspaceStorage(null);
-    const snapshot = await legacy.exportBackup();
+    const legacyFiles = await legacy.listFiles();
+    const present = new Set(((await get<FileMeta[]>(INDEX_KEY, rawStore)) ?? []).map((file) => file.id));
+    const handled = new Set((await get<string[]>(progressKey, rawStore)) ?? []);
+    for (const file of legacyFiles) {
+      if (handled.has(file.id)) continue;
+      await migrateFile(file, present.has(file.id) ? null : { content: await legacy.loadContent(file.id), versions: await legacy.listVersions(file.id) });
+    }
     await rawStore('readwrite', (store) => {
-      const marker = store.get(migrationKey);
-      marker.onsuccess = () => {
-        if (marker.result) return;
-        const index = store.get(INDEX_KEY);
-        index.onsuccess = () => {
-          const files: FileMeta[] = index.result ?? [];
-          const ids = new Set(files.map((file) => file.id));
-          for (const file of snapshot.files) {
-            if (ids.has(file.id)) continue;
-            files.push(file);
-            ids.add(file.id);
-            const content = snapshot.contents[file.id];
-            if (content) store.put(content, contentKey(file.id));
-            store.put(snapshot.versions?.[file.id] ?? [], versionsKey(file.id));
-          }
-          store.put(files, INDEX_KEY);
-          store.put(true, migrationKey);
-        };
-      };
+      store.put(true, migrationKey);
+      store.delete(progressKey);
       return promisifyRequest(store.transaction);
     });
   };

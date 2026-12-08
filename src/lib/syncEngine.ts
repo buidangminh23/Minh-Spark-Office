@@ -1,6 +1,7 @@
 import { createStore, delMany, get, getMany, keys, set, setMany } from 'idb-keyval';
-import { parseWorkspaceBackup, type FileVersion, type WorkspaceStorage } from './storage';
-import { RemoteConflictError, type PendingRecord, type RemoteRecord, type RemoteWorkspace, type SyncState, type SyncStateStore, type SyncStatus, type SyncedWorkspace } from './syncTypes';
+import { parseWorkspaceBackup, type FileContent, type FileVersion, type WorkspaceStorage } from './storage';
+import { isDeviceOnlyImage } from './cloudCodec';
+import { RemoteConflictError, type LostPending, type PendingRecord, type RemoteRecord, type RemoteWorkspace, type SyncState, type SyncStateStore, type SyncStatus, type SyncedWorkspace } from './syncTypes';
 
 type UploadMark = { generation: number; revision: string; editor?: boolean };
 type Attempt = UploadMark;
@@ -25,7 +26,7 @@ const emptyState = (): SyncState => ({ bases: {}, pending: {}, generation: 0 });
 const queues = new Map<string, Promise<unknown>>();
 
 type StoredPending = Omit<PendingRecord, 'record'> & { record?: RemoteRecord; recordKey?: string };
-type StoredState = Omit<SyncState, 'pending' | 'incoming'> & {
+type StoredState = Omit<SyncState, 'pending' | 'incoming' | 'lost'> & {
   pending: Record<string, StoredPending>;
   incoming?: Record<string, RemoteRecord | string>;
   records?: string[];
@@ -80,12 +81,14 @@ export function createSyncStateStore(userId: string): SyncStateStore {
       ]);
       const { records: referenced, incoming: storedIncoming, ...rest } = stored;
       const pending: Record<string, PendingRecord> = {};
+      const lost: Record<string, LostPending> = {};
       for (const [id, { recordKey, record, ...entry }] of Object.entries(stored.pending)) {
         const found = record ?? (recordKey ? cache.get(recordKey) : undefined);
         if (found) pending[id] = { ...entry, record: found };
-        else console.warn(`sync: the queued change for ${id} is missing from the outbox and was skipped`);
+        else lost[id] = entry;
       }
       const state: SyncState = { ...rest, pending };
+      if (Object.keys(lost).length) state.lost = lost;
       if (storedIncoming) {
         state.incoming = {};
         for (const [id, entry] of Object.entries(storedIncoming)) {
@@ -107,7 +110,8 @@ export function createSyncStateStore(userId: string): SyncStateStore {
         records.set(key, record);
         pending[id] = { ...entry, recordKey: key };
       }
-      const { incoming, ...rest } = state;
+      const { incoming, lost, ...rest } = state;
+      for (const [id, entry] of Object.entries(lost ?? {})) if (!pending[id]) pending[id] = { ...entry };
       const stored: StoredState = { ...rest, pending };
       if (incoming) {
         stored.incoming = {};
@@ -121,7 +125,7 @@ export function createSyncStateStore(userId: string): SyncStateStore {
       const previous = (await get<StoredState>(STATE_KEY, store))?.records ?? [];
       const known = new Set(previous);
       const fresh = [...records].filter(([key]) => !known.has(key));
-      if (fresh.length) await setMany(fresh.map(([key, record]) => [key, structuredClone(record)]), store);
+      if (fresh.length) await setMany(fresh, store);
       await set(STATE_KEY, stored, store);
       cache.clear();
       for (const [key, record] of records) cache.set(key, record);
@@ -139,12 +143,26 @@ async function locked<T>(key: string, operation: () => Promise<T>): Promise<T> {
   finally { if (queues.get(key) === next) queues.delete(key); }
 }
 
-const normalized = (value: unknown): unknown => {
-  if (Array.isArray(value)) return value.map(normalized);
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, normalized(item)]));
-  return value;
+const serialized = (value: unknown) => (typeof value === 'number' && !Number.isFinite(value) ? null : value);
+const kept = (value: unknown) => value !== undefined && typeof value !== 'function' && typeof value !== 'symbol';
+const sameValue = (first: unknown, second: unknown): boolean => {
+  const a = serialized(first);
+  const b = serialized(second);
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let index = 0; index < a.length; index++) if (!sameValue(kept(a[index]) ? a[index] : null, kept(b[index]) ? b[index] : null)) return false;
+    return true;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left).filter((key) => kept(left[key]));
+  if (keys.length !== Object.keys(right).filter((key) => kept(right[key])).length) return false;
+  for (const key of keys) if (!Object.hasOwn(right, key) || !kept(right[key]) || !sameValue(left[key], right[key])) return false;
+  return true;
 };
-const sameRecord = (a: RemoteRecord, b: RemoteRecord) => JSON.stringify(normalized({ ...a, revision: '' })) === JSON.stringify(normalized({ ...b, revision: '' }));
+export const sameRecord = (a: RemoteRecord, b: RemoteRecord) => sameValue({ ...a, revision: '' }, { ...b, revision: '' });
 const uniqueId = () => globalThis.crypto?.randomUUID?.() ?? `file_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 const conflictCopy = (record: RemoteRecord): RemoteRecord => {
   const copy = structuredClone(record);
@@ -155,6 +173,30 @@ const conflictCopy = (record: RemoteRecord): RemoteRecord => {
   return copy;
 };
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+const LOCAL_SAVE_FAILED = 'Chưa lưu được thay đổi vào bộ nhớ của máy. Hãy giải phóng dung lượng rồi lưu lại; thay đổi vẫn nằm trong hàng đợi và chưa được tải lên.';
+const OUTBOX_REBUILT = 'Một thay đổi chờ đồng bộ bị thiếu trong hàng đợi nên đã được dựng lại từ bản lưu trên máy. Hãy kiểm tra lại tài liệu vừa sửa.';
+const BYTES_PER_SLICE = 0x8000;
+async function embeddedImage(content: FileContent): Promise<FileContent> {
+  if (content.kind !== 'image' || !isDeviceOnlyImage(content) || typeof fetch !== 'function') return content;
+  try {
+    const blob = await (await fetch(content.imageDataUrl)).blob();
+    const type = blob.type.startsWith('image/') ? blob.type : content.mimeType?.startsWith('image/') ? content.mimeType : '';
+    if (!type) return content;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    let binary = '';
+    for (let offset = 0; offset < bytes.length; offset += BYTES_PER_SLICE) binary += String.fromCharCode(...bytes.subarray(offset, offset + BYTES_PER_SLICE));
+    return { ...content, imageDataUrl: `data:${type};base64,${btoa(binary)}` };
+  } catch {
+    return content;
+  }
+}
+async function portableRecord(record: RemoteRecord): Promise<RemoteRecord> {
+  const stale = isDeviceOnlyImage(record.content) || record.versions.some((version) => isDeviceOnlyImage(version.content));
+  if (!stale) return record;
+  const versions: FileVersion[] = [];
+  for (const version of record.versions) versions.push({ ...version, content: await embeddedImage(version.content) });
+  return { ...record, content: record.content && await embeddedImage(record.content), versions };
+}
 
 export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, remote: RemoteWorkspace, stateStore: SyncStateStore): SyncedWorkspace {
   if (!userId) throw new Error('Account sync requires a user ID.');
@@ -172,6 +214,7 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
   let activeBase: string | null | undefined;
   let activeGeneration: number | null | undefined;
   const ownGenerations = new Set<number>();
+  const unapplied = new Set<string>();
   const deferred = new Set<string>();
   const heldElsewhere = new Set<string>();
   let failures = 0;
@@ -212,11 +255,37 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
     if (record.deleted || !record.meta) await local.removeFile(record.id);
     else await local.replaceFile(record.meta, record.content, record.versions);
   };
-  const snapshot = async (id: string): Promise<RemoteRecord> => ({
-    id, meta: (await local.listFiles()).find((file) => file.id === id) ?? null,
-    content: await local.loadContent(id), versions: await local.listVersions(id), deleted: false, revision: '',
-  });
-  const enqueue = async (state: SyncState, record: RemoteRecord) => {
+  const settle = async (state: SyncState, id: string) => {
+    if (!unapplied.has(id)) return;
+    const queued = state.pending[id];
+    if (queued) await apply(queued.record);
+    unapplied.delete(id);
+  };
+  const snapshot = async (id: string, state?: SyncState, withContent = true): Promise<RemoteRecord> => {
+    if (state) await settle(state, id);
+    return {
+      id, meta: (await local.listFiles()).find((file) => file.id === id) ?? null,
+      content: withContent ? await local.loadContent(id) : undefined, versions: await local.listVersions(id), deleted: false, revision: '',
+    };
+  };
+  const recover = async (state: SyncState) => {
+    const lost = state.lost;
+    if (!lost) return state;
+    for (const [id, entry] of Object.entries(lost)) {
+      const record = await snapshot(id);
+      if (record.meta) state.pending[id] = { ...entry, record };
+      else delete state.bases[id];
+      if (!record.meta) console.warn(`sync: the queued change for ${id} is missing from the outbox and has no local copy`);
+    }
+    delete state.lost;
+    await stateStore.write(state);
+    conflictMessage = OUTBOX_REBUILT;
+    setStatus('error', Object.keys(state.pending).length, OUTBOX_REBUILT);
+    return state;
+  };
+  const readState = async () => recover(await stateStore.read());
+  const enqueue = async (state: SyncState, input: RemoteRecord) => {
+    const record = await portableRecord(input);
     const previous = state.pending[record.id];
     let preserved: RemoteRecord | undefined;
     const fromAnotherEditor = previous?.editor !== false;
@@ -232,8 +301,16 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
     state.pending[record.id] = { generation: ++state.generation, record: structuredClone(record), baseRevision, editor: activeId === record.id };
     if (activeId === record.id) { activeGeneration = state.generation; ownGenerations.add(state.generation); }
     await stateStore.write(state);
-    if (preserved) await apply(preserved);
-    await apply(record);
+    unapplied.add(record.id);
+    if (preserved) unapplied.add(preserved.id);
+    try {
+      if (preserved) { await apply(preserved); unapplied.delete(preserved.id); }
+      await apply(record);
+      unapplied.delete(record.id);
+    } catch (error) {
+      setStatus('error', Object.keys(state.pending).length, LOCAL_SAVE_FAILED);
+      throw error;
+    }
     setStatus(isOffline() ? 'offline' : 'syncing', Object.keys(state.pending).length);
     const delay = (record.meta?.size ?? 0) > LARGE_RECORD_BYTES ? LARGE_RECORD_DELAY_MS : 1500;
     schedule(delay);
@@ -251,7 +328,7 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
     await stateStore.write(state);
   };
   const initialize = async () => {
-    const state = await stateStore.read();
+    const state = await readState();
     for (const record of Object.values(state.incoming ?? {})) await apply(record);
     if (Object.keys(state.incoming ?? {}).length) {
       state.incoming = {};
@@ -270,7 +347,7 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
   };
   const mutate = <T>(operation: (state: SyncState) => Promise<T>) => locked(localLock, async () => {
     await initialize();
-    return operation(await stateStore.read());
+    return operation(await readState());
   });
   const readLocal = <T>(operation: () => Promise<T>) => locked(localLock, async () => { await initialize(); return operation(); });
   const resolveConflict = async (state: SyncState, id: string, current: RemoteRecord | null) => {
@@ -381,6 +458,8 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
         const prepared = await mutate(async (state) => {
           const engine = state as EngineState;
           if (engine.blocked?.[id]?.generation === entry.generation) return null;
+          try { await settle(state, id); }
+          catch (error) { failedIds.add(id); lastError = error; return null; }
           const previous = engine.attempts?.[id];
           const attempt: Attempt = previous?.generation === entry.generation ? previous : { generation: entry.generation, revision: uniqueId(), editor: entry.editor };
           if (attempt !== previous) {
@@ -478,7 +557,7 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
     async saveFile(meta, content) {
       const input = structuredClone({ meta, content });
       await mutate(async (state) => {
-        const record = await snapshot(input.meta.id);
+        const record = await snapshot(input.meta.id, state, input.content === undefined);
         const stored = record.meta;
         record.meta = stored ? { ...input.meta, starred: stored.starred, deletedAt: stored.deletedAt, openedAt: Math.max(stored.openedAt, input.meta.openedAt) } : input.meta;
         if (input.content !== undefined) record.content = input.content;
@@ -493,7 +572,7 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
       const input = structuredClone(patch);
       if (Object.keys(input).every((key) => key === 'openedAt')) return readLocal(() => local.updateMeta(id, input));
       return mutate(async (state) => {
-        const record = await snapshot(id);
+        const record = await snapshot(id, state);
         if (!record.meta) return null;
         record.meta = { ...record.meta, ...input, id };
         await enqueue(state, record);
@@ -506,7 +585,7 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
     async saveVersion(fileId, content, label) {
       const input = structuredClone(content);
       return mutate(async (state) => {
-        const record = await snapshot(fileId);
+        const record = await snapshot(fileId, state);
         if (!record.meta) throw new Error('Tài liệu không còn tồn tại.');
         const timestamp = Date.now();
         const version: FileVersion = { id: `v_${uniqueId()}`, fileId, content: input, timestamp, label: label || `Bản lưu ${new Date(timestamp).toLocaleString('vi-VN')}` };
@@ -517,7 +596,7 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
     },
     async restoreVersion(fileId, versionId) {
       return mutate(async (state) => {
-        const record = await snapshot(fileId);
+        const record = await snapshot(fileId, state);
         const version = record.versions.find((item) => item.id === versionId);
         if (!record.meta || !version) return null;
         record.content = version.content;
@@ -528,7 +607,7 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
     },
     async deleteVersion(fileId, versionId) {
       await mutate(async (state) => {
-        const record = await snapshot(fileId);
+        const record = await snapshot(fileId, state);
         if (!record.meta) return;
         record.versions = record.versions.filter((item) => item.id !== versionId);
         await enqueue(state, record);

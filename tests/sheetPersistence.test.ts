@@ -17,12 +17,12 @@ function nodes(tree: unknown): Node[] {
   return [node, ...nodes(node.props?.children)];
 }
 
-function createEditor(code = source) {
+function createEditor(code = source, failBoot = false) {
   let index = 0;
   const values: any[] = [];
   const effects: Array<() => unknown> = [];
   const workbook = { id: 'workbook', sheetOrder: ['sheet'], sheets: { sheet: { id: 'sheet', name: 'Sheet1', cellData: {} as Record<string, Record<string, { v: unknown }>> } } };
-  const state = { row: 0, column: 0, available: true, failCommit: false, editing: false, canEndEditing: true, saved: [] as any[], navigations: 0 };
+  const state = { row: 0, column: 0, available: true, failCommit: false, editing: false, canEndEditing: true, saved: [] as any[], navigations: 0, toasts: [] as string[] };
   let closer!: (close: boolean) => Promise<boolean>;
   let selectionChanged = () => {};
   const range = (row: number, column: number) => ({
@@ -91,11 +91,11 @@ function createEditor(code = source) {
       if (name === 'react') return hooks;
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx };
       if (name === 'lucide-react') return new Proxy({}, { get: (_, key) => key });
-      if (name === '@univerjs/presets') return { ...stub, createUniver: () => ({ univer: { createUnit() {} }, univerAPI: api }), LocaleType: {}, UniverInstanceType: {}, mergeLocales: () => ({}) };
+      if (name === '@univerjs/presets') return { ...stub, createUniver: () => { if (failBoot) throw new Error('Spreadsheet engine failed to start'); return { univer: { createUnit() {} }, univerAPI: api }; }, LocaleType: {}, UniverInstanceType: {}, mergeLocales: () => ({}) };
       if (name.startsWith('@univerjs/')) return stub;
       if (name.endsWith('/Authentication')) return { useAccount: () => ({ user: { uid: 'fixture-account' }, login: async () => null }) };
       if (name.endsWith('/storage')) return { useWorkspace: () => ({}) };
-      if (name.endsWith('/ui')) return { useUi: () => ({ toast() {} }) };
+      if (name.endsWith('/ui')) return { useUi: () => ({ toast(message: string) { state.toasts.push(message); } }) };
       if (name.endsWith('/documentCloser')) return { useDocumentCloser: (fn: typeof closer) => { closer = fn; } };
       if (['./sheetUtils', './sheetPro', './sheetAutomation', './autoFitColumn'].includes(name)) return require(resolve('src/editors/sheet', name));
       return stub;
@@ -188,4 +188,15 @@ test('missing edit context and an unconfirmed Univer edit prevent close', async 
   assert.equal(await activeCell.close(true), false);
   assert.equal(activeCell.state.saved.length, 0);
   assert.equal(activeCell.state.navigations, 0);
+});
+
+test('a spreadsheet that fails to start shows an error and never saves the untouched original as if it were edited', async () => {
+  const editor = createEditor(source, true);
+  assert.ok(nodes(editor.render()).some((node) => node.props?.role === 'alert'), 'Missing start-up error panel');
+  assert.ok(editor.state.toasts.some((message) => message.includes('Không mở được bảng tính')));
+  assert.equal(await editor.close(true), true);
+  assert.deepEqual(editor.state.saved, []);
+  assert.equal(editor.state.navigations, 1);
+  const healthy = createEditor();
+  assert.equal(nodes(healthy.render()).some((node) => node.props?.role === 'alert'), false);
 });

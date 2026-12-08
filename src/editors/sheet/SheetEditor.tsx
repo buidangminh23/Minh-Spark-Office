@@ -804,6 +804,8 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
 
   const [comments, setComments] = useState<CommentItem[]>(() => content.comments ?? []);
   const [showComments, setShowComments] = useState(false);
+  const [bootError, setBootError] = useState(false);
+  const [bootAttempt, setBootAttempt] = useState(0);
   const [newCommentText, setNewCommentText] = useState('');
   const [newCommentCell, setNewCommentCell] = useState('A1');
   const [replyText, setReplyText] = useState('');
@@ -1234,6 +1236,10 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
 
   const persistWorkbook = useCallback(async (explicit = false) => {
     const savedRevision = changeRevision.current;
+    if (!univerAPIRef.current) {
+      if (explicit) ui.toast('Bảng tính chưa mở xong nên chưa có gì để lưu. Hãy thử mở lại bảng tính.', true);
+      return !explicit;
+    }
     try {
       const snapshot = captureHydratedWorkbook();
       const updatedMeta: FileMeta = {
@@ -1450,6 +1456,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
 
     let instanceToDispose: ReturnType<typeof createUniver>['univer'] | null = null;
     let cancelled = false;
+    let workbookReady = false;
 
     try {
       const startup = getSettings();
@@ -1530,6 +1537,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
       delete clonedWb.formImages;
       delete clonedWb.sourcePackage;
       univer.createUnit(UniverInstanceType.UNIVER_SHEET, clonedWb);
+      workbookReady = true;
       registerWrappedCellSpacing(univer);
       registerBackspaceClearsSelection(univer);
       recalculateAndBindWorkbook(univerAPI);
@@ -1545,6 +1553,12 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
       }, 140);
     } catch (err) {
       console.error('Failed to initialize Univer:', err);
+      if (!workbookReady) {
+        univerRef.current = null;
+        univerAPIRef.current = null;
+        setBootError(true);
+        ui.toast('Không mở được bảng tính. Dữ liệu đã lưu vẫn còn nguyên; hãy thử lại hoặc tải lại trang.', true);
+      }
     }
 
     return () => {
@@ -1576,7 +1590,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
         mountEl.remove();
       }
     };
-  }, []);
+  }, [bootAttempt]);
 
   useSheetLive({
     live,
@@ -7221,6 +7235,16 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
           </div>
         )}
         {parity.overlay}
+        {bootError && (
+          <div role="alert" style={{ position: 'absolute', inset: 0, zIndex: 30, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24, textAlign: 'center', background: 'var(--surface, #fff)' }}>
+            <h2 style={{ margin: 0, fontSize: 18 }}>Không mở được bảng tính</h2>
+            <p style={{ margin: 0, maxWidth: 440 }}>Dữ liệu đã lưu vẫn còn nguyên và chưa bị thay đổi. Hãy thử mở lại; nếu vẫn lỗi, hãy tải lại trang.</p>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="btn btn-primary" onClick={() => { setBootError(false); setBootAttempt((value) => value + 1); }}>Thử lại</button>
+              <button type="button" className="btn" onClick={() => window.location.reload()}>Tải lại trang</button>
+            </div>
+          </div>
+        )}
 
         <TipsPanel app="sheet" />
 

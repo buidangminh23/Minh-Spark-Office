@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 beforeEach(() => { globalThis.indexedDB = new IDBFactory(); });
-import { createStore, set } from 'idb-keyval';
+import { createStore, get, set } from 'idb-keyval';
 import { createDraftWorkspaceStorage, createWorkspaceStorage, defaultPage, type DocContent, type FileMeta } from '../src/lib/storage.ts';
 
 const content = (text: string): DocContent => ({ kind: 'doc', page: defaultPage(), json: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] } });
@@ -367,4 +367,23 @@ test('backup history validates content structure for every editor kind', async (
     assert.equal(await target.loadContent('first'), undefined);
     assert.deepEqual(await target.listVersions('second'), []);
   }
+});
+
+test('legacy migration resumes file by file without restoring a draft removed after it was migrated', async () => {
+  const legacy = createWorkspaceStorage(null);
+  await legacy.saveFile(meta('migrated-then-removed'), content('first'));
+  await legacy.saveFile(meta('still-waiting'), content('second'));
+  await legacy.saveVersion('still-waiting', content('second history'));
+  const drafts = createStore('minh-office-drafts', 'workspace');
+  await set('legacy-migration-v1-progress', ['migrated-then-removed'], drafts);
+  const draft = createDraftWorkspaceStorage();
+  assert.deepEqual((await draft.listFiles()).map((file) => file.id), ['still-waiting']);
+  assert.deepEqual(await draft.loadContent('still-waiting'), content('second'));
+  assert.equal((await draft.listVersions('still-waiting')).length, 1);
+  assert.equal(await draft.loadContent('migrated-then-removed'), undefined);
+  assert.equal(await get('legacy-migration-v1', drafts), true);
+  assert.equal(await get('legacy-migration-v1-progress', drafts), undefined);
+  await draft.removeFile('still-waiting');
+  assert.deepEqual(await createDraftWorkspaceStorage().listFiles(), []);
+  assert.deepEqual(await legacy.loadContent('still-waiting'), content('second'));
 });

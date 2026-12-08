@@ -122,6 +122,8 @@ function validateContent(value: unknown, kind: FileMeta['kind']): asserts value 
   }
 }
 
+export const isDeviceOnlyImage = (content: unknown) => object(content) && content.kind === 'image' && typeof content.imageDataUrl === 'string' && content.imageDataUrl.startsWith('blob:');
+
 export function validateCloudPayload(value: unknown, meta: FileMeta): asserts value is CloudPayload {
   if (!object(value) || Object.keys(value).length !== 2 || !('content' in value) || !Array.isArray(value.versions) || value.versions.length > 30) fail('Invalid payload');
   validateContent(value.content, meta.kind);
@@ -164,6 +166,7 @@ export async function encodeCloudPayload(content: FileContent | undefined, versi
   validateCloudMeta(meta, meta.id);
   const payload = { content, versions };
   validateCloudPayload(payload, meta);
+  if (isDeviceOnlyImage(content) || versions.some((version) => isDeviceOnlyImage(version.content))) fail('Image data only exists on this device');
   const json = JSON.stringify(payload);
   if (json.length > limits.uncompressed) throw new Error('cloud/payload-too-large');
   const input = new TextEncoder().encode(json);
