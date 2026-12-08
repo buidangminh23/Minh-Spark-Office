@@ -1,5 +1,6 @@
 const hostedOrigin = 'https://office.minhspark.com';
-const PROTOCOL_VERSION = '2';
+const PROTOCOL_VERSION = '3';
+const OUTDATED_VERSIONS = ['1', '2'];
 const PUBLIC_KEY_PATTERN = /^B[A-Za-z0-9_-]{86}$/;
 const HKDF_INFO = new TextEncoder().encode('minhspark-office-desktop-login-v2');
 
@@ -16,7 +17,7 @@ export function desktopSignInRequest(location: Pick<Location, 'origin' | 'hash'>
   if (location.origin !== hostedOrigin) throw new Error('auth/desktop-invalid-request');
   const params = new URLSearchParams(location.hash.slice(1));
   const versions = params.getAll('desktopLogin');
-  if (versions.length === 1 && versions[0] === '1') throw new Error('auth/desktop-outdated');
+  if (versions.length === 1 && OUTDATED_VERSIONS.includes(versions[0])) throw new Error('auth/desktop-outdated');
   const key = params.get('key') || '';
   if (versions.length !== 1 || versions[0] !== PROTOCOL_VERSION || params.getAll('key').length !== 1 || !PUBLIC_KEY_PATTERN.test(key)) {
     throw new Error('auth/desktop-invalid-request');
@@ -54,6 +55,19 @@ export async function desktopPairingCode(publicKey: string) {
   const value = new DataView(bytes.buffer).getUint32(28) % 1_000_000;
   const text = String(value).padStart(6, '0');
   return `${text.slice(0, 3)} ${text.slice(3)}`;
+}
+
+export function normalizePairingCode(input: string) {
+  return input.replace(/\D/g, '').slice(0, 6);
+}
+
+export async function pairingCodeMatches(publicKey: string, input: string) {
+  const typed = normalizePairingCode(input);
+  if (typed.length !== 6) return false;
+  const expected = normalizePairingCode(await desktopPairingCode(publicKey));
+  let difference = 0;
+  for (let index = 0; index < 6; index += 1) difference |= typed.charCodeAt(index) ^ expected.charCodeAt(index);
+  return difference === 0;
 }
 
 export async function createDesktopKeyPair() {

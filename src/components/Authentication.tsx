@@ -46,6 +46,7 @@ export function Authentication({ children }: { children: (user: User | null, ses
   const [session, setSession] = useState(0);
   const [showLogin, setShowLogin] = useState(false);
   const [pending, setPending] = useState(false);
+  const [pairingCode, setPairingCode] = useState('');
   const [error, setError] = useState('');
   const authRef = useRef<Auth | null>(null);
   const previousUser = useRef<string | null>(null);
@@ -115,6 +116,7 @@ export function Authentication({ children }: { children: (user: User | null, ses
     const controller = new AbortController();
     desktopAbort.current = controller;
     const login = await beginDesktopLogin(auth, controller.signal);
+    setPairingCode(login.code);
     const received = await login.result;
     finish((await signInWithCredential(auth, GoogleAuthProvider.credential(received.idToken))).user);
   };
@@ -152,6 +154,7 @@ export function Authentication({ children }: { children: (user: User | null, ses
     } finally {
       desktopAbort.current = null;
       busy.current = false;
+      setPairingCode('');
       setPending(false);
     }
   };
@@ -202,7 +205,13 @@ export function Authentication({ children }: { children: (user: User | null, ses
               <div className="auth-waiting" role="status">
                 <Loader2 className="auth-spin" size={28} aria-hidden="true" />
                 <strong>Đang chờ đăng nhập trên trình duyệt</strong>
-                <span>Chọn tài khoản Google trong tab vừa mở. Xong là ứng dụng tự đăng nhập và đồng bộ.</span>
+                {pairingCode && (
+                  <>
+                    <span>Nhập mã này vào tab vừa mở trên trình duyệt:</span>
+                    <output className="auth-pairing-code" aria-label={`Mã ghép cặp ${pairingCode}`}>{pairingCode}</output>
+                  </>
+                )}
+                <span>Sau đó chọn tài khoản Google. Xong là ứng dụng tự đăng nhập và đồng bộ.</span>
               </div>
             ) : (
               <ul className="auth-benefits">

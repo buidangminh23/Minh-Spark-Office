@@ -9,7 +9,9 @@ import {
   exportDesktopPublicKey,
   fromBase64Url,
   googleTokenAccount,
+  normalizePairingCode,
   openFromBrowser,
+  pairingCodeMatches,
   sealForDesktop,
   toBase64Url,
 } from '../src/lib/desktopAuth.ts';
@@ -29,12 +31,13 @@ test('the browser link carries only the app public key and round-trips through t
 test('sign-in links from untrusted origins, old apps and malformed keys are refused', () => {
   const key = `B${'a'.repeat(86)}`;
   for (const candidate of ['https://attacker.test', 'https://office.minhspark.com.attacker.test', 'http://office.minhspark.com']) {
-    assert.throws(() => desktopSignInRequest({ origin: candidate, hash: `#desktopLogin=2&key=${key}` }), /invalid-request/);
+    assert.throws(() => desktopSignInRequest({ origin: candidate, hash: `#desktopLogin=3&key=${key}` }), /invalid-request/);
   }
   assert.throws(() => desktopSignInRequest({ origin, hash: `#desktopLogin=1&port=49152&state=${'a'.repeat(64)}` }), /desktop-outdated/);
+  assert.throws(() => desktopSignInRequest({ origin, hash: `#desktopLogin=2&key=${key}` }), /desktop-outdated/);
   for (const hash of [
-    '#desktopLogin=2', `#key=${key}`, `#desktopLogin=2&key=${key.slice(1)}`, `#desktopLogin=2&key=A${'a'.repeat(86)}`,
-    `#desktopLogin=2&key=${key}&key=${key}`, `#desktopLogin=2&desktopLogin=2&key=${key}`, `#desktopLogin=3&key=${key}`,
+    '#desktopLogin=3', `#key=${key}`, `#desktopLogin=3&key=${key.slice(1)}`, `#desktopLogin=3&key=A${'a'.repeat(86)}`,
+    `#desktopLogin=3&key=${key}&key=${key}`, `#desktopLogin=3&desktopLogin=3&key=${key}`, `#desktopLogin=4&key=${key}`,
   ]) assert.throws(() => desktopSignInRequest({ origin, hash }), /invalid-request/, hash);
 });
 
@@ -69,4 +72,17 @@ test('the app reads the account email from the delivered token for confirmation'
   assert.deepEqual(googleTokenAccount(sampleToken), { email: 'minh@example.com', expiresAt: 4_102_444_800_000 });
   assert.throws(() => googleTokenAccount('not-a-token'), /invalid-payload/);
   assert.throws(() => googleTokenAccount(`a.${toBase64Url(new TextEncoder().encode('{}'))}.c`), /invalid-payload/);
+});
+
+test('the hosted page releases the token only for the pairing code shown in the app', async () => {
+  const publicKey = await exportDesktopPublicKey((await createDesktopKeyPair()).publicKey);
+  const code = await desktopPairingCode(publicKey);
+  const digits = code.replace(' ', '');
+  assert.equal(normalizePairingCode(` ${code}-x`), digits);
+  assert.equal(await pairingCodeMatches(publicKey, code), true);
+  assert.equal(await pairingCodeMatches(publicKey, digits), true);
+  const wrong = `${digits.slice(0, 5)}${(Number(digits[5]) + 1) % 10}`;
+  assert.equal(await pairingCodeMatches(publicKey, wrong), false);
+  assert.equal(await pairingCodeMatches(publicKey, digits.slice(0, 5)), false);
+  assert.equal(await pairingCodeMatches(publicKey, ''), false);
 });

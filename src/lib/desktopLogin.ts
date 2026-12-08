@@ -4,6 +4,7 @@ import {
   DESKTOP_LOGIN_TTL_MS,
   createDesktopKeyPair,
   desktopLoginDocumentId,
+  desktopPairingCode,
   exportDesktopPublicKey,
   googleTokenAccount,
   openFromBrowser,
@@ -15,12 +16,13 @@ const CLOCK_SKEW_MS = 60_000;
 
 export type DesktopLoginResult = { idToken: string; email: string };
 
-export type DesktopLogin = { result: Promise<DesktopLoginResult> };
+export type DesktopLogin = { code: string; result: Promise<DesktopLoginResult> };
 
 export async function beginDesktopLogin(auth: Auth, signal: AbortSignal): Promise<DesktopLogin> {
   const keys = await createDesktopKeyPair();
   const publicKey = await exportDesktopPublicKey(keys.publicKey);
   const id = await desktopLoginDocumentId(publicKey);
+  const code = await desktopPairingCode(publicKey);
   const firestore = await import('firebase/firestore');
   const reference = firestore.doc(firestore.getFirestore(auth.app), DESKTOP_LOGIN_COLLECTION, id);
   const started = Date.now();
@@ -78,5 +80,5 @@ export async function beginDesktopLogin(auth: Auth, signal: AbortSignal): Promis
     }, () => undefined);
     timer = window.setTimeout(poll, POLL_MS);
   });
-  return { result };
+  return { code, result };
 }
