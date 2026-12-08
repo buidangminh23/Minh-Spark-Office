@@ -8,6 +8,7 @@
   "assets": {
     "win32-x64": "^MinhSparkOffice-[0-9][^-]*-windows-x64-vi-Setup[.]exe$",
     "linux-x64-deb": "^MinhSparkOffice-[0-9][^-]*-linux-x64[.]deb$",
+    "linux-x64-rpm": "^MinhSparkOffice-[0-9][^-]*-linux-x64[.]rpm$",
     "linux-x64-appimage": "^MinhSparkOffice-[0-9][^-]*-linux-x64[.]AppImage$",
     "darwin-arm64": "^MinhSparkOffice-[0-9][^-]*-macos-arm64[.]dmg$",
     "darwin-x64": "^MinhSparkOffice-[0-9][^-]*-macos-x64[.]dmg$"
@@ -15,6 +16,7 @@
   "samples": {
     "win32-x64": "MinhSparkOffice-0.2.86-windows-x64-vi-Setup.exe",
     "linux-x64-deb": "MinhSparkOffice-0.2.86-linux-x64.deb",
+    "linux-x64-rpm": "MinhSparkOffice-0.3.19-linux-x64.rpm",
     "linux-x64-appimage": "MinhSparkOffice-0.2.86-linux-x64.AppImage",
     "darwin-arm64": "MinhSparkOffice-0.2.86-macos-arm64.dmg",
     "darwin-x64": "MinhSparkOffice-0.2.86-macos-x64.dmg"

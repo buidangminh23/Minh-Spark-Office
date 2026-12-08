@@ -38,7 +38,7 @@ const BASE_CATEGORIES: SettingCategory[] = [
         icon: <PanelTop size={ICON} />,
         options: [
           { kind: 'toggle', key: 'miniToolbar', label: 'Hiện thanh công cụ mini khi chọn văn bản', hint: 'Thanh định dạng nhỏ hiện ngay trên đoạn chữ đang bôi đen (23 Docs).' },
-          { kind: 'toggle', key: 'collapseRibbon', label: 'Tự thu gọn ribbon khi mở tài liệu', hint: 'Chỉ hiện tên các tab; bấm vào tab để mở nhóm lệnh.' },
+          { kind: 'toggle', key: 'collapseRibbon', label: 'Tự thu gọn ribbon khi mở tài liệu', hint: 'Chỉ hiện tên các tab; bấm vào tab để mở nhóm lệnh (23 Docs).' },
           { kind: 'select', key: 'tooltips', label: 'Kiểu chú giải nút', options: [['full', 'Hiện mô tả tính năng'], ['short', 'Chỉ hiện tên nút'], ['none', 'Không hiện chú giải']] },
           { kind: 'toggle', key: 'tooltipShortcuts', label: 'Hiện phím tắt trong chú giải', disabledWhen: (s) => s.tooltips === 'none' },
         ],

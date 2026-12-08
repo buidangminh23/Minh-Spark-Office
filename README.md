@@ -79,7 +79,13 @@ Desktop apps update themselves: they check at start-up and every 15 minutes and 
 
 ## Formats
 
-DOCX · XLSX · XLSM · XLSB · XLS · PPTX · PPSX · POTX · PDF · CSV · TSV · ODT · ODS · ODP · RTF · EPUB · Markdown · HTML · TXT · PNG · JPEG · WebP · HEIC
+Native formats, opened and saved directly: DOCX · XLSX · XLSM · XLS · PPTX · PDF · CSV · TSV · Markdown · HTML · TXT · PNG · JPEG · WebP · HEIC
+
+Formats that open by being converted first:
+
+- ODT, RTF, EPUB and legacy DOC are converted to DOCX.
+- XLSB and ODS are converted to XLSX.
+- ODP, PPSX, POTX and legacy PPT are converted to PPTX.
 
 ## Built with
 
@@ -176,7 +182,7 @@ Native Google login uses the system browser at `https://office.minhspark.com/`, 
 
 Run `scripts/build-macos.sh` on an Apple Silicon Mac using the prepared web `dist` directory. The script cross-builds arm64 and x64, producing a DMG and updater `.app.tar.gz` for each, verifies the disk image and application signature, and requires macOS 13.3 or newer. Copy both artifacts into `release/` on the signing workstation, then run `node scripts/package-macos.mjs` after staging the matching Windows release. This verifies the updater signature and merges the `darwin-aarch64` and `darwin-x86_64` targets into the shared manifest without moving the private key to the Mac.
 
-The current Mac app has an ad-hoc signature; it has no Apple Developer ID or notarization. An Intel native build is not included. The web app remains available on Intel Macs.
+The current Mac app has an ad-hoc signature; it has no Apple Developer ID or notarization. Both Apple Silicon (`macos-arm64`) and Intel (`macos-x64`) builds are published, each with its own DMG and in-app update package.
 
 Gatekeeper blocks any ad-hoc app that carries the `com.apple.quarantine` attribute, which browsers attach to every download. A DMG downloaded in a browser therefore shows "Office 23 chưa được mở" on first launch. The supported install path is the terminal installer served from `public/install-macos.sh`:
 

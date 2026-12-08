@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchVerifiedAsset, loadConfig, parseChecksums, pickAsset, sha256, targetKeys } from './lib.mjs';
+import { existsSync, readFileSync } from 'node:fs';
+import { fetchVerifiedAsset, linuxPackageManager, loadConfig, parseChecksums, pickAsset, sha256, targetKeys } from './lib.mjs';
 
 const config = loadConfig();
 
@@ -27,6 +28,30 @@ test('prefers the Debian package on apt systems and the AppImage elsewhere', () 
   assert.deepEqual(targetKeys('linux', 'x64', true), ['linux-x64-deb', 'linux-x64-appimage']);
   assert.deepEqual(targetKeys('linux', 'x64', false), ['linux-x64-appimage']);
   assert.deepEqual(targetKeys('linux', 'arm64', true), []);
+});
+
+test('picks the RPM on dnf and zypper systems, with the AppImage as fallback', () => {
+  assert.deepEqual(targetKeys('linux', 'x64', 'apt'), ['linux-x64-deb', 'linux-x64-appimage']);
+  assert.deepEqual(targetKeys('linux', 'x64', 'dnf'), ['linux-x64-rpm', 'linux-x64-appimage']);
+  assert.deepEqual(targetKeys('linux', 'x64', 'zypper'), ['linux-x64-rpm', 'linux-x64-appimage']);
+  assert.deepEqual(targetKeys('linux', 'x64', null), ['linux-x64-appimage']);
+  assert.deepEqual(targetKeys('linux', 'arm64', 'dnf'), []);
+});
+
+test('detects the Linux package manager from the commands on PATH', () => {
+  const having = (...names) => (command) => names.includes(command);
+  assert.equal(linuxPackageManager(having('apt-get', 'dpkg', 'rpm', 'dnf')), 'apt');
+  assert.equal(linuxPackageManager(having('rpm', 'dnf', 'zypper')), 'dnf');
+  assert.equal(linuxPackageManager(having('rpm', 'zypper')), 'zypper');
+  assert.equal(linuxPackageManager(having('dnf')), null);
+  assert.equal(linuxPackageManager(having('apt-get')), null);
+});
+
+const shippedSums = new URL('../public/downloads/SHA256SUMS.txt', import.meta.url);
+
+test('the shipped checksum list has one file for every asset pattern', { skip: !existsSync(shippedSums) }, () => {
+  const sums = parseChecksums(readFileSync(shippedSums, 'utf8'));
+  for (const key of Object.keys(config.assets)) assert.ok(pickAsset(config, sums, [key]), key);
 });
 
 test('rejects a download whose checksum does not match', async () => {

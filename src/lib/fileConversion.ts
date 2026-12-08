@@ -2,6 +2,7 @@ import { conversionTargets } from './conversionRegistry';
 import { conversionAliases, withConversionExtension } from './conversionAliases';
 import { conversionPlan } from './officeLayoutRoutes';
 import { changeOfficePackage } from './conversionPackages';
+import { openOfficeLayoutSession } from './officeLayoutSession';
 import { checkLegacySheetSize, checkNativeFile } from './officeNativeFormats';
 import { checkConversionAbort, conversionBaseName, type ConversionFile, type ConversionOptions, type ConversionResult } from './conversionTypes';
 
@@ -34,7 +35,6 @@ export async function convertFile(file: File, target: string, options: Conversio
   try {
     if (file.size > 50 * 1024 * 1024 && steps[0]?.via !== 'media') throw new Error('Tệp Office vượt giới hạn 50 MB. Hãy chia nhỏ tệp trước khi chuyển đổi.');
     if (usesNative && !session) {
-      const { openOfficeLayoutSession } = await import('./officeLayoutSession');
       if (steps[0].via === 'native' && isOfficeArchive(file.name)) await (await import('./openOfficeZip')).openOfficeZip(await file.arrayBuffer());
       session = openOfficeLayoutSession();
     }

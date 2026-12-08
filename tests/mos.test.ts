@@ -911,18 +911,20 @@ test('version profiles, drills, draft persistence, and external exam question pa
   assert.equal(versionTrackReadiness(prog, 'excel', '2019', 'associate').bestMock, 860);
 });
 
-test('document close registry keeps a LIFO stack so embedded MOS editors restore parent tabs closer', async () => {
+test('document close registry saves the embedded MOS editor first, then the parent tabs, and restores the parent closer', async () => {
   const reg = createDocumentCloseRegistry();
   const calls: string[] = [];
   const offParent = reg.register(async () => { calls.push('parent'); return true; });
   const offChild = reg.register(async () => { calls.push('mos-editor'); return true; });
 
   assert.equal(await reg.save(false), true);
-  assert.deepEqual(calls, ['mos-editor']);
+  assert.deepEqual(calls, ['mos-editor', 'parent']);
+  assert.equal(await reg.save(true), true);
+  assert.deepEqual(calls, ['mos-editor', 'parent', 'mos-editor']);
 
   offChild();
   assert.equal(await reg.save(false), true);
-  assert.deepEqual(calls, ['mos-editor', 'parent']);
+  assert.deepEqual(calls, ['mos-editor', 'parent', 'mos-editor', 'parent']);
 
   offParent();
   assert.equal(await reg.save(false, true), true);

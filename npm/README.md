@@ -10,6 +10,7 @@ It downloads the latest desktop build for your computer from office.minhspark.co
 
 - **Windows x64:** runs the setup program.
 - **Ubuntu / Debian x64:** installs the `.deb` with `sudo apt-get install`.
+- **Fedora / openSUSE x64:** installs the `.rpm` with `sudo dnf install` or `sudo zypper install`.
 - **Other Linux x64:** saves the AppImage as `~/.local/bin/minh-spark-office.AppImage`.
 - **macOS (Apple Silicon):** runs the site's `install-macos.sh`, which verifies the app and installs it into Applications.
 

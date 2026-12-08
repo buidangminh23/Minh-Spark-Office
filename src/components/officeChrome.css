@@ -208,3 +208,44 @@
   padding: 0 16px;
   font-weight: 600;
 }
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-density='compact'] .editor-top { height: 40px; padding: 0 8px; gap: 8px; }
+  :root[data-density='compact'] .ppt-titlebar { height: 38px; padding: 0 12px; gap: 8px; }
+  :root[data-density='compact'] .ribbon-tabs-bar { height: 30px; padding: 0 8px; }
+  :root[data-density='compact'] .ppt-ribbon-tabs { height: 32px; padding: 0 6px; }
+  :root[data-density='compact'] .ribbon-tab { padding: 0 10px; }
+  :root[data-density='compact'] :is(.ppt-ribbon-tab, .ppt-file-tab-btn) { height: 32px; padding: 0 12px; }
+  :root[data-density='compact']:not([data-office-family='2013']) .ribbon-tab { font-size: 12px; }
+  :root[data-density='compact']:not([data-office-family='2013']) :is(.ppt-ribbon-tab, .ppt-file-tab-btn) { font-size: 12px; }
+  :root[data-density='compact'] .ribbon-body { min-height: 84px; padding: 2px 4px; }
+  :root[data-density='compact'] .ppt-ribbon-body { min-height: 92px; padding: 2px 8px; gap: 4px; }
+  :root[data-density='compact'] .ribbon-section { padding: 1px 5px 1px 4px; }
+  :root[data-density='compact'] .ppt-ribbon-group { padding: 0 6px; }
+  :root[data-density='compact'] :is(.ribbon-btn-large, .ppt-tool-btn-large) { height: 58px; gap: 2px; }
+  :root[data-density='compact'] .ribbon-btn-small { width: 22px; height: 22px; }
+  :root[data-density='compact'] .ribbon-btn-compact { height: 24px; padding: 0 6px; gap: 4px; }
+  :root[data-density='compact'] .ppt-tool-btn { min-width: 26px; height: 26px; padding: 3px; }
+  :root[data-density='compact'] :is(.editor-status, .sheet-status-bar) { height: 24px; padding: 0 12px; }
+  :root[data-density='compact'] .ppt-statusbar { height: 26px; padding: 0 12px; font-size: 11px; }
+}
+
+:root[data-density='comfortable'] .editor-top { height: 56px; padding: 0 16px; gap: 16px; }
+:root[data-density='comfortable'] .ppt-titlebar { height: 52px; padding: 0 20px; gap: 16px; }
+:root[data-density='comfortable'] .ribbon-tabs-bar { height: 40px; padding: 0 16px; }
+:root[data-density='comfortable'] .ppt-ribbon-tabs { height: 42px; padding: 0 12px; }
+:root[data-density='comfortable'] .ribbon-tab { padding: 0 16px; }
+:root[data-density='comfortable'] :is(.ppt-ribbon-tab, .ppt-file-tab-btn) { height: 42px; padding: 0 18px; }
+:root[data-density='comfortable']:not([data-office-family='2013']) .ribbon-tab { font-size: 13.5px; }
+:root[data-density='comfortable']:not([data-office-family='2013']) :is(.ppt-ribbon-tab, .ppt-file-tab-btn) { font-size: 14px; }
+:root[data-density='comfortable'] .ribbon-body { min-height: 106px; padding: 6px 8px; }
+:root[data-density='comfortable'] .ppt-ribbon-body { min-height: 116px; padding: 6px 16px; gap: 8px; }
+:root[data-density='comfortable'] .ribbon-section { padding: 4px 9px 4px 8px; }
+:root[data-density='comfortable'] .ppt-ribbon-group { padding: 0 10px; }
+:root[data-density='comfortable'] :is(.ribbon-btn-large, .ppt-tool-btn-large) { height: 70px; gap: 4px; font-size: 12px; }
+:root[data-density='comfortable'] .ribbon-btn-small { width: 28px; height: 28px; }
+:root[data-density='comfortable'] .ribbon-btn-compact { height: 30px; padding: 0 9px; gap: 6px; font-size: 12px; }
+:root[data-density='comfortable'] .ppt-tool-btn { min-width: 32px; height: 32px; padding: 5px; }
+:root[data-density='comfortable'] :is(.ribbon-group-label, .ppt-group-footer) { font-size: 11.5px; }
+:root[data-density='comfortable'] :is(.editor-status, .sheet-status-bar) { height: 32px; padding: 0 20px; font-size: 12px; }
+:root[data-density='comfortable'] .ppt-statusbar { height: 34px; padding: 0 20px; font-size: 13px; }

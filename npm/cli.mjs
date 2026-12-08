@@ -4,7 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { download, fetchVerifiedAsset, loadConfig, targetKeys } from './lib.mjs';
+import { download, fetchVerifiedAsset, linuxPackageManager, loadConfig, targetKeys } from './lib.mjs';
 
 const config = loadConfig();
 const pkg = JSON.parse(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'package.json'), 'utf8'));
@@ -49,7 +49,7 @@ function installAppImage(asset) {
   console.log(`Installed ${target}`);
 }
 
-async function install(keys, baseUrl) {
+async function install(keys, baseUrl, packageManager) {
   const asset = await fetchVerifiedAsset(config, keys, { baseUrl });
   console.log(`Verified ${asset.name} (SHA-256 ${asset.sha256.slice(0, 12)}...)`);
   if (asset.key === 'linux-x64-appimage') return installAppImage(asset);
@@ -59,6 +59,8 @@ async function install(keys, baseUrl) {
   try {
     if (asset.key === 'win32-x64') run(file, []);
     else if (asset.key === 'linux-x64-deb') run('sudo', ['apt-get', 'install', '-y', file]);
+    else if (asset.key === 'linux-x64-rpm' && packageManager === 'dnf') run('sudo', ['dnf', 'install', '-y', file]);
+    else if (asset.key === 'linux-x64-rpm' && packageManager === 'zypper') run('sudo', ['zypper', 'install', file]);
     else throw new Error(`Do not know how to install ${asset.name}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -77,8 +79,8 @@ async function main(argv) {
   if (argv.includes('-h') || argv.includes('--help')) return void process.stdout.write(HELP);
   if (argv.includes('--version')) return void console.log(pkg.version);
   const baseUrl = process.env.NPX_INSTALLER_BASE_URL || config.baseUrl;
-  const linux = process.platform === 'linux';
-  const keys = targetKeys(process.platform, process.arch, linux && hasCommand('apt-get') && hasCommand('dpkg'));
+  const packageManager = process.platform === 'linux' ? linuxPackageManager(hasCommand) : null;
+  const keys = targetKeys(process.platform, process.arch, packageManager);
   if (!keys.length) throw new Error(`${config.product} has no build for ${process.platform}/${process.arch}`);
   const index = argv.indexOf('--download');
   if (index !== -1) {
@@ -86,7 +88,7 @@ async function main(argv) {
     return downloadOnly(keys, argv[index + 1], baseUrl);
   }
   if (process.platform === 'darwin' && config.macScript) return installWithMacScript();
-  return install(keys, baseUrl);
+  return install(keys, baseUrl, packageManager);
 }
 
 main(process.argv.slice(2)).catch((error) => {

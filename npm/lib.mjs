@@ -21,11 +21,21 @@ export function parseChecksums(text) {
   return entries;
 }
 
-export function targetKeys(platform, arch, hasApt) {
+export function linuxPackageManager(hasCommand) {
+  if (hasCommand('apt-get') && hasCommand('dpkg')) return 'apt';
+  if (!hasCommand('rpm')) return null;
+  if (hasCommand('dnf')) return 'dnf';
+  if (hasCommand('zypper')) return 'zypper';
+  return null;
+}
+
+export function targetKeys(platform, arch, packageManager) {
   if (platform === 'win32' && arch === 'x64') return ['win32-x64'];
   if (platform === 'darwin') return [`darwin-${arch}`];
   if (platform === 'linux' && arch === 'x64') {
-    return hasApt ? ['linux-x64-deb', 'linux-x64-appimage'] : ['linux-x64-appimage'];
+    if (packageManager === true || packageManager === 'apt') return ['linux-x64-deb', 'linux-x64-appimage'];
+    if (packageManager === 'dnf' || packageManager === 'zypper') return ['linux-x64-rpm', 'linux-x64-appimage'];
+    return ['linux-x64-appimage'];
   }
   return [];
 }

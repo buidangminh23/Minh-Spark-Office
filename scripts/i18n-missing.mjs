@@ -6,6 +6,7 @@ import { parseAst } from 'rolldown/parseAst';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VIETNAMESE = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđĐÀÁẠẢÃÂẦẤẬẨẪĂẰẮẶẲẴÈÉẸẺẼÊỀẾỆỂỄÌÍỊỈĨÒÓỌỎÕÔỒỐỘỔỖƠỜỚỢỞỠÙÚỤỦŨƯỪỨỰỬỮỲÝỴỶỸ]/;
 const DATA_FILES = /reviewThesaurus|vnProvinces|vietnamUtils|lib[\\/]templates\.ts|slideTemplates|docTemplates|[\\/]i18n[\\/]/;
+const MOS_FILES = /[\/](lib|components)[\/]mos[\/]/;
 const MAX_LENGTH = 1200;
 
 const decode = (text) =>
@@ -45,5 +46,15 @@ for (const file of files) {
   visit(ast);
 }
 
-for (const [text, file] of missing) console.log(`${file}\t${text}`);
-console.error(`${missing.size} Vietnamese strings have no entry in src/lib/i18n/en.json (data strings that must stay Vietnamese also show here).`);
+const isMos = (file) => MOS_FILES.test(`/${file}`);
+const includeMos = process.argv.includes('--include-mos');
+let mosCount = 0;
+for (const [text, file] of missing) {
+  if (isMos(file)) {
+    mosCount += 1;
+    if (!includeMos) continue;
+  }
+  console.log(`${file}	${text}`);
+}
+console.error(`${missing.size - mosCount} Vietnamese UI strings have no entry in src/lib/i18n/en.json (data strings that must stay Vietnamese also show here).`);
+console.error(`${mosCount} more are MOS exam content under src/lib/mos and src/components/mos, which stays Vietnamese${includeMos ? '' : ' (list them with --include-mos)'}.`);

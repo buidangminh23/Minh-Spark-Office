@@ -203,6 +203,19 @@
   top: var(--doc-tabs-height);
 }
 
+@media (hover: hover) and (pointer: fine) {
+  :root[data-density='compact'] .workspace-frame.has-doc-tabs { --doc-tabs-height: 34px; }
+  :root[data-density='compact'] .doc-tab { height: 28px; padding-left: 10px; }
+  :root[data-density='compact'] .doc-tab[data-active='true'] { height: 29px; }
+  :root[data-density='compact'] .doc-tab-main { font-size: 12px; gap: 6px; }
+}
+
+:root[data-density='comfortable'] .workspace-frame.has-doc-tabs { --doc-tabs-height: 46px; }
+:root[data-density='comfortable'] .doc-tab { height: 38px; padding-left: 16px; }
+:root[data-density='comfortable'] .doc-tab[data-active='true'] { height: 39px; }
+:root[data-density='comfortable'] .doc-tab-main { font-size: 14px; }
+:root[data-density='comfortable'] :is(.doc-tab-close, .doc-tab-new) { width: 28px; height: 28px; }
+
 @media (max-width: 768px) {
   .doc-tab {
     flex-basis: 160px;
