@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- fix(auth): desktop sign-in needs the six-digit pairing code shown in the app; older apps must update before signing in
+- fix(security): HTTPS redirect and HSTS, public bucket reads limited to release folders, invite mail sent once per invite with a daily cap, invites stop working when the inviter loses the role
+- fix(deps): serde_json 1.0.157, patched unzipper and websocket-driver
+- fix(app): a render error shows a reload screen instead of a blank page, and the desktop window can still close
+- fix(live): shared documents keep a local recovery copy when a save fails
+- fix(stability): xlsx worker timeout, Sheets start failure message with retry, safer sync outbox, exit saves every open editor
+- fix(import): legacy DOC/PPT and ODT, RTF, EPUB, ODP, PPSX, POTX open by converting first; XLSB and ODS open directly
+- fix(sheets): CSV open types grouped numbers, percentages and dates and detects UTF-16 and Windows-1258; CSV export round-trips numbers
+- fix(pdf): the 23 PDF card creates a real blank A4 page
+- fix(docs): RTF export keeps heading alignment, table cell formatting and list start
+- feat(settings): interface density applies inside the editors
+- feat(i18n): English strings for Slides, Teams, document tabs and dialogs
+- feat(npm): the npx installer picks the RPM on dnf and zypper systems
+
 ## 0.3.19
 
 - fix(deploy): include template content build modules on Vercel
