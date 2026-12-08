@@ -1,11 +1,10 @@
-import { incrementCounter, isBot, readStats, type Counter, type Stats } from './_shared/stats.js';
+import { countEvent, readStats, type Stats, type StatsBindings } from './_shared/stats.js';
 
 const CONFIG = {
   projectId: process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'minh-spark-office',
   apiKey: process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY,
   fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
 };
-const EVENTS: Record<string, Counter> = { user: 'users' };
 const ALLOWED_ORIGINS = new Set(['https://office.minhspark.com', 'https://minh-spark-office.vercel.app', 'http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost']);
 
 function corsHeaders(request: Request): Record<string, string> {
@@ -35,9 +34,8 @@ export async function GET(request: Request) {
   });
 }
 
-export async function POST(request: Request) {
-  const counter = EVENTS[new URL(request.url).searchParams.get('event') ?? ''];
-  if (!counter) return new Response(null, { status: 400, headers: corsHeaders(request) });
-  const saved = isBot(request.headers.get('user-agent')) ? false : await incrementCounter(CONFIG, counter);
+export async function POST(request: Request, bindings?: StatsBindings) {
+  if (new URL(request.url).searchParams.get('event') !== 'user') return new Response(null, { status: 400, headers: corsHeaders(request) });
+  const saved = await countEvent(CONFIG, request, 'users', bindings);
   return new Response(null, { status: saved ? 204 : 202, headers: { ...corsHeaders(request), 'Cache-Control': 'no-store' } });
 }
