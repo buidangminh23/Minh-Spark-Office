@@ -2381,6 +2381,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 .auth-pairing input:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; }
 .auth-pairing small { font-size: 12px; line-height: 1.5; color: var(--ink-secondary); }
+.auth-pairing .auth-buttons { margin-top: 8px; }
 .auth-done { background: #effaf3; }
 .auth-done svg { color: #16a34a; }
 .auth-spin { animation: auth-spin 0.9s linear infinite; }
