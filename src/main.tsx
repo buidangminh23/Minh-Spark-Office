@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import './components/officeChrome.css'
 import App from './App.tsx'
+import { AppErrorBoundary } from './components/AppErrorBoundary'
 import { DismissDesktopSplash } from './components/DismissDesktopSplash'
 import { countThisDeviceOnce } from './lib/usageStats'
 import { reloadOnceForStaleChunk } from './lib/staleChunk'
@@ -27,7 +28,9 @@ const renderApp = () =>
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <DismissDesktopSplash />
-      {mirrorChannel ? <Suspense fallback={null}><MirrorWindow channel={mirrorChannel} /></Suspense> : <App />}
+      <AppErrorBoundary>
+        {mirrorChannel ? <Suspense fallback={null}><MirrorWindow channel={mirrorChannel} /></Suspense> : <App />}
+      </AppErrorBoundary>
     </StrictMode>,
   )
 
