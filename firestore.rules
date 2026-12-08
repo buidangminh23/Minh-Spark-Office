@@ -100,6 +100,14 @@ service cloud.firestore {
     function inviteDoc(teamId, inviteId) {
       return /databases/$(database)/documents/teams/$(teamId)/invites/$(inviteId);
     }
+    function canAcceptInvite(teamId, inviteId, role) {
+      let path = inviteDoc(teamId, inviteId);
+      let invite = get(path).data;
+      let inviterRank = roleRank(get(memberDoc(teamId, invite.invitedBy)).data.role);
+      return invite.email == myEmail() && invite.expireAt > request.time
+        && invite.role == role && inviterRank >= 3 && inviterRank > roleRank(role)
+        && !existsAfter(path);
+    }
     function itemDoc(teamId, itemId) {
       return /databases/$(database)/documents/teams/$(teamId)/items/$(itemId);
     }
@@ -174,11 +182,7 @@ service cloud.firestore {
           && ((request.resource.data.role == 'owner' && request.resource.data.inviteId == '' && !exists(teamDoc(teamId))
               && existsAfter(teamDoc(teamId)) && getAfter(teamDoc(teamId)).data.ownerUid == uid)
             || (verifiedEmail() && request.resource.data.email == myEmail() && request.resource.data.inviteId.matches('^[A-Za-z0-9_-]{24}$')
-              && exists(inviteDoc(teamId, request.resource.data.inviteId))
-              && get(inviteDoc(teamId, request.resource.data.inviteId)).data.email == myEmail()
-              && get(inviteDoc(teamId, request.resource.data.inviteId)).data.expireAt > request.time
-              && get(inviteDoc(teamId, request.resource.data.inviteId)).data.role == request.resource.data.role
-              && !existsAfter(inviteDoc(teamId, request.resource.data.inviteId))));
+              && canAcceptInvite(teamId, request.resource.data.inviteId, request.resource.data.role)));
         allow update: if validMember(request.resource.data, uid) && (
           (uid == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'photoURL']))
           || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role']) && (

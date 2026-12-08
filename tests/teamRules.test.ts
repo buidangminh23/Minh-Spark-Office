@@ -121,6 +121,22 @@ describe('team rules', { skip: !process.env.FIRESTORE_EMULATOR_HOST }, () => {
     await assertSucceeds(getDoc(doc(as('guest'), 'teams', TEAM)));
   });
 
+  for (const change of ['demotion', 'removal'] as const) {
+    test(`an invitation cannot grant membership after inviter ${change}`, async () => {
+      await assertSucceeds(setDoc(doc(as('admin'), 'teams', TEAM, 'invites', INVITE), invite('guest@example.com', 'viewer', 'admin')));
+      const inviter = doc(as('owner'), 'teams', TEAM, 'members', 'admin');
+      if (change === 'removal') await assertSucceeds(deleteDoc(inviter));
+      else await assertSucceeds(updateDoc(inviter, { role: 'editor' }));
+
+      const db = as('guest');
+      const accept = writeBatch(db);
+      accept.set(doc(db, 'teams', TEAM, 'members', 'guest'), member('guest', 'viewer', INVITE));
+      accept.delete(doc(db, 'teams', TEAM, 'invites', INVITE));
+      await assertFails(accept.commit());
+      await assertSucceeds(getDoc(doc(db, 'teams', TEAM, 'invites', INVITE)));
+    });
+  }
+
   test('expired invites cannot be accepted', async () => {
     await environment.withSecurityRulesDisabled(async (context) => {
       await setDoc(doc(context.firestore() as unknown as Firestore, 'teams', TEAM, 'invites', INVITE), { ...invite('guest@example.com', 'viewer'), expireAt: Timestamp.fromMillis(Date.now() - 1000) });
