@@ -1,13 +1,12 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+
 export function allowDesktopCloseAfterCrash() {
   let alive = true;
   let unlisten: (() => void) | undefined;
-  const release = async (requestId: number) => {
-    const { invoke } = await import('@tauri-apps/api/core');
-    await invoke('finish_close_request', { requestId, saved: true });
-  };
+  const release = (requestId: number) => invoke('finish_close_request', { requestId, saved: true });
   void (async () => {
     try {
-      const [{ listen }, { invoke }] = await Promise.all([import('@tauri-apps/api/event'), import('@tauri-apps/api/core')]);
       const stop = await listen<number>('office-close-requested', ({ payload }) => { if (alive) void release(payload).catch(() => undefined); });
       if (!alive) { stop(); return; }
       unlisten = stop;
