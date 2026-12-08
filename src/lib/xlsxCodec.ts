@@ -9,7 +9,8 @@ import { captureSourcePackage, restoreSourcePackage } from './xlsxPreserve';
 import { attachWorkbookExtras, excelColumnPixels, excelDigitWidth, excelFontName, readWorkbookFonts, type WorkbookFonts } from './xlsxExtras';
 import type { CellStyle, CellValue, ImportTruncation, WorkbookData } from './sheetTypes';
 import { emptySheet, emptyWorkbook, uid } from './workbookBasics';
-import { EXCEL_EPOCH, MAX_IMPORT_COLS, MAX_IMPORT_ROWS, importedFontFamily, inferDelimitedValue, normalizeHexColor, resolveCellStyle, toNfc } from './xlsxShared';
+import { EXCEL_EPOCH, MAX_IMPORT_COLS, MAX_IMPORT_ROWS, delimitedCellValue, importedFontFamily, normalizeHexColor, resolveCellStyle, toNfc } from './xlsxShared';
+import { inferDelimitedRows, readDelimitedTable } from './delimitedTable';
 
 const THEME_COLORS = ['FFFFFF', '000000', 'E7E6E6', '44546A', '4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47', '0563C1', '954F72'];
 const INDEXED_PALETTE = [
@@ -245,8 +246,37 @@ async function excelJsToWorkbook(buffer: ArrayBuffer, name: string, zip: JSZip):
   return data;
 }
 
-function sheetJsToWorkbook(buffer: ArrayBuffer, name: string, csv = false): WorkbookData {
-  const workbook = XLSX.read(buffer, { type: 'array', cellFormula: true, cellNF: true, cellDates: false, cellStyles: true, raw: false, codepage: 65001, ...(csv ? { raw: true } : {}) });
+function delimitedToWorkbook(buffer: ArrayBuffer, name: string, extension: string): WorkbookData {
+  const table = readDelimitedTable(buffer, extension);
+  const data: WorkbookData = { id: uid('wb'), name, appVersion: '0.1.0', locale: 'viVN', styles: {}, sheetOrder: [], sheets: {} };
+  const rowLimit = Math.min(table.rows.length, MAX_IMPORT_ROWS);
+  const colLimit = Math.min(table.columns, MAX_IMPORT_COLS);
+  const sheet = emptySheet('Sheet1', Math.max(rowLimit + 50, 1000), Math.max(colLimit + 5, 26));
+  recordTruncation(data, { sheet: sheet.name, rows: table.rows.length, columns: table.columns, keptRows: rowLimit, keptColumns: colLimit });
+  const formatStyleIds = new Map<string, string>();
+  inferDelimitedRows(table.rows.slice(0, rowLimit), colLimit, table.delimiter).forEach((row, r) => {
+    row.forEach((cell, c) => {
+      if (cell.kind === 'text' && cell.value === '') return;
+      const { value, format } = delimitedCellValue(cell);
+      if (format) {
+        let id = formatStyleIds.get(format);
+        if (!id) {
+          id = `n${formatStyleIds.size + 1}`;
+          formatStyleIds.set(format, id);
+          data.styles[id] = { n: { pattern: format } };
+        }
+        value.s = id;
+      }
+      (sheet.cellData[r] ??= {})[c] = value;
+    });
+  });
+  data.sheetOrder.push(sheet.id);
+  data.sheets[sheet.id] = sheet;
+  return data;
+}
+
+function sheetJsToWorkbook(buffer: ArrayBuffer, name: string): WorkbookData {
+  const workbook = XLSX.read(buffer, { type: 'array', cellFormula: true, cellNF: true, cellDates: false, cellStyles: true, raw: false, codepage: 65001 });
   const data: WorkbookData = { id: uid('wb'), name, appVersion: '0.1.0', locale: 'viVN', styles: {}, sheetOrder: [], sheets: {} };
   const formatStyleIds = new Map<string, string>();
   for (const sheetName of workbook.SheetNames) {
@@ -269,7 +299,6 @@ function sheetJsToWorkbook(buffer: ArrayBuffer, name: string, csv = false): Work
         else if (cell.t === 'b') { entry.v = cell.v ? 1 : 0; entry.t = 3; }
         else if (cell.t === 'd') { entry.v = dateToSerial(cell.v as Date); entry.t = 2; }
         else if (cell.t === 'e') entry.v = cell.w ?? '#ERROR!';
-        else if (csv && cell.t === 's' && !cell.f && typeof cell.v === 'string') Object.assign(entry, inferDelimitedValue(toNfc(cell.v)));
         else if (cell.v !== undefined) { entry.v = toNfc(String(cell.v)); entry.t = 1; }
         if (cell.z && cell.z !== 'General') {
           const pattern = String(cell.z);
@@ -312,7 +341,7 @@ export async function readSpreadsheet(buffer: ArrayBuffer, fileName: string): Pr
   const name = fileName.replace(/\.[^.]+$/, '') || 'Bảng tính';
   const extension = fileName.split('.').pop()?.toLowerCase() ?? '';
   const bytes = new Uint8Array(buffer);
-  if (extension === 'csv' || extension === 'tsv' || extension === 'txt') return sheetJsToWorkbook(buffer, name, true);
+  if (extension === 'csv' || extension === 'tsv' || extension === 'txt') return delimitedToWorkbook(buffer, name, extension);
   if (isZip(bytes) && (extension === 'xlsx' || extension === 'xlsm' || extension === '')) {
     const zip = await JSZip.loadAsync(bytes).catch(() => undefined);
     if (!zip) return sheetJsToWorkbook(buffer, name);

@@ -302,6 +302,14 @@ function referenceSize(doc: PDFDocument, index: number) {
   return visualSize(page.getCropBox(), page.getRotation().angle);
 }
 
+const A4_PAGE_PT: [number, number] = [595.28, 841.89];
+
+export async function createBlankPdf() {
+  const doc = await PDFDocument.create();
+  doc.addPage(A4_PAGE_PT);
+  return { bytes: await doc.save(), pageCount: doc.getPageCount() };
+}
+
 export async function insertBlankPage(bytes: Uint8Array, afterIndex: number, options: PdfToolOptions = {}) {
   const doc = await loadPdf(bytes, options);
   const insertAt = Math.min(Math.max(afterIndex + 1, 0), doc.getPageCount());

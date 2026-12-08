@@ -83,7 +83,7 @@ const TeamsPage = lazy(() => import('./teams/TeamsPage').then((module) => ({ def
 const MosHub = lazy(() => import('./mos/MosHub').then((module) => ({ default: module.MosHub })));
 const FilePartsDialog = lazy(() => import('./FilePartsDialog').then((module) => ({ default: module.FilePartsDialog })));
 const FEATURED_TEMPLATES = 4;
-const IMPORT_ACCEPT = '.docx,.txt,.md,.html,.htm,.xlsx,.xlsm,.xls,.csv,.tsv,.pdf,.pptx,.ppt,.png,.jpg,.jpeg,.jfif,.jpe,.webp,.gif,.svg,.svgz,.bmp,.dib,.ico,.avif,.tiff,.tif,.heic,.heif';
+const IMPORT_ACCEPT = '.docx,.doc,.odt,.rtf,.epub,.txt,.md,.html,.htm,.xlsx,.xlsm,.xls,.xlsb,.ods,.csv,.tsv,.pdf,.pptx,.ppt,.ppsx,.potx,.odp,.png,.jpg,.jpeg,.jfif,.jpe,.webp,.gif,.svg,.svgz,.bmp,.dib,.ico,.avif,.tiff,.tif,.heic,.heif';
 
 const KIND_LABEL: Record<FileKind, string> = { doc: 'Docs', sheet: 'Sheets', pdf: 'PDF', slide: 'Slides', image: 'Photos' };
 const PRODUCT_NAME: Record<FileKind, string> = { doc: '23 Docs', sheet: '23 Sheets', pdf: '23 PDF', slide: '23 Slides', image: '23 Photos' };

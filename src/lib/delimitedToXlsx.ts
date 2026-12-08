@@ -1,4 +1,4 @@
-import { DELIMITER_NAME, inferDelimitedCell, type DelimitedCell, type DelimitedTable } from './delimitedTable';
+import { DELIMITER_NAME, inferDelimitedRows, type DelimitedCell, type DelimitedTable } from './delimitedTable';
 
 const MIN_COLUMN_WIDTH = 8;
 const MAX_COLUMN_WIDTH = 60;
@@ -40,7 +40,7 @@ function looksLikeHeader(first: string[], typedFirst: DelimitedCell[]) {
 }
 
 function typeTable(table: DelimitedTable): TypedTable {
-  const typed = table.rows.map((row) => Array.from({ length: table.columns }, (_, index) => inferDelimitedCell(row[index] ?? '', table.delimiter)));
+  const typed = inferDelimitedRows(table.rows, table.columns, table.delimiter);
   if (typed.length > 1 && looksLikeHeader(table.rows[0], typed[0])) return { header: uniqueHeaders(table.rows[0], table.columns), body: typed.slice(1), generatedHeader: false };
   return { header: uniqueHeaders([], table.columns), body: typed, generatedHeader: true };
 }

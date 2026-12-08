@@ -107,8 +107,9 @@ export function exportRtf(json: JSONContent, page: PageSettings): Blob {
     const link = marks.find((mark) => mark.type === 'link');
     return link ? `{\\field{\\*\\fldinst HYPERLINK "${rtfEscape(String(link.attrs?.href ?? ''))}"}{\\fldrslt{\\ul\\cf${colorIndex('0563c1')} ${run}}}}` : run;
   }).join('');
+  const alignOf = (node?: JSONContent) => ({ center: '\\qc', right: '\\qr', justify: '\\qj' })[String(node?.attrs?.textAlign ?? '')] ?? '\\ql';
   const paragraph = (node: JSONContent, prefix = '', extra = '') => {
-    const align = { center: '\\qc', right: '\\qr', justify: '\\qj' }[String(node.attrs?.textAlign ?? '')] ?? '\\ql';
+    const align = alignOf(node);
     const indent = Math.round((Number(node.attrs?.indent) || 0) * 720);
     return `{\\pard${align}${indent ? `\\li${indent}` : ''}${extra}\\sa120 ${prefix}${inline(node.content)}\\par}\n`;
   };
@@ -117,10 +118,10 @@ export function exportRtf(json: JSONContent, page: PageSettings): Blob {
       case 'heading': {
         const level = Math.min(6, Number(node.attrs?.level) || 1);
         const size = [48, 36, 30, 26, 24, 24][level - 1];
-        return `{\\pard\\keepn\\sb240\\sa120\\b\\fs${size} ${inline(node.content)}\\par}\n`;
+        return paragraph(node, `\\b\\fs${size} `, '\\keepn\\sb240');
       }
       case 'bulletList': return (node.content ?? []).map((item) => (item.content ?? []).map((child, i) => (i === 0 && child.type === 'paragraph' ? paragraph(child, `\\bullet\\tab `, `\\li${360 * (depth + 1)}\\fi-360`) : block(child, depth + 1))).join('')).join('');
-      case 'orderedList': return (node.content ?? []).map((item, n) => (item.content ?? []).map((child, i) => (i === 0 && child.type === 'paragraph' ? paragraph(child, `${n + 1}.\\tab `, `\\li${360 * (depth + 1)}\\fi-360`) : block(child, depth + 1))).join('')).join('');
+      case 'orderedList': return (node.content ?? []).map((item, n) => (item.content ?? []).map((child, i) => (i === 0 && child.type === 'paragraph' ? paragraph(child, `${(Number(node.attrs?.start) || 1) + n}.\\tab `, `\\li${360 * (depth + 1)}\\fi-360`) : block(child, depth + 1))).join('')).join('');
       case 'taskList': return (node.content ?? []).map((item) => paragraph(item.content?.[0] ?? {}, `${rtfEscape(item.attrs?.checked ? '☑ ' : '☐ ')}`)).join('');
       case 'pageBreak': return '\\page\n';
       case 'horizontalRule': return '{\\pard\\brdrb\\brdrs\\brdrw10\\sa120\\par}\n';
@@ -133,7 +134,7 @@ export function exportRtf(json: JSONContent, page: PageSettings): Blob {
         const cell = Math.round((width * TWIP) / count);
         return rows.map((row) => {
           const edges = Array.from({ length: row.content?.length ?? 0 }, (_, i) => `\\clbrdrt\\brdrs\\clbrdrb\\brdrs\\clbrdrl\\brdrs\\clbrdrr\\brdrs\\cellx${cell * (i + 1)}`).join('');
-          const cells = (row.content ?? []).map((item) => `\\pard\\intbl ${(item.type === 'tableHeader' ? '\\b ' : '')}${rtfEscape(nodeText(item))}\\b0\\cell`).join(' ');
+          const cells = (row.content ?? []).map((item) => `\\pard\\intbl${alignOf(item.content?.[0])} ${(item.type === 'tableHeader' ? '\\b ' : '')}${(item.content ?? []).map((child) => inline([child])).join('\\line ')}\\b0\\cell`).join(' ');
           return `{\\trowd\\trgaph108${edges} ${cells}\\row}\n`;
         }).join('');
       }

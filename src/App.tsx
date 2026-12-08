@@ -41,7 +41,7 @@ import { downloadBlob } from './lib/download';
 import { isChunkLoadError, reloadOnceForStaleChunk } from './lib/staleChunk';
 import type { FileKind } from './lib/storage';
 import { loadEditor, loadedEditors, preloadEditor, type EditorKind } from './lib/editorModules';
-import { importTargetOf, isOleContainer } from './lib/importTarget';
+import { decodeTextFile, importConversionOf, importTargetOf, isOleContainer } from './lib/importTarget';
 import { getSettings } from './lib/appSettings';
 import { discardUnsaved, hasRealUnsavedChanges, isNewerThanSaved, keepUnsaved, readUnsaved, sameDocument } from './lib/unsavedChanges';
 import { SettingsHost } from './components/settings/SettingsHost';
@@ -458,6 +458,8 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   // Create new PDF Document
   const handleCreatePdf = async () => {
     preloadEditor('pdf');
+    const [{ createBlankPdf }, { pdfBytesToDataUrl }] = await Promise.all([import('./editors/pdf/pdfTools'), import('./editors/pdf/pdfBytes')]);
+    const blank = await createBlankPdf();
     const id = `pdf-${Date.now()}`;
     const name = 'Tài liệu mới.pdf';
     const meta: FileMeta = {
@@ -469,12 +471,13 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       openedAt: Date.now(),
       starred: false,
       deletedAt: null,
-      size: 4096,
+      size: blank.bytes.length,
       preview: '23 PDF — Bộ công cụ xử lý và ký số PDF chuyên nghiệp',
     };
     const content: PdfContent = {
       kind: 'pdf',
-      pageCount: 3,
+      pdfDataUrl: await pdfBytesToDataUrl(blank.bytes),
+      pageCount: blank.pageCount,
     };
     await saveFile(meta, content);
     refreshFilesSoon();
@@ -720,6 +723,13 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         }
       }
 
+      const conversion = importConversionOf(file.name, bytes);
+      if (conversion) {
+        ui.showBusy(`Đang chuyển "${file.name}" sang ${conversion.target.toUpperCase()} để mở…`);
+        const { convertForImport } = await import('./lib/importConversion');
+        bytes = await convertForImport(file.name, bytes, conversion, { onProgress: (message) => ui.showBusy(message) });
+      }
+
       // Convert decrypted or plain buffer into document or sheet
       if (isDoc) {
         ui.showBusy('Đang chuyển đổi tệp Word…');
@@ -752,7 +762,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         showDocument(meta, content);
         ui.toast(`Đã nạp tệp Word "${file.name}"`);
       } else if (isText) {
-        const source = new TextDecoder().decode(bytes);
+        const source = decodeTextFile(bytes);
         const { extractHtmlBody, markdownToHtml, textToHtml } = await import('./lib/docxImport');
         const html = /\.(md|markdown)$/i.test(file.name) ? markdownToHtml(source) : /\.txt$/i.test(file.name) ? textToHtml(source) : extractHtmlBody(source);
         const meta: FileMeta = { id: `doc-${Date.now()}`, name: file.name, kind: 'doc', createdAt: Date.now(), updatedAt: Date.now(), openedAt: Date.now(), starred: false, deletedAt: null, size: file.size, preview: '' };

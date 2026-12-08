@@ -77,7 +77,9 @@ test('inferDelimitedValue types numbers and booleans but keeps codes as text', (
   assert.deepEqual(inferDelimitedValue('0912345678'), { v: '0912345678', t: 1 });
   assert.deepEqual(inferDelimitedValue('1234567890123456789'), { v: '1234567890123456789', t: 1 });
   assert.deepEqual(inferDelimitedValue('1.500'), { v: '1.500', t: 1 });
-  assert.deepEqual(inferDelimitedValue('12/03/2026'), { v: '12/03/2026', t: 1 });
+  assert.deepEqual(inferDelimitedValue('12/03/2026'), { v: 46093, t: 2 });
+  assert.deepEqual(inferDelimitedValue('007'), { v: '007', t: 1 });
+  assert.deepEqual(inferDelimitedValue('1,234.50'), { v: 1234.5, t: 2 });
   assert.deepEqual(inferDelimitedValue('abc'), { v: 'abc', t: 1 });
 });
 

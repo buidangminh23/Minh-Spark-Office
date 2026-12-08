@@ -229,13 +229,23 @@ const getSheetBounds = (sheet: SheetData, maxRowCap = 2000, maxColCap = 200) => 
   return { maxRow, maxCol };
 };
 
+const formatDelimitedCell = (workbook: WorkbookData | undefined, cell?: CellValue): string => {
+  if (!cell || typeof cell.v !== 'number' || !Number.isFinite(cell.v) || cell.t === 3 || cell.p?.body?.dataStream) return formatCellDisplay(workbook, cell);
+  const style = workbook ? resolveStyle(workbook, cell.s) : typeof cell.s === 'object' && cell.s ? cell.s : undefined;
+  const pattern = style?.n?.pattern ?? '';
+  if (pattern === '@') return formatCellDisplay(workbook, cell);
+  if (pattern.includes('%')) return `${Number((cell.v * 100).toPrecision(15))}%`;
+  if (pattern && isDateTimePattern(pattern)) return formatSerialDateTime(cell.v, pattern);
+  return String(cell.v);
+};
+
 export function exportSheetToCsv(sheet: SheetData, workbook?: WorkbookData): Blob {
   const { maxRow, maxCol } = getExportBounds(sheet);
   const lines: string[] = [];
   for (let r = 0; r <= maxRow; r++) {
     const values: string[] = [];
     for (let c = 0; c <= maxCol; c++) {
-      const text = formatCellDisplay(workbook, sheet.cellData[r]?.[c]);
+      const text = formatDelimitedCell(workbook, sheet.cellData[r]?.[c]);
       values.push(/[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text);
     }
     lines.push(values.join(','));
@@ -249,7 +259,7 @@ export function exportSheetToTsv(sheet: SheetData, workbook?: WorkbookData): Blo
   for (let r = 0; r <= maxRow; r++) {
     const values: string[] = [];
     for (let c = 0; c <= maxCol; c++) {
-      const text = formatCellDisplay(workbook, sheet.cellData[r]?.[c]).replace(/[\t\r\n]+/g, ' ');
+      const text = formatDelimitedCell(workbook, sheet.cellData[r]?.[c]).replace(/[\t\r\n]+/g, ' ');
       values.push(text);
     }
     lines.push(values.join('\t'));

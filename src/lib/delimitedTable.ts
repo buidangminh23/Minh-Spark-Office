@@ -82,10 +82,16 @@ export type DelimitedCell =
   | { kind: 'boolean'; value: boolean }
   | { kind: 'date'; value: Date; format: string };
 
+export type DotUsage = 'thousands' | 'decimal';
+
 const MAX_SAFE_DIGITS = 15;
 const PLAIN_NUMBER = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 const COMMA_THOUSANDS = /^[-+]?\d{1,3}(?:,\d{3})+(?:\.(\d+))?$/;
 const DOT_THOUSANDS = /^[-+]?\d{1,3}(?:\.\d{3})+(?:,(\d+))?$/;
+const LEADING_ZERO = /^-?0\d[\d.,]*$/;
+const AMBIGUOUS_DOT = /^-?[1-9]\d{0,2}\.\d{3}$/;
+const DOT_THOUSANDS_PROOF = /^-?\d{1,3}(?:(?:\.\d{3}){2,}(?:,\d+)?|(?:\.\d{3})+,\d+)$/;
+const DOT_DECIMAL_PROOF = /^-?\d*\.\d+$/;
 const COMMA_DECIMAL = /^[-+]?\d+,(\d+)$/;
 const PERCENT = /^([-+]?\d+(?:[.,](\d+))?)\s?%$/;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
@@ -120,22 +126,44 @@ function inferDate(text: string): DelimitedCell | null {
   return { kind: 'date', value: date, format: hh ? `${pattern} hh:mm${ss ? ':ss' : ''}` : pattern };
 }
 
-export function inferDelimitedCell(raw: string, delimiter: string): DelimitedCell {
+export function columnDotUsage(values: readonly string[], delimiter: string): DotUsage | undefined {
+  let thousands = false;
+  let decimal = false;
+  for (const value of values) {
+    const text = value.trim();
+    if (!text.includes('.') && !(delimiter === ';' && text.includes(','))) continue;
+    if (delimiter === ';' && (DOT_THOUSANDS_PROOF.test(text) || COMMA_DECIMAL.test(text))) thousands = true;
+    else if (DOT_DECIMAL_PROOF.test(text) && !AMBIGUOUS_DOT.test(text) && !LEADING_ZERO.test(text)) decimal = true;
+  }
+  if (thousands === decimal) return undefined;
+  return thousands ? 'thousands' : 'decimal';
+}
+
+export function inferDelimitedCell(raw: string, delimiter: string, dots?: DotUsage): DelimitedCell {
   const text = raw.trim();
   if (!text) return { kind: 'text', value: raw };
   const upper = text.toUpperCase();
   if (upper === 'TRUE' || upper === 'FALSE') return { kind: 'boolean', value: upper === 'TRUE' };
-  if (text.startsWith('+') || /^-?0\d+$/.test(text) || significantDigits(text) > MAX_SAFE_DIGITS) return { kind: 'text', value: raw };
+  if (text.startsWith('+') || LEADING_ZERO.test(text) || significantDigits(text) > MAX_SAFE_DIGITS) return { kind: 'text', value: raw };
+  if (AMBIGUOUS_DOT.test(text)) {
+    if (dots === 'thousands') return { kind: 'number', value: Number(text.replace('.', '')), format: '#,##0' };
+    if (dots !== 'decimal') return { kind: 'text', value: raw };
+  }
   if (PLAIN_NUMBER.test(text)) return { kind: 'number', value: Number(text) };
   const percent = PERCENT.exec(text);
   if (percent) return { kind: 'number', value: Number(percent[1].replace(',', '.')) / 100, format: decimalsFormat('0', percent[2]) + '%' };
   const comma = delimiter === ';' ? null : COMMA_THOUSANDS.exec(text);
   if (comma) return { kind: 'number', value: Number(text.replace(/,/g, '')), format: decimalsFormat('#,##0', comma[1]) };
   if (delimiter === ';') {
-    const dots = DOT_THOUSANDS.exec(text);
-    if (dots) return { kind: 'number', value: Number(text.replace(/\./g, '').replace(',', '.')), format: decimalsFormat('#,##0', dots[1]) };
+    const grouped = DOT_THOUSANDS.exec(text);
+    if (grouped) return { kind: 'number', value: Number(text.replace(/\./g, '').replace(',', '.')), format: decimalsFormat('#,##0', grouped[1]) };
     const decimal = COMMA_DECIMAL.exec(text);
     if (decimal) return { kind: 'number', value: Number(text.replace(',', '.')), format: decimalsFormat('0', decimal[1]) };
   }
   return inferDate(text) ?? { kind: 'text', value: raw };
+}
+
+export function inferDelimitedRows(rows: readonly string[][], columns: number, delimiter: string): DelimitedCell[][] {
+  const usage = Array.from({ length: columns }, (_, column) => columnDotUsage(rows.map((row) => row[column] ?? ''), delimiter));
+  return rows.map((row) => Array.from({ length: columns }, (_, column) => inferDelimitedCell(row[column] ?? '', delimiter, usage[column])));
 }

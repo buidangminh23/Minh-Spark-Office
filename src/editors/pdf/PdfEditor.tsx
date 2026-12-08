@@ -184,7 +184,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
   const hasRealPdf = Boolean(pdfDataUrl);
   const pdfState = usePdfDocument(pdfDataUrl);
   const thumbCache = useMemo(() => new Map<string, string>(), [pdfState]);
-  const [totalPages, setTotalPages] = useState(content.pageCount || (content.pdfDataUrl ? 1 : 3));
+  const [totalPages, setTotalPages] = useState(content.pdfDataUrl ? content.pageCount || 1 : 1);
   const storedPageCount = content.pageCount;
 
   useEffect(() => {
@@ -381,7 +381,6 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
     ui.toast('Đã thêm ghi chú bình luận');
   };
 
-  const pageRef = useRef<HTMLDivElement>(null);
   const currentPageRef = useRef(currentPage);
   const commentsRef = useRef(comments);
   const pdfDataUrlRef = useRef(pdfDataUrl);
@@ -1586,33 +1585,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
                 cache={thumbCache}
                 onSelect={goToPage}
               />
-            )) : !hasRealPdf && Array.from({ length: totalPages }).map((_, idx) => (
-              <div
-                key={idx}
-                style={{
-                  width: 100,
-                  height: 140,
-                  background: '#fafbfc',
-                  border: currentPage === idx + 1 ? '2px solid #dc2626' : '1px solid #cbd5e1',
-                  borderRadius: 4,
-                  boxShadow: '0 2px 6px rgba(0,0,0,0.06)',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: 6,
-                  transition: 'all 0.15s ease',
-                }}
-                onClick={() => goToPage(idx + 1)}
-              >
-                <>
-                  <div style={{ width: '100%', height: 4, background: '#e2e8f0', borderRadius: 2 }} />
-                  <div style={{ fontSize: 10, color: 'var(--muted)', fontWeight: 600 }}>Trang {idx + 1}</div>
-                  <div style={{ width: '80%', height: 4, background: '#e2e8f0', borderRadius: 2 }} />
-                </>
-              </div>
-            ))}
+            )) : null}
           </div>
         )}
 
@@ -1643,73 +1616,9 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
               </div>
             )
           ) : (
-          <div
-            ref={pageRef}
-            className="pdf-page"
-            style={{
-              width: PDF_PAGE_WIDTH * (zoom / 100),
-              minHeight: PDF_PAGE_HEIGHT * (zoom / 100),
-              transform: `rotate(${rotation}deg)`,
-            }}
-          >
-            {/* Header of PDF */}
-            <div style={{ textAlign: 'center', borderBottom: '2px solid #dc2626', paddingBottom: 16, marginBottom: 24 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', letterSpacing: 1.5, textTransform: 'uppercase' }}>
-                CỘNG HOÀ XÃ HỘI CHỦ NGHĨA VIỆT NAM
-              </div>
-              <div style={{ fontSize: 10, color: '#64748b', fontStyle: 'italic', marginTop: 2 }}>
-                Độc lập – Tự do – Hạnh phúc
-              </div>
-              <h1 style={{ fontSize: 18, color: '#0f172a', fontWeight: 800, marginTop: 14 }}>
-                {title.replace(/\.[^/.]+$/, '')}
-              </h1>
-              <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
-                Trang {currentPage} / {totalPages} · Ngày lập: {new Date().toLocaleDateString('vi-VN')}
-              </div>
+            <div className="pdf-page pdf-page-real" style={{ width: PDF_PAGE_WIDTH * (zoom / 100), height: PDF_PAGE_HEIGHT * (zoom / 100) }}>
+              <div className="pdf-page-status">{NO_PDF_MESSAGE}</div>
             </div>
-
-            {/* Document Body */}
-            <div style={{ fontSize: 13, lineHeight: 1.8, color: '#1e293b' }}>
-              <p>
-                <strong>Kính gửi:</strong> Ban Giám đốc và các đơn vị phòng ban liên quan.
-              </p>
-              <p>
-                Căn cứ theo kế hoạch phát triển giải pháp văn phòng số nội bộ <strong>Office 23</strong>, văn bản PDF này đã được biên soạn, kiểm duyệt và đóng dấu chữ ký điện tử an toàn tuyệt đối.
-              </p>
-              <div style={{ background: '#f8fafc', borderLeft: '3px solid #dc2626', padding: '10px 14px', margin: '16px 0', borderRadius: 4 }}>
-                <strong>Điều khoản xác thực bảo mật:</strong>
-                <br />
-                Toàn bộ dữ liệu được mã hoá theo chuẩn ECMA-376 và bảo vệ an toàn 100% tại máy trạm, không truyền ra ngoài hệ thống mạng bên thứ ba.
-              </div>
-              <p>
-                Bản sao điện tử này có giá trị xác nhận và có thể chuyển đổi linh hoạt sang tài liệu <strong>23 Docs (.docx)</strong> hoặc bảng tính <strong>23 Sheets (.xlsx)</strong> mà không làm sai lệch cấu trúc dữ liệu ban đầu.
-              </p>
-            </div>
-
-            {/* Signature stamp area */}
-            <div style={{ position: 'absolute', bottom: 60, right: 60, textAlign: 'center' }}>
-              <div style={{ fontSize: 11, fontWeight: 600, color: '#334155' }}>ĐẠI DIỆN OFFICE 23</div>
-              <div
-                style={{
-                  width: 120,
-                  height: 60,
-                  border: '1.5px dashed #dc2626',
-                  borderRadius: 8,
-                  margin: '8px auto',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: '#dc2626',
-                  fontSize: 11,
-                  fontWeight: 700,
-                  background: 'rgba(220, 38, 38, 0.04)',
-                }}
-              >
-                ✔ ĐÃ KÝ SỐ
-              </div>
-              <div style={{ fontSize: 11, fontWeight: 700, color: '#0f172a' }}>{currentAuthorName()}</div>
-            </div>
-          </div>
           )}
         </div>
 
