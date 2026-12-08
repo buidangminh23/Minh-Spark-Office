@@ -6,6 +6,7 @@ import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from 'y-protoc
 import { doc, getDoc, onSnapshot, runTransaction, serverTimestamp, Timestamp, writeBatch, type Firestore } from 'firebase/firestore';
 import type { LivePeer, PeerMesh } from './peerMesh';
 import { MAX_CHUNKS } from '../cloudCodec';
+import { createLiveRecovery, type LiveRecovery } from './liveRecovery';
 
 export const CHANNEL_SYNC = 0;
 export const CHANNEL_AWARENESS = 1;
@@ -13,9 +14,11 @@ export const CHANNEL_APP = 2;
 
 const CHUNK_CHARS = 600_000;
 const CHUNK_BATCH = 8;
+const DELETE_BATCH = 400;
 const LOCK_STALE_MS = 60_000;
 const ORIGIN_REMOTE = 'live-remote';
 const ORIGIN_PERSIST = 'live-persist';
+const ORIGIN_RECOVERY = 'live-recovery';
 
 export type SaveState = 'saved' | 'pending' | 'saving' | 'error' | 'readonly';
 export type OpenResult = 'loaded' | 'seed' | 'wait';
@@ -41,7 +44,7 @@ export function splitChunks(text: string, size = CHUNK_CHARS) {
 
 class StaleHead extends Error {}
 
-export function createLiveDocument(db: Firestore, path: { teamId: string; itemId: string }, mesh: PeerMesh, options: { canWrite: boolean; userName: string; uid: string }) {
+export function createLiveDocument(db: Firestore, path: { teamId: string; itemId: string }, mesh: PeerMesh, options: { canWrite: boolean; userName: string; uid: string; recovery?: LiveRecovery }) {
   const ydoc = new Y.Doc();
   const awareness = new Awareness(ydoc);
   const itemPath = ['teams', path.teamId, 'items', path.itemId] as const;
@@ -51,6 +54,8 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
   const stateListeners = new Set<(state: SaveState, savedAt: number) => void>();
   const appListeners = new Set<(message: unknown, from: LivePeer) => void>();
   const stops: Array<() => void> = [];
+  const recovery = options.recovery ?? createLiveRecovery(path.teamId, path.itemId);
+  let recoveryKept = false;
   let baseRevision: string | null = null;
   let localDirty = false;
   let anyDirty = false;
@@ -114,9 +119,46 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
   };
 
   const deleteChunks = async (revision: string, count: number) => {
-    const batch = writeBatch(db);
-    for (let index = 0; index < count; index++) batch.delete(chunkRef(revision, index));
-    await batch.commit().catch(() => undefined);
+    for (let start = 0; start < count; start += DELETE_BATCH) {
+      const batch = writeBatch(db);
+      for (let index = start; index < Math.min(count, start + DELETE_BATCH); index++) batch.delete(chunkRef(revision, index));
+      try {
+        await batch.commit();
+      } catch (error) {
+        console.warn('live: old chunks could not be removed', error);
+        return;
+      }
+    }
+  };
+
+  const keepRecovery = async () => {
+    if (!options.canWrite) return;
+    await recovery.write(Y.encodeStateAsUpdate(ydoc));
+    recoveryKept = true;
+  };
+
+  const dropRecovery = async () => {
+    if (!recoveryKept) return;
+    recoveryKept = false;
+    await recovery.clear();
+  };
+
+  const restoreRecovery = async () => {
+    if (!options.canWrite) return;
+    const kept = await recovery.read();
+    if (!kept) return;
+    recoveryKept = true;
+    try {
+      Y.applyUpdate(ydoc, kept, ORIGIN_RECOVERY);
+    } catch (error) {
+      console.warn('live: recovery copy could not be applied', error);
+      await dropRecovery();
+      return;
+    }
+    localDirty = true;
+    anyDirty = true;
+    dirtySince = Date.now();
+    setState('pending');
   };
 
   const persistOnce = async () => {
@@ -137,8 +179,16 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
         transaction.set(headRef, { revision, chunkCount: chunks.length, bytes: encoded.length, updatedBy: mesh.peerId, updatedByUid: options.uid, updatedByName: options.userName.slice(0, 120), at: serverTimestamp() });
       });
     } catch (error) {
-      await deleteChunks(revision, chunks.length);
-      throw error;
+      if (error instanceof StaleHead) {
+        await deleteChunks(revision, chunks.length);
+        throw error;
+      }
+      const head = await readHead().catch(() => undefined);
+      if (head === undefined) throw error;
+      if (head?.revision !== revision) {
+        await deleteChunks(revision, chunks.length);
+        throw error;
+      }
     }
     baseRevision = revision;
     const old = previous as { revision: string; chunkCount: number } | null;
@@ -165,11 +215,13 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
         }
         savedAt = Date.now();
         setState(localDirty || anyDirty ? 'pending' : 'saved');
+        if (!localDirty) await dropRecovery();
       } catch (error) {
         console.warn('live: save failed', error);
         localDirty = localDirty || before.localDirty;
         anyDirty = anyDirty || before.anyDirty;
         setState('error');
+        if (localDirty) await keepRecovery();
       }
     })();
     saving = run;
@@ -195,7 +247,7 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
 
   const open = async (): Promise<OpenResult> => {
     const head = await readHead();
-    if (head) { await applyHead(head); return 'loaded'; }
+    if (head) { await applyHead(head); await restoreRecovery(); return 'loaded'; }
     if (options.canWrite && await claimSeed()) return 'seed';
     return 'wait';
   };
@@ -266,6 +318,7 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
   const destroy = async () => {
     if (destroyed) return;
     if (localDirty) await save().catch(() => undefined);
+    if (localDirty) await keepRecovery();
     destroyed = true;
     stops.forEach((stop) => stop());
     awareness.setLocalState(null);
