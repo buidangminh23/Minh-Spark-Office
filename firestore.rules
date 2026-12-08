@@ -100,6 +100,25 @@ service cloud.firestore {
     function inviteDoc(teamId, inviteId) {
       return /databases/$(database)/documents/teams/$(teamId)/invites/$(inviteId);
     }
+    match /inviteMailUsage/{uid} {
+      function verifiedSender() {
+        return owner(uid) && verifiedEmail();
+      }
+      function validMailCount() {
+        let data = request.resource.data;
+        return verifiedSender() && validUsage(data) && data.count >= 1 && data.count <= 40;
+      }
+      allow get: if verifiedSender();
+      allow create: if validMailCount();
+      allow update: if validMailCount() && (resource.data.day < usageDay() || request.resource.data.count > resource.data.count);
+      match /teams/{teamId}/receipts/{inviteId} {
+        allow get: if verifiedSender();
+        allow create: if verifiedSender() && request.resource.data.keys().hasOnly(['claimed'])
+          && request.resource.data.claimed == true
+          && get(inviteDoc(teamId, inviteId)).data.invitedBy == uid
+          && get(inviteDoc(teamId, inviteId)).data.expireAt > request.time;
+      }
+    }
     function canAcceptInvite(teamId, inviteId, role) {
       let path = inviteDoc(teamId, inviteId);
       let invite = get(path).data;

@@ -52,17 +52,15 @@ function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
 }
 
-export function buildInviteMail(invite: InviteRecord, inviterName: string) {
-  const inviter = (inviterName || invite.invitedByName || 'Một thành viên').slice(0, 120);
-  const team = invite.teamName.slice(0, 120);
+export function buildInviteMail(invite: InviteRecord, inviter: string) {
   const role = ROLE_LABEL[invite.role];
   const link = inviteUrl(invite);
   const expires = new Date(invite.expireAt).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'Asia/Ho_Chi_Minh' });
-  const subject = `${inviter} mời bạn vào nhóm "${team}" trên Office 23`;
+  const subject = 'Lời mời tham gia nhóm trên Office 23';
   const text = [
     'Xin chào,',
     '',
-    `${inviter} mời bạn tham gia nhóm "${team}" trên Office 23 với vai trò ${role}.`,
+    `${inviter} mời bạn tham gia một nhóm trên Office 23 với vai trò ${role}.`,
     'Trong nhóm, mọi người tải mẫu về máy để dùng riêng và cùng sửa các tài liệu chung theo thời gian thực.',
     '',
     'Mở liên kết sau và đăng nhập Google bằng chính địa chỉ email nhận thư này để tham gia:',
@@ -75,7 +73,7 @@ export function buildInviteMail(invite: InviteRecord, inviterName: string) {
   const initial = escapeHtml(inviter.trim().charAt(0).toUpperCase() || 'O');
   const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${escapeHtml(subject)}</title></head>
 <body style="margin:0;padding:0;background:#eef1f7;font-family:'Segoe UI',Roboto,Arial,Helvetica,sans-serif;color:#1f2430">
-<div style="display:none;max-height:0;overflow:hidden;opacity:0">${escapeHtml(inviter)} mời bạn vào nhóm ${escapeHtml(team)} để cùng sửa tài liệu theo thời gian thực.</div>
+<div style="display:none;max-height:0;overflow:hidden;opacity:0">${escapeHtml(inviter)} mời bạn tham gia một nhóm để cùng sửa tài liệu theo thời gian thực.</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eef1f7"><tr><td align="center" style="padding:32px 16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px">
 <tr><td align="center" style="padding:0 0 24px"><a href="${INVITE_ORIGIN}" style="text-decoration:none"><img src="${asset('logo-full')}" width="159" height="64" alt="Office 23" style="display:block;border:0;outline:none"></a></td></tr>
@@ -85,7 +83,7 @@ export function buildInviteMail(invite: InviteRecord, inviterName: string) {
 <tr><td style="padding:40px 40px 8px" align="center">
 <table role="presentation" cellpadding="0" cellspacing="0"><tr><td align="center" valign="middle" width="56" height="56" style="width:56px;height:56px;border-radius:28px;background:#e8eefb;color:#2b579a;font-size:24px;font-weight:700;text-align:center">${initial}</td></tr></table>
 <p style="margin:16px 0 4px;font-size:14px;line-height:20px;color:#5b6477"><strong style="color:#1f2430">${escapeHtml(inviter)}</strong> đã mời bạn vào nhóm</p>
-<h1 style="margin:0 0 12px;font-size:26px;line-height:34px;font-weight:700;color:#1f2430">${escapeHtml(team)}</h1>
+<h1 style="margin:0 0 12px;font-size:26px;line-height:34px;font-weight:700;color:#1f2430">Nhóm trên Office 23</h1>
 <span style="display:inline-block;padding:4px 12px;border-radius:999px;background:#eef3fc;color:#2b579a;font-size:13px;line-height:18px;font-weight:600">Vai trò: ${escapeHtml(role)}</span>
 </td></tr>
 <tr><td style="padding:24px 40px 8px" align="center">

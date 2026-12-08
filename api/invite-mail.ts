@@ -1,5 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { buildInviteMail, inviteSendable, parseSendRequest, toInviteRecord, type FirestoreDocument, type InviteRecord } from './_shared/inviteMail.js';
+import { DAILY_MAIL_LIMIT, reserveInviteMail } from './_shared/inviteMailQuota.js';
 
 const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'minh-spark-office';
 const RESEND_API_KEY = (process.env.RESEND_API_KEY ?? '').trim();
@@ -8,7 +9,7 @@ const MAX_BODY_BYTES = 8_000;
 const GOOGLE_KEYS = createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const ALLOWED_ORIGINS = new Set(['https://office.minhspark.com', 'https://minh-spark-office.vercel.app', 'https://minhsparkoffice.minhspark.com', 'http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost']);
 
-type Caller = { uid: string; token: string; name: string; email: string };
+type Caller = { uid: string; token: string; email: string };
 
 function corsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get('origin') ?? '';
@@ -31,7 +32,7 @@ async function verifyCaller(request: Request): Promise<Caller | null> {
   try {
     const { payload } = await jwtVerify(token, GOOGLE_KEYS, { issuer: `https://securetoken.google.com/${PROJECT_ID}`, audience: PROJECT_ID });
     if (typeof payload.sub !== 'string' || !payload.sub) return null;
-    return { uid: payload.sub, token, name: typeof payload.name === 'string' ? payload.name : '', email: payload.email_verified === true && typeof payload.email === 'string' ? payload.email : '' };
+    return { uid: payload.sub, token, email: payload.email_verified === true && typeof payload.email === 'string' ? payload.email : '' };
   } catch {
     return null;
   }
@@ -46,21 +47,22 @@ async function loadInvite(caller: Caller, teamId: string, inviteId: string): Pro
 
 async function sendBatch(invites: InviteRecord[], caller: Caller) {
   const messages = invites.map((invite) => {
-    const mail = buildInviteMail(invite, caller.name);
-    return { from: MAIL_FROM, to: [invite.email], subject: mail.subject, html: mail.html, text: mail.text, ...(caller.email ? { reply_to: caller.email } : {}) };
+    const mail = buildInviteMail(invite, caller.email);
+    return { from: MAIL_FROM, to: [invite.email], subject: mail.subject, html: mail.html, text: mail.text, reply_to: caller.email };
   });
   const response = await fetch('https://api.resend.com/emails/batch', {
     method: 'POST',
     headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(messages),
   });
-  if (!response.ok) throw new Error(`resend ${response.status}: ${(await response.text()).slice(0, 300)}`);
+  if (!response.ok) throw new Error(`Resend HTTP ${response.status}`);
 }
 
 export async function POST(request: Request) {
   if (!RESEND_API_KEY) return reply(request, 503, { error: 'Máy chủ chưa bật gửi thư.', code: 'mail-disabled' });
   const caller = await verifyCaller(request);
   if (!caller) return reply(request, 401, { error: 'Hãy đăng nhập lại.', code: 'unauthenticated' });
+  if (!caller.email) return reply(request, 403, { error: 'Hãy xác minh địa chỉ email trước khi gửi thư mời.', code: 'email-unverified' });
   const raw = await request.text();
   if (raw.length > MAX_BODY_BYTES) return reply(request, 413, { error: 'Yêu cầu quá lớn.', code: 'too-large' });
   let parsed: ReturnType<typeof parseSendRequest> = null;
@@ -69,13 +71,22 @@ export async function POST(request: Request) {
   const now = Date.now();
   const loaded = await Promise.all(parsed.inviteIds.map((id) => loadInvite(caller, parsed.teamId, id).catch(() => null)));
   const sendable = loaded.filter((invite): invite is InviteRecord => Boolean(invite && inviteSendable(invite, caller.uid, now)));
-  const skipped = parsed.inviteIds.filter((id) => !sendable.some((invite) => invite.id === id));
-  if (!sendable.length) return reply(request, 403, { error: 'Không có lời mời nào của bạn còn hiệu lực để gửi.', code: 'not-allowed', skipped });
+  if (!sendable.length) return reply(request, 403, { error: 'Không có lời mời nào của bạn còn hiệu lực để gửi.', code: 'not-allowed', skipped: parsed.inviteIds });
+  let reservation;
   try {
-    await sendBatch(sendable, caller);
+    reservation = await reserveInviteMail(PROJECT_ID, caller.uid, caller.token, sendable);
+  } catch {
+    return reply(request, 503, { error: 'Chưa kiểm tra được lượt gửi thư. Vui lòng thử lại.', code: 'mail-unavailable' });
+  }
+  if (reservation.status === 'limit') return reply(request, 429, { error: `Mỗi tài khoản được gửi tối đa ${DAILY_MAIL_LIMIT} thư mời mỗi ngày.`, code: 'mail-limit' });
+  const sent = reservation.invites.map((invite) => invite.id);
+  const skipped = parsed.inviteIds.filter((id) => !sent.includes(id));
+  if (!sent.length) return reply(request, 409, { error: 'Các lời mời này đã được xử lý. Bạn có thể chia sẻ liên kết mời.', code: 'already-claimed', skipped });
+  try {
+    await sendBatch(reservation.invites, caller);
   } catch (error) {
     console.error('invite-mail: send failed', error instanceof Error ? error.message : error);
-    return reply(request, 502, { error: 'Dịch vụ gửi thư đang lỗi.', code: 'send-failed' });
+    return reply(request, 502, { error: 'Chưa xác nhận được thư đã gửi. Bạn có thể chia sẻ liên kết mời.', code: 'send-failed' });
   }
-  return reply(request, 200, { sent: sendable.map((invite) => invite.id), skipped });
+  return reply(request, 200, { sent, skipped });
 }

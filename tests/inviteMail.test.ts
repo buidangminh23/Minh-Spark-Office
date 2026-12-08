@@ -34,13 +34,13 @@ describe('automatic invite email', () => {
     assert.equal(inviteSendable(invite({ expireAt: NOW - 1 }), 'owner', NOW), false);
   });
 
-  it('links to the same place as the in-app invite link and escapes the team name', () => {
+  it('links to the same place as the in-app invite link and identifies the sender by verified email', () => {
     assert.equal(inviteUrl(invite()), inviteLink(PUBLIC_WEB_ORIGIN, TEAM, INVITE));
-    const mail = buildInviteMail(invite(), 'Bùi Đăng Minh');
+    const mail = buildInviteMail(invite(), 'minh@congty.vn');
     assert.ok(mail.text.includes(inviteUrl(invite())));
-    assert.ok(mail.html.includes('Phòng &lt;Kỹ thuật&gt;'));
-    assert.ok(!mail.html.includes('<Kỹ thuật>'));
-    assert.ok(mail.subject.includes('Bùi Đăng Minh'));
+    assert.ok(mail.html.includes('minh@congty.vn'));
+    assert.ok(![mail.subject, mail.html, mail.text].some((part) => /Kỹ thuật|Minh/.test(part)));
+    assert.equal(mail.subject, 'Lời mời tham gia nhóm trên Office 23');
     assert.ok(mail.text.includes('Biên tập viên'));
   });
 });
