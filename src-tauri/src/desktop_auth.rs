@@ -13,7 +13,7 @@ fn sign_in_url(public_key: &str) -> Result<String, String> {
     if !valid_public_key(public_key) {
         return Err("auth/desktop-invalid-request".to_string());
     }
-    Ok(format!("{ORIGIN_URL}/#desktopLogin=2&key={public_key}"))
+    Ok(format!("{ORIGIN_URL}/#desktopLogin=3&key={public_key}"))
 }
 
 fn bring_to_front(window: &tauri::WebviewWindow) {
@@ -52,10 +52,10 @@ mod tests {
     }
 
     #[test]
-    fn builds_url_only_for_a_raw_p256_public_key() {
+    fn opens_pairing_protocol_v3_with_a_raw_p256_public_key() {
         assert_eq!(
             sign_in_url(&key()).unwrap(),
-            format!("{ORIGIN_URL}/#desktopLogin=2&key={}", key())
+            format!("{ORIGIN_URL}/#desktopLogin=3&key={}", key())
         );
     }
 
