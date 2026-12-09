@@ -50,6 +50,9 @@ service cloud.firestore {
           || (resource.data.day != usageDay() && request.resource.data.count == 1));
       allow delete: if false;
     }
+    match /aiQuotaLedger/{document=**} {
+      allow read, write: if false;
+    }
     function desktopLoginId(id) {
       return id.matches('^[A-Za-z0-9_-]{43}$');
     }
@@ -75,9 +78,7 @@ service cloud.firestore {
     }
     match /publicStats/{counter} {
       allow read: if publicCounter(counter);
-      allow create: if publicCounter(counter) && request.resource.data.keys().hasOnly(['count']) && request.resource.data.count == 1;
-      allow update: if publicCounter(counter) && request.resource.data.keys().hasOnly(['count']) && request.resource.data.count == resource.data.count + 1;
-      allow delete: if false;
+      allow write: if false;
     }
     function signedIn() {
       return request.auth != null;

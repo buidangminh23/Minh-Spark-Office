@@ -1,10 +1,4 @@
-import { countEvent, readStats, type Stats, type StatsBindings } from './_shared/stats.js';
-
-const CONFIG = {
-  projectId: process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'minh-spark-office',
-  apiKey: process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY,
-  fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, init),
-};
+import { countEvent, readStats, statsConfig, type Stats, type StatsBindings } from './_shared/stats.js';
 const ALLOWED_ORIGINS = new Set(['https://office.minhspark.com', 'https://minh-spark-office.vercel.app', 'http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost']);
 
 function corsHeaders(request: Request): Record<string, string> {
@@ -20,7 +14,7 @@ export function OPTIONS(request: Request) {
 let lastGood: Stats | null = null;
 
 export async function GET(request: Request) {
-  const fresh = await readStats(CONFIG);
+  const fresh = await readStats(statsConfig());
   const ok = Object.values(fresh).every((value) => value !== null);
   if (ok) lastGood = fresh;
   const stats = ok ? fresh : lastGood;
@@ -36,6 +30,6 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request, bindings?: StatsBindings) {
   if (new URL(request.url).searchParams.get('event') !== 'user') return new Response(null, { status: 400, headers: corsHeaders(request) });
-  const saved = await countEvent(CONFIG, request, 'users', bindings);
+  const saved = await countEvent(statsConfig(bindings), request, 'users', bindings);
   return new Response(null, { status: saved ? 204 : 202, headers: { ...corsHeaders(request), 'Cache-Control': 'no-store' } });
 }

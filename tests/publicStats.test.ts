@@ -1,5 +1,6 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { generateKeyPairSync } from 'node:crypto';
 import { clientIp } from '../api/_shared/clientIp.ts';
 import { countEvent, incrementCounter, installerCounter, isBot, readStats } from '../api/_shared/stats.ts';
 
@@ -53,7 +54,7 @@ describe('download and usage counters', () => {
     let now = Date.now();
     t.mock.method(Date, 'now', () => now);
     let writes = 0;
-    const config = { projectId: 'unit', apiKey: 'k', fetch: async () => { writes++; return new Response(); } };
+    const config = { projectId: 'unit', accessToken: async () => 'unit-token', fetch: async () => { writes++; return new Response(); } };
     const request = Object.assign(new Request('https://office.example', { headers: { 'user-agent': 'Mozilla/5.0', 'cf-connecting-ip': '192.0.2.10' } }), { cf: {} });
     const duplicate = () => countEvent(config, request, 'users');
     assert.deepEqual(await Promise.all([duplicate(), duplicate()]), [true, false]);
@@ -67,7 +68,7 @@ describe('download and usage counters', () => {
 
   test('edge rate limits gate writes and fail closed while HEAD probes skip counting', async () => {
     let writes = 0;
-    const config = { projectId: 'unit', apiKey: 'k', fetch: async () => { writes++; return new Response(); } };
+    const config = { projectId: 'unit', accessToken: async () => 'unit-token', fetch: async () => { writes++; return new Response(); } };
     const keys: string[] = [];
     const bindings = { STATS_RATE_LIMIT: { limit: async ({ key }: { key: string }) => {
       keys.push(key);
@@ -85,19 +86,35 @@ describe('download and usage counters', () => {
   });
 
   test('stats and download routes both honor the edge limit and keep installer redirects usable', async (t) => {
-    const previous = process.env.FIREBASE_API_KEY;
-    process.env.FIREBASE_API_KEY = 'unit-test';
+    const previous = process.env.FIREBASE_PROJECT_ID;
+    const projectId = 'demo-office-stats-api';
+    process.env.FIREBASE_PROJECT_ID = projectId;
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const secret = JSON.stringify({
+      type: 'service_account', project_id: projectId, private_key_id: 'unit-key',
+      client_email: 'test@demo-office-stats-api.iam.gserviceaccount.com',
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
+      token_uri: 'https://oauth2.googleapis.com/token',
+    });
     try {
       const [stats, download] = await Promise.all([import('../api/stats.ts'), import('../api/download.ts')]);
       let writes = 0;
-      t.mock.method(globalThis, 'fetch', async () => { writes++; return new Response(); });
+      t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === 'https://oauth2.googleapis.com/token') {
+          return Response.json({ access_token: 'unit-token', expires_in: 3600, token_type: 'Bearer' });
+        }
+        assert.equal(String(input), `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:commit`);
+        assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer unit-token');
+        writes++;
+        return new Response();
+      });
       const user = Object.assign(new Request('https://office.example/api/stats?event=user', {
         method: 'POST', headers: { 'user-agent': 'Mozilla/5.0', 'cf-connecting-ip': '192.0.2.12' },
       }), { cf: {} });
       const file = 'MinhSparkOffice-0.3.19-linux-x64.deb';
       const installer = Object.assign(new Request('https://office.example/api/download?file=' + file, { headers: user.headers }), { cf: {} });
       const seen = new Set<string>();
-      const bindings = { STATS_RATE_LIMIT: { limit: async ({ key }: { key: string }) => {
+      const bindings = { FIREBASE_SERVICE_ACCOUNT: secret, STATS_RATE_LIMIT: { limit: async ({ key }: { key: string }) => {
         const success = !seen.has(key);
         seen.add(key);
         return { success };
@@ -111,19 +128,27 @@ describe('download and usage counters', () => {
       }
       assert.equal(writes, 2);
     } finally {
-      if (previous === undefined) delete process.env.FIREBASE_API_KEY;
-      else process.env.FIREBASE_API_KEY = previous;
+      if (previous === undefined) delete process.env.FIREBASE_PROJECT_ID;
+      else process.env.FIREBASE_PROJECT_ID = previous;
     }
   });
 
-  test('increment sends one atomic transform and survives a failing network', async () => {
-    const calls: { url: string; body: unknown }[] = [];
-    const ok = await incrementCounter({ projectId: 'p', apiKey: 'k', fetch: (async (url: string, init: RequestInit) => { calls.push({ url, body: JSON.parse(String(init.body)) }); return new Response('{}'); }) as typeof fetch }, 'downloadsMac');
+  test('increment sends an atomic transform only with service authorization, even when a public key exists', async () => {
+    const calls: { url: string; body: unknown; authorization: string | null }[] = [];
+    const config = { projectId: 'p', apiKey: 'k', fetch: (async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)), authorization: new Headers(init.headers).get('authorization') });
+      return new Response('{}');
+    }) as typeof fetch };
+    const accessToken = async () => 'service-token';
+    const ok = await incrementCounter({ ...config, accessToken }, 'downloadsMac');
     assert.equal(ok, true);
-    assert.match(calls[0].url, /documents:commit\?key=k$/);
+    assert.match(calls[0].url, /documents:commit$/);
+    assert.equal(calls[0].authorization, 'Bearer service-token');
     assert.deepEqual(calls[0].body, { writes: [{ transform: { document: 'projects/p/databases/(default)/documents/publicStats/downloadsMac', fieldTransforms: [{ fieldPath: 'count', increment: { integerValue: '1' } }] } }] });
-    assert.equal(await incrementCounter({ projectId: 'p', apiKey: 'k', fetch: (async () => { throw new Error('offline'); }) as typeof fetch }, 'users'), false);
-    assert.equal(await incrementCounter({ projectId: 'p', apiKey: undefined, fetch }, 'users'), false);
+    assert.equal(await incrementCounter({ ...config, accessToken, fetch: async () => { throw new Error('offline'); } }, 'users'), false);
+    assert.equal(await incrementCounter(config, 'users'), false);
+    assert.equal(await incrementCounter({ ...config, accessToken: async () => { throw new Error('unavailable'); } }, 'users'), false);
+    assert.equal(calls.length, 1);
   });
 
   test('missing counters read as zero and failures read as null', async () => {
@@ -132,7 +157,11 @@ describe('download and usage counters', () => {
       { missing: 'projects/p/databases/(default)/documents/publicStats/downloadsMac' },
       { found: { name: 'projects/p/databases/(default)/documents/publicStats/users', fields: { count: { integerValue: '37' } } } },
     ];
-    const stats = await readStats({ projectId: 'p', apiKey: 'k', fetch: (async () => new Response(JSON.stringify(rows))) as typeof fetch });
+    const stats = await readStats({ projectId: 'p', apiKey: 'k', fetch: async (input, init) => {
+      assert.match(String(input), /documents:batchGet\?key=k$/);
+      assert.equal(new Headers(init?.headers).has('authorization'), false);
+      return Response.json(rows);
+    } });
     assert.deepEqual(stats, { downloadsWindows: 1064, downloadsMac: 0, downloadsLinux: 0, users: 37 });
     const failed = await readStats({ projectId: 'p', apiKey: 'k', fetch: (async () => new Response('', { status: 403 })) as typeof fetch });
     assert.deepEqual(failed, { downloadsWindows: null, downloadsMac: null, downloadsLinux: null, users: null });
