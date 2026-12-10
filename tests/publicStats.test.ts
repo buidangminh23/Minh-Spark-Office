@@ -136,10 +136,12 @@ describe('download and usage counters', () => {
   test('increment sends an atomic transform only with service authorization, even when a public key exists', async () => {
     const calls: { url: string; body: unknown; authorization: string | null }[] = [];
     const config = { projectId: 'p', apiKey: 'k', fetch: (async (url: string, init: RequestInit) => {
+      assert.equal(init.redirect, 'error');
       calls.push({ url, body: JSON.parse(String(init.body)), authorization: new Headers(init.headers).get('authorization') });
       return new Response('{}');
     }) as typeof fetch };
     const accessToken = async () => 'service-token';
+    assert.equal(await incrementCounter({ ...config, accessToken }, 'unknown' as never), false);
     const ok = await incrementCounter({ ...config, accessToken }, 'downloadsMac');
     assert.equal(ok, true);
     assert.match(calls[0].url, /documents:commit$/);

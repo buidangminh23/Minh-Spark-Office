@@ -77,12 +77,12 @@ function withTimeout(signalMs: number) {
 }
 
 export async function incrementCounter(config: StatsConfig, counter: Counter) {
-  if (!config.accessToken) return false;
+  if (!config.accessToken || !COUNTERS.includes(counter)) return false;
   const name = `projects/${config.projectId}/databases/(default)/documents/publicStats/${counter}`;
   try {
     const token = await config.accessToken();
     const response = await config.fetch(`${documentsUrl(config)}:commit`, {
-      method: 'POST',
+      method: 'POST', redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ writes: [{ transform: { document: name, fieldTransforms: [{ fieldPath: 'count', increment: { integerValue: '1' } }] } }] }),
       signal: withTimeout(TIMEOUT_MS),
