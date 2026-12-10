@@ -4,6 +4,7 @@ import * as inviteMail from '../api/invite-mail.js';
 import * as market from '../api/market.js';
 import * as stats from '../api/stats.js';
 import type { StatsBindings } from '../api/_shared/stats.js';
+import type { ServiceAccountBindings } from '../api/_shared/serviceAccount.js';
 import site from '../vercel.json' with { type: 'json' };
 import { headerRulesFor, type HeaderRule } from './headers.js';
 
@@ -21,7 +22,7 @@ interface R2Bucket {
 }
 interface Fetcher { fetch(request: Request): Promise<Response> }
 interface ExecutionContext { waitUntil(promise: Promise<unknown>): void }
-interface Env extends StatsBindings { ASSETS: Fetcher; LARGE_FILES: R2Bucket }
+interface Env extends StatsBindings, ServiceAccountBindings { ASSETS: Fetcher; LARGE_FILES: R2Bucket }
 
 type Handler = (request: Request, env: Env) => Response | Promise<Response>;
 type Module = Partial<Record<'GET' | 'POST' | 'OPTIONS', Handler>>;

@@ -54,10 +54,15 @@ async function runChatGpt(request: AddinRequest, apiKey: string, onText: (chunk:
   }, { signal });
   for await (const event of stream) {
     if (event.type === 'response.output_text.delta' || event.type === 'response.refusal.delta') onText(event.delta);
-    else if (event.type === 'response.incomplete') onText('\n\n_Câu trả lời dài quá giới hạn và đã bị cắt._');
+    else if (event.type === 'response.completed') return;
+    else if (event.type === 'response.incomplete') {
+      onText('\n\n_Câu trả lời dài quá giới hạn và đã bị cắt._');
+      return;
+    }
     else if (event.type === 'response.failed') throw new AddinProviderError(`ChatGPT không trả lời được: ${event.response.error?.message ?? 'lỗi không rõ'}`, 502);
     else if (event.type === 'error') throw new AddinProviderError(`ChatGPT báo lỗi: ${event.message}`, 502);
   }
+  throw new AddinProviderError('Kết nối ChatGPT đã đóng trước khi hoàn tất câu trả lời.', 502);
 }
 
 export async function runProvider(request: AddinRequest, apiKey: string, onText: (chunk: string) => void, signal: AbortSignal, browser = false) {
