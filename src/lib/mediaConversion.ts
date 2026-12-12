@@ -7,7 +7,7 @@ import type { TextSegment } from './slideTextPaint';
 import { includeWidgetValues, pdfFormFields, wordPageSize, type PdfFormField } from './mediaPageLayout';
 
 export type MediaTextLine = { text: string; x: number; y: number; width: number; height: number; rotated?: boolean; confidence?: number };
-export type MediaPage = { width: number; height: number; lines: MediaTextLine[]; image?: Blob; transform?: number[]; fields?: PdfFormField[]; hasAnnotations?: boolean };
+export type MediaPage = { width: number; height: number; lines: MediaTextLine[]; image?: Blob; transform?: number[]; fields?: PdfFormField[]; hasAnnotations?: boolean; scanned?: boolean; ocrLines?: MediaTextLine[] };
 
 const MAX_PIXELS = 16_000_000;
 const MAX_PAGES = 200;
@@ -24,7 +24,9 @@ import { encodeBmp, encodeTiff, joinEncodedTiffPages } from './mediaConversionRa
 import { compressedSvg, encodeIcon, encodeImageInWorker, hasJfifHeader, jpegAsJfif, svgWithImage } from './mediaConversionOutput';
 import { pdfReadingSpans, type PdfTextSpan } from './mediaConversionPdfGlyphs';
 
-function positionedRows(lines: MediaTextLine[]): { text: string; x: number }[][] {
+type PositionedCell = { text: string; x: number; right: number };
+
+function positionedRows(lines: MediaTextLine[]): PositionedCell[][] {
   const rows: { y: number; height: number; parts: MediaTextLine[] }[] = [];
   for (const line of [...lines].filter((line) => line.text.trim()).sort((a, b) => a.y - b.y || a.x - b.x)) {
     const row = rows.findLast((entry) => Math.abs(entry.y - line.y) <= Math.max(2, Math.min(entry.height, line.height) * 0.45));
@@ -32,13 +34,15 @@ function positionedRows(lines: MediaTextLine[]): { text: string; x: number }[][]
     else rows.push({ y: line.y, height: line.height, parts: [line] });
   }
   return rows.map((row) => {
-    const cells: { text: string; x: number }[] = [];
+    const cells: PositionedCell[] = [];
     let right = -Infinity;
     for (const part of row.parts.sort((a, b) => a.x - b.x)) {
       const gap = part.x - right;
-      if (cells.length && gap <= Math.max(12, part.height * 1.5)) cells[cells.length - 1].text += `${gap > 1 ? ' ' : ''}${part.text}`;
-      else cells.push({ text: part.text, x: part.x });
       right = Math.max(right, part.x + part.width);
+      if (cells.length && gap <= Math.max(12, part.height * 1.5)) {
+        cells[cells.length - 1].text += `${gap > 1 ? ' ' : ''}${part.text}`;
+        cells[cells.length - 1].right = right;
+      } else cells.push({ text: part.text, x: part.x, right });
     }
     return cells;
   });
@@ -49,12 +53,30 @@ export function mediaTextRows(lines: MediaTextLine[]): string[][] {
 }
 
 export function mediaTextTable(lines: MediaTextLine[]): string[][] {
-  const rows = positionedRows(lines);
+  return alignColumns(positionedRows(lines));
+}
+
+function alignColumns(rows: PositionedCell[][], maxColumns = 512): string[][] {
+  const groups: PositionedCell[][] = [];
+  for (const cell of rows.flat().sort((a, b) => a.right - b.right)) {
+    const last = groups.at(-1);
+    if (last && cell.right - last[0].right <= 5) last.push(cell);
+    else groups.push([cell]);
+  }
+  for (const [index, group] of groups.entries()) {
+    if (group.length < 2 || !group.some(cell => /\d/.test(cell.text))) continue;
+    const left = group.reduce((min, cell) => Math.min(min, cell.x), Infinity);
+    const previous = groups[index - 1]?.at(-1);
+    if (group.some(cell => cell.x - left > 14) && (!previous || previous.right <= left)) {
+      for (const cell of group) cell.x = left;
+    }
+  }
   const starts: number[] = [];
   for (const x of rows.flatMap((row) => row.map((cell) => cell.x)).sort((a, b) => a - b)) {
     if (!starts.length || x - starts[starts.length - 1] > 14) starts.push(x);
+    if (starts.length > maxColumns && maxColumns < 512) return [];
+    if (starts.length > 512) throw new Error('Trang có quá nhiều cột nhận dạng. Hãy chuyển sang Word hoặc văn bản để kiểm tra.');
   }
-  if (starts.length > 512) throw new Error('Trang có quá nhiều cột nhận dạng. Hãy chuyển sang Word hoặc văn bản để kiểm tra.');
   return rows.map((row) => {
     const values = Array<string>(starts.length).fill('');
     for (const cell of row) {
@@ -69,10 +91,10 @@ const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (value) => ({ '&':
 const pageText = (page: MediaPage) => mediaTextRows(page.lines).map((cells) => cells.join('\t')).join('\n');
 
 export async function buildMediaTextResult(pages: MediaPage[], target: string, title: string): Promise<ConversionResult> {
-  if (!pages.some((page) => page.lines.some((line) => line.text.trim()))) throw new Error('Không tìm thấy chữ để chuyển đổi. Bật OCR cho bản quét hoặc chọn định dạng giữ ảnh trang.');
+  if (!pages.some((page) => (target === 'docx' && page.image) || page.lines.some((line) => line.text.trim()))) throw new Error('Không tìm thấy chữ để chuyển đổi. Bật OCR cho bản quét hoặc chọn định dạng giữ ảnh trang.');
   let blob: Blob;
   const warnings = ['Chữ và cột được tái dựng từ vị trí trên trang. Hãy đối chiếu số liệu, bảng và thứ tự đọc; phông chữ, công thức và bố cục gốc không được giữ nguyên.'];
-  if (pages.some((page) => !page.lines.some((line) => line.text.trim()))) warnings.push('Một số trang không có chữ nhận dạng được; xem lại các trang trống trong kết quả.');
+  if (pages.some((page) => !(target === 'docx' && page.image) && !page.lines.some((line) => line.text.trim()))) warnings.push('Một số trang không có chữ nhận dạng được; xem lại các trang trống trong kết quả.');
   if (['csv', 'tsv', 'json'].includes(target)) {
     const files = pages.map((page, index) => {
       const rows = mediaTextTable(page.lines);
@@ -94,19 +116,64 @@ export async function buildMediaTextResult(pages: MediaPage[], target: string, t
     for (const [index, page] of pages.entries()) XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(mediaTextTable(page.lines)), `Trang ${index + 1}`);
     blob = new Blob([XLSX.write(workbook, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   } else if (target === 'docx') {
-    const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType } = await import('docx');
-    blob = await Packer.toBlob(new Document({ title, sections: pages.map((page) => {
-      const rows = mediaTextTable(page.lines);
-      const tabular = rows.filter((row) => row.filter((cell) => cell.trim()).length > 1).length >= 2;
-      const children = tabular
-        ? [new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows: rows.map((row) => new TableRow({ children: row.map((text) => new TableCell({ children: [new Paragraph({ children: [new TextRun(text)] })] })) })) })]
-        : pageText(page).split('\n').map((line) => new Paragraph({ children: [new TextRun(line)] }));
-      const { width, height, size } = wordPageSize(page);
-      const margin = Math.round(Math.min(36, Math.min(width, height) / 12) * 20);
-      return { properties: { page: { size, margin: { top: margin, bottom: margin, left: margin, right: margin } } }, children };
-    }) }));
+    blob = await wordDocument(pages, title, warnings);
   } else throw new Error('Định dạng trích chữ chưa được hỗ trợ.');
   return { files: [{ name: `${title}.${target}`, blob }], warnings };
+}
+
+async function wordDocument(pages: MediaPage[], title: string, editableWarnings?: string[]) {
+  const { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, ImageRun, SectionType, AlignmentType } = await import('docx');
+  const sections = [];
+  const fallback: number[] = [];
+  for (const [index, page] of pages.entries()) {
+    const { width, height, size } = wordPageSize(page);
+    const rows = editableWarnings ? positionedRows(page.lines) : [];
+    const needsImage = !rows.length || (page.scanned && !page.ocrLines?.length)
+      || (page.ocrLines && !page.ocrLines.some(line => /[\p{L}\p{N}]/u.test(line.text)));
+    const children: (InstanceType<typeof Paragraph> | InstanceType<typeof Table>)[] = [];
+    let margin = Math.round(Math.min(36, Math.min(width, height) / 12) * 20);
+    if (page.image && needsImage) {
+      if (editableWarnings) fallback.push(index + 1);
+      margin = 0;
+      const scale = Math.max(0.8, (height - 5) / height) * 4 / 3;
+      const picture = new ImageRun({
+        type: 'png', data: new Uint8Array(await page.image.arrayBuffer()),
+        transformation: { width: width * scale, height: height * scale },
+        altText: { name: `Page ${index + 1}`, title: `Page ${index + 1}`, description: '' },
+      });
+      children.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 0, after: 0 }, run: { size: 2 }, children: [picture] }));
+    } else {
+      const paragraph = (text: string, inTable = false) => new Paragraph({
+        spacing: { before: 0, after: inTable ? 0 : 50 },
+        alignment: inTable && /^[-+()\d.,%\s]+$/.test(text) ? AlignmentType.RIGHT : undefined,
+        children: text.split(/\r\n?|\n/).map((value, i) => new TextRun({ text: value, break: i ? 1 : undefined, font: 'Arial', size: 22 })),
+      });
+      for (let start = 0; start < rows.length;) {
+        let end = start + 1;
+        if (rows[start].length > 1) {
+          while (end < rows.length && rows[end].length > 1) end++;
+        }
+        const block = rows.slice(start, end);
+        const maxCells = block.reduce((max, row) => Math.max(max, row.length), 0);
+        const table = block.length > 1 && maxCells <= 63 ? alignColumns(block, Math.min(63, maxCells + 1)) : [];
+        if (table.length && table[0].length >= maxCells) {
+          const available = Math.round(width * 20) - 2 * margin;
+          const columnWidths = table[0].map(() => Math.floor(available / table[0].length));
+          children.push(new Table({
+            width: { size: available, type: WidthType.DXA }, columnWidths,
+            rows: table.map(row => new TableRow({ children: row.map(text => new TableCell({ children: [paragraph(text, true)] })) })),
+          }));
+        } else {
+          for (const row of block) children.push(paragraph(row.map(cell => cell.text).join('\t')));
+        }
+        start = end;
+      }
+      if (!children.length) children.push(paragraph(''));
+    }
+    sections.push({ properties: { type: SectionType.NEXT_PAGE, page: { size, margin: { top: margin, right: margin, bottom: margin, left: margin, header: 0, footer: 0 } } }, children });
+  }
+  if (fallback.length) editableWarnings?.push(`Không trích được đầy đủ chữ ở trang ${fallback.join(', ')}. Đã giữ ảnh gốc của các trang này trong Word.`);
+  return Packer.toBlob(new Document({ title, sections }));
 }
 
 function mediaPageName(title: string, target: string, index: number, count: number) {
@@ -175,7 +242,34 @@ export async function renderPdfPage(doc: PDFDocumentProxy, number: number, targe
   }
 }
 
-export async function readPdfLines(doc: PDFDocumentProxy, number: number, includeAnnotations = false): Promise<MediaPage> {
+export function shouldOcrPdfPage(page: MediaPage): boolean {
+  return !page.lines.length || !!page.scanned;
+}
+
+async function hasScanImage(page: Awaited<ReturnType<PDFDocumentProxy['getPage']>>) {
+  const [ops, { OPS }] = await Promise.all([page.getOperatorList(), import('pdfjs-dist/legacy/build/pdf.mjs')]);
+  const [x0, y0, x1, y1] = page.view;
+  const area = Math.abs((x1 - x0) * (y1 - y0));
+  const stack: number[] = [];
+  let scale = 1;
+  let coverage = 0;
+  const determinant = (matrix: number[]) => Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2]);
+  for (const [i, op] of ops.fnArray.entries()) {
+    const args = ops.argsArray[i];
+    if (op === OPS.save || op === OPS.paintFormXObjectBegin) {
+      stack.push(scale);
+      if (op === OPS.paintFormXObjectBegin && args?.[0]) scale *= determinant(args[0]);
+    } else if (op === OPS.restore || op === OPS.paintFormXObjectEnd) scale = stack.pop() ?? 1;
+    else if (op === OPS.transform) scale *= determinant(args);
+    else if (op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject) {
+      coverage += scale;
+      if (coverage >= area * 0.3) return true;
+    }
+  }
+  return false;
+}
+
+export async function readPdfLines(doc: PDFDocumentProxy, number: number, includeAnnotations = false, detectScan = true): Promise<MediaPage> {
   const page = await doc.getPage(number);
   const viewport = page.getViewport({ scale: 1 });
   try {
@@ -195,8 +289,11 @@ export async function readPdfLines(doc: PDFDocumentProxy, number: number, includ
       const y = Math.min(...ys);
       return [{ item, line: { text: item.str, x, y, width: Math.max(1, Math.max(...xs) - x), height: Math.max(1, Math.max(...ys) - y), rotated: end[0] <= start[0] || Math.abs(end[1] - start[1]) > Math.abs(end[0] - start[0]) * 0.05 } }];
     });
-    const lines = (await pdfReadingSpans(page, spans)).map((line) => ({ ...line, text: cleanPdfText(line.text) })).filter((line) => line.text.trim());
-    return { width: viewport.width, height: viewport.height, lines, transform: viewport.transform, fields: pdfFormFields(annotations, (x, y) => viewport.convertToViewportPoint(x, y)), hasAnnotations: annotations.length > 0 };
+    const extracted = (await pdfReadingSpans(page, spans)).map((line) => ({ ...line, text: cleanPdfText(line.text) })).filter((line) => line.text.trim());
+    const lines = detectScan ? extracted.filter(line => !/^[\p{Co}\p{Cf}\s\uFFFD]+$/u.test(line.text)) : extracted;
+    const sparse = lines.length > 0 && lines.length <= 32 && lines.reduce((sum, line) => sum + line.text.trim().length, 0) < 240;
+    const scanned = extracted.length - lines.length > lines.length || (detectScan && sparse && await hasScanImage(page));
+    return { width: viewport.width, height: viewport.height, lines, scanned, transform: viewport.transform, fields: pdfFormFields(annotations, (x, y) => viewport.convertToViewportPoint(x, y)), hasAnnotations: annotations.length > 0 };
   } finally { page.cleanup(); }
 }
 
@@ -204,14 +301,7 @@ export async function buildMediaLayoutResult(pages: MediaPage[], target: string,
   if (!pages.length || pages.some((page) => !page.image)) throw new Error('Thiếu ảnh trang để giữ bố cục.');
   let blob: Blob;
   if (target === 'docx') {
-    const { Document, Packer, Paragraph, ImageRun, SectionType, VerticalPositionRelativeFrom, HorizontalPositionRelativeFrom } = await import('docx');
-    blob = await Packer.toBlob(new Document({ title, sections: await Promise.all(pages.map(async (page) => {
-      const { width, height, size } = wordPageSize(page);
-      return {
-        properties: { type: SectionType.NEXT_PAGE, page: { size, margin: { top: 0, right: 0, bottom: 0, left: 0 } } },
-        children: [new Paragraph({ spacing: { before: 0, after: 0 }, children: [new ImageRun({ type: 'png', data: new Uint8Array(await page.image!.arrayBuffer()), transformation: { width: width * 4 / 3, height: height * 4 / 3 }, floating: { horizontalPosition: { relative: HorizontalPositionRelativeFrom.PAGE, offset: 0 }, verticalPosition: { relative: VerticalPositionRelativeFrom.PAGE, offset: 0 }, behindDocument: true, allowOverlap: true } })] })],
-      };
-    })) }));
+    blob = await wordDocument(pages, title);
   } else if (target === 'pptx') {
     const { default: PptxGenJS } = await import('pptxgenjs');
     const deck = new PptxGenJS();
@@ -341,8 +431,15 @@ export async function convertMediaFile(file: File, target: string, options: Conv
       for (let index = 1; index <= doc.numPages; index++) {
         checkConversionAbort(options);
         options.onProgress?.(`Đang chuyển trang ${index}/${doc.numPages}…`);
-        const page = await readPdfLines(doc, index, textNeeded);
-        if (target === 'pdf' && page.hasAnnotations && !page.lines.length) {
+        let page: MediaPage;
+        if (!textNeeded && !editableSlides) {
+          const { width, height } = (await doc.getPage(index)).getViewport({ scale: 1 });
+          page = { width, height, lines: [] };
+        } else {
+          page = await readPdfLines(doc, index, textNeeded, options.ocr !== false || target === 'docx');
+        }
+        const needsOcr = textNeeded && shouldOcrPdfPage(page) && options.ocr !== false;
+        if (target === 'pdf' && page.hasAnnotations && needsOcr) {
           warnings.push(`Trang ${index} có chú thích hoặc liên kết. Đã giữ nguyên trang gốc khi tạo PDF.`);
           pages.push(page);
           continue;
@@ -354,13 +451,13 @@ export async function convertMediaFile(file: File, target: string, options: Conv
           slides.push(slide);
           continue;
         }
-        if (imageTarget || layout || (textNeeded && !page.lines.length && options.ocr !== false)) {
+        if (imageTarget || layout || needsOcr || (target === 'docx' && shouldOcrPdfPage(page))) {
           page.image = await renderPdfPage(doc, index, imageTarget ? target : 'png', options, imageTarget ? Infinity : layout ? LAYOUT_MAX_EDGE : OCR_MAX_EDGE);
           totalBytes += page.image.size;
           if (totalBytes > 200 * 1024 * 1024) throw new Error('Kết quả vượt 200 MB. Hãy tách tệp thành nhiều phần nhỏ.');
         }
-        if (textNeeded && !page.lines.length && options.ocr !== false && page.image) {
-          await mediaExportOcr(page, options, warnings, pageReference);
+        if (needsOcr && page.image) {
+          await mediaExportOcr(page, options, warnings, pageReference || target === 'docx');
           ocrPages.add(index - 1);
         }
         if (page.fields?.length) page.lines = includeWidgetValues(page.lines, page.fields.map((field) => field.line));
@@ -405,7 +502,7 @@ export async function convertMediaFile(file: File, target: string, options: Conv
           const image = await canvasBlob(canvas, imageTarget ? target : 'png', options, timing);
           totalBytes += image.size;
           const page: MediaPage = { width: canvas.width * IMAGE_POINTS_PER_PIXEL, height: canvas.height * IMAGE_POINTS_PER_PIXEL, lines: [], image };
-          if (textNeeded && options.ocr !== false) await mediaExportOcr(page, options, warnings, pageReference || target === 'pdf');
+          if (textNeeded && options.ocr !== false) await mediaExportOcr(page, options, warnings, pageReference || target === 'pdf' || target === 'docx');
           pages.push(page);
         }
         if (totalBytes > MAX_OUTPUT_BYTES) throw new Error('Kết quả vượt 200 MB. Hãy tách tệp thành nhiều phần nhỏ.');
@@ -439,7 +536,7 @@ export async function extractPdfPageText(doc: PDFDocumentProxy, number: number, 
   const page = await readPdfLines(doc, number);
   checkConversionAbort(options);
   const warnings: string[] = [];
-  const usedOcr = options.ocr !== false && (options.forceOcr === true || !page.lines.length);
+  const usedOcr = options.ocr !== false && (options.forceOcr === true || shouldOcrPdfPage(page));
   if (usedOcr) {
     options.onProgress?.('Đang dựng ảnh trang để nhận dạng chữ…');
     page.image = await renderPdfPage(doc, number, 'png', options);
@@ -449,12 +546,19 @@ export async function extractPdfPageText(doc: PDFDocumentProxy, number: number, 
   return { text: pageText(page), warnings, usedOcr };
 }
 
-export async function applyOcr(page: MediaPage, options: ConversionOptions, warnings: string[]) {
+export async function applyOcr(page: MediaPage, options: ConversionOptions & { forceOcr?: boolean }, warnings: string[]) {
   const { recognizeImage } = await import('./conversionOcr');
   const recognized = await recognizeImage(page.image!, options);
   const scaleX = page.width / recognized.width;
   const scaleY = page.height / recognized.height;
-  page.lines = recognized.lines.flatMap((line) => line.words?.length ? line.words : [line]).map((line) => ({ text: cleanPdfText(line.text), x: line.bbox.x0 * scaleX, y: line.bbox.y0 * scaleY, width: (line.bbox.x1 - line.bbox.x0) * scaleX, height: (line.bbox.y1 - line.bbox.y0) * scaleY, confidence: line.confidence })).filter((line) => line.text.trim());
+  const lines = recognized.lines.flatMap((line) => line.words?.length ? line.words : [line]).map((line) => ({ text: cleanPdfText(line.text), x: line.bbox.x0 * scaleX, y: line.bbox.y0 * scaleY, width: (line.bbox.x1 - line.bbox.x0) * scaleX, height: (line.bbox.y1 - line.bbox.y0) * scaleY, confidence: line.confidence })).filter((line) => line.text.trim());
+  const native = options.forceOcr && lines.length ? [] : page.lines;
+  page.ocrLines = lines.filter(line => !native.some(original => {
+    const overlapX = Math.min(original.x + original.width, line.x + line.width) - Math.max(original.x, line.x);
+    const overlapY = Math.min(original.y + original.height, line.y + line.height) - Math.max(original.y, line.y);
+    return overlapX > Math.min(original.width, line.width) * 0.5 && overlapY > Math.min(original.height, line.height) * 0.4;
+  }));
+  page.lines = [...native, ...page.ocrLines];
   addOcrWarnings(recognized, warnings);
 }
 
@@ -505,6 +609,10 @@ async function editablePdfSlide(doc: PDFDocumentProxy, number: number, page: Med
   const { canvas, scale } = await renderPdfCanvas(doc, number, OCR_MAX_EDGE, options);
   try {
     let segments: TextSegment[] = [];
+    if (page.scanned && options.ocr !== false) {
+      page.image = await canvasBlob(canvas, 'png');
+      await mediaExportOcr(page, options, warnings, true);
+    }
     if (page.lines.length) segments = (await import('./slideTextPaint')).segmentsFromTextItems(page.lines.filter((line) => !line.rotated), scale);
     else if (options.ocr !== false) {
       options.onProgress?.(`Đang nhận dạng chữ trang ${number}…`);
@@ -529,7 +637,7 @@ async function buildEditableSlidesResult(slides: EditableSlide[], title: string)
 async function buildSearchableMediaPdf(pages: MediaPage[], title: string, originalPdf: ArrayBuffer | undefined, ocrPages: Set<number>, options: ConversionOptions): Promise<ConversionResult> {
   const layerNote = 'Ảnh từng trang được giữ nguyên. Chữ nhận dạng nằm ở lớp ẩn để tìm kiếm và sao chép.';
   if (originalPdf) {
-    const layers = [...ocrPages].filter((index) => pages[index].lines.length && pages[index].transform).map((index) => ({ pageIndex: index, transform: pages[index].transform!, lines: pages[index].lines }));
+    const layers = [...ocrPages].filter((index) => pages[index].ocrLines?.length && pages[index].transform).map((index) => ({ pageIndex: index, transform: pages[index].transform!, lines: pages[index].ocrLines! }));
     if (!layers.length) return { files: [{ name: `${title}.pdf`, blob: new Blob([originalPdf], { type: 'application/pdf' }) }], warnings: [] };
     const bytes = await (await import('./pdfSearchableLayer')).addSearchableLayer(originalPdf, layers);
     checkConversionAbort(options);

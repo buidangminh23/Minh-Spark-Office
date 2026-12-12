@@ -4,8 +4,8 @@
   "version": "0.3.20",
   "type": "module",
   "scripts": {
-    "postinstall": "node scripts/patch-sheet-line-gap.mjs",
-    "pretest": "node scripts/patch-sheet-line-gap.mjs",
+    "postinstall": "node scripts/patch-sheet-line-gap.mjs && node scripts/patch-sheetjs.mjs",
+    "pretest": "node scripts/patch-sheet-line-gap.mjs && node scripts/patch-sheetjs.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",

@@ -41,7 +41,7 @@ import { downloadBlob } from './lib/download';
 import { isChunkLoadError, reloadOnceForStaleChunk } from './lib/staleChunk';
 import type { FileKind } from './lib/storage';
 import { loadEditor, loadedEditors, preloadEditor, type EditorKind } from './lib/editorModules';
-import { decodeTextFile, importConversionOf, importTargetOf, isOleContainer } from './lib/importTarget';
+import { decodeTextFile, importConversionOf, importReaderName, importTargetOf, isOleContainer } from './lib/importTarget';
 import { getSettings } from './lib/appSettings';
 import { discardUnsaved, hasRealUnsavedChanges, isNewerThanSaved, keepUnsaved, readUnsaved, sameDocument } from './lib/unsavedChanges';
 import { SettingsHost } from './components/settings/SettingsHost';
@@ -668,7 +668,8 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     try {
       ui.showBusy(`Đang xử lý ${file.name}…`);
       const target = importTargetOf(file.name);
-      if (target) preloadEditor(target.editor);
+      if (!target) throw new Error('Định dạng tệp không được hỗ trợ');
+      preloadEditor(target.editor);
       const buffer = await file.arrayBuffer();
       let bytes: Uint8Array<any> = new Uint8Array(buffer);
       const isDoc = target?.format === 'word';
@@ -774,7 +775,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       } else if (isXls) {
         ui.showBusy('Đang đọc dữ liệu bảng tính…');
         const { importSpreadsheet } = await import('./lib/xlsxConvert');
-        const workbook = await importSpreadsheet(bytes.buffer as ArrayBuffer, file.name);
+        const workbook = await importSpreadsheet(bytes.buffer as ArrayBuffer, importReaderName(file.name, conversion));
         const id = `sheet-${Date.now()}`;
         const meta: FileMeta = {
           id,
@@ -798,6 +799,8 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         ui.toast(`Đã nạp bảng tính "${file.name}"`);
       } else if (isPdf) {
         ui.showBusy('Đang mở tệp PDF…');
+        const { looksLikePdf, pdfBytesToDataUrl } = await import('./editors/pdf/pdfBytes');
+        if (!looksLikePdf(bytes)) throw new Error('Nội dung tệp không phải PDF hợp lệ hoặc đã bị hỏng.');
         const id = `pdf-${Date.now()}`;
         const meta: FileMeta = {
           id,
@@ -813,12 +816,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         };
         const content: PdfContent = {
           kind: 'pdf',
-          pdfDataUrl: await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result));
-            reader.onerror = () => reject(reader.error);
-            reader.readAsDataURL(new Blob([bytes], { type: 'application/pdf' }));
-          }),
+          pdfDataUrl: await pdfBytesToDataUrl(bytes),
         };
         await saveFile(meta, content);
         refreshFilesSoon();
@@ -886,6 +884,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         ui.toast('Định dạng tệp không được hỗ trợ', true);
         return false;
       }
+      if (/\.(docm|dotm|pptm|potm|ppsm)$/i.test(file.name)) ui.toast('Định dạng đích không giữ macro VBA. Hãy giữ tệp gốc để tiếp tục sử dụng macro.', true);
       return true;
     } catch (err) {
       ui.toast((err as Error).message || 'Không thể mở tệp này', true);

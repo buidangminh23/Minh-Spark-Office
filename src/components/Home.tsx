@@ -46,6 +46,7 @@ import { readContentManifest } from '../lib/contentFeed';
 import { openGalleryTemplate, parseTemplateManifest, type GalleryTemplate } from '../lib/templateGallery';
 import { relativeTime } from '../lib/download';
 import { IMAGE_ACCEPT_STRING } from '../lib/imageFormatNames';
+import { CONVERSION_ACCEPT } from '../lib/conversionRegistry';
 import { editorIntentHandlers } from '../lib/editorModules';
 import { onShareFile, type ShareFileRequest } from '../lib/teamShare';
 const SettingsDialog = lazy(() => import('./settings/SettingsDialog').then((module) => ({ default: module.SettingsDialog })));
@@ -83,7 +84,6 @@ const TeamsPage = lazy(() => import('./teams/TeamsPage').then((module) => ({ def
 const MosHub = lazy(() => import('./mos/MosHub').then((module) => ({ default: module.MosHub })));
 const FilePartsDialog = lazy(() => import('./FilePartsDialog').then((module) => ({ default: module.FilePartsDialog })));
 const FEATURED_TEMPLATES = 4;
-const IMPORT_ACCEPT = '.docx,.doc,.odt,.rtf,.epub,.txt,.md,.html,.htm,.xlsx,.xlsm,.xls,.xlsb,.ods,.csv,.tsv,.pdf,.pptx,.ppt,.ppsx,.potx,.odp,.png,.jpg,.jpeg,.jfif,.jpe,.webp,.gif,.svg,.svgz,.bmp,.dib,.ico,.avif,.tiff,.tif,.heic,.heif';
 
 const KIND_LABEL: Record<FileKind, string> = { doc: 'Docs', sheet: 'Sheets', pdf: 'PDF', slide: 'Slides', image: 'Photos' };
 const PRODUCT_NAME: Record<FileKind, string> = { doc: '23 Docs', sheet: '23 Sheets', pdf: '23 PDF', slide: '23 Slides', image: '23 Photos' };
@@ -406,7 +406,7 @@ export default function Home(props: HomeProps) {
                 </div>
                 <label className="ws-open-btn">
                   <Upload size={20} aria-hidden="true" />Mở tệp từ máy
-                  <input type="file" accept={IMPORT_ACCEPT} hidden onChange={handleImport} />
+                  <input type="file" accept={CONVERSION_ACCEPT} hidden onChange={handleImport} />
                 </label>
               </div>
 
@@ -462,7 +462,7 @@ export default function Home(props: HomeProps) {
                 </div>
                 <label className="ws-open-btn">
                   <Upload size={20} aria-hidden="true" />Mở tệp từ máy
-                  <input type="file" accept={IMPORT_ACCEPT} hidden onChange={handleImport} />
+                  <input type="file" accept={CONVERSION_ACCEPT} hidden onChange={handleImport} />
                 </label>
               </div>
               <div className="ws-section-head">

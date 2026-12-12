@@ -8,9 +8,10 @@ import { applyCenterAcross, isCenterAcrossMerge } from './centerAcross';
 import { captureSourcePackage, restoreSourcePackage } from './xlsxPreserve';
 import { attachWorkbookExtras, excelColumnPixels, excelDigitWidth, excelFontName, readWorkbookFonts, type WorkbookFonts } from './xlsxExtras';
 import type { CellStyle, CellValue, ImportTruncation, WorkbookData } from './sheetTypes';
-import { emptySheet, emptyWorkbook, uid } from './workbookBasics';
+import { emptySheet, uid } from './workbookBasics';
 import { EXCEL_EPOCH, MAX_IMPORT_COLS, MAX_IMPORT_ROWS, delimitedCellValue, importedFontFamily, normalizeHexColor, resolveCellStyle, toNfc } from './xlsxShared';
 import { inferDelimitedRows, readDelimitedTable } from './delimitedTable';
+import { openSpreadsheetPackage } from './openOfficeZip';
 
 const THEME_COLORS = ['FFFFFF', '000000', 'E7E6E6', '44546A', '4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47', '0563C1', '954F72'];
 const INDEXED_PALETTE = [
@@ -67,6 +68,12 @@ const toArgb = (rgb?: string) => {
 };
 
 const dateToSerial = (date: Date) => (date.getTime() - EXCEL_EPOCH) / 86400000;
+const DATE_1904_OFFSET = (Date.UTC(1904, 0, 1) - EXCEL_EPOCH) / 86400000;
+const calendarFormat = (pattern: string) => {
+  const format = pattern.replace(/"[^"]*"|\\.|\[(?![hms]+\])[^\]]*\]/gi, '');
+  if (/\[[hms]+\]/i.test(format)) return false;
+  return XLSX.SSF.is_date(pattern) && (/[yd]/i.test(format) || /m/i.test(format) && !/[hs]/i.test(format));
+};
 
 function styleFromExcel(cell: ExcelJS.Cell, { families, normal }: WorkbookFonts): CellStyle | undefined {
   const style: CellStyle = {};
@@ -157,7 +164,8 @@ const sheetJsContentExtent =(worksheet: XLSX.WorkSheet) => {
 async function excelJsToWorkbook(buffer: ArrayBuffer, name: string, zip: JSZip): Promise<WorkbookData> {
   const workbook = new ExcelJS.Workbook();
   const data: WorkbookData = { id: uid('wb'), name, appVersion: '0.1.0', locale: 'viVN', styles: {}, sheetOrder: [], sheets: {} };
-  const [fonts] = await Promise.all([readWorkbookFonts(zip, data.locale), workbook.xlsx.load(buffer)]);
+  const [fonts, , workbookXml] = await Promise.all([readWorkbookFonts(zip, data.locale), workbook.xlsx.load(buffer), zip.file('xl/workbook.xml')?.async('string')]);
+  const date1904 = workbook.properties.date1904 || /<workbookPr\b[^>]*\bdate1904\s*=\s*["']true["']/.test(workbookXml ?? '');
   const { normal } = fonts;
   const digitWidth = excelDigitWidth(normal);
   data.defaultStyle = { ff: importedFontFamily(normal.name), fs: normal.size, ...(normal.bold && { bl: 1 }), ...(normal.italic && { it: 1 }) };
@@ -212,6 +220,11 @@ async function excelJsToWorkbook(buffer: ArrayBuffer, name: string, zip: JSZip):
           return;
         }
         const value = valueFromExcel(cell);
+        if (date1904 && typeof value?.v === 'number' && (cell.value instanceof Date || cell.result instanceof Date)) {
+          const calendar = calendarFormat(cell.numFmt ?? '');
+          if (calendar && !workbook.properties.date1904) value.v += DATE_1904_OFFSET;
+          if (!calendar && workbook.properties.date1904) value.v -= DATE_1904_OFFSET;
+        }
         const style = styleRef(styleFromExcel(cell, fonts));
         if (!value && !style) return;
         const entry: CellValue = { ...(value ?? {}) };
@@ -242,7 +255,7 @@ async function excelJsToWorkbook(buffer: ArrayBuffer, name: string, zip: JSZip):
     data.sheetOrder.push(sheet.id);
     data.sheets[sheet.id] = sheet;
   });
-  if (!data.sheetOrder.length) return emptyWorkbook(name);
+  if (!data.sheetOrder.length) throw new Error('Bảng tính không có trang tính.');
   return data;
 }
 
@@ -279,12 +292,13 @@ function sheetJsToWorkbook(buffer: ArrayBuffer, name: string): WorkbookData {
   const workbook = XLSX.read(buffer, { type: 'array', cellFormula: true, cellNF: true, cellDates: false, cellStyles: true, raw: false, codepage: 65001 });
   const data: WorkbookData = { id: uid('wb'), name, appVersion: '0.1.0', locale: 'viVN', styles: {}, sheetOrder: [], sheets: {} };
   const formatStyleIds = new Map<string, string>();
-  for (const sheetName of workbook.SheetNames) {
+  for (const [index, sheetName] of workbook.SheetNames.entries()) {
     const worksheet = workbook.Sheets[sheetName];
     const range = worksheet['!ref'] ? XLSX.utils.decode_range(worksheet['!ref']) : { s: { r: 0, c: 0 }, e: { r: 0, c: 0 } };
     const rowLimit = Math.min(range.e.r + 1, MAX_IMPORT_ROWS);
     const colLimit = Math.min(range.e.c + 1, MAX_IMPORT_COLS);
     const sheet = emptySheet(sheetName, Math.max(rowLimit + 50, 1000), Math.max(colLimit + 5, 26));
+    if (workbook.Workbook?.Sheets?.[index]?.Hidden) sheet.hidden = 1;
     if (range.e.r + 1 > rowLimit || range.e.c + 1 > colLimit) {
       const extent = sheetJsContentExtent(worksheet);
       recordTruncation(data, { sheet: sheetName, rows: extent.rows, columns: extent.columns, keptRows: rowLimit, keptColumns: colLimit });
@@ -295,7 +309,11 @@ function sheetJsToWorkbook(buffer: ArrayBuffer, name: string): WorkbookData {
         if (!cell) continue;
         const entry: CellValue = {};
         if (cell.f) entry.f = `=${cell.f}`;
-        if (cell.t === 'n') { entry.v = cell.v as number; entry.t = 2; }
+        if (cell.t === 'n') {
+          entry.v = cell.v as number;
+          if (workbook.Workbook?.WBProps?.date1904 && typeof entry.v === 'number' && cell.z && calendarFormat(String(cell.z))) entry.v += DATE_1904_OFFSET;
+          entry.t = 2;
+        }
         else if (cell.t === 'b') { entry.v = cell.v ? 1 : 0; entry.t = 3; }
         else if (cell.t === 'd') { entry.v = dateToSerial(cell.v as Date); entry.t = 2; }
         else if (cell.t === 'e') entry.v = cell.w ?? '#ERROR!';
@@ -331,20 +349,17 @@ function sheetJsToWorkbook(buffer: ArrayBuffer, name: string): WorkbookData {
     data.sheetOrder.push(sheet.id);
     data.sheets[sheet.id] = sheet;
   }
-  if (!data.sheetOrder.length) return emptyWorkbook(name);
+  if (!data.sheetOrder.length) throw new Error('Bảng tính không có trang tính.');
   return data;
 }
-
-const isZip = (bytes: Uint8Array) => bytes[0] === 0x50 && bytes[1] === 0x4b;
 
 export async function readSpreadsheet(buffer: ArrayBuffer, fileName: string): Promise<WorkbookData> {
   const name = fileName.replace(/\.[^.]+$/, '') || 'Bảng tính';
   const extension = fileName.split('.').pop()?.toLowerCase() ?? '';
-  const bytes = new Uint8Array(buffer);
+  if (!buffer.byteLength) throw new Error('Tệp trống, không có dữ liệu để mở.');
   if (extension === 'csv' || extension === 'tsv' || extension === 'txt') return delimitedToWorkbook(buffer, name, extension);
-  if (isZip(bytes) && (extension === 'xlsx' || extension === 'xlsm' || extension === '')) {
-    const zip = await JSZip.loadAsync(bytes).catch(() => undefined);
-    if (!zip) return sheetJsToWorkbook(buffer, name);
+  const zip = await openSpreadsheetPackage(buffer, extension || 'xlsx');
+  if (zip && (extension === 'xlsx' || extension === 'xlsm' || extension === '')) {
     let data: WorkbookData;
     try {
       data = await excelJsToWorkbook(buffer, name, zip);

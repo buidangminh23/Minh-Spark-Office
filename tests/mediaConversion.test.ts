@@ -99,6 +99,37 @@ test('positioned text joins words and keeps blank table cells aligned', () => {
   assert.deepEqual(mediaTextTable(lines), [['A B', 'Amount'], ['', '123']]);
 });
 
+test('right aligned amounts stay in one column even when the integer widths differ', () => {
+  const entries = ['Amount', '1000000', '90', '2700', '30000000000'];
+  const lines = entries.flatMap((text, index) => [
+    line('Item ' + index, 16, index * 20),
+    line(text, 390 - text.length * 7, index * 20, text.length * 7),
+  ]);
+  assert.deepEqual(mediaTextTable(lines), entries.map((text, index) => ['Item ' + index, text]));
+});
+
+test('editable Word export separates the title and footer from the table and preserves scans without text', async () => {
+  const page = { ...sample, lines: [line('INVOICE', 130, 0), ...sample.lines, line('Footer', 70, 80)] };
+  const result = await buildMediaTextResult([page, { ...sample, image: png, lines: [] },
+    { ...sample, image: png, lines: [line('3', 288, 810)], scanned: true, ocrLines: [] }], 'docx', 'Receipt');
+  const zip = await JSZip.loadAsync(await result.files[0].blob.arrayBuffer());
+  const xml = await zip.file('word/document.xml')!.async('string');
+  assert.equal((xml.match(/<w:sectPr/g) ?? []).length, 3);
+  assert.equal((xml.match(/<wp:inline/g) ?? []).length, 2);
+  assert.equal((xml.match(/<w:tc>/g) ?? []).length, 4);
+  assert.match(xml, /INVOICE.*<w:tbl>.*Nguyễn Văn A.*<\/w:tbl>.*Footer/s);
+  assert.match(result.warnings.join(' '), /trang 2, 3/);
+});
+
+test('editable Word avoids invalid wide tables without discarding text', async () => {
+  const lines = Array.from({ length: 128 }, (_, i) => line('Cell' + i, i % 64 * 65, Math.floor(i / 64) * 30));
+  const result = await buildMediaTextResult([{ ...sample, lines }], 'docx', 'Wide');
+  const zip = await JSZip.loadAsync(await result.files[0].blob.arrayBuffer());
+  const xml = await zip.file('word/document.xml')!.async('string');
+  assert.doesNotMatch(xml, /<w:tbl>/);
+  assert.match(xml, /Cell0.*Cell127/s);
+});
+
 test('text conversion keeps Vietnamese and escapes active HTML', async () => {
   const pages = [sample, { ...sample, lines: [line('<script>alert(1)</script>', 20, 20)] }];
   const text = await buildMediaTextResult(pages, 'txt', 'Sample');
@@ -137,6 +168,8 @@ test('layout DOCX embeds pages with original page dimensions', async () => {
   assert.match(xml, /w:w="11900" w:h="16840"/);
   assert.match(xml, /w:w="16840" w:h="11900"/);
   assert.equal((xml.match(/<w:drawing>/g) ?? []).length, 2);
+  assert.equal((xml.match(/<wp:inline/g) ?? []).length, 2);
+  assert.doesNotMatch(xml, /behindDoc="1"/);
   assert.ok(Object.keys(zip.files).some((name) => name.startsWith('word/media/') && name.endsWith('.png')));
   assert.match(result.warnings.join(' '), /không chỉnh sửa riêng/);
 });

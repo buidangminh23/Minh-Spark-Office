@@ -116,6 +116,7 @@ fn open_app_window(app: &AppHandle, features: NewWindowFeatures) -> NewWindowRes
     let Ok(blank) = "about:blank".parse() else {
         return NewWindowResponse::Deny;
     };
+    let handle = app.clone();
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(blank))
         .window_features(features)
         .title("Office 23")
@@ -125,7 +126,13 @@ fn open_app_window(app: &AppHandle, features: NewWindowFeatures) -> NewWindowRes
         .disable_drag_drop_handler()
         .on_web_resource_request(correct_asset_content_type)
         .on_navigation(|url| url.as_str() == "about:blank" || is_app_url(url))
-        .on_new_window(|url, _| open_externally(&url))
+        .on_new_window(move |url, features| {
+            if is_app_url(&url) && url.path() == "/office-layout.html" {
+                open_app_window(&handle, features)
+            } else {
+                open_externally(&url)
+            }
+        })
         .on_document_title_changed(|window, title| {
             let _ = window.set_title(&title);
         });

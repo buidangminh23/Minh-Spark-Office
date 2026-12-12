@@ -181,6 +181,58 @@ test('xlsx exports its Normal font and preserves fractional character widths ind
   assert.deepEqual(again.columnData, sheet.columnData);
 });
 
+test('opening invalid or empty spreadsheets never creates a new blank workbook', async () => {
+  const zip = new JSZip();
+  zip.file('word/document.xml', '<document/>');
+  const unrelated = await zip.generateAsync({ type: 'arraybuffer' });
+  for (const name of ['data.xlsx', 'data.xlsm', 'data.xlsb', 'data.xls', 'data.ods']) {
+    await assert.rejects(importSpreadsheet(new ArrayBuffer(0), name), /trống/);
+    await assert.rejects(importSpreadsheet(new TextEncoder().encode('invalid').buffer, name));
+    await assert.rejects(importSpreadsheet(unrelated, name));
+  }
+  const blank = new ExcelJS.Workbook();
+  blank.addWorksheet('Blank');
+  const data = await importSpreadsheet(await blank.xlsx.writeBuffer() as ArrayBuffer, 'blank.xlsx');
+  assert.equal(data.sheets[data.sheetOrder[0]].name, 'Blank');
+});
+
+for (const bookType of ['xls', 'xlsb', 'xlsx'] as const) {
+  test(bookType + ' preserves 1904 calendar dates, durations, ordinary numbers and hidden worksheets on open and save', async () => {
+    const book = XLSX.utils.book_new();
+    const sheet = XLSX.utils.aoa_to_sheet([[43200.5, 43200, 1.5]]);
+    sheet.A1.z = 'yyyy-mm-dd hh:mm';
+    sheet.C1.z = '[h]:mm';
+    XLSX.utils.book_append_sheet(book, sheet, 'Calendar');
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['Hidden value']]), 'Private');
+    book.Workbook = { WBProps: { date1904: true }, Sheets: [{ Hidden: 0 }, { Hidden: 1 }] };
+    const bytes = XLSX.write(book, { type: 'array', bookType });
+    const data = await importSpreadsheet(bytes, 'sample.' + bookType);
+    const visible = data.sheets[data.sheetOrder[0]];
+    assert.equal(formatCellDisplay(data, visible.cellData[0][0]), '2022-04-11 12:00');
+    assert.equal(visible.cellData[0][1].v, 43200);
+    assert.equal(visible.cellData[0][2].v, 1.5);
+    assert.equal(data.sheets[data.sheetOrder[1]].hidden, 1);
+    const saved = XLSX.read(await (await exportWorkbookToXlsx(data)).arrayBuffer());
+    assert.equal(saved.Sheets.Calendar.A1.w, '2022-04-11 12:00');
+    assert.equal(saved.Workbook?.Sheets?.[1].Hidden, 1);
+    assert.equal(saved.Sheets.Private.A1.v, 'Hidden value');
+  });
+}
+
+test('ExcelJS date1904=1 does not double shift calendar dates or move durations', async () => {
+  const book = new ExcelJS.Workbook();
+  book.properties.date1904 = true;
+  const sheet = book.addWorksheet('Dates');
+  sheet.getCell('A1').value = new Date('2022-04-11T00:00:00Z');
+  sheet.getCell('A1').numFmt = 'yyyy-mm-dd';
+  sheet.getCell('B1').value = 1.5;
+  sheet.getCell('B1').numFmt = '[h]:mm';
+  const data = await importSpreadsheet(await book.xlsx.writeBuffer() as ArrayBuffer, 'date.xlsx');
+  const cells = data.sheets[data.sheetOrder[0]].cellData[0];
+  assert.equal(formatCellDisplay(data, cells[0]), '2022-04-11');
+  assert.equal(cells[1].v, 1.5);
+});
+
 test('importSpreadsheet reports rows dropped beyond the import limit', async () => {
   const lines = Array.from({ length: 20005 }, (_, i) => String(i + 1));
   const buffer = new TextEncoder().encode(lines.join('\n')).buffer as ArrayBuffer;

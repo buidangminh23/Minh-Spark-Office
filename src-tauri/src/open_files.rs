@@ -8,9 +8,13 @@ use tauri::{Emitter, Manager};
 
 const MAX_PENDING: usize = 16;
 const EXTENSIONS: &[&str] = &[
-    "docx", "xlsx", "xlsm", "xls", "csv", "tsv", "pdf", "pptx", "ppt", "txt", "md",
-    "markdown", "png", "jpg", "jpeg", "jfif", "jpe", "webp", "gif", "svg", "svgz", "bmp",
-    "dib", "ico", "avif", "tiff", "tif", "heic", "heif",
+    "docx", "doc", "dot", "dotx", "docm", "dotm", "odt", "ott", "fodt", "rtf",
+    "txt", "md", "html", "htm", "xhtml", "epub", "xlsx", "xls", "xlt", "xltx",
+    "xlsm", "xltm", "xlsb", "ods", "ots", "fods", "csv", "tsv", "json", "xml",
+    "slk", "dif", "dbf", "numbers", "pptx", "ppt", "pps", "pot", "ppsx", "potx",
+    "pptm", "ppsm", "potm", "odp", "otp", "fodp", "pdf", "png", "jpg", "jpeg",
+    "jfif", "jpe", "webp", "gif", "svg", "svgz", "bmp", "dib", "ico", "avif",
+    "tiff", "tif", "heic", "heif", "xht", "markdown", "tab", "sylk",
 ];
 
 #[derive(Default)]
@@ -292,7 +296,7 @@ mod tests {
     #[test]
     fn rejects_unsupported_relative_and_remote_paths() {
         assert!(!supported_local_path(Path::new("relative.docx")));
-        assert!(!supported_local_path(&fixture("legacy.doc")));
+        assert!(supported_local_path(&fixture("legacy.doc")));
         assert!(!supported_local_path(&fixture("script.exe")));
         assert!(supported_local_path(&fixture("sample.XLSX")));
         assert!(supported_local_path(&fixture("sample.PNG")));

@@ -11,6 +11,9 @@ export type OcrPage = { text: string; width: number; height: number; confidence:
 
 const MAX_OCR_PIXELS = 25_000_000;
 const IDLE_TIMEOUT = 30_000;
+const MIN_PAGE_CONFIDENCE = 70;
+const ACCENT_CHECK_CONFIDENCE = 93;
+const MAX_ACCENT_CHECK_LINES = 12;
 let activeWorker: OcrWorker | null = null;
 let startingWorker: Promise<OcrWorker> | null = null;
 let queue: Promise<unknown> = Promise.resolve();
@@ -38,6 +41,7 @@ export async function releaseConversionOcr(): Promise<void> {
   progress = undefined;
   const worker = activeWorker;
   activeWorker = null;
+  startingWorker = null;
   if (worker) await worker.terminate();
 }
 
@@ -78,7 +82,7 @@ async function getWorker(): Promise<OcrWorker> {
         await worker.terminate();
         throw error;
       }
-    })().finally(() => { startingWorker = null; });
+    })().finally(() => { if (generation === startGeneration) startingWorker = null; });
   }
   return startingWorker;
 }
@@ -167,6 +171,67 @@ async function recognizeWithVietOcrPage(gray: GrayImage, options: ConversionOpti
   return { text: lines.map((line) => line.text).join('\n'), width: page.width, height: page.height, confidence: page.confidence, lines, words: [], engine: 'vietocr', angle: page.angle };
 }
 
+const readableCharacters = (page: OcrPage) => page.lines.reduce((count, line) => count + line.text.replace(/[^\p{L}\p{N}]/gu, '').length, 0);
+const hasAccents = (text: string) => /[\p{M}Đđ]/u.test(text.normalize('NFD'));
+const baseText = (text: string) => text.normalize('NFD').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+function reconcileAccents(first: OcrPage, second: OcrPage): OcrPage {
+  const lines = first.lines.map((line) => {
+    if (line.words.length || !hasAccents(line.text)) return line;
+    const { x0, y0, x1, y1 } = line.bbox;
+    const key = baseText(line.text);
+    const match = second.lines.find(({ bbox, confidence, text }) =>
+      confidence > line.confidence && confidence >= MIN_PAGE_CONFIDENCE
+      && Math.min(x1, bbox.x1) - Math.max(x0, bbox.x0) >= (x1 - x0) / 2
+      && Math.min(y1, bbox.y1) - Math.max(y0, bbox.y0) >= (y1 - y0) / 2
+      && baseText(text) === key);
+    if (!match) return line;
+    const letters = match.text.normalize('NFC').match(/\p{L}/gu) ?? [];
+    let index = 0;
+    const text = line.text.normalize('NFC').replace(/\p{L}/gu, (letter) => {
+      const replacement = letters[index++];
+      if (!replacement || replacement.normalize('NFD').length < letter.normalize('NFD').length) return letter;
+      return letter === letter.toUpperCase() ? replacement.toUpperCase() : replacement.toLowerCase();
+    });
+    return text === line.text ? line : { ...line, text };
+  });
+  return lines.some((line, i) => line !== first.lines[i]) ? { ...first, lines, text: lines.map((line) => line.text).join('\n') } : first;
+}
+
+export async function recognizeWithFallback(primary: () => Promise<OcrPage>, fallback: () => Promise<OcrPage>, options: ConversionOptions = {}): Promise<OcrPage> {
+  checkConversionAbort(options);
+  let first: OcrPage;
+  try {
+    first = await primary();
+  } catch (error) {
+    checkConversionAbort(options);
+    if (error instanceof Error && error.name === 'AbortError') throw error;
+    const fallbackReason = error instanceof Error ? error.message : String(error);
+    const page = await fallback();
+    checkConversionAbort(options);
+    return { ...page, fallbackReason };
+  }
+  checkConversionAbort(options);
+  const characters = readableCharacters(first);
+  const sparse = characters <= 4 && Math.max(first.width, first.height) >= 1000;
+  const checkAccents = first.lines.length <= MAX_ACCENT_CHECK_LINES
+    && first.lines.some((line) => line.confidence < ACCENT_CHECK_CONFIDENCE && hasAccents(line.text));
+  if (characters && !sparse && !checkAccents && first.confidence >= MIN_PAGE_CONFIDENCE) return first;
+  try {
+    const second = await fallback();
+    checkConversionAbort(options);
+    const recovered = readableCharacters(second);
+    if (!characters) return recovered ? second : first;
+    if (sparse && recovered >= characters + 4 && second.confidence >= MIN_PAGE_CONFIDENCE) return second;
+    if (first.confidence >= MIN_PAGE_CONFIDENCE) return reconcileAccents(first, second);
+    return recovered >= characters / 2 && second.confidence > first.confidence ? second : first;
+  } catch (error) {
+    checkConversionAbort(options);
+    if (!characters || (error instanceof Error && error.name === 'AbortError')) throw error;
+    return first;
+  }
+}
+
 export function recognizeImage(source: string | Blob, options: ConversionOptions = {}): Promise<OcrPage> {
   if (options.signal?.aborted) return Promise.reject(options.signal.reason ?? abortError());
   const task = queue.catch(() => {}).then(async () => {
@@ -180,17 +245,9 @@ export function recognizeImage(source: string | Blob, options: ConversionOptions
       if (!context) throw new Error('Không khởi tạo được ảnh để nhận dạng chữ.');
       const gray = rgbaToGray(context.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
       canvas.width = canvas.height = 0;
-      let fallbackReason: string | undefined;
-      if (shouldUseVietOcr()) {
-        try {
-          return await recognizeWithVietOcrPage(gray, options);
-        } catch (error) {
-          if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
-          fallbackReason = error instanceof Error ? error.message : String(error);
-        }
-      }
-      const page = await recognizeWithTesseract(gray, options);
-      return fallbackReason ? { ...page, fallbackReason } : page;
+      const fallback = () => recognizeWithTesseract(gray, options);
+      if (!shouldUseVietOcr()) return await fallback();
+      return await recognizeWithFallback(() => recognizeWithVietOcrPage(gray, options), fallback, options);
     } catch (error) {
       await releaseConversionOcr();
       if (options.signal?.aborted) throw options.signal.reason ?? abortError();

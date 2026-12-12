@@ -1,23 +1,25 @@
-import { isImageFile } from './imageFormatNames';
+import { conversionSourceKind } from './conversionRegistry';
+import { conversionAliases, withConversionExtension } from './conversionAliases';
 import { decodeDelimitedBytes } from './delimitedTable';
 
 export type ImportFormat = 'word' | 'text' | 'spreadsheet' | 'pdf' | 'presentation' | 'image';
 export type ImportTarget = { format: ImportFormat; editor: 'doc' | 'sheet' | 'pdf' | 'slide' | 'image' };
-export type ImportConversion = { source: string; target: 'docx' | 'pptx' };
+export type ImportConversion = { source: string; target: 'docx' | 'pptx' | 'xlsx' | 'xlsm' | 'html' };
 
 const OLE_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const RTF_SIGNATURE = '{\\rtf';
-const CONVERTED_FORMATS: Record<string, ImportConversion['target']> = { odt: 'docx', rtf: 'docx', epub: 'docx', odp: 'pptx', ppsx: 'pptx', potx: 'pptx' };
 const LEGACY_FORMATS: Record<string, ImportConversion['target']> = { doc: 'docx', ppt: 'pptx' };
 
 export function importTargetOf(fileName: string): ImportTarget | null {
-  if (/\.(docx|doc|odt|rtf|epub)$/i.test(fileName)) return { format: 'word', editor: 'doc' };
-  if (/\.(txt|md|markdown|html|htm)$/i.test(fileName)) return { format: 'text', editor: 'doc' };
-  if (/\.(xlsx|xlsm|xlsb|xls|ods|csv|tsv)$/i.test(fileName)) return { format: 'spreadsheet', editor: 'sheet' };
-  if (/\.pdf$/i.test(fileName)) return { format: 'pdf', editor: 'pdf' };
-  if (/\.(pptx|ppt|ppsx|potx|odp)$/i.test(fileName)) return { format: 'presentation', editor: 'slide' };
-  if (isImageFile(fileName)) return { format: 'image', editor: 'image' };
-  return null;
+  const editor = conversionSourceKind(fileName);
+  switch (editor) {
+    case 'doc': return { format: /\.(txt|md|markdown|html?|xhtml|xht)$/i.test(fileName) ? 'text' : 'word', editor };
+    case 'sheet': return { format: 'spreadsheet', editor };
+    case 'slide': return { format: 'presentation', editor };
+    case 'pdf': return { format: 'pdf', editor };
+    case 'image': return { format: 'image', editor };
+    default: return null;
+  }
 }
 
 export const isOleContainer = (bytes: Uint8Array) =>
@@ -26,12 +28,26 @@ export const isOleContainer = (bytes: Uint8Array) =>
 const isRtf = (bytes: Uint8Array) => new TextDecoder().decode(bytes.subarray(0, 64)).trimStart().startsWith(RTF_SIGNATURE);
 
 export function importConversionOf(fileName: string, bytes: Uint8Array): ImportConversion | null {
-  const source = /\.([^.]+)$/.exec(fileName)?.[1].toLowerCase() ?? '';
+  const extension = /\.([^.]+)$/.exec(fileName)?.[1].toLowerCase() ?? '';
+  const source = Object.hasOwn(conversionAliases, extension) ? conversionAliases[extension] : extension;
   if (Object.hasOwn(LEGACY_FORMATS, source)) {
     if (isOleContainer(bytes)) return { source, target: LEGACY_FORMATS[source] };
     return source === 'doc' && isRtf(bytes) ? { source: 'rtf', target: 'docx' } : null;
   }
-  return Object.hasOwn(CONVERTED_FORMATS, source) ? { source, target: CONVERTED_FORMATS[source] } : null;
+  switch (importTargetOf(fileName)?.format) {
+    case 'word': return ['docx', 'docm', 'dotm'].includes(source) ? null : { source, target: 'docx' };
+    case 'presentation': return ['pptx', 'pptm', 'ppsm', 'potm'].includes(source) ? null : { source, target: 'pptx' };
+    case 'text': return source === 'xhtml' ? { source, target: 'html' } : null;
+    case 'spreadsheet':
+      if (['xlsx', 'xlsm', 'xlsb', 'xls', 'ods', 'csv', 'tsv'].includes(source)) return null;
+      return { source, target: source === 'xltm' ? 'xlsm' : 'xlsx' };
+    default: return null;
+  }
+}
+
+export function importReaderName(fileName: string, conversion: ImportConversion | null) {
+  if (conversion) return withConversionExtension(fileName, conversion.target);
+  return /\.tab$/i.test(fileName) ? withConversionExtension(fileName, 'tsv') : fileName;
 }
 
 export const decodeTextFile = (bytes: Uint8Array) =>

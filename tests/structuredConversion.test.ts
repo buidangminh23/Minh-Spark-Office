@@ -5,6 +5,24 @@ import * as XLSX from 'xlsx';
 import { jsonToMarkdown } from '../src/lib/docxConvert.ts';
 import { renderMarkdown, extractTable } from '../src/addins/markdown.ts';
 import { convertOfficeFile, exportConversionDocument } from '../src/lib/officeConversion.ts';
+import { jsonToText } from '../src/lib/docOtherFormats.ts';
+
+test('table paragraphs and hard breaks do not silently concatenate numeric values in TXT', () => {
+  const content = [
+    { type: 'paragraph', content: [{ type: 'text', text: '123' }] },
+    { type: 'paragraph', content: [{ type: 'text', text: '456' }, { type: 'hardBreak' }, { type: 'text', text: '789' }] },
+  ];
+  const table = { type: 'table', content: [{ type: 'tableRow', content: [{ type: 'tableCell', content }] }] };
+  assert.equal(jsonToText({ type: 'doc', content: [table] }), '123\n456\n789\n');
+});
+
+test('TXT page separators and control characters never invalidate EPUB chapter XML', async () => {
+  const source = new File(['Alpha\n\f\nBeta\u0000\u000b🎉'], 'Pages.txt');
+  const { files } = await convertOfficeFile(source, 'epub');
+  const zip = await JSZip.loadAsync(await files[0].blob.arrayBuffer());
+  const chapter = await zip.file('OEBPS/c1.xhtml')!.async('string');
+  assert.match(chapter, /<p>Alpha<\/p><p>Beta🎉<\/p>/);
+});
 
 test('JSON records retain boolean and number types, large IDs, nested values and missing columns', async () => {
   const source = new File(['[{"ID":12345678901234567890,"Active":true,"Value":2.5},{"Value":4,"Other":{"label":"001","list":[1,2]}}]'], 'Items.json');

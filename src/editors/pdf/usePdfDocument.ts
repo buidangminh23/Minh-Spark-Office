@@ -36,10 +36,11 @@ export function usePdfDocument(dataUrl: string | undefined): PdfDocumentState {
         return;
       }
       try {
+        if (cancelled) return;
         const loading = renderer.openPdfDocument(dataUrl);
         close = loading.close;
-        if (cancelled) return void close();
         const { doc } = await loading.opened;
+        if (cancelled) return;
         const sizes = await renderer.readPageSizes(doc);
         if (!cancelled) setState({ status: 'ready', doc, sizes });
       } catch {

@@ -6,7 +6,15 @@
     "icon": ["icons/128x128.png", "icons/icon.icns"],
     "fileAssociations": [
       {
-        "ext": ["docx", "xlsx", "xlsm", "xls", "csv", "tsv", "pdf", "txt", "md", "pptx", "ppt"],
+        "ext": [
+          "docx", "doc", "dot", "dotx", "docm", "dotm", "odt", "ott", "fodt", "rtf",
+          "txt", "md", "html", "htm", "xhtml", "epub", "xlsx", "xls", "xlt", "xltx",
+          "xlsm", "xltm", "xlsb", "ods", "ots", "fods", "csv", "tsv", "json", "xml",
+          "slk", "dif", "dbf", "numbers", "pptx", "ppt", "pps", "pot", "ppsx", "potx",
+          "pptm", "ppsm", "potm", "odp", "otp", "fodp", "pdf", "png", "jpg", "jpeg",
+          "jfif", "jpe", "webp", "gif", "svg", "svgz", "bmp", "dib", "ico", "avif",
+          "tiff", "tif", "heic", "heif", "xht", "markdown", "tab", "sylk"
+        ],
         "name": "Office documents",
         "role": "Editor",
         "rank": "Alternate"

@@ -11,3 +11,23 @@ export async function openOfficeZip(buffer: ArrayBuffer) {
   }
   return zip;
 }
+
+export async function openSpreadsheetPackage(buffer: ArrayBuffer, extension: string) {
+  const invalid = () => new Error('Nội dung tệp không khớp với định dạng ' + extension.toUpperCase() + '.');
+  if (extension === 'xls') {
+    const header = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 1024));
+    const ole = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1].every((byte, i) => header[i] === byte);
+    const biff = header[0] === 9 && [0, 2, 4, 8].includes(header[1]);
+    if (!ole && !biff && !/<(?:html|table|(?:\w+:)?Workbook)\b/i.test(new TextDecoder().decode(header))) throw invalid();
+    return null;
+  }
+  if (!['xlsx', 'xlsm', 'xlsb', 'ods'].includes(extension)) return null;
+  const zip = await openOfficeZip(buffer);
+  if (extension === 'ods') {
+    if (!zip.file('content.xml') || await zip.file('mimetype')?.async('string') !== 'application/vnd.oasis.opendocument.spreadsheet') throw invalid();
+  } else {
+    const suffix = extension === 'xlsb' ? 'bin' : 'xml';
+    if (!zip.file('[Content_Types].xml') || !zip.file('xl/workbook.' + suffix) || !zip.file(/^xl\/worksheets\/[^/]+\.(?:xml|bin)$/i).length) throw invalid();
+  }
+  return zip;
+}

@@ -132,6 +132,8 @@ const NO_PDF_MESSAGE = 'Tài liệu này chưa có tệp PDF. Bấm "Mở tệp 
 
 type ConvertTarget = 'text' | 'image';
 
+const initialOcrResult = () => ({ warnings: [] as string[], progress: '', error: '', busy: false, completed: false });
+
 function bytesBlob(bytes: Uint8Array | string, type: string) {
   return new Blob([bytes as BlobPart], { type });
 }
@@ -241,7 +243,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
   const [showConvertModal, setShowConvertModal] = useState<ConvertTarget | null>(null);
   const [showOcrModal, setShowOcrModal] = useState(false);
   const [ocrScope, setOcrScope] = useState<'all' | 'current'>('all');
-  const [ocrResult, setOcrResult] = useState<{ warnings: string[]; progress: string; error: string; busy: boolean; completed: boolean }>({ warnings: [], progress: '', error: '', busy: false, completed: false });
+  const [ocrResult, setOcrResult] = useState(initialOcrResult);
   const ocrController = useRef<AbortController | null>(null);
   const [editablePages, setEditablePages] = useState<EditablePdfPage[]>([]);
   const [editOcrText, setEditOcrText] = useState(true);
@@ -457,6 +459,11 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
     markDirty();
   };
 
+  const openOcr = () => {
+    setOcrResult(initialOcrResult());
+    setShowOcrModal(true);
+  };
+
   const closeOcr = () => {
     ocrController.current?.abort();
     setShowOcrModal(false);
@@ -478,7 +485,11 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
         onProgress: (progress) => { if (!controller.signal.aborted) setOcrResult((current) => ({ ...current, progress })); },
       });
       if (controller.signal.aborted || pdfDataUrlRef.current !== source) return;
-      if (!result.pages && !editablePages.length) throw new Error('Không nhận dạng được vùng chữ để chỉnh sửa. Tệp gốc được giữ nguyên.');
+      const alreadyEditable = editablePages.some((page) => ocrScope === 'all' || page.pageIndex === currentPage - 1);
+      if (!result.pages && !alreadyEditable) {
+        setOcrResult({ ...initialOcrResult(), warnings: result.warnings, error: 'Không nhận dạng được vùng chữ để chỉnh sửa. Tệp gốc được giữ nguyên.' });
+        return;
+      }
       if (result.pages) await applyPdfBytes(result.bytes);
       setEditOcrText(true);
       setOcrResult({ warnings: result.warnings, progress: 'Đã tạo chữ PDF chỉnh sửa được. Bấm vào vùng chữ trên trang để sửa.', error: '', busy: false, completed: true });
@@ -1175,7 +1186,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
 
                   <button
                     className="ribbon-btn-large"
-                    onClick={() => { setOcrResult({ warnings: [], progress: '', error: '', busy: false, completed: false }); setShowOcrModal(true); }}
+                    onClick={openOcr}
                     title="Nhận dạng chữ quang học OCR từ tài liệu scan"
                   >
                     <ScanText size={20} color="#7c3aed" />
@@ -1531,7 +1542,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
 
               <div className="ribbon-section">
                 <div className="ribbon-controls">
-                  <button className="ribbon-btn-large" onClick={() => setShowOcrModal(true)} title="Nhận dạng chữ từ tài liệu scan">
+                  <button className="ribbon-btn-large" onClick={openOcr} title="Nhận dạng chữ từ tài liệu scan">
                     <ScanText size={20} color="#7c3aed" />
                     <span className="pdf-ribbon-label">OCR</span>
                   </button>

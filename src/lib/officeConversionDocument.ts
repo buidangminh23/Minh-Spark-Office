@@ -6,7 +6,15 @@ export function escapeConversionHtml(value: string): string {
 }
 
 export function textConversionDocument(text: string): JSONContent {
-  return { type: 'doc', content: text.replace(/\r\n?/g, '\n').split('\n').map((line) => ({ type: 'paragraph', content: line ? [{ type: 'text', text: line }] : [] })) };
+  const content: JSONContent[] = [];
+  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+    if (!line) content.push({ type: 'paragraph', content: [] });
+    for (const [index, part] of line.split('\f').entries()) {
+      if (index) content.push({ type: 'pageBreak' });
+      if (part) content.push({ type: 'paragraph', content: [{ type: 'text', text: part }] });
+    }
+  }
+  return { type: 'doc', content };
 }
 
 export function conversionNodeText(node: JSONContent): string {

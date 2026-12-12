@@ -58,239 +58,38 @@ export function formatAspectRatio(width: number, height: number): string {
   return `${decimal.toFixed(2)}:1`;
 }
 
-function decodeBaselineTiff(bytes: Uint8Array): string | null {
-  if (bytes.length < 8) return null;
-  const isLittle = bytes[0] === 0x49 && bytes[1] === 0x49;
-  const isBig = bytes[0] === 0x4d && bytes[1] === 0x4d;
-  if (!isLittle && !isBig) return null;
-
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const magic = view.getUint16(2, isLittle);
-  if (magic !== 42) return null;
-
-  const ifdOffset = view.getUint32(4, isLittle);
-  if (ifdOffset + 2 > bytes.length) return null;
-
-  const numEntries = view.getUint16(ifdOffset, isLittle);
-  let width = 0;
-  let height = 0;
-  let bitsPerSample = 8;
-  let samplesPerPixel = 1;
-  let stripOffsets: number[] = [];
-  let stripByteCounts: number[] = [];
-  let rowsPerStrip = 0;
-  let compression = 1;
-  let photometric = 1;
-
-  for (let i = 0; i < numEntries; i++) {
-    const entryOffset = ifdOffset + 2 + i * 12;
-    if (entryOffset + 12 > bytes.length) break;
-    const tag = view.getUint16(entryOffset, isLittle);
-    const type = view.getUint16(entryOffset + 2, isLittle);
-    const count = view.getUint32(entryOffset + 4, isLittle);
-    const valOrOffset = view.getUint32(entryOffset + 8, isLittle);
-
-    const getVal = () => {
-      if (type === 3) return view.getUint16(entryOffset + 8, isLittle);
-      return valOrOffset;
-    };
-
-    switch (tag) {
-      case 256:
-        width = getVal();
-        break;
-      case 257:
-        height = getVal();
-        break;
-      case 258:
-        bitsPerSample = getVal();
-        break;
-      case 259:
-        compression = getVal();
-        break;
-      case 262:
-        photometric = getVal();
-        break;
-      case 273: {
-        if (count === 1) {
-          stripOffsets = [valOrOffset];
-        } else {
-          stripOffsets = [];
-          for (let s = 0; s < count; s++) {
-            const pos = valOrOffset + s * (type === 3 ? 2 : 4);
-            if (pos + 4 <= bytes.length) {
-              stripOffsets.push(
-                type === 3
-                  ? view.getUint16(pos, isLittle)
-                  : view.getUint32(pos, isLittle)
-              );
-            }
-          }
-        }
-        break;
-      }
-      case 277:
-        samplesPerPixel = getVal();
-        break;
-      case 278:
-        rowsPerStrip = getVal();
-        break;
-      case 279: {
-        if (count === 1) {
-          stripByteCounts = [valOrOffset];
-        } else {
-          stripByteCounts = [];
-          for (let s = 0; s < count; s++) {
-            const pos = valOrOffset + s * (type === 3 ? 2 : 4);
-            if (pos + 4 <= bytes.length) {
-              stripByteCounts.push(
-                type === 3
-                  ? view.getUint16(pos, isLittle)
-                  : view.getUint32(pos, isLittle)
-              );
-            }
-          }
-        }
-        break;
-      }
-    }
-  }
-
-  if (
-    width <= 0 ||
-    height <= 0 ||
-    compression !== 1 ||
-    stripOffsets.length === 0
-  ) {
-    return null;
-  }
-
-  if (bitsPerSample !== 8) return null;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  const imgData = ctx.createImageData(width, height);
-  const data = imgData.data;
-
-  let currentY = 0;
-  const rps = rowsPerStrip || height;
-
-  for (let s = 0; s < stripOffsets.length; s++) {
-    const offset = stripOffsets[s];
-    const rowsInStrip = Math.min(rps, height - currentY);
-    let srcIdx = offset;
-
-    for (let r = 0; r < rowsInStrip; r++) {
-      const y = currentY + r;
-      for (let x = 0; x < width; x++) {
-        const destIdx = (y * width + x) * 4;
-        if (samplesPerPixel >= 3) {
-          const red = bytes[srcIdx++] ?? 0;
-          const green = bytes[srcIdx++] ?? 0;
-          const blue = bytes[srcIdx++] ?? 0;
-          const alpha = samplesPerPixel >= 4 ? bytes[srcIdx++] : 255;
-          data[destIdx] = red;
-          data[destIdx + 1] = green;
-          data[destIdx + 2] = blue;
-          data[destIdx + 3] = alpha;
-        } else {
-          let gray = bytes[srcIdx++] ?? 0;
-          if (photometric === 0) gray = 255 - gray;
-          data[destIdx] = gray;
-          data[destIdx + 1] = gray;
-          data[destIdx + 2] = gray;
-          data[destIdx + 3] = 255;
-        }
-      }
-    }
-    currentY += rowsInStrip;
-  }
-
-  ctx.putImageData(imgData, 0, 0);
-  return canvas.toDataURL('image/png');
-}
-
-export async function readImageFile(
-  input: File | { name: string; bytes: Uint8Array }
-): Promise<{
-  dataUrl: string;
-  mimeType: string;
-  width: number;
-  height: number;
-  size: number;
-  isSvg: boolean;
-}> {
-  const name = input.name;
-  const ext = name.split('.').pop()?.toLowerCase() ?? '';
-  let bytes: Uint8Array;
-  let size: number;
-
-  if (input instanceof File) {
-    const buffer = await input.arrayBuffer();
-    bytes = new Uint8Array(buffer);
-    size = input.size;
-  } else {
-    bytes = input.bytes;
-    size = bytes.byteLength;
-  }
-
-  let mimeType = getImageMimeType(name);
-  let dataUrl = '';
+export async function readImageFile(input: File | { name: string; bytes: Uint8Array }) {
+  const file = input instanceof File ? input : new File([input.bytes as BlobPart], input.name);
+  if (!file.size) throw new Error('Tệp ảnh trống.');
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   const isSvg = ext === 'svg' || ext === 'svgz';
-
-  if (isSvg) {
-    const decoder = new TextDecoder('utf-8');
-    const svgText = decoder.decode(bytes);
-    const encoded = encodeURIComponent(svgText)
-      .replace(/'/g, '%27')
-      .replace(/"/g, '%22');
-    dataUrl = `data:image/svg+xml;charset=utf-8,${encoded}`;
-  } else if (ext === 'tif' || ext === 'tiff') {
-    const decoded = decodeBaselineTiff(bytes);
-    if (decoded) {
-      dataUrl = decoded;
-      mimeType = 'image/png';
-    } else {
-      const blob = new Blob([bytes as unknown as BlobPart], { type: 'image/tiff' });
-      dataUrl = URL.createObjectURL(blob);
+  const size = file.size;
+  if (['heic', 'heif', 'tif', 'tiff'].includes(ext)) {
+    const { imageCanvases } = await import('./mediaConversionImage');
+    for await (const canvas of imageCanvases(file, {}, false, [])) {
+      try {
+        const dataUrl = canvas.toDataURL('image/png');
+        if (!dataUrl.startsWith('data:image/png;')) throw new Error('Không thể tạo ảnh xem trước.');
+        return { dataUrl, mimeType: 'image/png', width: canvas.width, height: canvas.height, size, isSvg };
+      } finally { canvas.width = canvas.height = 0; }
     }
-  } else {
-    dataUrl = await new Promise<string>((resolve, reject) => {
-      const blob = new Blob([bytes as unknown as BlobPart], { type: mimeType });
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
+    throw new Error('Không đọc được trang ảnh.');
   }
-
-  const { width, height } = await new Promise<{ width: number; height: number }>(
-    (resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        resolve({
-          width: img.naturalWidth || 800,
-          height: img.naturalHeight || 600,
-        });
-      };
-      img.onerror = () => {
-        resolve({ width: 800, height: 600 });
-      };
-      img.src = dataUrl;
-    }
-  );
-
-  return {
-    dataUrl,
-    mimeType,
-    width,
-    height,
-    size,
-    isSvg,
-  };
+  const blob = ext === 'svgz' ? await (await import('./mediaConversionImage')).svgzImage(file, {})
+    : ext === 'dib' ? (await import('./mediaConversionRaster')).dibAsBitmap(await file.arrayBuffer())
+    : file.slice(0, size, getImageMimeType(file.name));
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+  const image = new Image();
+  image.src = dataUrl;
+  await image.decode().catch(() => { throw new Error('Không đọc được ảnh. Hãy kiểm tra định dạng và dữ liệu tệp.'); });
+  const { naturalWidth: width, naturalHeight: height } = image;
+  if (!width || !height) throw new Error('Kích thước ảnh không hợp lệ.');
+  return { dataUrl, mimeType: blob.type, width, height, size, isSvg };
 }
 
 export async function exportImageAsPdf(
@@ -315,9 +114,7 @@ export async function exportImageAsPdf(
   } else {
     const img = new Image();
     img.src = dataUrl;
-    await new Promise((r) => {
-      img.onload = r;
-    });
+    await img.decode();
     const canvas = document.createElement('canvas');
     canvas.width = img.naturalWidth || 800;
     canvas.height = img.naturalHeight || 600;

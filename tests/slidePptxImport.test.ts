@@ -254,7 +254,7 @@ test('group shapes, placeholders, theme colours and hand-written slide xml are r
   near(connector.y + connector.height / 2, 68.75, 0.3);
 });
 
-test('custom geometry arcs become bezier curves and a broken file falls back to a title slide', async () => {
+test('custom geometry arcs become bezier curves', () => {
   const xml = parseXml('<a:custGeom><a:pathLst><a:path w="200" h="100"><a:moveTo><a:pt x="0" y="50"/></a:moveTo><a:arcTo wR="100" hR="50" stAng="10800000" swAng="10800000"/><a:lnTo><a:pt x="100" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>');
   const d = customGeometryPath(descendants(xml, 'a:custGeom')[0]);
   assert.ok(d);
@@ -262,12 +262,21 @@ test('custom geometry arcs become bezier curves and a broken file falls back to 
   assert.match(d, /100 50L50 100Z$/);
   assert.equal((d.match(/C/g) ?? []).length, 2);
   assert.match(d, /C[-\d. ]+ 50 0C/);
+});
 
-  const empty = new JSZip();
-  empty.file('readme.txt', 'x');
-  const presentation = await importFromPptx(await empty.generateAsync({ type: 'arraybuffer' }), 'Trống.pptx');
-  assert.equal(presentation.slides.length, 1);
-  assert.ok(presentation.slides[0].elements.length > 0);
+test('opening a corrupt presentation never creates a fake title slide or silently drops a slide', async () => {
+  const zip = new JSZip();
+  zip.file('readme.txt', 'x');
+  const open = async () => importFromPptx(await zip.generateAsync({ type: 'arraybuffer' }), 'Sample.pptx');
+  await assert.rejects(open(), /PowerPoint/);
+  zip.file('ppt/presentation.xml', '<p:presentation><p:sldIdLst><p:sldId r:id="a"/><p:sldId r:id="b"/></p:sldIdLst></p:presentation>');
+  zip.file('ppt/_rels/presentation.xml.rels', '<Relationships><Relationship Id="a" Target="slides/slide1.xml"/><Relationship Id="b" Target="slides/slide2.xml"/></Relationships>');
+  zip.file('ppt/slides/slide1.xml', '<p:sld><p:cSld><p:spTree/></p:cSld></p:sld>');
+  await assert.rejects(open(), /trang chiếu 2/);
+  zip.file('ppt/slides/slide2.xml', '<other/>');
+  await assert.rejects(open(), /trang chiếu 2/);
+  zip.file('ppt/slides/slide2.xml', '<p:sld><p:cSld><p:spTree/></p:cSld></p:sld>');
+  assert.equal((await open()).slides.length, 2);
 });
 
 test('bullet lines export as real bullets and transitions as valid slide xml', () => {

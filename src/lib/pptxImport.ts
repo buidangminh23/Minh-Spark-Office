@@ -1,4 +1,5 @@
-import JSZip from 'jszip';
+import type JSZip from 'jszip';
+import { openOfficeZip } from './openOfficeZip';
 import type {
   ChartSeries,
   ChartType,
@@ -12,7 +13,6 @@ import type {
   TransitionDirection,
   TransitionType,
 } from './slideTypes';
-import { createSlideFromLayout } from './slideTemplates';
 import { child, childrenOf, descendants, localName, parseXml, path, type XmlNode } from './miniXml';
 import { morphModeOf, readSlideAnimations, shapeIdOf } from './pptxAnimations';
 import { shapeFromPrst } from './slideShapes';
@@ -1458,34 +1458,31 @@ async function readNotes(zip: JSZip, notesPath: string | undefined): Promise<str
   return '';
 }
 
-function fallbackPresentation(fileName: string): PresentationData {
-  return {
-    aspectRatio: '16:9',
-    themeId: 'office-classic',
-    title: fileName,
-    slides: [createSlideFromLayout('title', 0, 'office-classic', fileName.replace(/\.[^/.]+$/, ''))],
-  };
-}
-
 export async function importPptxDetailed(
   buffer: ArrayBuffer,
   fileName: string
 ): Promise<{ presentation: PresentationData; report: PptxImportReport }> {
-  const zip = await JSZip.loadAsync(buffer);
+  const zip = await openOfficeZip(buffer).catch((error) => {
+    if (error instanceof Error && /^(Tệp Office|Nội dung giải nén)/.test(error.message)) throw error;
+    throw new Error('Không đọc được tệp PowerPoint. Hãy kiểm tra định dạng và nội dung tệp.', { cause: error });
+  });
   const report: PptxImportReport = { slides: 0, elements: 0, skipped: [] };
   const presentationPath = 'ppt/presentation.xml';
   const presentationDoc = await readXml(zip, presentationPath);
+  if (!child(presentationDoc, 'p:presentation')) throw new Error('Tệp không phải bài trình chiếu PowerPoint hợp lệ.');
   const presentationRels = await readRels(zip, presentationPath);
 
-  let slidePaths = descendants(presentationDoc, 'p:sldId')
-    .map((node) => presentationRels.get(node.attrs['r:id'] ?? '')?.target)
-    .filter((target): target is string => Boolean(target && zip.file(target)));
+  let slidePaths = childrenOf(path(presentationDoc, 'p:presentation', 'p:sldIdLst'), 'p:sldId').map((node, index) => {
+    const target = presentationRels.get(node.attrs['r:id'] ?? '')?.target;
+    if (!target || !zip.file(target)) throw new Error(`Thiếu dữ liệu trang chiếu ${index + 1}.`);
+    return target;
+  });
   if (slidePaths.length === 0) {
     slidePaths = Object.keys(zip.files)
       .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
       .sort((a, b) => parseInt(a.match(/\d+/)![0], 10) - parseInt(b.match(/\d+/)![0], 10));
   }
-  if (slidePaths.length === 0) return { presentation: fallbackPresentation(fileName), report };
+  if (slidePaths.length === 0) throw new Error('Tệp PowerPoint không có trang chiếu để mở.');
 
   const size = descendants(presentationDoc, 'p:sldSz')[0];
   const slideCx = parseInt(size?.attrs.cx ?? '12192000', 10) || 12192000;
@@ -1519,7 +1516,7 @@ export async function importPptxDetailed(
   for (let index = 0; index < slidePaths.length; index++) {
     const partPath = slidePaths[index];
     const root = await readXml(zip, partPath);
-    if (!root) continue;
+    if (!root || !path(root, 'p:sld', 'p:cSld', 'p:spTree')) throw new Error(`Dữ liệu trang chiếu ${index + 1} không hợp lệ.`);
     const rels = await readRels(zip, partPath);
     const layout = await getLayer(relByType(rels, '/slideLayout'));
     const master = await getLayer(layout ? relByType(layout.rels, '/slideMaster') : undefined);
@@ -1587,9 +1584,6 @@ export async function importPptxDetailed(
     });
   }
 
-  if (descendants(presentationDoc, 'p:sldId').length > 0 && slides.length === 0) {
-    return { presentation: fallbackPresentation(fileName), report };
-  }
   report.slides = slides.length;
   report.skipped = [...new Set(report.skipped)];
   return {

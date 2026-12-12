@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import type { JSONContent } from '@tiptap/react';
 import { PAGE_SIZES, type PageSettings } from './storage';
 import { currentAuthorName } from './currentAuthor';
+import { conversionNodeText } from './officeConversionDocument';
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
 
@@ -76,7 +77,7 @@ export function jsonToText(json: JSONContent): string {
       case 'bulletList': return (node.content ?? []).flatMap((item) => listItem(item, `${indent}• `, `${indent}  `));
       case 'orderedList': return (node.content ?? []).flatMap((item, i) => listItem(item, `${indent}${i + 1}. `, `${indent}   `));
       case 'taskList': return (node.content ?? []).flatMap((item) => listItem(item, `${indent}${item.attrs?.checked ? '[x]' : '[ ]'} `, `${indent}    `));
-      case 'table': return (node.content ?? []).map((row) => (row.content ?? []).map((cell) => nodeText(cell).trim()).join('\t'));
+      case 'table': return (node.content ?? []).map((row) => (row.content ?? []).map((cell) => conversionNodeText(cell).trim()).join('\t'));
       case 'codeBlock': return [nodeText(node)];
       case 'horizontalRule': return ['----------'];
       case 'pageBreak': return ['\f'];
@@ -93,7 +94,7 @@ export function jsonToText(json: JSONContent): string {
   return notes.length ? `${body}\n\n----------\n${notes.map((text, i) => `[${i + 1}] ${text}`).join('\n')}\n` : `${body}\n`;
 }
 
-const tableRows = (table: JSONContent) => (table.content ?? []).map((row) => (row.content ?? []).flatMap((cell) => [nodeText(cell).trim(), ...Array.from({ length: Math.max(0, Number(cell.attrs?.colspan ?? 1) - 1) }, () => '')]));
+const tableRows = (table: JSONContent) => (table.content ?? []).map((row) => (row.content ?? []).flatMap((cell) => [conversionNodeText(cell).trim(), ...Array.from({ length: Math.max(0, Number(cell.attrs?.colspan ?? 1) - 1) }, () => '')]));
 
 export const tablesOf = (json: JSONContent) => collect(json, 'table').map(tableRows);
 

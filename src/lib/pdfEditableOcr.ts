@@ -54,7 +54,7 @@ export async function prepareEditablePdfPage(page: MediaPage, pageIndex: number,
 }
 
 export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, source: ArrayBuffer, options: ConversionOptions & { pageNumbers?: number[]; forceOcr?: boolean } = {}): Promise<{ bytes: Uint8Array; pages: number; warnings: string[] }> {
-  const { readPdfLines, renderPdfPage, applyOcr } = await import('./mediaConversion');
+  const { readPdfLines, renderPdfPage, applyOcr, shouldOcrPdfPage } = await import('./mediaConversion');
   const { buildEditablePdf, readEditablePdfPages } = await import('./pdfOcrDocument');
   checkConversionAbort(options);
   const existing = new Set((await readEditablePdfPages(source)).map((page) => page.pageIndex));
@@ -71,10 +71,21 @@ export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, sourc
     onProgress('Đang dựng ảnh trang để nhận dạng chữ…');
     const page = await readPdfLines(doc, number);
     page.image = await renderPdfPage(doc, number, 'png', pageOptions);
-    if (!page.lines.length || options.forceOcr) {
+    if (options.forceOcr || shouldOcrPdfPage(page)) {
       const messages: string[] = [];
-      await applyOcr(page, pageOptions, messages);
+      try {
+        await applyOcr(page, pageOptions, messages);
+      } catch (error) {
+        checkConversionAbort(options);
+        if (error instanceof Error && error.name === 'AbortError') throw error;
+        warnings.add(`Trang ${number}: ${error instanceof Error ? error.message : 'Không nhận dạng được chữ.'} Trang gốc được giữ nguyên.`);
+        continue;
+      }
       messages.forEach((message) => warnings.add(message));
+      if (page.lines.length && !page.ocrLines?.length) {
+        warnings.add(`Trang ${number}: không nhận dạng thêm được chữ trong ảnh. Trang gốc được giữ nguyên.`);
+        continue;
+      }
     }
     if (!page.lines.length) {
       warnings.add(`Trang ${number}: không nhận dạng được chữ. Trang gốc được giữ nguyên.`);
@@ -82,11 +93,11 @@ export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, sourc
     }
     onProgress('Đang tạo chữ PDF chỉnh sửa được và giữ nền trang…');
     const prepared = await prepareEditablePdfPage(page, number - 1, pageOptions);
+    prepared.warnings.forEach((message) => warnings.add(message));
     if (!prepared.page.lines.length) continue;
     backgroundBytes += prepared.page.background.byteLength;
     if (backgroundBytes > 200 * 1024 * 1024) throw new Error('Kết quả OCR vượt 200 MB. Hãy nhận dạng từng phần nhỏ hơn.');
     pages.push(prepared.page);
-    prepared.warnings.forEach((message) => warnings.add(message));
   }
   checkConversionAbort(options);
   if (!pages.length) return { bytes: new Uint8Array(source), pages: 0, warnings: [...warnings] };

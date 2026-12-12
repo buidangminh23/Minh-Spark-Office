@@ -46,6 +46,21 @@ for (const format of DATA_EXCHANGE_EXTENSIONS) {
   });
 }
 
+test('Numbers preserves signed numeric values including negative fractions and formula results', async () => {
+  const values = [-1, -2, -1000, -1.12, -2.234, -1000.234, 0, 1, 2, 1.12, -0.00001, -1e8, -12.333333, -1e4, -99.98, -3, -55];
+  const book = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet(values.map(value => [value]));
+  sheet.A1.f = '1-2';
+  XLSX.utils.book_append_sheet(book, sheet, 'Signed');
+  const result = await writeDataExchangeWorkbook(book, 'numbers', 'signed', {}, XLSX);
+  const saved = await readDataExchangeWorkbook(await result.files[0].blob.arrayBuffer(), 'numbers', XLSX);
+  for (const [i, expected] of values.entries()) {
+    const cell = saved.Sheets.Signed['A' + (i + 1)];
+    assert.equal(cell.t, 'n');
+    assert.ok(Math.abs(cell.v - expected) <= Math.abs(expected) * 1e-14, 'expected ' + expected + ', received ' + cell.v);
+  }
+});
+
 test('exchange input rejects unrelated files, truncated records and oversized coordinates', async () => {
   const buf = (s: string) => new TextEncoder().encode(s).buffer;
   await assert.rejects(readDataExchangeWorkbook(buf('<Workbook/>'), 'xml', XLSX), /SpreadsheetML/);

@@ -6,7 +6,7 @@ import { PAGE_SIZES, type PageSettings } from './storage';
 type Mark = { type: string; attrs?: Record<string, unknown> };
 
 const TWIP = 15;
-const escapeXml = (text: string) => text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c] ?? c);
+const escapeXml = (text: string) => text.replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c] ?? c);
 const nodeText = (node?: JSONContent): string => (node?.text ?? '') + (node?.content ?? []).map(nodeText).join('');
 const toHex = (color: unknown) => {
   const value = String(color ?? '');

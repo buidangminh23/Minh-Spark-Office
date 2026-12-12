@@ -1,4 +1,5 @@
-import { openOfficeZip } from './openOfficeZip';
+import { openOfficeZip, openSpreadsheetPackage } from './openOfficeZip';
+import { decodeDelimitedBytes, readDelimitedTable } from './delimitedTable';
 import type { JSONContent } from '@tiptap/react';
 import type { WorkBook, WorkSheet } from 'xlsx';
 import type { FormButton, FormImageMap } from './formButtons';
@@ -63,7 +64,7 @@ export async function convertOfficeFile(file: File, target: string, options: Con
     json = await (await import('./docxConversionRegions')).includeDocxConversionRegions(zip, parsed.json);
     warnings.push(...parsed.warnings, 'Giữ nội dung, bảng, danh sách và ảnh được hỗ trợ; kiểu trang, đầu/chân trang, chú thích, công thức và đối tượng Word nâng cao có thể thay đổi.');
   } else {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+    const { text } = decodeDelimitedBytes(buffer);
     if (text.length > MAX_TEXT) throw new Error('Văn bản vượt giới hạn 2 triệu ký tự.');
     if (ext === 'txt') json = textConversionDocument(text);
     else {
@@ -124,14 +125,18 @@ function delimitedBook(XLSX: typeof import('xlsx'), rows: string[][]): WorkBook 
   return book;
 }
 
-function worksheetJsonRows(sheet: WorkSheet, xlsx: typeof import('xlsx')) {
+function worksheetRows(sheet: WorkSheet, xlsx: typeof import('xlsx'), delimiter?: string) {
   const range = xlsx.utils.decode_range(sheet['!ref'] || 'A1');
   const rows: unknown[][] = [];
   for (let row = range.s.r; row <= range.e.r; row++) {
     const values: unknown[] = [];
     for (let col = range.s.c; col <= range.e.c; col++) {
       const cell = sheet[xlsx.utils.encode_cell({ r: row, c: col })];
-      if (cell?.f && cell.v == null) values.push(`=${cell.f}`);
+      if (delimiter) {
+        const text = cell ? xlsx.utils.format_cell(cell) : '';
+        const quote = text.includes(delimiter) || /["\r\n]/.test(text) || (text === 'ID' && row === range.s.r && col === range.s.c);
+        values.push(quote ? '"' + text.replaceAll('"', '""') + '"' : text);
+      } else if (cell?.f && cell.v == null) values.push(`=${cell.f}`);
       else if (cell?.t === 'e') values.push(cell.w ?? xlsx.utils.format_cell(cell));
       else values.push(cell?.v ?? null);
     }
@@ -179,8 +184,8 @@ function prepareBinaryWorkbook(book: WorkBook, xlsx: typeof import('xlsx')) {
 
 async function convertSpreadsheet(buffer: ArrayBuffer, ext: string, base: string, target: string, options: ConversionOptions): Promise<ConversionResult> {
   const XLSX = await import('xlsx');
-  const zip = ['xlsx', 'xlsm', 'xlsb', 'ods'].includes(ext) ? await openOfficeZip(buffer) : null;
-  const delimited = ext === 'csv' || ext === 'tsv' ? (await import('./delimitedTable')).readDelimitedTable(buffer, ext) : null;
+  const zip = await openSpreadsheetPackage(buffer, ext);
+  const delimited = ext === 'csv' || ext === 'tsv' ? readDelimitedTable(buffer, ext) : null;
   if (delimited) {
     if (delimited.rows.length > 50_000 || delimited.columns > 512 || delimited.rows.length * delimited.columns > MAX_CELLS) throw new Error('Bảng tính quá lớn: tối đa 50.000 hàng, 512 cột và 250.000 ô trong vùng dữ liệu. Hãy chia nhỏ tệp.');
     if (!delimited.rows.length) throw new Error('Tệp không có dữ liệu để chuyển đổi.');
@@ -235,8 +240,9 @@ async function convertSpreadsheet(buffer: ArrayBuffer, ext: string, base: string
     warnings.push('Mỗi trang tính được xuất thành một tệp dữ liệu. Công thức chưa có kết quả được xuất dạng chữ. Ô gộp và định dạng không đi theo.');
     const files = sheets.map(({ name, sheet }, index) => {
       const stem = sheets.length > 1 ? `${base} - ${index + 1} - ${conversionBaseName(name)}` : base;
-      if (target === 'json') return { name: `${stem}.json`, blob: textBlob(JSON.stringify(worksheetJsonRows(sheet, XLSX), null, 2), 'application/json') };
-      const value = XLSX.utils.sheet_to_csv(sheet, { FS: target === 'tsv' ? '\t' : ',', RS: '\r\n', blankrows: true });
+      if (target === 'json') return { name: `${stem}.json`, blob: textBlob(JSON.stringify(worksheetRows(sheet, XLSX), null, 2), 'application/json') };
+      const delimiter = target === 'tsv' ? '\t' : ',';
+      const value = worksheetRows(sheet, XLSX, delimiter).map(row => row.join(delimiter)).join('\r\n');
       return { name: `${stem}.${target}`, blob: textBlob(`\uFEFF${value}`, target === 'tsv' ? 'text/tab-separated-values' : 'text/csv') };
     });
     return { files, warnings };

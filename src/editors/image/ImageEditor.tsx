@@ -50,6 +50,7 @@ import { useUi } from '../../components/ui';
 import { ImagePrintDialog } from './ImagePrintDialog';
 import { downloadBlob } from '../../lib/download';
 import {
+  IMAGE_ACCEPT_STRING,
   formatFileSize,
   formatResolution,
   formatAspectRatio,
@@ -856,7 +857,7 @@ export default function ImageEditor({
             <span>Mở ảnh</span>
             <input
               type="file"
-              accept="image/*,.heic,.heif,.tiff,.tif"
+              accept={IMAGE_ACCEPT_STRING}
               hidden
               onChange={handleUploadAnother}
             />

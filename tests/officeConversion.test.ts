@@ -44,6 +44,30 @@ test('text conversion creates real DOCX preserving Vietnamese and escaped text',
   assert.deepEqual(copy.warnings, []);
 });
 
+test('UTF-16 text with a BOM retains Vietnamese characters during conversion', async () => {
+  for (const bigEndian of [false, true]) {
+    const source = Buffer.from('\uFEFFTiếng Việt: Đặng', 'utf16le');
+    if (bigEndian) source.swap16();
+    const result = await convertOfficeFile(new File([source], 'note.txt'), 'html');
+    assert.match(await result.files[0].blob.text(), /Tiếng Việt: Đặng/);
+  }
+});
+
+test('spreadsheet to delimited formats preserves embedded newlines even without commas or quotes', async () => {
+  const book = XLSX.utils.book_new();
+  const rows = [['Code', 'Text'], ['A', 'Line1\nLine2'], ['B', 'one\rtwo'], ['C', 'A\r\nB'], ['D', 'ok']];
+  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), 'Sample');
+  const file = new File([XLSX.write(book, { type: 'array', bookType: 'xlsx' })], 'sample.xlsx');
+  const imported = XLSX.read(await file.arrayBuffer());
+  const expected = XLSX.utils.sheet_to_json(imported.Sheets.Sample, { header: 1 });
+  for (const format of ['csv', 'tsv']) {
+    const output = (await convertOfficeFile(file, format)).files[0];
+    assert.match(await output.blob.text(), /"Line1\nLine2"/);
+    const reopened = await convertOfficeFile(new File([output.blob], output.name), 'json');
+    assert.deepEqual(JSON.parse(await reopened.files[0].blob.text()), expected);
+  }
+});
+
 test('text conversion writes valid OpenDocument, EPUB and PowerPoint packages', async () => {
   for (const [target, path, expected] of [
     ['odt', 'content.xml', /Nguyễn Văn A/],

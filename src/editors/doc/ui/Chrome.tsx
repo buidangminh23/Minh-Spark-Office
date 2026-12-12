@@ -5,6 +5,7 @@ import { openSettings } from '../../../components/settings/settingsShared';
 import { Settings2, Keyboard, Square, Wand2, ArrowLeft, Bookmark, BookText, Clipboard, Copy, Download, FileCode2, FileImage, FileText, FileType2, FolderOpen, History, Info, Mail, MonitorPlay, Package, Printer, Save, Share2, Table2, FilePlus2, Users, X, BookOpen, ScrollText, Columns3, Minus, Plus, PencilLine } from 'lucide-react';
 import { useEditorState } from '@tiptap/react';
 import { pickFile, formatBytes } from '../../../lib/download';
+import { CONVERSION_ACCEPT } from '../../../lib/conversionRegistry';
 import { useAccount } from '../../../components/Authentication';
 import { useWorkspace, type DocContent } from '../../../lib/storage';
 import { saveAccountSnapshot } from '../../../lib/accountSnapshots';
@@ -127,8 +128,8 @@ export function Backstage({ onClose, initialSection = 'info' }: { onClose: () =>
           <>
             <h1>Mở</h1>
             <div className="export-grid">
-              <button className="export-tile" onClick={async () => { const file = await pickFile('.docx,.txt,.md,.html,.htm,.xlsx,.xls,.csv,.pdf'); if (file) act(() => ctx.onOpenFile(file)); }}>
-                <FolderOpen size={22} color="#2b579a" /><div><strong>Mở tệp từ máy</strong><span>.docx, .txt, .md, .html, .xlsx, .csv, .pdf</span></div>
+              <button className="export-tile" onClick={async () => { const file = await pickFile(CONVERSION_ACCEPT); if (file) act(() => ctx.onOpenFile(file)); }}>
+                <FolderOpen size={22} color="#2b579a" /><div><strong>Mở tệp từ máy</strong><span>Word, Excel, PowerPoint, PDF, EPUB, HTML, CSV…</span></div>
               </button>
               <button className="export-tile" onClick={() => act(ctx.onBack)}>
                 <FileText size={22} color="#2b579a" /><div><strong>Tệp gần đây</strong><span>Về danh sách tệp trong Office 23</span></div>
