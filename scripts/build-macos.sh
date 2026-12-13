@@ -31,6 +31,33 @@ for size in 16 32 128 256 512; do
 done
 iconutil --convert icns "$iconset" --output src-tauri/icons/icon.icns
 
+signing_name="Minh Spark Code Signing"
+signing_p12="$HOME/.tauri/minhspark-codesign.p12"
+signing_password_file="$HOME/.tauri/minhspark-codesign.password"
+signing_keychain="$HOME/.tauri/minhspark-codesign.keychain-db"
+signing_hash=""
+if [ -f "$signing_p12" ] && [ -s "$signing_password_file" ]; then
+  signing_password="$(cat "$signing_password_file")"
+  if [ ! -f "$signing_keychain" ]; then
+    security create-keychain -p "$signing_password" "$signing_keychain"
+    security set-keychain-settings "$signing_keychain"
+    security unlock-keychain -p "$signing_password" "$signing_keychain"
+    security import "$signing_p12" -k "$signing_keychain" -P "$signing_password" -T /usr/bin/codesign >/dev/null
+    security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$signing_password" "$signing_keychain" >/dev/null
+  fi
+  security unlock-keychain -p "$signing_password" "$signing_keychain"
+  signing_hash="$(security find-certificate -c "$signing_name" -Z "$signing_keychain" | awk '/SHA-1 hash:/ {print $NF; exit}')"
+fi
+if [ -z "$signing_hash" ]; then
+  printf '%s\n' "No $signing_name certificate; the app is signed ad-hoc and macOS asks again for its permissions after every update. Run scripts/macos-signing-cert.sh from the quota-control repo once." >&2
+fi
+
+sign_app() {
+  [ -n "$signing_hash" ] || return 0
+  codesign --force --deep --options runtime --timestamp=none --keychain "$signing_keychain" --sign "$signing_hash" "$1"
+  codesign -dr - "$1" 2>&1 | grep -q 'certificate leaf' || { printf '%s\n' "$1 is not signed with $signing_name" >&2; exit 1; }
+}
+
 output="$root/release"
 mkdir -p "$output"
 rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null
@@ -44,6 +71,7 @@ for arch in arm64 x64; do
   app="$root/src-tauri/target/$rust_target/release/bundle/macos/Office 23.app"
   test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$version"
   test "$(lipo -archs "$app/Contents/MacOS/minh-spark-office")" = "$lipo_arch"
+  sign_app "$app"
   codesign --verify --deep --strict --verbose=2 "$app"
   codesign --display --verbose=2 "$app" 2>&1
   file "$app/Contents/MacOS/minh-spark-office"
@@ -59,5 +87,6 @@ for arch in arm64 x64; do
   checksums+=("$dmg" "$updater")
 done
 (cd "$output" && shasum -a 256 "${checksums[@]}" > SHA256SUMS-macos.txt)
-printf '%s\n' 'Apple Silicon and Intel artifacts built with ad-hoc code signing; no Apple notarization. Publish the curl installer (public/install-macos.sh) as the primary macOS install path; browser-downloaded DMGs are quarantined and blocked by Gatekeeper.'
+if [ -n "$signing_hash" ]; then signed_with="$signing_name"; else signed_with="ad-hoc code signing"; fi
+printf '%s\n' "Apple Silicon and Intel artifacts built with $signed_with; no Apple notarization. Publish the curl installer (public/install-macos.sh) as the primary macOS install path; browser-downloaded DMGs are quarantined and blocked by Gatekeeper."
 cat "$output/SHA256SUMS-macos.txt"
