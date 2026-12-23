@@ -1,3 +1,5 @@
+import { Words, Shell } from "state.slint";
+
 export global Theme {
     in property <float> leading: 1.26;
     in property <bool> apple: true;
@@ -6,9 +8,9 @@ export global Theme {
         if (size <= 16px) { return weight >= 500 ? 0.38px : 0.46px; }
         return size <= 20px ? 0.13px : 0.07px;
     }
-    out property <color> blue: #2563eb;
-    out property <color> blue-hover: #1d4ed8;
-    out property <color> blue-soft: #eaf1ff;
+    in property <color> blue: #2563eb;
+    in property <color> blue-hover: #1d4ed8;
+    in property <color> blue-soft: #eaf1ff;
     out property <color> ink: #182033;
     out property <color> ink-2: #3d4659;
     out property <color> muted: #677085;
@@ -21,12 +23,16 @@ export global Theme {
     out property <color> nav-muted: #a7b0c0;
     out property <color> star: #f59e0b;
     out property <[image]> logos: [@image-url("img/docs.png"), @image-url("img/sheets.png"), @image-url("img/slides.png"), @image-url("img/pdf.png"), @image-url("img/photos.png")];
+    pure public function location(trashed: bool) -> string {
+        return trashed ? Words.t("Thùng rác") : Shell.signed-in ? Words.t("Kho tài liệu") : Words.t("Trên máy này");
+    }
     out property <[string]> products: ["23 Docs", "23 Sheets", "23 Slides", "23 PDF", "23 Photos"];
 }
 
 export struct FileRow {
     id: int,
     name: string,
+    preview: string,
     kind: int,
     updated: string,
     starred: bool,
@@ -57,9 +63,34 @@ export component Press inherits TouchArea {
     accessible-role: button;
     accessible-label: label;
     accessible-action-default => { self.clicked(); }
+    keys := FocusScope {
+        width: 0px;
+        height: 0px;
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") { root.clicked(); return accept; }
+            return reject;
+        }
+    }
+    if keys.has-focus: Rectangle { x: -2px; y: -2px; width: root.width + 4px; height: root.height + 4px; border-radius: 10px; border-width: 2px; border-color: Theme.blue; }
+}
+
+export component Spinner inherits Rectangle {
+    in property <length> size: 20px;
+    in property <image> source: @image-url("icons/loader-circle.svg");
+    width: size;
+    height: size;
+    Image {
+        width: root.size;
+        height: root.size;
+        source: root.source;
+        colorize: Theme.blue;
+        transform-rotation: mod(animation-tick(), 1.2s) / 1.2s * 360deg;
+    }
 }
 
 export component NavItem inherits Rectangle {
+    in property <bool> dot;
     in property <image> icon;
     in property <bool> tinted: true;
     in property <length> icon-size: 20px;
@@ -99,6 +130,7 @@ export component NavItem inherits Rectangle {
             horizontal-alignment: center;
         }
     }
+    if root.dot: Rectangle { x: root.width - 28px; width: 8px; height: 8px; border-radius: 4px; background: #60a5fa; }
     touch := Press { label: root.label; clicked => { root.clicked(); } }
 }
 
@@ -163,7 +195,7 @@ export component Star inherits Rectangle {
         tint: root.on || (touch.has-hover && root.enabled) ? Theme.star : #9aa3b5;
         source: root.on ? @image-url("icons/star-fill.svg") : @image-url("icons/star.svg");
     }
-    touch := Press { enabled: root.enabled; label: root.on ? "Bỏ gắn sao" : "Gắn sao"; clicked => { root.clicked(); } }
+    touch := Press { enabled: root.enabled; label: root.on ? Words.t("Bỏ gắn sao") : Words.t("Gắn sao"); clicked => { root.clicked(); } }
 }
 
 export component MoreButton inherits Rectangle {
@@ -173,7 +205,7 @@ export component MoreButton inherits Rectangle {
     border-radius: 8px;
     background: touch.has-hover ? #f1f4f9 : transparent;
     Icon { tint: touch.has-hover ? Theme.ink : Theme.ink-2; source: @image-url("icons/ellipsis.svg"); }
-    touch := Press { label: "Thao tác"; clicked => { root.clicked(); } }
+    touch := Press { label: Words.t("Thao tác"); clicked => { root.clicked(); } }
 }
 
 export component TableRow inherits Rectangle {
@@ -203,7 +235,7 @@ export component TableRow inherits Rectangle {
     if name-touch.has-hover: Rectangle { x: 134px; y: 37px; width: name-text.width; height: 1px; background: Theme.blue; }
     name-touch := Press { x: 86px; width: name-text.width + 48px; label: root.file.name; enabled: !root.file.trashed; clicked => { root.open(); } }
     if !root.narrow: Icon { x: root.col-location; y: 14px; tint: #7b8497; source: @image-url("icons/folder.svg"); }
-    if !root.narrow: Label { x: root.col-location + 32px; y: (root.height - self.height) / 2 - 1.5px; text: root.file.trashed ? "Thùng rác" : "Trên máy này"; color: Theme.ink-2; font-size: 15px; }
+    if !root.narrow: Label { x: root.col-location + 32px; y: (root.height - self.height) / 2 - 1.5px; text: Theme.location(root.file.trashed); color: Theme.ink-2; font-size: 15px; }
     Label { x: root.col-updated; text: root.file.updated; color: Theme.ink-2; font-size: 15px; }
     more := MoreButton { x: root.width - 57px; clicked => { root.menu(self.absolute-position.x + 40px, self.absolute-position.y + 48px); } }
     if !root.last: Rectangle { y: root.height - 1px; height: 1px; background: Theme.line; }
@@ -223,9 +255,9 @@ export component FileCard inherits Rectangle {
     Star { x: root.width - 49px; y: 21px; on: root.file.starred; enabled: !root.file.trashed; clicked => { root.star(); } }
     Label { x: 23px; y: 67px; width: root.width - 46px; height: 24px; text: root.file.name; font-size: 16px; font-weight: 600; color: name-touch.has-hover ? Theme.blue : Theme.ink; }
     name-touch := Press { x: 17px; y: 65px; width: root.width - 34px; height: 28px; label: root.file.name; enabled: !root.file.trashed; clicked => { root.open(); } }
-    Label { x: 17px; y: 101px; text: Theme.products[root.file.kind]; color: Theme.muted; font-size: 13px; }
+    Label { x: 17px; y: 101px; width: root.width - 34px; height: 40px; text: root.file.preview != "" ? root.file.preview : Theme.products[root.file.kind]; color: Theme.muted; font-size: 13px; wrap: word-wrap; vertical-alignment: top; }
     Rectangle { x: 17px; y: 150px; width: root.width - 34px; height: 1px; background: Theme.line; }
-    Label { x: 17px; y: 169px; width: root.width - 80px; text: (root.file.trashed ? "Thùng rác · " : "Trên máy này · ") + root.file.updated; color: Theme.muted; font-size: 13px; }
+    Label { x: 17px; y: 169px; width: root.width - 80px; text: Theme.location(root.file.trashed) + " · " + root.file.updated; color: Theme.muted; font-size: 13px; }
     MoreButton { x: root.width - 57px; y: 159px; clicked => { root.menu(self.absolute-position.x + 40px, self.absolute-position.y + 48px); } }
 }
 
@@ -233,6 +265,7 @@ export component TemplateCard inherits Rectangle {
     in property <image> thumb;
     in property <string> title;
     in property <int> kind;
+    callback clicked;
     property <length> text-width: root.width - 94px;
     out property <length> wanted: 168px + 50px + title-text.preferred-height + 21px;
     border-radius: 12px;
@@ -246,7 +279,7 @@ export component TemplateCard inherits Rectangle {
     Image { x: 25px; y: 201px + (title-text.preferred-height + 21px - 32px) / 2; width: 32px; height: 32px; source: Theme.logos[root.kind]; }
     title-text := Label { x: 69px; y: 201px; width: root.text-width; text: root.title; font-size: 16px; font-weight: 600; wrap: word-wrap; overflow: clip; }
     Label { x: 69px; y: 201px + title-text.preferred-height; text: root.kind == 0 ? "Docs" : "Sheets"; color: Theme.muted; font-size: 14px; }
-    touch := Press { label: root.title; }
+    touch := Press { label: root.title; clicked => { root.clicked(); } }
 }
 
 export component MenuItem inherits Rectangle {

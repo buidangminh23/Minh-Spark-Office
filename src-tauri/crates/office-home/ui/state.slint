@@ -1,0 +1,68 @@
+export enum Dialog { none, sign-in, rename, delete, drafts, about, opening }
+export enum SyncMode { draft, connecting, syncing, synced, offline, error }
+
+export struct DraftRow {
+    id: int,
+    name: string,
+    selected: bool,
+}
+
+export struct ToastRow {
+    id: int,
+    text: string,
+    error: bool,
+}
+
+export global Words {
+    pure callback t(string) -> string;
+    t(text) => { text }
+}
+
+export global Shell {
+    in-out property <Dialog> dialog: none;
+
+    in property <bool> signed-in;
+    in property <string> initial;
+    in property <string> account-name;
+    in property <string> account-email;
+    in property <string> account-error;
+
+    in property <SyncMode> sync: draft;
+    in property <string> sync-short;
+    in property <string> sync-title;
+    in property <string> sync-detail;
+    in property <string> sync-note;
+
+    in property <bool> signing-in;
+    in property <string> pairing-code;
+    in property <string> sign-in-error;
+
+    in property <string> target-name;
+    in-out property <string> new-name;
+
+    in property <[DraftRow]> drafts;
+    in property <bool> drafts-selected;
+    in property <string> drafts-label;
+    in property <bool> drafts-busy;
+
+    in property <[ToastRow]> toasts;
+    in property <bool> dropping;
+    in property <string> update-label;
+    in property <string> load-error;
+    in property <string> version;
+    in property <int> recent-count: 5;
+    in property <[bool]> home-apps: [true, true, true, true, true];
+
+    callback request(string);
+    callback pick-files(bool);
+    callback sign-in();
+    callback cancel-sign-in();
+    callback sign-out();
+    callback sync-now();
+    callback show-drafts();
+    callback toggle-draft(int);
+    callback import-drafts();
+    callback confirm-rename();
+    callback confirm-delete();
+    callback reload();
+}

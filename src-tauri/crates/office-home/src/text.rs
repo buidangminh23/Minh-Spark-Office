@@ -1,0 +1,88 @@
+use std::collections::HashMap;
+
+const ENGLISH: &str = include_str!("en.json");
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Language {
+    #[default]
+    Vietnamese,
+    English,
+}
+
+#[derive(Default)]
+pub struct Translator {
+    dictionary: HashMap<String, String>,
+}
+
+impl Translator {
+    pub fn new(language: Language) -> Self {
+        let dictionary = match language {
+            Language::Vietnamese => HashMap::new(),
+            Language::English => serde_json::from_str(ENGLISH).unwrap_or_default(),
+        };
+        Self { dictionary }
+    }
+
+    pub fn t(&self, text: &str) -> String {
+        self.dictionary.get(text).map_or_else(|| text.to_owned(), Clone::clone)
+    }
+
+    pub fn fill(&self, pattern: &str, values: &[&str]) -> String {
+        let pattern = self.t(pattern);
+        let mut filled = String::with_capacity(pattern.len());
+        let mut rest = pattern.as_str();
+        while let Some((before, after)) = rest.split_once('{') {
+            filled.push_str(before);
+            let value = after.split_once('}').and_then(|(index, tail)| Some((values.get(index.parse::<usize>().ok()?)?, tail)));
+            rest = match value {
+                Some((value, tail)) => {
+                    filled.push_str(value);
+                    tail
+                }
+                None => {
+                    filled.push('{');
+                    after
+                }
+            };
+        }
+        filled + rest
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quoted(source: &str) -> Vec<String> {
+        let screen = source.split("#[cfg(test)]").next().unwrap_or_default().replace("\\\"", "\u{1}");
+        screen.split('"').skip(1).step_by(2).map(|text| text.replace('\u{1}', "\"")).collect()
+    }
+
+    fn is_vietnamese(text: &str) -> bool {
+        text.chars().any(|letter| ('À'..='ỹ').contains(&letter))
+    }
+
+    #[test]
+    fn values_with_braces_stay_as_typed() {
+        let text = Translator::default();
+        assert_eq!(text.fill("{0} khớp “{1}”", &["2", "{0}"]), "2 khớp “{0}”");
+        assert_eq!(text.fill("a { b {9}", &[]), "a { b {9}");
+    }
+
+    #[test]
+    fn every_text_on_screen_has_an_english_version() {
+        let sources = [
+            include_str!("../ui/home.slint"),
+            include_str!("../ui/parts.slint"),
+            include_str!("../ui/dialogs.slint"),
+            include_str!("../ui/overlays.slint"),
+            include_str!("app.rs"),
+            include_str!("actions.rs"),
+            include_str!("library.rs"),
+            include_str!("messages.rs"),
+        ];
+        let english = Translator::new(Language::English);
+        let missing: Vec<String> = sources.into_iter().flat_map(quoted).filter(|text| is_vietnamese(text) && !english.dictionary.contains_key(text)).collect();
+        assert!(missing.is_empty(), "no English text for {missing:?}");
+    }
+}

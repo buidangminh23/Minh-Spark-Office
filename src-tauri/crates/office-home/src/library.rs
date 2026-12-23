@@ -1,80 +1,48 @@
-use serde::Deserialize;
+use crate::text::Translator;
+use chrono::{Datelike, Local, TimeZone};
+use office_core::{FileKind, FileMeta};
+use std::collections::HashMap;
 
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq, Debug)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    Doc,
-    Sheet,
-    Slide,
-    Pdf,
-    Image,
-}
-
-impl Kind {
-    pub fn index(self) -> i32 {
-        self as i32
-    }
-}
-
-#[derive(Deserialize)]
-struct SampleFile {
-    name: String,
-    kind: Kind,
-    hours: f64,
-    starred: bool,
-    trashed: bool,
-}
-
-pub struct StoredFile {
-    pub id: i32,
-    pub name: String,
-    pub kind: Kind,
-    pub starred: bool,
-    pub trashed: bool,
-    age_minutes: u32,
-}
-
-impl StoredFile {
-    pub fn updated_label(&self) -> String {
-        match self.age_minutes {
-            0 => "Vừa xong".into(),
-            minutes @ 1..60 => format!("{minutes} phút trước"),
-            minutes @ 60..1440 => format!("{} giờ trước", minutes / 60),
-            minutes @ 1440..10080 => format!("{} ngày trước", minutes / 1440),
-            minutes => {
-                let local_minutes = unix_minutes() + VIETNAM_OFFSET_MINUTES - i64::from(minutes);
-                let (year, month, day) = civil_date(local_minutes.div_euclid(1440));
-                format!("{day}/{month}/{year}")
-            }
-        }
-    }
-}
-
-const VIETNAM_OFFSET_MINUTES: i64 = 7 * 60;
-
-fn unix_minutes() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| (elapsed.as_secs() / 60) as i64)
-}
-
-fn civil_date(days_since_epoch: i64) -> (i64, i64, i64) {
-    let shifted = days_since_epoch + 719_468;
-    let era = shifted.div_euclid(146_097);
-    let day_of_era = shifted.rem_euclid(146_097);
-    let year_of_era = (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
-    (era * 400 + year_of_era + i64::from(month <= 2), month, day)
-}
-
-const VIEW_HOME: i32 = 0;
+pub const VIEW_HOME: i32 = 0;
+const VIEW_ALL: i32 = 1;
 const VIEW_STARRED: i32 = 2;
-const VIEW_TRASH: i32 = 3;
+pub const VIEW_TRASH: i32 = 3;
 const VIEW_FIRST_KIND: i32 = 10;
 const VIEW_LAST_KIND: i32 = 13;
+const KIND_HEADINGS: [&str; 4] = ["23 Docs", "23 Sheets", "23 Slides", "23 PDF"];
+
+const MINUTE_MS: f64 = 60_000.0;
+const HOUR_MS: f64 = 60.0 * MINUTE_MS;
+const DAY_MS: f64 = 24.0 * HOUR_MS;
+const WEEK_MS: f64 = 7.0 * DAY_MS;
+
+pub fn kind_index(kind: FileKind) -> i32 {
+    match kind {
+        FileKind::Doc => 0,
+        FileKind::Sheet => 1,
+        FileKind::Slide => 2,
+        FileKind::Pdf => 3,
+        FileKind::Image => 4,
+    }
+}
+
+pub fn updated_label(text: &Translator, updated_at: f64, now: f64) -> String {
+    let age = now - updated_at;
+    let count = |unit: f64| ((age / unit).floor() as i64).to_string();
+    if age < MINUTE_MS {
+        return text.t("Vừa xong");
+    }
+    if age < HOUR_MS {
+        return text.fill("{0} phút trước", &[&count(MINUTE_MS)]);
+    }
+    if age < DAY_MS {
+        return text.fill("{0} giờ trước", &[&count(HOUR_MS)]);
+    }
+    if age < WEEK_MS {
+        return text.fill("{0} ngày trước", &[&count(DAY_MS)]);
+    }
+    Local.timestamp_millis_opt(updated_at as i64).single().map_or_else(String::new, |date| format!("{}/{}/{}", date.day(), date.month(), date.year()))
+}
 
 pub struct Listing<'a> {
     pub view: i32,
@@ -93,172 +61,170 @@ impl Listing<'_> {
         (!self.searching() && (VIEW_FIRST_KIND..=VIEW_LAST_KIND).contains(&self.view)).then(|| self.view - VIEW_FIRST_KIND)
     }
 
-    fn accepts(&self, file: &StoredFile) -> bool {
-        if file.trashed != (self.view == VIEW_TRASH && !self.searching()) {
+    fn accepts(&self, file: &FileMeta) -> bool {
+        if file.deleted_at.is_some() != (self.view == VIEW_TRASH && !self.searching()) {
             return false;
         }
         if self.view == VIEW_STARRED && !self.searching() && !file.starred {
             return false;
         }
         let kind = self.fixed_kind().or((self.kind_tab > 0).then(|| self.kind_tab - 1));
-        kind.is_none_or(|kind| file.kind.index() == kind) && (!self.starred_only || file.starred)
+        kind.is_none_or(|kind| kind_index(file.kind) == kind) && (!self.starred_only || file.starred)
     }
 
-    pub fn heading(&self) -> &'static str {
+    pub fn heading(&self, text: &Translator) -> String {
         if self.searching() {
-            return "Kết quả tìm kiếm";
+            return text.t("Kết quả tìm kiếm");
         }
-        match self.view {
-            VIEW_HOME => "Không gian làm việc",
-            1 => "Tất cả tệp",
+        if let Some(kind) = self.fixed_kind() {
+            return KIND_HEADINGS[kind as usize].to_owned();
+        }
+        text.t(match self.view {
+            VIEW_ALL => "Tất cả tệp",
             VIEW_STARRED => "Được gắn sao",
             VIEW_TRASH => "Thùng rác",
-            10 => "23 Docs",
-            11 => "23 Sheets",
-            12 => "23 Slides",
-            13 => "23 PDF",
-            20 => "Chuyển định dạng",
-            21 => "Gộp và tách tệp",
-            22 => "Ôn thi MOS",
-            23 => "Nhóm",
-            _ => "Cài đặt",
+            _ => "Không gian làm việc",
+        })
+    }
+
+    pub fn summary(&self, text: &Translator, count: usize) -> String {
+        let count = count.to_string();
+        if self.searching() {
+            return text.fill("{0} tài liệu khớp với “{1}”", &[&count, self.query]);
+        }
+        match self.view {
+            VIEW_HOME => text.t("Mọi tài liệu, trong một nơi."),
+            VIEW_TRASH => text.t("Tài liệu trong thùng rác có thể khôi phục hoặc xoá vĩnh viễn."),
+            _ => text.fill("{0} tài liệu", &[&count]),
         }
     }
 
-    pub fn summary(&self, count: usize) -> String {
+    pub fn empty_hint(&self, text: &Translator) -> String {
         if self.searching() {
-            return format!("{count} tài liệu khớp với “{}”", self.query);
+            return text.fill("Không có kết quả khớp với “{0}”.", &[self.query]);
         }
-        match self.view {
-            VIEW_HOME => "Mọi tài liệu, trong một nơi.".into(),
-            VIEW_TRASH => "Tài liệu trong thùng rác có thể khôi phục hoặc xoá vĩnh viễn.".into(),
-            20.. => "Màn này chưa có trong bản mẫu.".into(),
-            _ => format!("{count} tài liệu"),
-        }
+        text.t(if self.view == VIEW_TRASH { "Thùng rác đang trống." } else { "Bấm Tạo mới hoặc mở tệp từ máy để bắt đầu." })
     }
+}
+
+fn base_letter(letter: char) -> char {
+    match letter {
+        'à' | 'á' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ằ' | 'ắ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ầ' | 'ấ' | 'ẩ' | 'ẫ' | 'ậ' => 'a',
+        'è' | 'é' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' => 'e',
+        'ì' | 'í' | 'ỉ' | 'ĩ' | 'ị' => 'i',
+        'ò' | 'ó' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ' | 'ớ' | 'ở' | 'ỡ' | 'ợ' => 'o',
+        'ù' | 'ú' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' => 'u',
+        'ỳ' | 'ý' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
+        'đ' => 'd',
+        other => other,
+    }
+}
+
+fn is_combining_mark(letter: char) -> bool {
+    ('\u{300}'..='\u{36f}').contains(&letter)
 }
 
 fn fold(text: &str) -> String {
-    text.to_lowercase()
-        .chars()
-        .map(|letter| match letter {
-            'à' | 'á' | 'ả' | 'ã' | 'ạ' | 'ă' | 'ằ' | 'ắ' | 'ẳ' | 'ẵ' | 'ặ' | 'â' | 'ầ' | 'ấ' | 'ẩ' | 'ẫ' | 'ậ' => 'a',
-            'è' | 'é' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' => 'e',
-            'ì' | 'í' | 'ỉ' | 'ĩ' | 'ị' => 'i',
-            'ò' | 'ó' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ' | 'ớ' | 'ở' | 'ỡ' | 'ợ' => 'o',
-            'ù' | 'ú' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' => 'u',
-            'ỳ' | 'ý' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
-            'đ' => 'd',
-            other => other,
-        })
-        .collect()
+    text.to_lowercase().chars().filter(|letter| !is_combining_mark(*letter)).map(base_letter).collect()
 }
 
+#[derive(Default)]
 pub struct Library {
-    files: Vec<StoredFile>,
+    files: Vec<FileMeta>,
+    rows: HashMap<String, i32>,
 }
 
 impl Library {
-    pub fn from_json(json: &str) -> Result<Self, serde_json::Error> {
-        let samples: Vec<SampleFile> = serde_json::from_str(json)?;
-        let files = samples
-            .into_iter()
-            .zip(0..)
-            .map(|(sample, id)| StoredFile {
-                id,
-                name: sample.name,
-                kind: sample.kind,
-                starred: sample.starred,
-                trashed: sample.trashed,
-                age_minutes: (sample.hours * 60.0) as u32 + 10,
-            })
-            .collect();
-        Ok(Self { files })
+    pub fn replace(&mut self, files: Vec<FileMeta>) {
+        for file in &files {
+            let next = self.rows.len() as i32;
+            self.rows.entry(file.id.clone()).or_insert(next);
+        }
+        self.files = files;
     }
 
-    pub fn list(&self, listing: &Listing) -> Vec<&StoredFile> {
+    pub fn row_of(&self, file: &FileMeta) -> i32 {
+        self.rows.get(&file.id).copied().unwrap_or(-1)
+    }
+
+    pub fn at(&self, row: i32) -> Option<&FileMeta> {
+        self.files.iter().find(|file| self.row_of(file) == row)
+    }
+
+    pub fn by_id(&self, id: &str) -> Option<&FileMeta> {
+        self.files.iter().find(|file| file.id == id)
+    }
+
+    pub fn list(&self, listing: &Listing) -> Vec<&FileMeta> {
         let words: Vec<String> = fold(listing.query).split_whitespace().map(str::to_owned).collect();
-        let mut files: Vec<&StoredFile> = self
-            .files
-            .iter()
-            .filter(|file| listing.accepts(file))
-            .filter(|file| {
-                let name = fold(&file.name);
-                words.iter().all(|word| name.contains(word.as_str()))
-            })
-            .collect();
+        let matches = |file: &&FileMeta| {
+            let name = fold(&file.name);
+            words.iter().all(|word| name.contains(word.as_str()))
+        };
+        let mut files: Vec<&FileMeta> = self.files.iter().filter(|file| listing.accepts(file)).filter(matches).collect();
         match listing.sort {
-            1 => files.sort_by_key(|file| std::cmp::Reverse(file.age_minutes)),
-            2 => files.sort_by_cached_key(|file| fold(&file.name)),
-            _ => files.sort_by_key(|file| file.age_minutes),
+            1 => files.sort_by(|a, b| a.updated_at.total_cmp(&b.updated_at)),
+            2 => files.sort_by_cached_key(|file| (fold(&file.name), file.name.to_lowercase())),
+            _ => files.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at)),
         }
         files
     }
 
     pub fn trash_count(&self) -> i32 {
-        self.files.iter().filter(|file| file.trashed).count() as i32
-    }
-
-    fn change(&mut self, id: i32, apply: impl FnOnce(&mut StoredFile)) {
-        if let Some(file) = self.files.iter_mut().find(|file| file.id == id) {
-            apply(file);
-        }
-    }
-
-    pub fn toggle_star(&mut self, id: i32) {
-        self.change(id, |file| file.starred = !file.starred);
-    }
-
-    pub fn trash(&mut self, id: i32) {
-        self.change(id, |file| file.trashed = true);
-    }
-
-    pub fn restore(&mut self, id: i32) {
-        self.change(id, |file| file.trashed = false);
+        self.files.iter().filter(|file| file.deleted_at.is_some()).count() as i32
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sample::files;
+
+    const NOW: f64 = 1_800_000_000_000.0;
 
     fn listing(view: i32, query: &str) -> Listing<'_> {
         Listing { view, kind_tab: 0, sort: 0, starred_only: false, query }
     }
 
     fn sample() -> Library {
-        Library::from_json(include_str!("sample.json")).unwrap()
+        let mut library = Library::default();
+        library.replace(files(NOW));
+        library
     }
 
     #[test]
-    fn search_ignores_vietnamese_marks() {
+    fn search_ignores_vietnamese_marks_in_either_unicode_form() {
         let library = sample();
-        let found = library.list(&listing(0, "bang luong"));
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].name, "Bảng lương tháng 12");
+        for query in ["bang luong", "Bảng lương", "ba\u{309}ng lu\u{31b}o\u{31b}ng"] {
+            let found = library.list(&listing(0, query));
+            assert_eq!(found.iter().map(|file| file.name.as_str()).collect::<Vec<_>>(), ["Bảng lương tháng 12"], "{query}");
+        }
     }
 
     #[test]
-    fn trashed_files_only_show_in_the_trash_until_restored() {
+    fn rows_keep_their_number_when_the_list_changes() {
         let mut library = sample();
-        let before = library.list(&listing(1, "")).len();
-        library.trash(0);
-        assert_eq!(library.list(&listing(1, "")).len(), before - 1);
-        assert!(library.list(&listing(VIEW_TRASH, "")).iter().any(|file| file.id == 0));
-        library.restore(0);
-        assert_eq!(library.list(&listing(1, "")).len(), before);
-    }
-
-    #[test]
-    fn civil_date_handles_leap_days_and_year_ends() {
-        assert_eq!(civil_date(0), (1970, 1, 1));
-        assert_eq!(civil_date(19_782), (2024, 2, 29));
-        assert_eq!(civil_date(20_818), (2026, 12, 31));
+        let kept = library.files[5].clone();
+        let row = library.row_of(&kept);
+        library.replace(vec![kept.clone()]);
+        assert_eq!(library.row_of(&kept), row);
+        assert_eq!(library.at(row), Some(&kept));
+        assert_eq!(library.at(row + 1), None);
     }
 
     #[test]
     fn kind_view_lists_one_kind() {
-        let library = sample();
-        assert!(library.list(&listing(11, "")).iter().all(|file| file.kind == Kind::Sheet));
+        assert!(sample().list(&listing(11, "")).iter().all(|file| file.kind == FileKind::Sheet));
+    }
+
+    #[test]
+    fn ages_read_like_the_web_version() {
+        let text = Translator::default();
+        let label = |age: f64| updated_label(&text, NOW - age, NOW);
+        assert_eq!(label(-HOUR_MS), "Vừa xong");
+        assert_eq!(label(59.0 * MINUTE_MS), "59 phút trước");
+        assert_eq!(label(HOUR_MS * 23.9), "23 giờ trước");
+        assert_eq!(label(DAY_MS * 6.5), "6 ngày trước");
+        assert!(label(WEEK_MS).ends_with("/2027"));
     }
 }
