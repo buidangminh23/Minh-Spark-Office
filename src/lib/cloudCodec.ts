@@ -136,8 +136,21 @@ export function validateCloudPayload(value: unknown, meta: FileMeta): asserts va
   }
 }
 
+const STREAM_PIECE_BYTES = 256 * 1024;
+
+function byteStream(input: Uint8Array): ReadableStream<BufferSource> {
+  let offset = 0;
+  return new ReadableStream<BufferSource>({
+    pull(controller) {
+      if (offset >= input.byteLength) { controller.close(); return; }
+      controller.enqueue(input.slice(offset, offset + STREAM_PIECE_BYTES));
+      offset += STREAM_PIECE_BYTES;
+    },
+  });
+}
+
 async function transform(input: Uint8Array, decompress: boolean, maximum: number) {
-  const stream = new Blob([input.slice().buffer]).stream().pipeThrough(decompress ? new DecompressionStream('gzip') : new CompressionStream('gzip'));
+  const stream = byteStream(input).pipeThrough(decompress ? new DecompressionStream('gzip') : new CompressionStream('gzip'));
   const reader = stream.getReader();
   const parts: Uint8Array[] = [];
   let length = 0;

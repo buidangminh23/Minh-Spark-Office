@@ -778,3 +778,42 @@ test('an image held as a blob URL is stored and queued as portable data', async 
   await workspace.syncNow();
   assert.equal((remote.records.get('scan')?.content as { imageDataUrl: string }).imageDataUrl, expected);
 });
+
+test('a cloud file that cannot be read is not downloaded again on every pass and never holds back the others', async (context) => {
+  const remote = new FakeRemote();
+  const source = client(remote).workspace;
+  await source.saveFile(meta('broken'), content('broken'));
+  await source.saveFile(meta('healthy'), content('healthy'));
+  await source.syncNow();
+  const list = remote.list.bind(remote);
+  remote.list = async () => (await list()).map((file) => ({ ...file, name: `${file.id}.docx` }));
+  const read = remote.read.bind(remote);
+  let broken = true;
+  let reads = 0;
+  remote.read = async (id) => {
+    if (id !== 'broken') return read(id);
+    reads++;
+    if (broken) throw new DOMException('The I/O read operation failed.', 'NotReadableError');
+    return read(id);
+  };
+  const target = client(remote).workspace;
+  context.after(target.start());
+  const until = async (done: () => boolean) => { for (let turn = 0; turn < 100 && !done(); turn++) await new Promise((resolve) => setTimeout(resolve, 50)); };
+  await until(() => target.getStatus().state === 'error');
+  assert.equal(reads, 1);
+  assert.match(target.getStatus().message ?? '', /broken\.docx/);
+  assert.deepEqual(await target.loadContent('healthy'), content('healthy'));
+  await target.saveFile(meta('local'), content('local'));
+  await until(() => remote.records.has('local'));
+  assert.deepEqual(remote.records.get('local')?.content, content('local'));
+  await new Promise((resolve) => setTimeout(resolve, 3000));
+  assert.equal(reads, 1);
+  await source.saveFile(meta('broken'), content('newer'));
+  await source.syncNow();
+  await until(() => reads === 2);
+  assert.equal(reads, 2);
+  broken = false;
+  await target.syncNow();
+  assert.deepEqual(await target.loadContent('broken'), content('newer'));
+  assert.equal(target.getStatus().state, 'synced');
+});

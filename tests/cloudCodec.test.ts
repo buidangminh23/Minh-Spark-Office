@@ -149,3 +149,19 @@ test('an image that only exists as a blob URL on this device is refused for uplo
   const encoded = await encodeCloudPayload(portable, [], meta);
   assert.deepEqual((await decodeCloudPayload(encoded, meta)).content, portable);
 });
+
+test('a payload past the WebKit blob read limit survives compression and extraction', async (context) => {
+  const limit = 1024 * 1024;
+  const NativeBlob = globalThis.Blob;
+  context.after(() => { globalThis.Blob = NativeBlob; });
+  globalThis.Blob = class extends NativeBlob {
+    override stream(): ReturnType<Blob['stream']> {
+      if (this.size > limit) throw new DOMException('The I/O read operation failed.', 'NotReadableError');
+      return super.stream();
+    }
+  };
+  const content: FileContent = { kind: 'pdf', pdfDataUrl: `data:application/pdf;base64,${randomBytes(3 * limit).toString('base64')}`, pageCount: 1 };
+  const encoded = await encodeCloudPayload(content, [], metadata('pdf'));
+  assert.ok(encoded.compressedBytes > limit);
+  assert.deepEqual(await decodeCloudPayload(encoded, metadata('pdf')), { content, versions: [] });
+});

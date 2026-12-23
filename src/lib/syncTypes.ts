@@ -1,6 +1,6 @@
 import type { FileContent, FileMeta, FileVersion, WorkspaceStorage } from './storage';
 
-export type RemoteFile = { id: string; revision: string; deleted: boolean };
+export type RemoteFile = { id: string; revision: string; deleted: boolean; name?: string };
 export type RemoteRecord = RemoteFile & { meta: FileMeta | null; content: FileContent | undefined; versions: FileVersion[] };
 export interface RemoteWorkspace {
   subscribe(onChange: () => void, onError: (error: unknown) => void): () => void;

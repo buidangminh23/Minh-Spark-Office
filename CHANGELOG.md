@@ -7,6 +7,7 @@
 - fix(deps): serde_json 1.0.157, patched unzipper and websocket-driver
 - fix(app): a render error shows a reload screen instead of a blank page, and the desktop window can still close
 - fix(live): shared documents keep a local recovery copy when a save fails
+- fix(sync): the macOS app no longer grows by gigabytes when a cloud document is larger than about 126 MB; such documents now download, and one unreadable document no longer restarts the whole sync every minute
 - fix(stability): xlsx worker timeout, Sheets start failure message with retry, safer sync outbox, exit saves every open editor
 - fix(import): legacy DOC/PPT and ODT, RTF, EPUB, ODP, PPSX, POTX open by converting first; XLSB and ODS open directly
 - fix(sheets): CSV open types grouped numbers, percentages and dates and detects UTF-16 and Windows-1258; CSV export round-trips numbers

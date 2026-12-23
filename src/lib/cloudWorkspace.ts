@@ -250,7 +250,7 @@ export function createFirestoreWorkspace(auth: Pick<Auth, 'currentUser'>, databa
       const entries = snapshot.docs.map((entry) => {
         validateCloudId(entry.id);
         const data = manifest(entry.data(), entry.id);
-        return { id: entry.id, revision: data.revision, deleted: data.deleted };
+        return { id: entry.id, revision: data.revision, deleted: data.deleted, ...(data.meta && { name: data.meta.name }) };
       });
       await sweepOrphans().catch((error) => { console.warn('cloud: orphan chunk sweep failed', error); });
       assertAccount();
