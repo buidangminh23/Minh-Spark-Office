@@ -1,6 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { buildInviteMail, inviteSendable, parseSendRequest, toInviteRecord, type FirestoreDocument, type InviteRecord } from './_shared/inviteMail.js';
 import { DAILY_MAIL_LIMIT, reserveInviteMail } from './_shared/inviteMailQuota.js';
+import { isKeyServiceFailure } from './_shared/tokenFailure.js';
 
 const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'minh-spark-office';
 const RESEND_API_KEY = (process.env.RESEND_API_KEY ?? '').trim();
@@ -33,7 +34,8 @@ async function verifyCaller(request: Request): Promise<Caller | null> {
     const { payload } = await jwtVerify(token, GOOGLE_KEYS, { issuer: `https://securetoken.google.com/${PROJECT_ID}`, audience: PROJECT_ID });
     if (typeof payload.sub !== 'string' || !payload.sub) return null;
     return { uid: payload.sub, token, email: payload.email_verified === true && typeof payload.email === 'string' ? payload.email : '' };
-  } catch {
+  } catch (error) {
+    if (isKeyServiceFailure(error)) throw error;
     return null;
   }
 }
@@ -60,7 +62,12 @@ async function sendBatch(invites: InviteRecord[], caller: Caller) {
 
 export async function POST(request: Request) {
   if (!RESEND_API_KEY) return reply(request, 503, { error: 'Máy chủ chưa bật gửi thư.', code: 'mail-disabled' });
-  const caller = await verifyCaller(request);
+  let caller: Caller | null;
+  try {
+    caller = await verifyCaller(request);
+  } catch {
+    return reply(request, 503, { error: 'Chưa xác thực được tài khoản. Vui lòng thử lại sau ít phút.', code: 'auth-unavailable' });
+  }
   if (!caller) return reply(request, 401, { error: 'Hãy đăng nhập lại.', code: 'unauthenticated' });
   if (!caller.email) return reply(request, 403, { error: 'Hãy xác minh địa chỉ email trước khi gửi thư mời.', code: 'email-unverified' });
   const raw = await request.text();

@@ -99,7 +99,7 @@ pub async fn print_window(window: tauri::WebviewWindow, request: Option<PrintReq
         }
     }
     let pdf_path = match request.target {
-        PrintTarget::Pdf => Some(pdf_destination(&request.title)?),
+        PrintTarget::Pdf => Some(pdf_destination(&window, &request.title)?),
         _ => None,
     };
     match run_job(&window, &request, pdf_path.clone()).await {
@@ -169,7 +169,10 @@ pub fn cups_submit_args(queue: &str, title: &str, sides: &str, file: &Path) -> V
     vec!["-d".into(), queue.into(), "-t".into(), title.into(), "-o".into(), sides.into(), "--".into(), file.as_os_str().to_os_string()]
 }
 
-fn downloads_dir() -> Result<PathBuf, String> {
+fn downloads_dir(known_folder: Option<PathBuf>) -> Result<PathBuf, String> {
+    if let Some(dir) = known_folder.filter(|dir| std::fs::create_dir_all(dir).is_ok()) {
+        return Ok(dir);
+    }
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).ok_or("NO_HOME")?;
     let dir = PathBuf::from(home).join("Downloads");
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
@@ -177,15 +180,21 @@ fn downloads_dir() -> Result<PathBuf, String> {
 }
 
 pub fn safe_file_stem(title: &str) -> String {
-    let stem = title.rsplit_once('.').filter(|(_, ext)| ext.len() <= 5 && !ext.contains(' ')).map(|(stem, _)| stem).unwrap_or(title);
+    let stem = title
+        .rsplit_once('.')
+        .filter(|(stem, ext)| !stem.is_empty() && crate::open_files::EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+        .map(|(stem, _)| stem)
+        .unwrap_or(title);
     let cleaned: String = stem
         .chars()
         .map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { ' ' } else { c })
         .collect();
     let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     let cleaned = cleaned.trim_matches(|c: char| c == '.' || c == ' ').chars().take(120).collect::<String>();
-    let reserved = ["CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "LPT1", "LPT2", "LPT3"];
-    if cleaned.is_empty() || reserved.contains(&cleaned.to_ascii_uppercase().as_str()) {
+    let device = cleaned.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
+    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ((device.starts_with("COM") || device.starts_with("LPT")) && device.len() == 4 && matches!(device.as_bytes()[3], b'1'..=b'9'));
+    if cleaned.is_empty() || reserved {
         "Ban in".to_string()
     } else {
         cleaned
@@ -200,8 +209,9 @@ pub fn unique_path(dir: &Path, stem: &str) -> PathBuf {
     (2..10_000).map(|n| dir.join(format!("{stem} ({n}).pdf"))).find(|p| !p.exists()).unwrap_or(first)
 }
 
-fn pdf_destination(title: &str) -> Result<PathBuf, String> {
-    Ok(unique_path(&downloads_dir()?, &safe_file_stem(title)))
+fn pdf_destination(window: &tauri::WebviewWindow, title: &str) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    Ok(unique_path(&downloads_dir(window.path().download_dir().ok())?, &safe_file_stem(title)))
 }
 
 fn reveal(path: &Path) {
@@ -503,6 +513,41 @@ mod tests {
         assert_eq!(safe_file_stem("  ..  "), "Ban in");
         assert_eq!(safe_file_stem("CON"), "Ban in");
         assert_eq!(safe_file_stem("Hợp đồng v1.2 bản cuối"), "Hợp đồng v1.2 bản cuối");
+    }
+
+    #[test]
+    fn audit_desktop_pdf_names_only_drop_real_file_extensions() {
+        assert_eq!(safe_file_stem("Báo cáo 12.11"), "Báo cáo 12.11");
+        assert_eq!(safe_file_stem("Report v1.2"), "Report v1.2");
+        assert_eq!(safe_file_stem("Budget 2024.11.XLSX"), "Budget 2024.11");
+        assert_eq!(safe_file_stem(".docx"), "docx");
+    }
+
+    #[test]
+    fn audit_desktop_pdf_names_reject_every_windows_device_name() {
+        for title in ["COM5", "lpt9", "CON.v2", "nul.final", "AUX .x"] {
+            assert_eq!(safe_file_stem(title), "Ban in", "{title}");
+        }
+        assert_eq!(safe_file_stem("COMPANY"), "COMPANY");
+        assert_eq!(safe_file_stem("COM10"), "COM10");
+    }
+
+    #[test]
+    fn audit_desktop_pdf_goes_to_the_resolved_downloads_folder() {
+        let moved = std::env::temp_dir().join(format!("minh-known-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&moved);
+        assert_eq!(downloads_dir(Some(moved.clone())).unwrap(), moved);
+        assert!(moved.is_dir());
+        std::fs::remove_dir_all(&moved).unwrap();
+    }
+
+    #[test]
+    fn audit_review_pdf_falls_back_when_the_downloads_drive_is_gone() {
+        let blocker = std::env::temp_dir().join(format!("minh-blocked-folder-{}", std::process::id()));
+        std::fs::write(&blocker, b"x").unwrap();
+        let resolved = downloads_dir(Some(blocker.join("Downloads")));
+        std::fs::remove_file(&blocker).unwrap();
+        assert!(resolved.unwrap().ends_with("Downloads"));
     }
 
     #[test]

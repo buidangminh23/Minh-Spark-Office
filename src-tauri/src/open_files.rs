@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager};
 
 const MAX_PENDING: usize = 16;
-const EXTENSIONS: &[&str] = &[
+pub(crate) const EXTENSIONS: &[&str] = &[
     "docx", "doc", "dot", "dotx", "docm", "dotm", "odt", "ott", "fodt", "rtf",
     "txt", "md", "html", "htm", "xhtml", "epub", "xlsx", "xls", "xlt", "xltx",
     "xlsm", "xltm", "xlsb", "ods", "ots", "fods", "csv", "tsv", "json", "xml",

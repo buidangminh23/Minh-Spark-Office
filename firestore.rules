@@ -317,7 +317,7 @@ service cloud.firestore {
             && request.resource.data.data is string && request.resource.data.data.size() <= 600000
             && (!exists(liveHead()) || get(liveHead()).data.revision != liveRevision());
           allow update: if false;
-          allow delete: if isMember(teamId) && liveDocument() && (!exists(liveHead()) || get(liveHead()).data.revision != liveRevision());
+          allow delete: if (isMember(teamId) && liveDocument() || myRank(teamId) >= 2 && !exists(itemDoc(teamId, itemId))) && (!exists(liveHead()) || get(liveHead()).data.revision != liveRevision());
         }
       }
     }
