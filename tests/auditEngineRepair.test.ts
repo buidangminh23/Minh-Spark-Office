@@ -85,3 +85,55 @@ test('framed RTF footers are aligned while body frames and escaped braces stay i
     String.raw`{\rtf1{\footerr \pard\ql\qr\f1 a\}{b}\par}${body}}`);
   assert.equal(run(String.raw`{\rtf1${body}}`), String.raw`{\rtf1${body}}`);
 });
+
+test('shapes written to .doc keep their own type, in layer order', async () => {
+  const { nativeShapeDrawings, sourceShapes } = await import('../src/lib/docShapeTypes.ts');
+  const holder = (name: string, layer: number, prst: string, guides = '') => `<wp:anchor behindDoc="0" relativeHeight="${layer}"><wp:docPr id="1" name="${name}"/><wps:spPr><a:prstGeom prst="${prst}"><a:avLst>${guides}</a:avLst></a:prstGeom></wps:spPr></wp:anchor>`;
+  const shapes = sourceShapes(`${holder('Star', 9, 'star5')}${holder('Box', 5, 'rect')}${holder('Round', 3, 'roundRect', '<a:gd name="adj" fmla="val 50000"/>')}`);
+  assert.deepEqual(shapes, [{ type: 2, name: 'Round', adjustment: 10800 }, { type: 12, name: 'Star' }]);
+
+  const u16 = (value: number) => [value & 255, (value >> 8) & 255];
+  const u32 = (value: number) => [...u16(value & 0xffff), ...u16(value >>> 16)];
+  const record = (head: number, type: number, body: number[]) => [...u16(head), ...u16(type), ...u32(body.length), ...body];
+  const drawn = (name: string) => {
+    const label = [...name, '\0'].flatMap((letter) => u16(letter.charCodeAt(0)));
+    const vertices = [...u16(2), ...u16(2), ...u16(8), ...new Array(16).fill(7)];
+    const entries = [...u16(325 | 0x8000), ...u32(16), ...u16(385), ...u32(0xff), ...u16(896 | 0x8000), ...u32(label.length)];
+    return record(15, 0xf004, [...record((0xfff << 4) | 2, 0xf00a, [...u32(1), ...u32(2)]), ...record((3 << 4) | 3, 0xf00b, [...entries, ...vertices, ...label])]);
+  };
+  const drawings = (first: string, second: string) => Uint8Array.from([...record(15, 0xf000, []), 0, ...record(15, 0xf002, [...drawn(first), ...drawn(second)])]);
+  const result = nativeShapeDrawings(drawings('Round', 'Star'), shapes)!;
+  const view = new DataView(result.buffer);
+  assert.equal(result.length, 8 + 1 + view.getUint32(13, true) + 8);
+  assert.equal(view.getUint16(25, true) >> 4, 2);
+  assert.equal(view.getUint16(41, true) >> 4, 3);
+  assert.equal(view.getUint16(49, true), 327);
+  assert.equal(view.getInt32(51, true), 10800);
+  assert.throws(() => nativeShapeDrawings(drawings('Star', 'Round'), shapes));
+  assert.equal(nativeShapeDrawings(drawings('Round', 'Star'), shapes.slice(1)), undefined);
+});
+
+test('single shapes go to RTF through the VML Word wrote', async () => {
+  const { withWrittenVml } = await import('../src/lib/docShapeTypes.ts');
+  const block = (inner: string, vml = '<w:pict><v:shape/></w:pict>') => `<mc:AlternateContent><mc:Choice Requires="wps">${inner}</mc:Choice><mc:Fallback>${vml}</mc:Fallback></mc:AlternateContent>`;
+  assert.equal(withWrittenVml(`a${block('<a:prstGeom prst="star5"/>')}b`), 'a<w:pict><v:shape/></w:pict>b');
+  for (const kept of [block('<a:prstGeom prst="rect"/>'), block('<wpg:wgp/>'), block('<a:prstGeom prst="star5"/><w:txbxContent/>'), block('<a:prstGeom prst="star5"/>', '')]) assert.equal(withWrittenVml(kept), kept);
+});
+
+test('shapes in engine RTF float over text and keep their type', async () => {
+  const { nativeRtfShapes } = await import('../src/lib/docShapeTypes.ts');
+  const shape = (wrap: string, name: string) => `{\\shp{\\*\\shpinst\\shpleft1\\shptop-2${wrap}{\\sp{\\sn shapeType}{\\sv 0}}{\\sp{\\sn pVerticies}{\\sv 8;1;(0,0)}}{\\sp{\\sn wzName}{\\sv ${name}}}}}`;
+  const result = nativeRtfShapes(`{\\rtf1 ${shape('', 'Star')} text ${shape('\\shpwr2', 'Other')}}`, [{ type: 12, name: 'Star' }]);
+  assert.equal(result, `{\\rtf1 {\\shp{\\*\\shpinst\\shpleft1\\shptop-2\\shpwr3{\\sp{\\sn shapeType}{\\sv 12}}{\\sp{\\sn wzName}{\\sv Star}}}} text ${shape('\\shpwr2', 'Other')}}`);
+});
+
+test('groups and rounded text boxes keep their words in RTF', async () => {
+  const { asPicture, isRoundedText, squareCorners } = await import('../src/lib/rtfShapes.ts');
+  const rounded = '<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val 5"/></a:avLst></a:prstGeom><w:txbxContent/>';
+  assert.ok(isRoundedText(rounded));
+  assert.equal(squareCorners(rounded), '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><w:txbxContent/>');
+  const drawing = '<w:drawing><wp:anchor><wp:positionH relativeFrom="column"><wp:posOffset>9525</wp:posOffset></wp:positionH><wp:extent cx="1" cy="1"/><a:graphic><a:graphicData><wpg:wgp/></a:graphicData></a:graphic></wp:anchor></w:drawing>';
+  const picture = asPicture(drawing, 'p1', [-1, 0, 100, 50]);
+  assert.match(picture, /<wp:posOffset>0<\/wp:posOffset>.*<wp:extent cx="952500" cy="476250"\/>.*r:embed="p1"/);
+  assert.ok(!picture.includes('wgp'));
+});

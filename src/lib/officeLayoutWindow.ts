@@ -128,12 +128,16 @@ function start() {
         const { unframeHeadersAndFooters, unframeRtfHeaders } = await import('./docxHeaderFrames');
         source = sourceExt === 'rtf' ? unframeRtfHeaders(source) : await unframeHeadersAndFooters(source) ?? source;
       }
+      const written = source;
+      if (outputFormat === 'rtf' && /^do[ct][xm]$/.test(sourceExt)) source = await (await import('./docShapeTypes')).useWrittenVml(source).catch(() => source);
       if (/^f?od[tsp]$/.test(sourceExt)) {
         const { keepWrittenOdfColors } = await import('./odfShapeRepair');
         source = await keepWrittenOdfColors(source, sourceExt).catch(() => source);
       }
       let bytes = await request('convert', { inputData: source, inputExt: sourceExt, outputFormat: binaryFormat }, 'result');
       if (!bytes?.byteLength || bytes.byteLength > 200 * 1024 * 1024) throw new Error('Bộ chuyển đổi chưa tạo được tệp trong giới hạn 200 MB.');
+      if (binaryFormat === 'doc' && /^do[ct][xm]$/.test(sourceExt)) bytes = await (await import('./docShapeTypes')).keepNativeDocShapes(bytes, source).catch(() => bytes!);
+      if (outputFormat === 'rtf' && /^do[ct][xm]$/.test(sourceExt)) bytes = await (await import('./docShapeTypes')).keepNativeRtfShapes(bytes, written).catch(() => bytes!);
       if (outputFormat === 'dot' || outputFormat === 'xlt') bytes = await (await import('./legacyOfficeTemplates')).createLegacyTemplate(bytes, outputFormat);
       if (outputFormat === 'xlsx') bytes = await (await import('./xlsxEngineRepair')).repairEngineXlsx(bytes);
       if (['odt', 'fodt', 'odp', 'fodp'].includes(outputFormat)) bytes = await (await import('./odfShapeRepair')).repairEngineOdf(bytes, outputFormat);

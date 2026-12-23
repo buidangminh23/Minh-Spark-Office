@@ -382,7 +382,7 @@ export function drawingShapes(drawing: Element, context: DrawingContext): DrawnS
   return { html: `<img src="${svgUrl(svg)}" alt="${escapeXml(alt)}" width="${w}" height="${h}"${placement(holder, width, [left, top], context).attributes}>`, texts };
 }
 
-const VML_PRESETS: Record<string, string> = {
+export const VML_PRESETS: Record<string, string> = {
   1: 'rect', 2: 'roundRect', 3: 'ellipse', 4: 'diamond', 5: 'triangle', 6: 'rtTriangle', 7: 'parallelogram', 8: 'trapezoid', 9: 'hexagon', 10: 'octagon', 11: 'plus', 12: 'star5',
   13: 'rightArrow', 15: 'homePlate', 16: 'cube', 19: 'arc', 20: 'line', 22: 'can', 23: 'donut', 32: 'line', 34: 'bentConnector3', 38: 'curvedConnector3', 55: 'chevron', 56: 'pentagon',
   61: 'wedgeRectCallout', 62: 'wedgeRoundRectCallout', 63: 'wedgeEllipseCallout', 64: 'wave', 65: 'foldedCorner', 66: 'leftArrow', 67: 'downArrow', 68: 'upArrow', 69: 'leftRightArrow',
@@ -437,6 +437,50 @@ function vmlShape(shape: Element): string {
   const y = Math.round((isLine ? Math.min(from[1], to[1]) : vmlLength(style['margin-top'])) - pad);
   const place = style.position === 'absolute' ? ` data-wrap="${Number(style['z-index']) < 0 ? 'behind' : 'front'}" data-position="column" data-align="inline" data-offset-x="${x}" data-offset-y="${y}"` : '';
   return `<img src="${svgUrl(svg)}" alt="${escapeXml(shape.getAttribute('alt') ?? '')}" width="${w}" height="${h}"${angle ? ` data-rotate="${angle}"` : ''}${place}>`;
+}
+
+const ENGINE_FRAME = /^Frame\d+$/;
+const FRAME_TOLERANCE = 20000;
+
+const parentElement = (node: Node) => (node.parentNode?.nodeType === 1 ? (node.parentNode as Element) : null);
+
+function ancestor(node: Element, name: string): Element | null {
+  let current = parentElement(node);
+  while (current && current.localName !== name) current = parentElement(current);
+  return current;
+}
+
+function middles(shape: Element, holder: Element) {
+  const axis = (name: string) => {
+    const node = childElement(holder, name);
+    return { from: node?.getAttribute('relativeFrom'), offset: Number(childElement(node, 'posOffset')?.textContent) || 0 };
+  };
+  const [across, down] = [axis('positionH'), axis('positionV')];
+  const transform = childElement(childElement(shape, 'spPr'), 'xfrm');
+  const xfrm = transform && toXmlNode(transform);
+  const [x, y] = pairOf(child(xfrm, 'a:off'), 'x', 'y');
+  const [width, height] = pairOf(child(xfrm, 'a:ext'), 'cx', 'cy');
+  return { from: `${across.from}`, x: across.offset + x + width / 2, y: down.from === 'paragraph' ? down.offset + y + height / 2 : undefined, width };
+}
+
+export function joinFrameText(document: Document) {
+  const holders = Array.from(document.getElementsByTagNameNS('*', 'anchor')).filter((holder) => !ancestor(holder, 'Fallback'));
+  const named = (holder: Element) => ENGINE_FRAME.test(childElement(holder, 'docPr')?.getAttribute('name') ?? '');
+  for (const frame of holders.filter(named)) {
+    const [source, text] = [allElements(frame, 'wsp')[0], allElements(frame, 'txbx')[0]];
+    const paragraph = ancestor(frame, 'p');
+    if (!source || !text || !paragraph || !childElement(frame, 'wrapNone')) continue;
+    const place = middles(source, frame);
+    const target = holders.filter((holder) => !named(holder) && ancestor(holder, 'p') === paragraph).flatMap((holder) => allElements(holder, 'wsp').map((shape) => ({ shape, ...middles(shape, holder) })))
+      .find((item) => item.from === place.from && item.width + FRAME_TOLERANCE >= place.width && Math.abs(item.x - place.x) < FRAME_TOLERANCE
+        && (item.y === undefined || place.y === undefined || Math.abs(item.y - place.y) < FRAME_TOLERANCE) && !allElements(item.shape, 'txbxContent').length)?.shape;
+    if (!target) continue;
+    const body = childElement(target, 'bodyPr');
+    body?.setAttribute('anchor', 'ctr');
+    target.insertBefore(text, body ?? null);
+    const wrapper = ancestor(frame, 'AlternateContent') ?? ancestor(frame, 'drawing');
+    wrapper?.parentNode?.removeChild(wrapper);
+  }
 }
 
 export const vmlShapes = (picture: Element): string => elementsOf(picture).map(vmlShape).join('');

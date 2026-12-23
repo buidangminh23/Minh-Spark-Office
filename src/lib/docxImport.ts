@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { drawingShapes, picturePlacement, vmlShapes, type DrawingContext } from './docxDrawing';
+import { drawingShapes, joinFrameText, picturePlacement, vmlShapes, type DrawingContext } from './docxDrawing';
 import { DEFAULT_CLR_MAP, DEFAULT_THEME, parseTheme } from './drawingStyle';
 import { parseXml as parseDrawingXml } from './miniXml';
 import { missingImageSrc } from '../editors/doc/safeUrl';
@@ -577,6 +577,7 @@ export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: strin
   const documentXml = await readText(zip, 'word/document.xml');
   if (!documentXml) throw new Error('Tệp không phải tài liệu Word hợp lệ.');
   const doc = parseXml(documentXml);
+  joinFrameText(doc);
   const ctx: Context = { styles: new Map(), numbering: new Map(), rels: new Map(), media: new Map(), footnotes: new Map(), endnotes: new Map(), counters: new Map(), counterKeys: new Map(), boxes: [], drawing: { color: { theme: DEFAULT_THEME, clrMap: DEFAULT_CLR_MAP }, media: () => undefined, diagram: () => undefined, contentWidth: 600, marginLeft: 0 } };
   const page = basePage();
 

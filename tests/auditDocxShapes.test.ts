@@ -151,3 +151,18 @@ test('a document with text boxes still keeps the original file blocks', async ()
   const only = [{ name: 'w:p', xml: '<w:p/>' }, { name: 'w:p', xml: boxed.replace('One', '') }, source[1]];
   assert.deepEqual(alignSourceBlocks([paragraph(''), paragraph(''), box, paragraph('Two')], only)?.map((group) => group.nodes), [1, 2, 1]);
 });
+
+test('text the engine splits from a .doc shape goes back inside it', async () => {
+  const { joinFrameText } = await import('../src/lib/docxDrawing.ts');
+  const { DOMParser } = await import('@xmldom/xmldom');
+  const holder = (name: string, x: number, y: number, w: number, h: number, body: string) => `<wp:anchor><wp:positionH relativeFrom="column"><wp:posOffset>${x}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>${y}</wp:posOffset></wp:positionV><wp:wrapNone/><wp:docPr name="${name}"/><wps:wsp><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${w}" cy="${h}"/></a:xfrm></wps:spPr>${body}<wps:bodyPr/></wps:wsp></wp:anchor>`;
+  const text = '<wps:txbx><w:txbxContent><w:p><w:r><w:t>Inside</w:t></w:r></w:p></w:txbxContent></wps:txbx>';
+  const read = (x: number) => {
+    const xml = `<w:p xmlns:w="w" xmlns:wp="wp" xmlns:wps="wps" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><w:r><w:drawing>${holder('', 100000, 0, 2000000, 800000, '')}</w:drawing></w:r><w:r><w:drawing>${holder('Frame1', x, 200000, 1000000, 400000, text)}</w:drawing></w:r></w:p>`;
+    const document = new DOMParser().parseFromString(xml, 'application/xml') as unknown as Document;
+    joinFrameText(document);
+    return Array.from(document.getElementsByTagNameNS('*', 'anchor')).map((node) => node.textContent?.includes('Inside'));
+  };
+  assert.deepEqual(read(600000), [true]);
+  assert.deepEqual(read(3000000), [false, true]);
+});
