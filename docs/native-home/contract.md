@@ -91,10 +91,10 @@ impl Core {
 
     pub fn begin_import(&self, scope: &Scope) -> Result<ImportProgress, CoreError>;
     pub fn import_file(&self, scope: &Scope, file: ImportedFile) -> Result<(), CoreError>;
-    pub fn finish_import(&self, scope: &Scope, manifest: ImportManifest) -> Result<(), CoreError>;
+    pub fn finish_import(&self, scope: &Scope, manifest: &ImportManifest) -> Result<(), CoreError>;
     pub fn mark_ready(&self) -> Result<(), CoreError>;
 
-    pub fn push_web_chore(&self, chore: WebChore) -> Result<(), CoreError>;
+    pub fn push_web_chore(&self, chore: &WebChore) -> Result<(), CoreError>;
     pub fn web_chores(&self) -> Result<Vec<(i64, WebChore)>, CoreError>;
     pub fn finish_web_chore(&self, id: i64) -> Result<(), CoreError>;
 
@@ -106,16 +106,15 @@ impl Core {
     pub fn sign_out(&self) -> Result<(), CoreError>;
 
     pub fn start_engine(&self) -> Result<(), CoreError>;
-    pub fn stop_engine(&self) -> Result<(), CoreError>;
+    pub fn stop_engine(&self) -> bool;
     pub fn sync_status(&self) -> SyncStatus;
     pub fn sync_now(&self);
-    pub fn set_foreground(&self, foreground: bool);
     pub fn set_active_file(&self, id: Option<&str>);
     pub fn set_open_files(&self, ids: &[String]);
 }
 
 pub enum CoreEvent { FilesChanged(Scope), SyncStatus(SyncStatus), SessionChanged(Option<Session>), SignIn(SignInEvent) }
-pub enum SignInEvent { Completed(Session), Failed(SignInError) }
+pub enum SignInEvent { Completed(Session), Failed(String) }
 pub struct SignIn { pub code: String, pub url: String }
 pub struct Session { pub uid: String, pub email: String, pub display_name: String, pub photo_url: String }
 pub struct SyncStatus { pub state: SyncState, pub pending: u32, pub message: Option<String> }
@@ -153,10 +152,15 @@ Native sign-in uses the existing protocol version 3 without changing it: `src/li
 
 The wire format, limits, validation and conflict rules are the ones in `src/lib/cloudCodec.ts`, `src/lib/cloudWorkspace.ts`, `src/lib/syncEngine.ts` and `firestore.rules`. Web and tablet clients that are already released must keep working against the same data, in both directions.
 
-Changes are found with REST instead of a listener:
+Changes arrive through a Firestore Listen stream (gRPC) on the `files` collection, so an idle app costs no polling:
 
-- A full list of manifests on engine start, on `sync_now` and every 6 hours.
-- Between them, a query for `updatedAt` greater than the last seen server time minus 2 minutes. An empty result costs one read.
-- Every 15 seconds in the foreground, every 5 minutes in the background, at once when the app returns to the foreground.
+- Table `remote` mirrors the id, revision, name and change time of every cloud manifest. The resume token is stored with it, so a restart or a reconnect receives only what changed.
+- A reset from the server, or an existence filter that does not match the mirror, clears the mirror and lists again.
+- While the stream is down, a pass lists the manifests over REST, at start, after each local change and every 5 minutes.
+- The project disables single-field indexes on `files`, so an `updatedAt` range query is not possible. Listen and list do not need one.
+
+Reads and writes of documents use REST. Large files are uploaded 6 chunks per commit, which stays below the 10 MiB request limit.
+
+`tests/nativeCore.test.ts` runs the released web client and the native core against one Firestore emulator with the production rules. It needs `FIRESTORE_EMULATOR_HOST` and `NATIVE_CORE_DRIVER`, the path of the built `driver` example.
 
 A file that is active or open is held: its remote change is deferred exactly as in `syncEngine.ts`. User-facing status text stays word for word the same as today.

@@ -1,0 +1,106 @@
+use super::*;
+use crate::codec::tests::{meta, record, slide};
+use crate::model::ImportedPending;
+
+fn store() -> (tempfile::TempDir, Store) {
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::open(&folder.path().join("library.db")).unwrap();
+    (folder, store)
+}
+
+fn account() -> Scope {
+    Scope::Account("u1".into())
+}
+
+fn packed(text: &str) -> Packed {
+    Packed::from_json(slide(text).as_bytes()).unwrap()
+}
+
+#[test]
+fn drafts_and_accounts_never_mix() {
+    let (_folder, mut store) = store();
+    store.save_file(&Scope::Drafts, meta("a", "Nháp"), Some(packed("draft"))).unwrap();
+    store.save_file(&account(), meta("a", "Tài khoản"), Some(packed("cloud"))).unwrap();
+    assert_eq!(store.list_files(&Scope::Drafts).unwrap()[0].name, "Nháp");
+    assert!(store.load_content(&account(), "a").unwrap().unwrap() == packed("cloud"));
+    store.remove_file(&account(), "a").unwrap();
+    assert!(store.load_content(&Scope::Drafts, "a").unwrap().is_some());
+    assert!(store.pending(&Scope::Drafts).unwrap().is_empty());
+    assert!(store.pending(&account()).unwrap()[0].deleted);
+}
+
+#[test]
+fn an_editor_save_keeps_the_star_and_an_open_queues_nothing() {
+    let (_folder, mut store) = store();
+    let scope = account();
+    store.replace_file(&scope, &record("a", "one")).unwrap();
+    store.adopt_own_commit(&scope, "a", &Attempt { generation: store.pending(&scope).unwrap()[0].generation, revision: new_uuid() }).unwrap();
+    store.update_meta(&scope, "a", MetaPatch { opened_at: Some(99.0), ..Default::default() }).unwrap();
+    assert_eq!(store.pending_count(&scope).unwrap(), 0);
+    store.update_meta(&scope, "a", MetaPatch { starred: Some(true), ..Default::default() }).unwrap();
+    store.save_file(&scope, meta("a", "Mới"), Some(packed("two"))).unwrap();
+    let saved = &store.list_files(&scope).unwrap()[0];
+    assert!(saved.starred && saved.opened_at == 99.0 && saved.name == "Mới");
+    assert_eq!(store.versions(&scope, "a").unwrap().len(), 1);
+}
+
+#[test]
+fn history_keeps_the_newest_thirty_and_restores() {
+    let (_folder, mut store) = store();
+    store.save_file(&Scope::Drafts, meta("a", "A"), Some(packed("now"))).unwrap();
+    for index in 0..35 {
+        store.save_version(&Scope::Drafts, "a", packed(&index.to_string()), Some(&index.to_string())).unwrap();
+    }
+    let versions = store.versions(&Scope::Drafts, "a").unwrap();
+    assert_eq!((versions.len(), versions[0].label.as_str(), versions[29].label.as_str()), (30, "34", "5"));
+    assert!(store.restore_version(&Scope::Drafts, "a", &versions[29].id).unwrap().unwrap() == packed("5"));
+    assert!(store.load_content(&Scope::Drafts, "a").unwrap().unwrap() == packed("5"));
+    assert!(store.save_version(&Scope::Drafts, "gone", packed("x"), None).is_err());
+    let parsed = parse_versions(&versions_json(&versions, "a").unwrap(), "a").unwrap();
+    assert_eq!(parsed.len(), 30);
+}
+
+fn imported<'a>(id: &str, content: &'a [u8], pending: Option<ImportedPending>) -> ImportedFile<'a> {
+    ImportedFile { id: id.into(), meta: Some(meta(id, id)), content: Some(content), versions: b"[]", base_revision: Some("base".into()), pending }
+}
+
+#[test]
+fn an_import_is_invisible_until_every_listed_file_arrived() {
+    let (_folder, mut store) = store();
+    let (scope, content) = (account(), slide("old"));
+    store.import_file(&scope, imported("a", content.as_bytes(), None)).unwrap();
+    store.import_file(&scope, imported("a", content.as_bytes(), Some(ImportedPending { base_revision: None, deleted: false }))).unwrap();
+    let removed = ImportedFile { id: "b".into(), meta: None, content: None, versions: b"[]", base_revision: Some("r".into()), pending: Some(ImportedPending { base_revision: Some(None), deleted: true }) };
+    store.import_file(&scope, removed).unwrap();
+    assert!(store.list_files(&scope).unwrap().is_empty() && store.pending(&scope).unwrap().is_empty());
+    let incomplete = ImportManifest { file_ids: vec!["a".into(), "c".into()], deleted_ids: vec!["b".into()] };
+    assert_eq!(store.finish_import(&scope, &incomplete).unwrap_err().code(), "import/incomplete");
+    store.finish_import(&scope, &ImportManifest { file_ids: vec!["a".into()], deleted_ids: vec!["b".into()] }).unwrap();
+    assert_eq!(store.list_files(&scope).unwrap().len(), 1);
+    assert!(store.load_content(&scope, "a").unwrap().unwrap() == packed("old"));
+    let pending = store.pending(&scope).unwrap();
+    assert_eq!((pending[0].base.as_deref(), pending[1].base.as_deref(), pending[1].deleted), (Some("base"), None, true));
+    assert_eq!(store.import_file(&scope, imported("d", content.as_bytes(), None)).unwrap_err().code(), "import/finished");
+    assert!(store.begin_import(&scope).unwrap().finished);
+}
+
+#[test]
+fn a_copy_has_its_own_identity_and_no_history() {
+    let (_folder, mut store) = store();
+    store.replace_file(&Scope::Drafts, &record("a", "one")).unwrap();
+    let copy = store.duplicate_file(&Scope::Drafts, "a", "b", "Bản sao").unwrap().unwrap();
+    assert_eq!((copy.id.as_str(), copy.name.as_str()), ("b", "Bản sao"));
+    assert!(store.load_content(&Scope::Drafts, "b").unwrap() == store.load_content(&Scope::Drafts, "a").unwrap());
+    assert!(store.versions(&Scope::Drafts, "b").unwrap().is_empty());
+    assert!(store.duplicate_file(&Scope::Drafts, "a", "b", "x").is_err());
+}
+
+#[test]
+fn web_chores_wait_until_they_are_done() {
+    let (_folder, mut store) = store();
+    store.push_chore(&WebChore::CopySource { from: "a".into(), to: "b".into() }).unwrap();
+    let chores = store.chores().unwrap();
+    assert_eq!(chores[0].1, WebChore::CopySource { from: "a".into(), to: "b".into() });
+    store.finish_chore(chores[0].0).unwrap();
+    assert!(store.chores().unwrap().is_empty());
+}
