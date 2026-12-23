@@ -67,7 +67,7 @@ export function changeListLevel(ctx: DocCtx, deeper: boolean) {
   if (!done) ctx.ui.toast(deeper ? 'Mục đầu danh sách không xuống cấp được' : 'Đang ở cấp cao nhất', true);
 }
 
-const OBJECT_TYPES: Record<string, string> = { image: 'Ảnh', table: 'Bảng', textBox: 'Hộp văn bản', equation: 'Công thức', shape: 'Hình vẽ', chart: 'Biểu đồ', drawing: 'Nét vẽ' };
+const OBJECT_TYPES: Record<string, string> = { image: 'Ảnh', table: 'Bảng', textBox: 'Hộp văn bản', shapeGroup: 'Nhóm hình', equation: 'Công thức', shape: 'Hình vẽ', chart: 'Biểu đồ', drawing: 'Nét vẽ' };
 
 export type DocObject = { pos: number; type: string; label: string };
 

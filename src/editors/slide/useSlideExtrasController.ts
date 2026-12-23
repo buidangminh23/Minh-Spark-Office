@@ -80,6 +80,16 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
   depsRef.current = deps;
   const [dialog, setDialog] = useState<SlideDialog | null>(null);
   const [pane, setPane] = useState<SlidePane | null>(null);
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
+  const [composeComment, setComposeState] = useState(false);
+  const setComposeComment = useCallback((open: boolean) => {
+    setComposeState(open);
+    if (open) setPane('comments');
+  }, []);
+  const openComment = useCallback((id: string | null) => {
+    setActiveCommentId(id);
+    if (id) setPane('comments');
+  }, []);
   const [viewMode, setViewModeState] = useState<ViewModeExtra>('normal');
   const [colorView, setColorView] = useState<ColorView>('color');
   const [hideInk, setHideInk] = useState(false);
@@ -317,7 +327,7 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
         if (format) updateSelected((el) => formatPatchFor(el, format));
       });
       else if (ctrl && event.shiftKey && key === 'f') run(() => setDialog('font'));
-      else if (ctrl && event.altKey && key === 'm') run(() => setPane('comments'));
+      else if (ctrl && event.altKey && key === 'm') run(() => setComposeComment(true));
       else if (ctrl && !event.shiftKey && key === 'k') run(() => setDialog('link'));
       else if (ctrl && !event.shiftKey && ALIGN_KEYS[key] && depsRef.current.selectedIds.length > 0) run(() => updateSelected({ textAlign: ALIGN_KEYS[key] }));
       else if (ctrl && (key === ']' || key === '[' || (event.shiftKey && (key === '>' || key === '<' || key === '.' || key === ',')))) run(() => {
@@ -334,7 +344,7 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [dialog, selectedElements, updateSelected]);
+  }, [dialog, selectedElements, updateSelected, setComposeComment]);
 
   const changeAspect = useCallback((aspect: SlideAspect) => commit((p) => ({ ...p, aspectRatio: aspect })), [commit]);
 
@@ -363,6 +373,10 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
     openDialog: setDialog,
     pane,
     togglePane,
+    activeCommentId,
+    openComment,
+    composeComment,
+    setComposeComment,
     viewMode,
     setViewMode,
     colorView,

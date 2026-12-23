@@ -10,6 +10,8 @@ import { Big, Dropdown, Group, MenuHeading, MenuItem, MenuSeparator, Rows, Small
 import { CoverGallery, EquationGallery, ShapeGallery, SymbolGallery, TableGrid } from '../insert/InsertGalleries';
 import { currentAuthorName } from '../../../../lib/currentAuthor';
 import { titleWithoutExtension } from '../../autoTitle';
+import { readShape, writeShape } from '../../../../lib/docShapeBlocks';
+import { paintedShape, shapePaint } from '../../../../lib/docShapes';
 
 const PROPERTY_FIELDS: { kind: FieldKind; label: string }[] = [
   { kind: 'author', label: 'Tác giả' }, { kind: 'title', label: 'Tiêu đề' }, { kind: 'subject', label: 'Chủ đề' }, { kind: 'keywords', label: 'Từ khoá' }, { kind: 'company', label: 'Đơn vị' },
@@ -51,6 +53,21 @@ export default function InsertTab() {
 
   const formatTextBox = async () => {
     const attrs = editor.getAttributes('textBox');
+    const shape = readShape(attrs.wordShape);
+    if (shape) {
+      const paint = shapePaint(shape);
+      const chosen = await ctx.ui.ask({
+        title: 'Định dạng hộp chữ',
+        fields: [
+          { name: 'fill', label: 'Màu nền, ví dụ #ffffff', value: paint.fill },
+          { name: 'stroke', label: 'Màu viền, ví dụ #94a3b8', value: paint.stroke },
+        ],
+        confirmText: 'Áp dụng',
+      });
+      const changed = chosen ? Object.fromEntries(Object.entries(paint).flatMap(([key, value]) => (String(chosen[key]) === value ? [] : [[key, String(chosen[key])]]))) : {};
+      if (Object.keys(changed).length) chain().updateAttributes('textBox', { wordShape: writeShape(paintedShape(shape, changed)) }).run();
+      return;
+    }
     const res = await ctx.ui.ask({
       title: 'Định dạng hộp chữ',
       fields: [
@@ -221,7 +238,7 @@ export default function InsertTab() {
               {TEXT_BOXES.map((item) => <MenuItem key={item.id} label={detailRow(item.label, item.detail)} onClick={() => { close(); chain().insertContent(textBoxContent(item)).run(); }} />)}
               <MenuSeparator />
               <MenuItem label="Đóng khung đoạn đang chọn" onClick={() => { close(); if (!chain().wrapIn('textBox').run()) ctx.ui.toast('Không đóng khung được đoạn này', true); }} />
-              {editor.isActive('textBox') && <MenuItem label="Định dạng hộp chữ này…" onClick={() => { close(); void formatTextBox(); }} />}
+              {editor.isActive('textBox') && !editor.isActive('shapeGroup') && <MenuItem label="Định dạng hộp chữ này…" onClick={() => { close(); void formatTextBox(); }} />}
             </>
           )}
         </Dropdown>

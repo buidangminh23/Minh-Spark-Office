@@ -1,8 +1,11 @@
 import { Extension, Mark, mergeAttributes } from '@tiptap/core';
-import { Fragment, Slice, type Mark as PMMark, type Node as PMNode, type ResolvedPos } from '@tiptap/pm/model';
+import { Fragment, Slice, type Node as PMNode, type ResolvedPos } from '@tiptap/pm/model';
 import { Plugin, PluginKey, Selection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { AddMarkStep, Mapping, RemoveMarkStep, ReplaceAroundStep, ReplaceStep, Transform } from '@tiptap/pm/transform';
 import { ANONYMOUS_AUTHOR } from '../../lib/currentAuthor';
+import { NO_FLAGS, breakAttributes, carryBreaks, closingsOf, collectBreaks, deadBreaks, flagsOf, insertedClosings, isOwnBreak, isStructural, isTrailingFiller, joinBreak, mapClosings, marksBreaks, nextTextStart, restoredEnds, setFlags, settleClosings, type BreakFlags, type Closings, type DeadBreak } from './trackBreaks';
+import { readStamp, writeStamp } from './breakStamp';
+import { WHOLE_BLOCK, flagTextblocks, hasInline, isBlank, isCellSlice, isEmptyChain, isWrapperBridge, markDeletedFragment, scopeDeletedSlice } from './trackSlices';
 
 export type TrackedChange = { id: string; kind: 'insertion' | 'deletion' | 'format'; from: number; to: number; text: string; author: string; date: number; label?: string };
 
@@ -23,8 +26,8 @@ declare module '@tiptap/core' {
 
 const trackKey = new PluginKey('trackChanges');
 export const SKIP_META = 'trackChangesSkip';
-const WHOLE_BLOCK = 'block:';
 const UNTRACKED_MARKS = new Set(['insertion', 'deletion', 'formatChange', 'comment']);
+const BREAK_SIGN = '¶';
 type FormatOp = { op: 'add' | 'remove'; mark: Record<string, unknown> };
 const FORMAT_LABELS: Record<string, string> = { bold: 'Đậm', italic: 'Nghiêng', underline: 'Gạch chân', strike: 'Gạch ngang', subscript: 'Chỉ số dưới', superscript: 'Chỉ số trên', textStyle: 'Phông, cỡ hoặc màu chữ', highlight: 'Tô sáng', code: 'Mã', link: 'Liên kết' };
 
@@ -87,83 +90,15 @@ export const FormatChangeMark = Mark.create({
   },
 });
 
-const isOwnInsertion = (node: PMNode, author: string) => node.marks.some((mark) => mark.type.name === 'insertion' && mark.attrs.author === author);
+const deletedFlags = (dead: DeadBreak, stamp: string): BreakFlags => ({ ins: null, del: dead.flags?.del ?? stamp });
 
-const markDeletedFragment = (fragment: Fragment, deletionMark: PMMark, author: string): Fragment => {
-  const nodes: PMNode[] = [];
-  fragment.forEach((node) => {
-    if (!node.isInline) {
-      nodes.push(node.copy(markDeletedFragment(node.content, deletionMark, author)));
-      return;
-    }
-    if (isOwnInsertion(node, author)) return;
-    nodes.push(node.mark(deletionMark.addToSet(node.marks.filter((m: PMMark) => m.type.name !== 'insertion' && m.type.name !== 'deletion'))));
-  });
-  return Fragment.fromArray(nodes);
+const restoreBreaks = (out: Transaction, content: Fragment, base: number, dead: DeadBreak[], tracked: Set<DeadBreak>, author: string, stamp: string) => {
+  const ends = restoredEnds(content, base);
+  dead.forEach((item) => setFlags(out, ends[item.index], tracked.has(item) ? deletedFlags(item, stamp) : item.flags ?? NO_FLAGS));
+  const size = out.steps.length;
+  dead.filter((item) => !tracked.has(item) && isOwnBreak(item.flags, author)).reverse().forEach((item) => joinBreak(out, ends[item.index]));
+  return size;
 };
-
-const hasInline = (fragment: Fragment) => {
-  let found = false;
-  fragment.descendants((node) => {
-    if (node.isInline) found = true;
-    return !found;
-  });
-  return found;
-};
-
-const withScope = (node: PMNode, scope: string) => {
-  const mark = node.marks.find((item) => item.type.name === 'deletion');
-  return mark ? node.mark(mark.type.create({ ...mark.attrs, scope }).addToSet(node.marks)) : node;
-};
-
-const scopeTextblocks = (fragment: Fragment, scopeOf: (index: number, first: boolean, last: boolean, depth: number) => string, depth = 0, counter = { value: 0 }): Fragment => {
-  const nodes: PMNode[] = [];
-  fragment.forEach((node) => {
-    if (!node.isTextblock) {
-      nodes.push(node.isLeaf ? node : node.copy(scopeTextblocks(node.content, scopeOf, depth + 1, counter)));
-      return;
-    }
-    const index = counter.value++;
-    const inline: PMNode[] = [];
-    node.forEach((child, _offset, i) => {
-      const scope = scopeOf(index, i === 0, i === node.childCount - 1, depth);
-      inline.push(scope ? withScope(child, scope) : child);
-    });
-    nodes.push(node.copy(Fragment.fromArray(inline)));
-  });
-  return Fragment.fromArray(nodes);
-};
-
-const scopeDeletedSlice = (content: Fragment, closed: boolean): Fragment => {
-  if (closed) {
-    const kept: PMNode[] = [];
-    content.forEach((node) => { if (hasInline(Fragment.from(node))) kept.push(node); });
-    return scopeTextblocks(Fragment.fromArray(kept), (_index, _first, _last, depth) => `${WHOLE_BLOCK}${depth}`);
-  }
-  const filled: boolean[] = [];
-  content.descendants((node) => {
-    if (node.isTextblock) filled.push(node.childCount > 0);
-    return !node.isTextblock;
-  });
-  const firstFilled = filled.indexOf(true);
-  const lastFilled = filled.lastIndexOf(true);
-  return scopeTextblocks(content, (index, first, last) => {
-    const before = first && index > 0 ? (index > firstFilled ? 'b' : 'B') : '';
-    const after = last && index < filled.length - 1 ? (index < lastFilled ? 'a' : 'A') : '';
-    return before + after;
-  });
-};
-
-const isBlank = (content: Fragment) => {
-  let blank = content.childCount > 0;
-  content.forEach((node) => { if (!node.isTextblock || node.childCount) blank = false; });
-  return blank;
-};
-
-const isEmptyChain = (content: Fragment): boolean => content.childCount === 1 && !content.firstChild!.isLeaf
-  && (content.firstChild!.isTextblock ? content.firstChild!.childCount === 0 : isEmptyChain(content.firstChild!.content));
-
-const isCellSlice = (content: Fragment) => ['cell', 'header_cell'].includes(String(content.firstChild?.type.spec.tableRole));
 
 const isSameImage = (before: Fragment, after: Fragment) => before.childCount === 1 && after.childCount === 1
   && before.firstChild?.type.name === 'image' && after.firstChild?.type === before.firstChild.type && after.firstChild.attrs.src === before.firstChild.attrs.src;
@@ -177,8 +112,15 @@ const trackTransactions = (transactions: readonly Transaction[], oldState: Edito
   let changed = false;
   let caret: number | null = null;
   let caretTr = -1;
+  const breaks = marksBreaks(schema.nodes.paragraph) && transactions.some((tr) => tr.docChanged && !shouldSkip(tr) && isStructural(tr));
+  const breakStamp = writeStamp(stamp);
+  let closings: Closings = breaks ? closingsOf(oldState.doc) : new Map();
   transactions.forEach((tr, trIndex) => {
-    if (!tr.docChanged || shouldSkip(tr)) return;
+    if (!tr.docChanged) return;
+    if (shouldSkip(tr)) {
+      if (breaks) closings = closingsOf(tr.doc);
+      return;
+    }
     const after = new Mapping();
     transactions.slice(trIndex + 1).forEach((next) => next.mapping.maps.forEach((map) => after.appendMap(map)));
     tr.steps.forEach((step, index) => {
@@ -204,18 +146,30 @@ const trackTransactions = (transactions: readonly Transaction[], oldState: Edito
         if (targets.length) changed = true;
         return;
       }
-      if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) return;
       const before = tr.docs[index];
+      const known = closings;
+      const next = tr.docs[index + 1] ?? tr.doc;
+      if (breaks) {
+        closings = mapClosings(closings, step);
+        step.getMap().forEach((_oldStart, _oldEnd, newStart, newEnd) => insertedClosings(next, newStart, newEnd).forEach(({ end, alone }) => { if (alone && !closings.has(end)) closings.set(end, NO_FLAGS); }));
+        if (isTrailingFiller(tr, step, before)) insertedClosings(next, before.content.size, next.content.size).forEach(({ end }) => closings.set(end, NO_FLAGS));
+      }
+      if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) return;
       if (isSameImage(before.slice(step.from, step.to).content, step.slice.content)) return;
       if (step instanceof ReplaceAroundStep && step.gapFrom > step.from && !later.maps.length && !hasInline(step.slice.content)) {
         const removed = before.slice(step.from, step.gapFrom);
         const marked = markDeletedFragment(removed.content, deletion.create(stamp), author);
-        if (hasInline(marked)) {
-          const restored = new Transform(before).replace(step.from, step.gapFrom, new Slice(scopeDeletedSlice(marked, false), removed.openStart, removed.openEnd));
+        const dead = breaks ? deadBreaks(before, step, step.from, step.gapFrom, known) : [];
+        const tracked = new Set(dead.filter((item) => !item.inCell && !isOwnBreak(item.flags, author) && nextTextStart(before, item.end) !== null));
+        if (hasInline(marked) || tracked.size) {
+          const content = scopeDeletedSlice(marked, false, new Set(dead.map((item) => item.index)));
+          const restored = new Transform(before).replace(step.from, step.gapFrom, new Slice(content, removed.openStart, removed.openEnd));
           const at = out.mapping.map(step.from, -1);
           out.replace(at, out.mapping.map(step.getMap().map(step.to, 1), 1), restored.doc.slice(step.from, restored.mapping.map(step.to)));
           const backward = key === 'Backspace' || (key !== 'Delete' && oldState.selection.head >= step.gapFrom);
           caret = backward ? at : at + restored.mapping.map(step.gapFrom) - step.from;
+          const settled = restoreBreaks(out, content, at - removed.openStart, dead, tracked, author, breakStamp);
+          caret = out.mapping.slice(settled).map(caret, -1);
           caretTr = trIndex;
           changed = true;
           return;
@@ -240,23 +194,52 @@ const trackTransactions = (transactions: readonly Transaction[], oldState: Edito
           const deletionMark = deletion.create(adjacent ? { ...adjacent.attrs, scope: null } : stamp);
           const slice = before.slice(oldStart, oldEnd);
           const marked = markDeletedFragment(slice.content, deletionMark, author);
-          if (!hasInline(marked) || isCellSlice(slice.content)) return;
-          const content = scopeDeletedSlice(marked, slice.openStart === 0 && slice.openEnd === 0);
+          if (isCellSlice(slice.content)) return;
+          const closed = slice.openStart === 0 && slice.openEnd === 0;
+          const filled = hasInline(marked);
+          const dead = breaks ? deadBreaks(before, step, oldStart, oldEnd, known) : [];
+          const tracked = new Set(dead.filter((item) => !item.inCell && !isOwnBreak(item.flags, author) && (closed ? !markDeletedFragment(item.node.content, deletionMark, author).size : nextTextStart(before, item.end) !== null)));
+          if (!filled && !tracked.size) return;
+          if (closed && !filled) {
+            const pending = [...tracked];
+            const added = insertedClosings(next, newStart, newEnd);
+            if (added.length >= pending.length) {
+              pending.forEach((item, order) => closings.set(added[added.length - pending.length + order].end, item.flags ?? NO_FLAGS));
+              return;
+            }
+            const previous = before.resolve(oldStart).nodeBefore;
+            const own = previous?.isTextblock && marksBreaks(previous.type) ? flagsOf(previous) : null;
+            if (pending.length === 1 && !added.length && own?.ins && isOwnBreak(own, author)) {
+              closings.set(newStart - 1, pending[0].flags ?? NO_FLAGS);
+              return;
+            }
+          }
+          const content = closed
+            ? scopeDeletedSlice(flagTextblocks(marked, new Map([...tracked].map((item) => [item.index, deletedFlags(item, breakStamp)]))), true)
+            : scopeDeletedSlice(marked, false, new Set(dead.map((item) => item.index)));
           const sizeBefore = out.doc.content.size;
           const $old = before.resolve(oldStart);
-          const emptied = slice.openStart === 0 && slice.openEnd === 0 && oldStart === $old.start() && oldEnd === $old.end() && isBlank(out.doc.slice(insFrom, insTo).content);
-          const refilled = step instanceof ReplaceStep && insFrom === at && step.slice.openStart + step.slice.openEnd > 0 && isEmptyChain(step.slice.content);
-          out.replace(at, emptied || refilled ? insTo : at, new Slice(content, slice.openStart, slice.openEnd));
+          const emptied = closed && oldStart === $old.start() && oldEnd === $old.end() && isBlank(out.doc.slice(insFrom, insTo).content);
+          const refilled = step instanceof ReplaceStep && insFrom === at && (isWrapperBridge(step.slice) || (step.slice.openStart + step.slice.openEnd > 0 && isEmptyChain(step.slice.content)));
+          const restoring = new Slice(content, slice.openStart, slice.openEnd);
+          const until = emptied || refilled ? insTo : at;
+          if (out.maybeStep(new ReplaceStep(at, until, restoring)).failed) out.replace(at, until, restoring);
           const size = out.doc.content.size - sizeBefore;
           changed = true;
           const backward = key === 'Backspace' || (key !== 'Delete' && oldState.selection.head >= oldEnd);
           caret = backward && insTo === insFrom ? at : at + size + (insTo - insFrom);
+          if (!closed) {
+            const settled = restoreBreaks(out, content, at - slice.openStart, dead, tracked, author, breakStamp);
+            caret = out.mapping.slice(settled).map(caret, -1);
+          }
           caretTr = trIndex;
         }
       });
     });
   });
+  if (breaks && settleClosings(out, newState.doc, closings, stamp)) changed = true;
   if (!changed) return null;
+  if (newState.storedMarks && caret === null) out.setStoredMarks(newState.storedMarks);
   if (caret !== null) out.setSelection(Selection.near(out.doc.resolve(Math.max(0, Math.min(caret, out.doc.content.size))), -1));
   return out.setMeta(SKIP_META, true).setMeta('addToHistory', true);
 };
@@ -358,6 +341,12 @@ const applyResolution = (state: EditorState, tr: Transaction, scopes: ChangeRang
     });
   }
   const extents: Extent[] = accept ? deletionExtents(state.doc, drops) : drops.map((drop) => ({ ...drop, block: false }));
+  const kept = collectBreaks(state.doc, scopes, keepMark);
+  const dropped = collectBreaks(state.doc, scopes, dropMark);
+  kept.forEach((end) => {
+    const flags = flagsOf(state.doc.resolve(end).parent);
+    setFlags(tr, end, accept ? { ins: null, del: flags.del } : { ins: flags.ins, del: null });
+  });
   extents.sort((a, b) => b.from - a.from).forEach((r) => {
     const from = tr.mapping.map(r.from);
     const to = tr.mapping.map(r.to);
@@ -366,13 +355,28 @@ const applyResolution = (state: EditorState, tr: Transaction, scopes: ChangeRang
     else if (/cell$/.test(String($from.parent.type.spec.tableRole)) && from === $from.start() && to === $from.end()) tr.replaceWith(from, to, state.schema.nodes.paragraph.create());
     else tr.deleteRange(from, to);
   });
+  dropped.reverse().forEach((end) => {
+    const result = tr.mapping.mapResult(end, 1);
+    if (!result.deletedAfter) joinBreak(tr, result.pos);
+  });
   return tr.setMeta(SKIP_META, true);
 };
 
 export function collectChanges(doc: PMNode): TrackedChange[] {
   const changes: TrackedChange[] = [];
-  doc.descendants((node, pos) => {
-    if (!node.isInline) return true;
+  const collectBreak = (node: PMNode, end: number) => {
+    for (const kind of ['insertion', 'deletion'] as const) {
+      const flags = flagsOf(node);
+      const stamp = readStamp(kind === 'insertion' ? flags.ins : flags.del);
+      if (!stamp) continue;
+      const open = changes.find((change) => change.kind === kind && change.to === end && change.author === stamp.author);
+      if (open) {
+        open.to = end + 1;
+        open.text += BREAK_SIGN;
+      } else changes.push({ id: `${kind}-${end}`, kind, from: end, to: end + 1, text: BREAK_SIGN, author: stamp.author, date: stamp.date });
+    }
+  };
+  const collectInline = (node: PMNode, pos: number) => {
     for (const kind of ['insertion', 'deletion', 'format'] as const) {
       const mark = node.marks.find((m) => m.type.name === (kind === 'format' ? 'formatChange' : kind));
       if (!mark) continue;
@@ -384,10 +388,21 @@ export function collectChanges(doc: PMNode): TrackedChange[] {
         changes.push({ id: `${kind}-${pos}`, kind, from: pos, to: pos + node.nodeSize, text: node.textContent, author: String(mark.attrs.author), date: Number(mark.attrs.date), label: kind === 'format' ? formatChangeLabel(mark.attrs.ops) : undefined });
       }
     }
+  };
+  doc.descendants((node, pos) => {
+    if (node.isInline) collectInline(node, pos);
+    if (!node.isTextblock) return !node.isInline;
+    node.forEach((child, offset) => collectInline(child, pos + 1 + offset));
+    if (marksBreaks(node.type)) collectBreak(node, pos + 1 + node.content.size);
     return false;
   });
   return changes;
 }
+
+export const changeSelection = (doc: PMNode, change: ChangeRange): ChangeRange => {
+  if (doc.resolve(change.to).parent.isTextblock) return { from: change.from, to: change.to };
+  return { from: change.from, to: nextTextStart(doc, change.to - 1) ?? change.to - 1 };
+};
 
 export const TrackChanges = Extension.create<{ author: string }, { enabled: boolean }>({
   name: 'trackChanges',
@@ -396,6 +411,9 @@ export const TrackChanges = Extension.create<{ author: string }, { enabled: bool
   },
   addStorage() {
     return { enabled: false };
+  },
+  addGlobalAttributes() {
+    return breakAttributes();
   },
   addCommands() {
     return {
@@ -439,8 +457,8 @@ export const TrackChanges = Extension.create<{ author: string }, { enabled: bool
         },
       },
       appendTransaction(transactions, oldState, newState) {
-        if (!extension.storage.enabled) return null;
         if (!transactions.some((tr) => tr.docChanged && !shouldSkip(tr))) return null;
+        if (!extension.storage.enabled) return carryBreaks(transactions, oldState, newState, shouldSkip)?.setMeta(SKIP_META, true) ?? null;
         const key = lastKey && Date.now() - lastKey.at < 1000 ? lastKey.key : null;
         lastKey = null;
         return trackTransactions(transactions, oldState, newState, extension.options.author, key);

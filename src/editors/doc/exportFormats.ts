@@ -1,6 +1,7 @@
 import { docxKeepingSource } from '../../lib/sourceExport';
 import { titleWithoutExtension } from './autoTitle';
 import { exportDocx, jsonToMarkdown } from '../../lib/docxConvertLazy';
+import { shapesAsPictures } from '../../lib/docShapePictures';
 import { exportEpub, exportOdt, exportRtf } from '../../lib/docExports';
 import { exportLatex, exportPptx, jsonToText, resolveImages, tablesOf, tablesToXlsx, tableToCsv } from '../../lib/docOtherFormats';
 import { buildPdf, buildXps, pagesAsFiles, zipFiles } from '../../lib/docPageFormats';
@@ -26,6 +27,7 @@ const one = (ctx: DocCtx, extension: string, blob: Blob): ExportResult => [{ nam
 
 const flat = (ctx: DocCtx, equationAsText = true) => flattenForExport(ctx.editor, { equationAsText });
 const flatResolved = (ctx: DocCtx, equationAsText = true) => resolveImages(flat(ctx, equationAsText));
+const pictured = (ctx: DocCtx, equationAsText = true) => resolveImages(shapesAsPictures(flat(ctx, equationAsText)));
 const docxBlob = async (ctx: DocCtx) => docxKeepingSource(ctx.meta.id, ctx.editor.getJSON(), ctx.page, flat(ctx, false), async () => exportDocx(await flatResolved(ctx, false), ctx.page, ctx.title));
 
 const zipNamed = (files: ExportFile[]) => zipFiles(files.map((file) => ({ ...file, name: file.name.replace(/[\\/:*?"<>|]+/g, '_') })));
@@ -72,10 +74,10 @@ export const EXPORT_GROUPS: ExportGroup[] = [
     formats: [
       { id: 'docx', title: 'Word (.docx)', desc: 'Microsoft Word, Google Docs, WPS. Giữ đủ định dạng, chú thích, công thức', color: '#2b579a', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'docx', await docxBlob(ctx)) },
       { id: 'dotx', title: 'Mẫu Word (.dotx)', desc: 'Mở ra là tạo văn bản mới theo mẫu này', color: '#2b579a', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'dotx', await docxToTemplate(await docxBlob(ctx))) },
-      { id: 'doc', title: 'Word 97-2003 (.doc)', desc: 'Cho máy dùng Word đời cũ. Đầu trang, chân trang không đi theo', color: '#2b579a', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'doc', buildWordDoc(ctx.editor, await flatResolved(ctx), baseName(ctx), ctx.page)) },
+      { id: 'doc', title: 'Word 97-2003 (.doc)', desc: 'Cho máy dùng Word đời cũ. Đầu trang, chân trang không đi theo', color: '#2b579a', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'doc', buildWordDoc(ctx.editor, await pictured(ctx), baseName(ctx), ctx.page)) },
       { id: 'xml', title: 'Word XML (.xml)', desc: 'Một tệp XML duy nhất, tiện lưu trong kho mã', color: '#2b579a', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'xml', await docxToFlatOpc(await docxBlob(ctx))) },
-      { id: 'odt', title: 'OpenDocument (.odt)', desc: 'LibreOffice, OpenOffice, Google Docs', color: '#0891b2', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'odt', await exportOdt(await flatResolved(ctx), ctx.page, ctx.title)) },
-      { id: 'rtf', title: 'Rich Text (.rtf)', desc: 'Trình soạn thảo cũ, WordPad', color: '#586071', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'rtf', exportRtf(await flatResolved(ctx), ctx.page, ctx.title)) },
+      { id: 'odt', title: 'OpenDocument (.odt)', desc: 'LibreOffice, OpenOffice, Google Docs', color: '#0891b2', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'odt', await exportOdt(await pictured(ctx), ctx.page, ctx.title)) },
+      { id: 'rtf', title: 'Rich Text (.rtf)', desc: 'Trình soạn thảo cũ, WordPad', color: '#586071', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'rtf', exportRtf(await pictured(ctx), ctx.page, ctx.title)) },
     ],
   },
   {
@@ -100,7 +102,7 @@ export const EXPORT_GROUPS: ExportGroup[] = [
       { id: 'md', title: 'Markdown (.md)', desc: 'GitHub, Obsidian, Notion', color: '#586071', icon: 'text', inBundle: true, build: async (ctx) => one(ctx, 'md', textBlob(await jsonToMarkdown(flat(ctx)), 'text/markdown')) },
       { id: 'txt', title: 'Văn bản thuần (.txt)', desc: 'Chỉ chữ, chú thích ở cuối tệp', color: '#586071', icon: 'text', inBundle: true, build: async (ctx) => one(ctx, 'txt', textBlob(jsonToText(flat(ctx)), 'text/plain')) },
       { id: 'tex', title: 'LaTeX (.tex)', desc: 'Giữ công thức gốc. Có ảnh thì gói kèm thành .zip', color: '#0f766e', icon: 'text', inBundle: true, build: async (ctx) => {
-        const { blob, extension } = await exportLatex(await flatResolved(ctx, false), ctx.page, baseName(ctx));
+        const { blob, extension } = await exportLatex(await pictured(ctx, false), ctx.page, baseName(ctx));
         return [{ name: extension === 'zip' ? `${baseName(ctx)} - latex.zip` : `${baseName(ctx)}.tex`, blob }];
       } },
     ],
@@ -108,8 +110,8 @@ export const EXPORT_GROUPS: ExportGroup[] = [
   {
     label: 'Sách và trình chiếu',
     formats: [
-      { id: 'epub', title: 'Sách điện tử (.epub)', desc: 'Điện thoại, máy đọc sách. Mỗi tiêu đề cấp 1 là một chương', color: '#7c3aed', icon: 'book', inBundle: true, build: async (ctx) => one(ctx, 'epub', await exportEpub(await flatResolved(ctx), ctx.page, baseName(ctx))) },
-      { id: 'pptx', title: 'PowerPoint (.pptx)', desc: 'Mỗi tiêu đề thành một slide, sửa tiếp được trong PowerPoint', color: '#c43e1c', icon: 'slides', inBundle: true, build: async (ctx) => one(ctx, 'pptx', await exportPptx(await flatResolved(ctx), ctx.page, baseName(ctx))) },
+      { id: 'epub', title: 'Sách điện tử (.epub)', desc: 'Điện thoại, máy đọc sách. Mỗi tiêu đề cấp 1 là một chương', color: '#7c3aed', icon: 'book', inBundle: true, build: async (ctx) => one(ctx, 'epub', await exportEpub(await pictured(ctx), ctx.page, baseName(ctx))) },
+      { id: 'pptx', title: 'PowerPoint (.pptx)', desc: 'Mỗi tiêu đề thành một slide, sửa tiếp được trong PowerPoint', color: '#c43e1c', icon: 'slides', inBundle: true, build: async (ctx) => one(ctx, 'pptx', await exportPptx(await pictured(ctx), ctx.page, baseName(ctx))) },
       { id: 'slides-html', title: 'Trình chiếu web (.html)', desc: 'Mở bằng trình duyệt, bấm mũi tên để chuyển slide', color: '#ea580c', icon: 'slides', build: async (ctx) => [{ name: `${baseName(ctx)} - trinh chieu.html`, blob: textBlob(slidesHtml(ctx), 'text/html') }] },
     ],
   },

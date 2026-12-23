@@ -282,7 +282,7 @@ export function ReviewExtras({ onOpenDiff }: { onOpenDiff: () => void }) {
         </button>
       </RibbonGroup>
       <RibbonGroup label="Nhận xét">
-        <button type="button" className="ppt-tool-btn-large" onClick={() => { if (x.pane !== 'comments') x.togglePane('comments'); window.dispatchEvent(new CustomEvent('minh-slides:new-comment')); }} title="Nhận xét mới (Ctrl+Alt+M)">
+        <button type="button" className="ppt-tool-btn-large" onClick={() => x.setComposeComment(true)} title="Nhận xét mới (Ctrl+Alt+M)">
           <MessageSquarePlus size={20} color="#0284C7" />
           <span>Nhận xét mới</span>
         </button>

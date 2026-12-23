@@ -1,3 +1,4 @@
+import { uid } from '../../lib/workbookBasics';
 import { useState, type ComponentType, type CSSProperties } from 'react';
 import { Sparkles, X, Check, LayoutGrid, SplitSquareVertical, BarChart2, Layers, Moon, Columns, ImageIcon } from 'lucide-react';
 import type { SlideData, SlideElement, SlideBackground } from '../../lib/slideTypes';
@@ -134,7 +135,7 @@ export function SlideDesignerPane({
       mediaSlot: { x: 66, y: 28, width: 26, height: 58, replaces: /^card-\d+-2$/ },
       generate: () => {
         const title: SlideElement = {
-          id: `title-${Date.now()}`,
+          id: uid('title'),
           type: 'text',
           x: 8,
           y: 8,
@@ -152,7 +153,7 @@ export function SlideDesignerPane({
         const cardElements: SlideElement[] = [0, 1, 2].map((i) => {
           const cardText = bodyText(i, i === 0 ? 'Chiến lược phát triển cốt lõi' : i === 1 ? 'Mở rộng quy mô người dùng' : 'Tối ưu hóa biên lợi nhuận');
           return {
-            id: `card-${Date.now()}-${i}`,
+            id: uid('card'),
             type: 'shape',
             shapeType: 'rectangle',
             x: 8 + i * 29,
@@ -191,7 +192,7 @@ export function SlideDesignerPane({
       mediaSlot: { x: 52, y: 15, width: 40, height: 70, replaces: /^card-right-/ },
       generate: () => {
         const title: SlideElement = {
-          id: `title-${Date.now()}`,
+          id: uid('title'),
           type: 'text',
           x: 8,
           y: 20,
@@ -205,7 +206,7 @@ export function SlideDesignerPane({
         };
 
         const subtitle: SlideElement = {
-          id: `sub-${Date.now()}`,
+          id: uid('sub'),
           type: 'text',
           x: 8,
           y: 52,
@@ -218,7 +219,7 @@ export function SlideDesignerPane({
         };
 
         const rightCard: SlideElement = {
-          id: `card-right-${Date.now()}`,
+          id: uid('card-right'),
           type: 'shape',
           shapeType: 'rectangle',
           x: 52,
@@ -255,7 +256,7 @@ export function SlideDesignerPane({
       category: 'Số liệu',
       generate: () => {
         const title: SlideElement = {
-          id: `title-${Date.now()}`,
+          id: uid('title'),
           type: 'text',
           x: 10,
           y: 12,
@@ -277,7 +278,7 @@ export function SlideDesignerPane({
         const statEls: SlideElement[] = [];
         stats.forEach((s, i) => {
           statEls.push({
-            id: `stat-box-${Date.now()}-${i}`,
+            id: uid('stat-box'),
             type: 'shape',
             shapeType: 'rectangle',
             x: 10 + i * 28,
@@ -293,7 +294,7 @@ export function SlideDesignerPane({
             shadowBlur: 12,
           });
           statEls.push({
-            id: `stat-num-${Date.now()}-${i}`,
+            id: uid('stat-num'),
             type: 'text',
             x: 10 + i * 28,
             y: 42,
@@ -306,7 +307,7 @@ export function SlideDesignerPane({
             textAlign: 'center',
           });
           statEls.push({
-            id: `stat-lbl-${Date.now()}-${i}`,
+            id: uid('stat-lbl'),
             type: 'text',
             x: 11 + i * 28,
             y: 58,
@@ -335,7 +336,7 @@ export function SlideDesignerPane({
       mediaSlot: { x: 72.5, y: 35, width: 20, height: 48, replaces: /^step-card-\d+-3$/ },
       generate: () => {
         const title: SlideElement = {
-          id: `title-${Date.now()}`,
+          id: uid('title'),
           type: 'text',
           x: 8,
           y: 10,
@@ -353,7 +354,7 @@ export function SlideDesignerPane({
         const stepEls: SlideElement[] = [];
         steps.forEach((name, i) => {
           stepEls.push({
-            id: `step-card-${Date.now()}-${i}`,
+            id: uid('step-card'),
             type: 'shape',
             shapeType: 'rectangle',
             x: 8 + i * 21.5,
@@ -391,7 +392,7 @@ export function SlideDesignerPane({
       category: 'Dark Mode',
       generate: () => {
         const title: SlideElement = {
-          id: `title-${Date.now()}`,
+          id: uid('title'),
           type: 'text',
           x: 10,
           y: 20,
@@ -405,7 +406,7 @@ export function SlideDesignerPane({
         };
 
         const subtitle: SlideElement = {
-          id: `sub-${Date.now()}`,
+          id: uid('sub'),
           type: 'text',
           x: 15,
           y: 42,
@@ -432,7 +433,7 @@ export function SlideDesignerPane({
       category: 'So sánh',
       generate: () => {
         const title: SlideElement = {
-          id: `title-${Date.now()}`,
+          id: uid('title'),
           type: 'text',
           x: 8,
           y: 8,
@@ -445,7 +446,7 @@ export function SlideDesignerPane({
         };
 
         const col1: SlideElement = {
-          id: `col1-${Date.now()}`,
+          id: uid('col1'),
           type: 'shape',
           shapeType: 'rectangle',
           x: 8,
@@ -466,7 +467,7 @@ export function SlideDesignerPane({
         };
 
         const col2: SlideElement = {
-          id: `col2-${Date.now()}`,
+          id: uid('col2'),
           type: 'shape',
           shapeType: 'rectangle',
           x: 52,

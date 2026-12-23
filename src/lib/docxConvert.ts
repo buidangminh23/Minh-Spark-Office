@@ -49,6 +49,9 @@ import { expandChemistry } from './chemLatex';
 import { normalizePresentation } from '../editors/doc/equationStyle';
 import { blockLabel, type BlockKind } from '../editors/doc/mailMerge';
 import { imageToPng } from './imagePng';
+import { readStamp } from '../editors/doc/breakStamp';
+import { readArea, readShape, withHostedShapes, type BlockNode } from './docShapeBlocks';
+import { restartShapeIds, shapeRun } from './docShapeXml';
 import { docWatermarkSpec, injectDocxWatermark } from './watermarkDocx';
 
 const TWIP = 15;
@@ -271,9 +274,29 @@ async function inlineChildren(nodes: JSONContent[] = [], context: Context, base:
     } else if (node.type === 'image') {
       const run = await imageRun(node, context.contentWidth);
       if (run) children.push(run);
+    } else if (node.type === 'textBox' || node.type === 'shapeGroup') {
+      const run = await wordShapeRun(node, context);
+      if (run) children.push(run);
     }
   }
   return children;
+}
+
+async function wordShapeRun(node: JSONContent, context: Context): Promise<ParagraphChild | null> {
+  const shape = readShape(node.attrs?.wordShape);
+  if (!shape) return null;
+  const texts = new Map<number, (Paragraph | Table)[]>();
+  const boxes = node.type === 'textBox' ? [{ member: 1, width: shape.width, content: node.content }] : (node.content ?? []).flatMap((box) => {
+    const area = readArea(box.attrs?.wordShape);
+    return area ? [{ member: area.member, width: area.width, content: box.content }] : [];
+  });
+  for (const box of boxes) {
+    const inside = { ...context, listDepth: 0, ordered: false, quote: false, inTable: false, contentWidth: Math.max(16, box.width) };
+    const content = await blockNodes(box.content, inside);
+    if (!content.length || content[content.length - 1] instanceof Table) content.push(new Paragraph({ children: [] }));
+    texts.set(box.member, content);
+  }
+  return (await shapeRun(shape, (member) => texts.get(member))) as unknown as ParagraphChild;
 }
 
 const revisionChange = (mark: Mark) => {
@@ -284,11 +307,16 @@ const revisionChange = (mark: Mark) => {
 const revisionOf = (node: JSONContent | undefined, type: 'insertion' | 'deletion') => ((node?.marks ?? []) as Mark[]).find((mark) => mark.type === type);
 
 function paragraphMarkRevision(node: JSONContent): Record<string, unknown> {
-  const inline = node.content ?? [];
+  const deleted = readStamp(node.attrs?.deletedBreak);
+  if (deleted) return { run: { deletion: revisionChange({ type: 'deletion', attrs: deleted }) } };
+  const inline = (node.content ?? []).filter((child) => !child.attrs?.wordShape);
   const last = inline[inline.length - 1];
   const deletion = revisionOf(last, 'deletion');
   const scope = String(deletion?.attrs?.scope ?? '');
   if (deletion && (/a/i.test(scope) || scope.startsWith('block:'))) return { run: { deletion: revisionChange(deletion) } };
+  const inserted = readStamp(node.attrs?.insertedBreak);
+  if (inserted) return { run: { insertion: revisionChange({ type: 'insertion', attrs: inserted }) } };
+  if (node.attrs && 'insertedBreak' in node.attrs) return {};
   const insertion = revisionOf(last, 'insertion');
   if (insertion && inline.every((child) => child.type === 'text' && revisionOf(child, 'insertion'))) return { run: { insertion: revisionChange(insertion) } };
   return {};
@@ -368,7 +396,7 @@ function equationParagraph(node: JSONContent, context: Context) {
 
 async function blockNodes(nodes: JSONContent[] = [], context: Context): Promise<(Paragraph | Table)[]> {
   const output: (Paragraph | Table)[] = [];
-  for (const node of nodes) output.push(...(await blockNode(node, context)));
+  for (const node of withHostedShapes(nodes as BlockNode[]) as JSONContent[]) output.push(...(await blockNode(node, context)));
   return output;
 }
 
@@ -435,7 +463,7 @@ async function blockNode(node: JSONContent, context: Context): Promise<(Paragrap
       const out: (Paragraph | Table)[] = [];
       for (const item of node.content ?? []) {
         const checked = Boolean(item.attrs?.checked);
-        const [first, ...rest] = item.content ?? [];
+        const [first, ...rest] = withHostedShapes((item.content ?? []) as BlockNode[]) as JSONContent[];
         const children = await inlineChildren(first?.content, context);
         out.push(new Paragraph({ ...paragraphBase(first ?? {}, context), indent: { left: 360 * (context.listDepth + 1) }, children: [new TextRun({ text: checked ? '☑ ' : '☐ ' }), ...children] }));
         out.push(...(await blockNodes(rest.map((child) => (child.type === 'paragraph' ? listContinuation(child, (context.listDepth + 1) / 2) : child)), { ...context, listDepth: context.listDepth + 1 })));
@@ -453,7 +481,7 @@ async function blockNode(node: JSONContent, context: Context): Promise<(Paragrap
 async function listItem(item: JSONContent, context: Context): Promise<(Paragraph | Table)[]> {
   const out: (Paragraph | Table)[] = [];
   let first = true;
-  for (const child of item.content ?? []) {
+  for (const child of withHostedShapes((item.content ?? []) as BlockNode[]) as JSONContent[]) {
     if (first && (child.type === 'paragraph' || child.type === 'heading')) {
       const level = Math.min(8, context.listDepth - 1);
       const numbering = context.listReference
@@ -670,6 +698,7 @@ export async function exportDocx(json: JSONContent, page: PageSettings, title: s
   endnoteCounter = 0;
   equationCounter = 0;
   revisionCounter = 0;
+  restartShapeIds();
   listFormats = new Map();
   footnoteStore = {};
   const size = PAGE_SIZES[page.size];

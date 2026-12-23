@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { PartCopier, mergeContentTypes, mergeNamespaces, readRelationships, relationshipsXml, relsPathOf, splitRoot, type Relationship } from './xlsxPreserve';
 import { contentSignature } from './sourceFiles';
+import { hostShapes, isShapeBox, stampable, type BlockNode } from './docShapeBlocks';
 import { symbolFromXml } from './wordSymbols';
 
 const DOCUMENT = 'word/document.xml';
@@ -72,7 +73,30 @@ function spanNodes(nodeTexts: string[], start: number, target: string) {
 
 const withoutBoxes = (node: DocNode): DocNode => (node.content ? { ...node, content: node.content.filter((item) => item.type !== 'textBox').map(withoutBoxes) } : node);
 
-export function alignSourceBlocks(nodes: DocNode[], children: Child[]): DocGroup[] | null {
+const hosted = (nodes: DocNode[]) => hostShapes(nodes as BlockNode[]).map((block) => ({ ...block, node: block.node as DocNode }));
+
+const withoutShapes = (node: DocNode): DocNode => {
+  if (!node.content) return node;
+  const content = node.content.filter((item) => !isShapeBox(item as BlockNode)).map(withoutShapes);
+  const bare = { ...node, content };
+  return content.length < node.content.length && !normalize(nodeText(bare)) ? { type: 'image' } : bare;
+};
+
+const signatureOf = (node: DocNode) => contentSignature(stampable(node));
+
+export function alignSourceBlocks(source: DocNode[], children: Child[]): DocGroup[] | null {
+  const blocks = hosted(source);
+  const groups = alignHosted(blocks.map((block) => withoutShapes(block.node)), children);
+  let index = 0;
+  for (const group of groups ?? []) {
+    const own = blocks.slice(index, index + group.nodes);
+    index += group.nodes;
+    group.nodes = own.reduce((sum, block) => sum + block.count, 0);
+  }
+  return groups;
+}
+
+function alignHosted(nodes: DocNode[], children: Child[]): DocGroup[] | null {
   const plain = nodes.flatMap((node, index) => {
     if (node.type === 'textBox') return [];
     const bare = withoutBoxes(node);
@@ -139,7 +163,7 @@ export async function stampDocBlocks(original: Uint8Array, nodes: DocNode[]): Pr
   const documentXml = await text(await JSZip.loadAsync(original), DOCUMENT);
   if (!documentXml) return undefined;
   const groups = alignSourceBlocks(nodes, bodyOf(documentXml).children);
-  return groups ? { nodes: nodes.map((node) => contentSignature(node)), groups } : undefined;
+  return groups ? { nodes: nodes.map(signatureOf), groups } : undefined;
 }
 
 export function matchNodes(stamped: string[], current: string[], weak: boolean[]): number[] {
@@ -351,10 +375,17 @@ export async function mergeDocument(original: Uint8Array, generated: Uint8Array,
   if (!sourceXml || !freshXml) throw new Error('Document part is missing');
   const kept = bodyOf(sourceXml);
   const built = bodyOf(freshXml);
-  const freshGroups = alignBlocks(current, built.children);
+  const units = hosted(current);
+  const freshGroups = alignBlocks(units.map((unit) => withoutShapes(unit.node)), built.children);
   if (!freshGroups || freshGroups.some((group) => group.nodes !== 1)) throw new Error('Generated blocks could not be aligned');
   const weak = current.map((node) => !normalize(nodeText(node)));
-  const plan = planBlocks(blocks, matchNodes(blocks.nodes, current.map((node) => contentSignature(node)), weak));
+  const matches = matchNodes(blocks.nodes, current.map(signatureOf), weak);
+  const owners = blocks.groups.flatMap((group, index) => Array.from({ length: group.nodes }, () => index));
+  for (const unit of units) {
+    const own = new Set(matches.slice(unit.from, unit.from + unit.count).map((match) => (match < 0 ? -1 : owners[match])));
+    if (own.size > 1) matches.fill(-1, unit.from, unit.from + unit.count);
+  }
+  const plan = planBlocks(blocks, matches);
   const transplant = new Transplant(source, fresh, new PartCopier(fresh, source, (await text(fresh, '[Content_Types].xml')) ?? ''));
   await transplant.load();
   for (const piece of plan) {
@@ -367,7 +398,9 @@ export async function mergeDocument(original: Uint8Array, generated: Uint8Array,
       segments.push(...kept.children.slice(piece.group.from, piece.group.from + piece.group.count).map((child) => ({ xml: child.xml, origin })));
       continue;
     }
-    const group = freshGroups[piece.node];
+    const at = units.findIndex((unit) => unit.from === piece.node);
+    if (at < 0) continue;
+    const group = freshGroups[at];
     for (const child of built.children.slice(group.from, group.from + group.count)) segments.push({ xml: await transplant.adapt(child.xml), origin: -1 });
   }
   const used = new Set(segments.map((segment) => segment.origin));

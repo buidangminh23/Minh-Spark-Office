@@ -41,7 +41,7 @@ export const imageTransform = (attrs: Record<string, unknown>) => {
 
 export const zIndexFor = (wrap: string, z: number) => (wrap === 'behind' ? Math.min(-1, z - 5) : Math.max(1, z + 5));
 
-function wrapStyle(attrs: Record<string, unknown>) {
+export function wrapStyle(attrs: Record<string, unknown>) {
   const wrap = String(attrs.wrap);
   const x = Number(attrs.offsetX) || 0;
   const y = Number(attrs.offsetY) || 0;
@@ -74,10 +74,10 @@ function objectDecoration(node: PMNode, pos: number) {
 const buildObjects = (doc: PMNode) => {
   const items: Decoration[] = [];
   doc.descendants((node, pos) => {
-    if (node.type.name !== 'image' && node.type.name !== 'textBox') return true;
+    if (!['image', 'textBox', 'shapeGroup'].includes(node.type.name)) return true;
     const deco = objectDecoration(node, pos);
     if (deco) items.push(deco);
-    return node.type.name === 'textBox';
+    return node.type.name !== 'image';
   });
   return DecorationSet.create(doc, items);
 };
@@ -144,7 +144,7 @@ export const ObjectLayout = Extension.create({
         },
       },
       {
-        types: ['image', 'textBox'],
+        types: ['image', 'textBox', 'shapeGroup'],
         attributes: {
           hidden: flagAttr('hidden', 'data-object-hidden'),
           name: textAttr('object-name'),

@@ -1,3 +1,4 @@
+import { uid } from '../../lib/workbookBasics';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, Pause, Play, Square, Trash2 } from 'lucide-react';
 import type { MacroStep, PresentationData, ShowSettings, SlideAspect, SlideElement, SlideMacro } from '../../lib/slideTypes';
@@ -401,7 +402,7 @@ export function MacrosDialog({ onClose }: CloseProps) {
   };
   const update = (patch: Partial<SlideMacro>) => active && save(macros.map((m) => (m.id === active.id ? { ...m, ...patch } : m)));
   const create = () => {
-    const macro: SlideMacro = { id: `macro-${Date.now()}`, name: `Macro${macros.length + 1}`, steps: [defaultStep('font')] };
+    const macro: SlideMacro = { id: uid('macro'), name: `Macro${macros.length + 1}`, steps: [defaultStep('font')] };
     save([...macros, macro]);
     setActiveId(macro.id);
   };

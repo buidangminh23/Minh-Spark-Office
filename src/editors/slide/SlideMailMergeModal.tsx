@@ -1,3 +1,4 @@
+import { uid } from '../../lib/workbookBasics';
 import { useState } from 'react';
 import { Users, FileSpreadsheet, X, Check, Sparkles, Lightbulb } from 'lucide-react';
 import type { SlideData } from '../../lib/slideTypes';
@@ -35,7 +36,7 @@ export function SlideMailMergeModal({
 
   const handleGenerate = () => {
     if (isSuccess || table.records.length === 0) return;
-    const generatedSlides = buildMergedSlides(currentSlide, table, Date.now().toString(36));
+    const generatedSlides = buildMergedSlides(currentSlide, table, uid('mm'));
     onBatchGenerate(generatedSlides);
     setGeneratedCount(generatedSlides.length);
     closeSoon();

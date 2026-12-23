@@ -5,8 +5,12 @@ import { openOfficeZip } from './openOfficeZip';
 import { readDbf, writeDbf } from './dbfExchange';
 import { exchangedDate, normalizeSylk, readDif } from './exchangeLocale';
 import type { DataExchangeFormat } from './dataExchangeFormats';
+import type { BookLooks } from './bookLooks';
+import { readSpreadsheetMlLooks, withSpreadsheetMlLooks } from './spreadsheetMlStyles';
 
 type Engine = typeof import('xlsx');
+const xmlLooks = new WeakMap<WorkBook, BookLooks>();
+export const spreadsheetXmlLooks = (book: WorkBook) => xmlLooks.get(book);
 const ns = 'urn:schemas-microsoft-com:office:spreadsheet';
 const DATE_1904_OFFSET = 1462;
 const limit = () => new Error('Bảng vượt giới hạn 50.000 hàng, 512 cột hoặc 250.000 ô. Hãy chia nhỏ tệp.');
@@ -78,6 +82,7 @@ function readSpreadsheetXml(text: string, xlsx: Engine) {
     delete cell.v;
     delete cell.w;
   }
+  xmlLooks.set(book, readSpreadsheetMlLooks(root));
   return book;
 }
 
@@ -166,13 +171,15 @@ function writeSylk(book: WorkBook, name: string, sheet: WorkSheet, xlsx: Engine)
   });
 }
 
-export async function writeDataExchangeWorkbook(book: WorkBook, target: DataExchangeFormat, base: string, options: ConversionOptions, xlsx: Engine): Promise<ConversionResult> {
+export async function writeDataExchangeWorkbook(book: WorkBook, target: DataExchangeFormat, base: string, options: ConversionOptions, xlsx: Engine, looks?: BookLooks): Promise<ConversionResult> {
   checkConversionAbort(options);
   const date1904 = !!book.Workbook?.WBProps?.date1904;
   if (target === 'xml') {
     for (const sheet of Object.values(book.Sheets)) if (xlsx.utils.decode_range(sheet['!ref'] || 'A1').e.c >= 256) throw new Error('Excel XML 2003 hỗ trợ tối đa 256 cột. Hãy chọn XLSX để giữ toàn bộ cột.');
     const xml = (xlsx.write(book, { bookType: 'xlml', type: 'string', cellStyles: true }) as string).replaceAll('<Data ss:Type="Error"></Data>', '');
-    return { files: [{ name: base + '.xml', blob: new Blob([xml], { type: 'application/xml;charset=utf-8' }) }], warnings: ['Excel XML giữ công thức, dữ liệu nhiều trang và ô gộp được hỗ trợ. Ảnh, biểu đồ, macro và kiểu nâng cao có thể bị lược bỏ.'] };
+    return { files: [{ name: base + '.xml', blob: new Blob([looks ? withSpreadsheetMlLooks(xml, looks) : xml], { type: 'application/xml;charset=utf-8' }) }], warnings: [looks
+      ? 'Excel XML giữ công thức, dữ liệu nhiều trang, ô gộp, kiểu ô, định dạng số và độ rộng cột. Ảnh, biểu đồ, macro, bộ lọc và định dạng có điều kiện có thể bị lược bỏ.'
+      : 'Excel XML giữ công thức, dữ liệu nhiều trang và ô gộp được hỗ trợ. Ảnh, biểu đồ, macro và kiểu nâng cao có thể bị lược bỏ.'] };
   }
   if (target === 'numbers') {
     const { default: template } = await import('xlsx/dist/xlsx.zahl.mjs');

@@ -9,6 +9,8 @@ import { EquationInlineEditor } from './equationInline';
 import type { CitationSource, CitationStyle } from '../../lib/storage';
 import { getPagination, pageLabelAtPos } from './pagination';
 import { attachWidthHandles, isObjectHandleEvent } from './resizeObjects';
+import { readArea, readShape } from '../../lib/docShapeBlocks';
+import { memberView, shapeContent, shapeSpec, shapeView, wordShapeAttribute } from './shapeBoxes';
 import { SUPERSCRIPT_TRIGGER, SYMBOL_TRIGGER, isInsideOpenMath, looksLikeDisplayMath, looksLikeInlineMath, superscriptFor, symbolForCommand } from './mathInput';
 
 declare module '@tiptap/core' {
@@ -536,18 +538,23 @@ export const TextBox = Node.create({
       parseHTML: (element: HTMLElement) => element.getAttribute(`data-${name}`) ?? fallback,
       renderHTML: (attributes: Record<string, unknown>) => (attributes[name] ? { [`data-${name}`]: attributes[name] } : {}),
     });
-    return { align: attr('align', 'full'), fill: attr('fill', '#ffffff'), stroke: attr('stroke', '#94a3b8'), boxWidth: attr('boxWidth', '50') };
+    return { ...wordShapeAttribute, align: attr('align', 'full'), fill: attr('fill', '#ffffff'), stroke: attr('stroke', '#94a3b8'), boxWidth: attr('boxWidth', '50') };
   },
   parseHTML() {
-    return [{ tag: 'div[data-text-box]' }];
+    return [{ tag: 'div[data-text-box]', contentElement: (element) => shapeContent(element as HTMLElement) }];
   },
   renderHTML({ HTMLAttributes, node }) {
+    const shaped = shapeSpec(node, HTMLAttributes, 'data-text-box');
+    if (shaped) return shaped;
     const align = String(node.attrs.align);
     const width = align === 'full' ? '100%' : `${node.attrs.boxWidth}%`;
     return ['div', mergeAttributes(HTMLAttributes, { 'data-text-box': 'true', class: `doc-textbox align-${align}`, style: `background-color: ${node.attrs.fill}; border-color: ${node.attrs.stroke}; width: ${width}` }), 0];
   },
   addNodeView() {
-    return ({ node: initial, editor, getPos }) => {
+    return (props) => {
+      const { node: initial, editor, getPos } = props;
+      if (readArea(initial.attrs.wordShape)) return memberView(props);
+      if (readShape(initial.attrs.wordShape)) return shapeView(props);
       let node = initial;
       const dom = document.createElement('div');
       dom.dataset.textBox = 'true';
@@ -577,7 +584,7 @@ export const TextBox = Node.create({
         dom,
         contentDOM: body,
         update: (next) => {
-          if (next.type !== node.type) return false;
+          if (next.type !== node.type || next.attrs.wordShape) return false;
           node = next;
           render(next);
           return true;

@@ -1,13 +1,15 @@
 import type { SheetContent } from '../storage';
 import type { CellStyle, CellValue, SheetData, WorkbookData } from '../sheetTypes';
 import { parseJson, type FlatState } from './flatSync';
+import { mergeText } from './localChanges';
+import { fieldState, isFieldKey, unflattenFields } from './liveFields';
 
 export const SHEET_MAP = 'sheetState';
 
 const VIEW_ONLY_SHEET_KEYS = new Set(['cellData', 'zoomRatio', 'scrollTop', 'scrollLeft', 'selections']);
 const WORKBOOK_SKIP_KEYS = new Set(['rev', 'sheets', 'styles', 'sheetOrder', 'importTruncation', 'vba', 'vbaError', 'automation']);
 
-const cellKey = (sheetId: string, row: number, column: number) => `c:${sheetId}:${row}:${column}`;
+export const cellKey = (sheetId: string, row: number, column: number) => `c:${sheetId}:${row}:${column}`;
 
 export type CellChange = { sheetId: string; row: number; column: number };
 
@@ -70,7 +72,44 @@ export function unflattenWorkbook(state: FlatState): SheetContent | null {
   for (const id of Object.keys(sheets)) if (!sheetOrder.includes(id)) sheetOrder.push(id);
   if (!sheetOrder.length) return null;
   const extras = parseJson<Omit<SheetContent, 'kind' | 'workbook'>>(state.get('x')) ?? {};
-  return { ...extras, kind: 'sheet', workbook: { ...(base as WorkbookData), styles, sheetOrder, sheets } };
+  return { ...extras, ...unflattenFields(fieldState(state)), kind: 'sheet', workbook: { ...(base as WorkbookData), styles, sheetOrder, sheets } };
+}
+
+export const isStyleKey = (key: string) => key.startsWith('st:');
+
+export function styleKeyOfCell(value: string) {
+  const style = /"s":"/.test(value) ? parseJson<CellValue>(value)?.s : undefined;
+  return typeof style === 'string' ? `st:${style}` : null;
+}
+
+function splitCell(text: string | undefined) {
+  const { s: style, ...content } = (parseJson<CellValue>(text) ?? {}) as CellValue;
+  return { style: JSON.stringify(style), content: JSON.stringify(content) };
+}
+
+export function mergeSheetText(key: string, base: string | undefined, local: string, remote: string) {
+  if (!parseCellKey(key)) return mergeText(key, base, local, remote);
+  const [from, mine, theirs] = [splitCell(base), splitCell(local), splitCell(remote)];
+  const content = JSON.parse(mine.content === from.content ? theirs.content : mine.content) as CellValue;
+  const style = mine.style === from.style ? theirs.style : mine.style;
+  return JSON.stringify(style === undefined ? content : { ...content, s: JSON.parse(style) as CellValue['s'] });
+}
+
+function shownContent(text: string | undefined) {
+  const cell = parseJson<CellValue>(text);
+  if (cell?.f) return `=${cell.f}`;
+  return cell?.v === undefined || cell.v === null ? '' : String(cell.v);
+}
+
+export function staleCells(shown: FlatState, shared: FlatState) {
+  const sheetKeys = (state: FlatState) => [...state.keys()].filter((key) => key.startsWith('sh:')).sort().join('\n');
+  if (sheetKeys(shown) !== sheetKeys(shared)) return null;
+  const cells: CellChange[] = [];
+  for (const key of new Set([...shown.keys(), ...shared.keys()])) {
+    const at = parseCellKey(key);
+    if (at && shownContent(shown.get(key)) !== shownContent(shared.get(key))) cells.push(at);
+  }
+  return cells;
 }
 
 export function onlyCellChanges(keys: Iterable<string>) {
@@ -78,7 +117,7 @@ export function onlyCellChanges(keys: Iterable<string>) {
   for (const key of keys) {
     const cell = parseCellKey(key);
     if (cell) cells.push(cell);
-    else if (!key.startsWith('st:') && key !== 'x') return null;
+    else if (!key.startsWith('st:') && key !== 'x' && !isFieldKey(key)) return null;
   }
   return cells;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Eye, EyeOff, MessageSquare, Reply, Trash2, X, AlertCircle, AlertTriangle, Lightbulb } from 'lucide-react';
-import type { SlideComment, SlideElement } from '../../lib/slideTypes';
+import { ArrowDown, ArrowUp, Eye, EyeOff, X, AlertCircle, AlertTriangle, Lightbulb } from 'lucide-react';
+import type { SlideElement } from '../../lib/slideTypes';
 import { ACCESSIBILITY_RULE_LABELS, checkAccessibility } from '../../lib/slideAccessibility';
 import { applyPatch, arrangeZOrder, stackOrder } from '../../lib/slideArrange';
 import { masterForSlide } from '../../lib/slideHeaderFooter';
@@ -18,7 +18,7 @@ export function elementLabel(el: SlideElement) {
   return el.name || (el.text ? el.text.split('\n')[0].slice(0, 32) : `${TYPE_LABELS[el.type] ?? el.type}`);
 }
 
-function PaneShell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+export function PaneShell({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <aside className="ppx-pane" aria-label={title}>
       <div className="ppx-pane-head">
@@ -72,88 +72,6 @@ export function SelectionPane({ onClose }: { onClose: () => void }) {
           );
         })}
       </ul>
-    </PaneShell>
-  );
-}
-
-const AUTHOR_KEY = 'minh-slides-comment-author';
-
-function commentAuthor() {
-  try {
-    return localStorage.getItem(AUTHOR_KEY) || 'Tôi';
-  } catch {
-    return 'Tôi';
-  }
-}
-
-export function CommentsPane({ onClose }: { onClose: () => void }) {
-  const x = useSlideExtras();
-  const [draft, setDraft] = useState('');
-  const [composing, setComposing] = useState(false);
-  const [replyTo, setReplyTo] = useState<string | null>(null);
-  const [replyText, setReplyText] = useState('');
-  const comments = x.currentSlide.comments ?? [];
-  useEffect(() => {
-    const open = () => setComposing(true);
-    window.addEventListener('minh-slides:new-comment', open);
-    return () => window.removeEventListener('minh-slides:new-comment', open);
-  }, []);
-  useEffect(() => {
-    if (comments.some((c) => !c.read)) x.commitQuietly((p) => ({ ...p, slides: p.slides.map((s, i) => (i === x.activeSlideIndex ? { ...s, comments: s.comments?.map((c) => ({ ...c, read: true })) } : s)) }));
-  }, [x.activeSlideIndex]);
-  const setComments = (fn: (list: SlideComment[]) => SlideComment[]) => x.commit((p) => ({ ...p, slides: p.slides.map((s, i) => (i === x.activeSlideIndex ? { ...s, comments: fn(s.comments ?? []) } : s)) }));
-  const add = () => {
-    if (!draft.trim()) return;
-    setComments((list) => [...list, { id: `cm-${Date.now()}`, author: commentAuthor(), text: draft.trim(), createdAt: Date.now(), elementId: x.selectedElement?.id, read: true }]);
-    setDraft('');
-    setComposing(false);
-  };
-  const reply = (id: string) => {
-    if (!replyText.trim()) return;
-    setComments((list) => list.map((c) => (c.id === id ? { ...c, replies: [...(c.replies ?? []), { id: `rp-${Date.now()}`, author: commentAuthor(), text: replyText.trim(), createdAt: Date.now() }] } : c)));
-    setReplyText('');
-    setReplyTo(null);
-  };
-  const target = (c: SlideComment) => x.currentSlide.elements.find((e) => e.id === c.elementId);
-  return (
-    <PaneShell title={`Nhận xét · Trang ${x.activeSlideIndex + 1}`} onClose={onClose}>
-      {composing ? (
-        <div className="ppx-comment-new">
-          <textarea className="ppt-input ppx-textarea" rows={3} autoFocus placeholder={x.selectedElement ? `Nhận xét về "${elementLabel(x.selectedElement)}"` : 'Nhận xét về trang này'} value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => (e.ctrlKey || e.metaKey) && e.key === 'Enter' && add()} />
-          <div className="ppx-inline">
-            <button type="button" className="ppt-secondary-action-btn" onClick={() => setComposing(false)}>Hủy</button>
-            <button type="button" className="ppt-primary-action-btn" disabled={!draft.trim()} onClick={add}>Đăng</button>
-          </div>
-        </div>
-      ) : (
-        <button type="button" className="ppt-primary-action-btn" onClick={() => setComposing(true)}><MessageSquare size={14} /> Nhận xét mới</button>
-      )}
-      {comments.length === 0 && !composing && <div className="ppx-muted">Trang này chưa có nhận xét.</div>}
-      {comments.map((c) => (
-        <div key={c.id} className={`ppx-comment ${c.resolved ? 'is-resolved' : ''}`}>
-          <div className="ppx-comment-head">
-            <b>{c.author}</b>
-            <span>{new Date(c.createdAt).toLocaleString('vi-VN')}</span>
-          </div>
-          {target(c) && <button type="button" className="ppx-comment-target" onClick={() => x.selectElements([c.elementId!], c.elementId)}>↳ {elementLabel(target(c)!)}</button>}
-          <p>{c.text}</p>
-          {c.replies?.map((r) => (
-            <div key={r.id} className="ppx-comment-reply"><b>{r.author}</b>: {r.text}</div>
-          ))}
-          {replyTo === c.id ? (
-            <div className="ppx-inline">
-              <input className="ppt-input" autoFocus value={replyText} onChange={(e) => setReplyText(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && reply(c.id)} placeholder="Trả lời" />
-              <button type="button" className="ppt-primary-action-btn" onClick={() => reply(c.id)}>Gửi</button>
-            </div>
-          ) : (
-            <div className="ppx-comment-actions">
-              <button type="button" className="ppt-tool-btn" onClick={() => { setReplyText(''); setReplyTo(c.id); }} title="Trả lời"><Reply size={13} /></button>
-              <button type="button" className="ppt-tool-btn" onClick={() => setComments((list) => list.map((item) => (item.id === c.id ? { ...item, resolved: !item.resolved } : item)))} title={c.resolved ? 'Mở lại' : 'Giải quyết'}><Check size={13} /></button>
-              <button type="button" className="ppt-tool-btn" onClick={() => setComments((list) => list.filter((item) => item.id !== c.id))} title="Xóa"><Trash2 size={13} /></button>
-            </div>
-          )}
-        </div>
-      ))}
     </PaneShell>
   );
 }

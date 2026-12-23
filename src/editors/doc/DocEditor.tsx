@@ -1,3 +1,4 @@
+import { useLiveFields } from '../../lib/live/useLiveFields';
 import { SuiteLogo } from '../../components/SuiteLogo';
 import { DomScrollBar } from '../sheet/SheetScrollBar';
 import { useAccount } from '../../components/Authentication';
@@ -47,6 +48,7 @@ import './ui/layout.css';
 import './ui/review.css';
 import './ui/view.css';
 import { INSERT_EXTENSIONS } from './extInsert';
+import { ShapeGroup } from './shapeBoxes';
 import { LAYOUT_EXTENSIONS } from './extLayout';
 import { REVIEW_EXTENSIONS } from './extReview';
 import { MAILING_EXTENSIONS } from './extMailings';
@@ -243,6 +245,7 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
       TableExtras,
       TableTools,
       TextBox,
+      ShapeGroup,
       ColumnSection,
       Equation,
       SmartChip,
@@ -431,9 +434,7 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
     const shared = binding.ydoc.getMap(LIVE_META);
     const pull = () => {
       const remotePage = shared.get('page') as PageSettings | undefined;
-      const remoteComments = shared.get('comments') as CommentItem[] | undefined;
       if (remotePage) setPageState((current) => (sameJson(current, remotePage) ? current : { ...basePage(), ...remotePage }));
-      if (remoteComments) setCommentsState((current) => (sameJson(current, remoteComments) ? current : remoteComments));
     };
     pull();
     shared.observe(pull);
@@ -447,12 +448,17 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
     if (!sameJson(shared.get('page'), page)) shared.set('page', page);
   }, [page]);
 
-  useEffect(() => {
-    const binding = liveRef.current;
-    if (!binding || binding.readOnly) return;
-    const shared = binding.ydoc.getMap(LIVE_META);
-    if (!sameJson(shared.get('comments'), comments)) shared.set('comments', comments);
-  }, [comments]);
+  useLiveFields({
+    ydoc: live?.ydoc,
+    mapName: LIVE_META,
+    readOnly: live?.readOnly ?? true,
+    values: { comments },
+    legacy: (map) => {
+      const saved = map.get('comments') as CommentItem[] | undefined;
+      return saved ? { comments: saved } : {};
+    },
+    onRemote: (values) => setCommentsState(values.comments ?? []),
+  });
 
   useEffect(() => {
     if (live) return;

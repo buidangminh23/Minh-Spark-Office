@@ -928,8 +928,68 @@
   color: #1E293B;
 }
 
-.ppx-comment.is-done {
+.ppx-comment.is-resolved > p,
+.ppx-comment.is-resolved > .ppx-comment-reply {
   opacity: 0.6;
+}
+
+.ppx-comment.is-active {
+  border-color: var(--ppt-accent);
+  box-shadow: 0 0 0 1px var(--ppt-accent);
+}
+
+.ppx-comment p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ppx-comment-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: #DCFCE7;
+  color: #166534;
+  font-size: 11px;
+}
+
+.ppt-comment-markers {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+}
+
+.ppt-comment-marker {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 4px;
+  transform: translate(-50%, -50%);
+  border: 1px solid #FFFFFF;
+  border-radius: 12px;
+  background: #0284C7;
+  color: #FFFFFF;
+  font-size: 11px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.35);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.ppt-comment-marker.is-resolved {
+  background: #64748B;
+}
+
+.ppt-comment-marker.is-active {
+  outline: 2px solid var(--ppt-accent);
+  outline-offset: 1px;
 }
 
 .ppx-comment-head {
@@ -955,8 +1015,12 @@
 }
 
 .ppx-comment-reply {
-  padding-left: 8px;
-  border-left: 2px solid #E2E8F0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  border-radius: 6px;
+  background: #F1F5F9;
   font-size: 12px;
 }
 

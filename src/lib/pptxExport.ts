@@ -10,7 +10,8 @@ import { displayText } from './slideTextOps';
 import { iconDataUrl } from './slideIconImage';
 import { tableSpanLookup } from './slideTableMerge';
 import { downloadBlob } from './download';
-import { buildPptxKeepingSource } from './sourceExport';
+import { hasComments, writePptxComments } from './pptxComments';
+import { buildPptxKeepingSource, shapeKey, type PptxShapeIds } from './sourceExport';
 import { activeGeometry, getShapeDef, parseSimplePath } from './slideShapes';
 import { slideAspectInfo } from './settings/slideOptions';
 import { tableCellStyle, tableFractions } from './slideTable';
@@ -324,7 +325,8 @@ export function uniqueShapeIds(xml: string): string {
 export async function addSlideTransitions(
   file: ArrayBuffer | Uint8Array,
   presentation: PresentationData,
-  scatterCharts: ChartSeries[][] = []
+  scatterCharts: ChartSeries[][] = [],
+  shapeIds: PptxShapeIds = new Map()
 ): Promise<Uint8Array> {
   const zip = await JSZip.loadAsync(file);
   const parts = zip.file(/^ppt\/charts\/chart\d+\.xml$/).sort((a, b) =>
@@ -352,6 +354,7 @@ export async function addSlideTransitions(
     const finished = finishSlideXml({ xml: source, rels: (await zip.file(relsPath)?.async('string')) ?? '', slide, slides: presentation.slides, ratio: slideWidthIn(presentation) / SLIDE_HEIGHT_IN, dateFormat: autoDateFormat(presentation, slide) });
     zip.file(part.name, finished.xml);
     if (finished.rels) zip.file(relsPath, finished.rels);
+    for (const [elementId, shapeId] of finished.shapeIds) shapeIds.set(shapeKey(slide.id, elementId), shapeId);
   }
   const [cx, cy] = [slideWidthIn(presentation), SLIDE_HEIGHT_IN].map((inches) => Math.round(inches * 914400));
   for (const [path, layer] of [['ppt/slideLayouts/slideLayout1.xml', 'layout'], ['ppt/slideMasters/slideMaster1.xml', 'master']] as const) {
@@ -369,6 +372,8 @@ export async function addSlideTransitions(
     const slideIds = [...main.matchAll(/<p:sldId\b[^>]*?\bid="(\d+)"/g)].map((match) => Number(match[1]));
     zip.file('ppt/presentation.xml', withSectionList(main, sections, slideIds));
   }
+  const types = await zip.file('[Content_Types].xml')?.async('string');
+  if (types) zip.file('[Content_Types].xml', types.replace(/<Override\b[^>]*PartName="\/([^"]+)"[^>]*\/>/g, (tag, part: string) => (zip.file(part) ? tag : '')));
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
@@ -817,11 +822,13 @@ export function createPptxDocument(presentation: PresentationData, scatterCharts
   return pres;
 }
 
-export async function buildPptxFile(presentation: PresentationData): Promise<Uint8Array> {
+export async function buildPptxFile(presentation: PresentationData, shapeIds: PptxShapeIds = new Map()): Promise<Uint8Array> {
   const scatterCharts: ChartSeries[][] = [];
   const pres = createPptxDocument(presentation, scatterCharts);
   const raw = (await pres.write({ outputType: 'arraybuffer' })) as ArrayBuffer;
-  return addSlideTransitions(raw, presentation, scatterCharts);
+  const bytes = await addSlideTransitions(raw, presentation, scatterCharts, shapeIds);
+  if (!hasComments(presentation)) return bytes;
+  return writePptxComments(bytes, presentation.slides.map((slide) => ({ slide, shapeOf: (elementId) => shapeIds.get(shapeKey(slide.id, elementId)) })));
 }
 
 export async function exportToPptx(

@@ -209,6 +209,7 @@ export interface SlideComment {
   text: string;
   createdAt: number;
   elementId?: string;
+  position?: { x: number; y: number };
   resolved?: boolean;
   replies?: { id: string; author: string; text: string; createdAt: number }[];
   read?: boolean;
@@ -361,6 +362,7 @@ export interface SlideElement {
   tableRowHeights?: number[];
   tableCellStyles?: SlideTableCellStyle[][];
   tableMerges?: SlideTableMerge[];
+  sourceShapeId?: number;
   tableBorderColor?: string;
   tableHeaderRow?: boolean;
   tableHeaderColor?: string;

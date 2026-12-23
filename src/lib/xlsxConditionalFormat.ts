@@ -1,10 +1,13 @@
+import type { CellStyle } from './sheetTypes';
+import { cellName } from './sheetShift';
+import { BORDER_FROM_UNIVER, toArgb } from './xlsxColors';
 import type { GridRange } from './xlsxExtras';
-import { formatArea, parseArea } from './xlsxFormula';
+import { formatArea, offsetFormula, parseArea } from './xlsxFormula';
 import { escapeXml } from './xlsxRewrite';
 
-type StyleBase = { bl?: number; it?: number; ul?: { s?: number }; st?: { s?: number }; cl?: { rgb?: string | null } | null; bg?: { rgb?: string | null } | null };
-type ValueConfig = { type: string; value?: number | string };
-type FormatRule = {
+type StyleBase = { bl?: number; it?: number; ul?: { s?: number }; st?: { s?: number }; cl?: { rgb?: string | null } | null; bg?: { rgb?: string | null } | null; bd?: CellStyle['bd'] | null };
+export type ValueConfig = { type: string; value?: number | string };
+export type FormatRule = {
   type: string;
   subType?: string;
   operator?: string;
@@ -15,10 +18,10 @@ type FormatRule = {
   isShowValue?: boolean;
   config?: unknown;
 };
-type RuleXml = { attributes: string; body: string; styled: boolean };
+type RuleXml = { attributes: string; body: string; styled: boolean; companion?: string; extended?: boolean };
 type ReadFormula = (formula: string) => string;
 
-export type ConditionalFormat = { ranges: GridRange[]; stopIfTrue?: boolean; rule: FormatRule };
+export type ConditionalFormat = { cfId?: string; ranges: GridRange[]; stopIfTrue?: boolean; rule: FormatRule };
 
 const TIME_PERIODS: Record<string, string> = {
   today: 'FLOOR(@,1)=TODAY()',
@@ -34,19 +37,27 @@ const TIME_PERIODS: Record<string, string> = {
 };
 
 const ICON_SETS = /^(?:3(?:Arrows|ArrowsGray|Flags|Signs|Symbols2?|TrafficLights[12])|4(?:Arrows|ArrowsGray|RedToBlack|Rating|TrafficLights)|5(?:Arrows|ArrowsGray|Rating|Quarters))$/;
+const EXTENDED_ICON_SETS = /^(?:3Stars|3Triangles|5Boxes)$/;
+export const ASCENDING_ICON_SETS = new Set(['4Rating', '5Rating']);
+export const EMPTY_ICON = 'EMPTY_ICON_TYPE';
+const FACE_ICONS = '_5Felling';
 
-function argb(rgb: string | null | undefined) {
-  const hex = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(rgb ?? '')?.[1];
-  if (hex) return `FF${(hex.length === 3 ? [...hex].map((char) => char + char).join('') : hex).toUpperCase()}`;
-  const channels = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(rgb ?? '');
-  return channels ? `FF${channels.slice(1, 4).map((value) => Math.min(255, Number(value)).toString(16).padStart(2, '0')).join('').toUpperCase()}` : undefined;
+const argb = toArgb;
+const toggled = (name: string, value: number | undefined) => (value === undefined ? '' : value ? `<${name}/>` : `<${name} val="0"/>`);
+
+function borderXml(border: StyleBase['bd']) {
+  const side = (name: string, line: { s: number; cl?: { rgb?: string } } | null | undefined) =>
+    (line?.s ? `<${name} style="${BORDER_FROM_UNIVER[line.s] ?? 'thin'}"><color rgb="${argb(line.cl?.rgb) ?? 'FF000000'}"/></${name}>` : '');
+  const sides = side('left', border?.l) + side('right', border?.r) + side('top', border?.t) + side('bottom', border?.b);
+  return sides && `<border>${sides}</border>`;
 }
 
-export function differentialStyle(style: StyleBase | undefined) {
+export function differentialStyle(style: StyleBase | undefined, source = '') {
   const color = argb(style?.cl?.rgb);
   const fill = argb(style?.bg?.rgb);
-  const font = `${style?.bl ? '<b/>' : ''}${style?.it ? '<i/>' : ''}${style?.st?.s ? '<strike/>' : ''}${style?.ul?.s ? '<u/>' : ''}${color ? `<color rgb="${color}"/>` : ''}`;
-  return `<dxf>${font && `<font>${font}</font>`}${fill ? `<fill><patternFill patternType="solid"><fgColor rgb="${fill}"/><bgColor rgb="${fill}"/></patternFill></fill>` : ''}</dxf>`;
+  const kept = (name: string) => new RegExp(`<${name}\\b[^>]*?(?:/>|>[\\s\\S]*?</${name}>)`).exec(source)?.[0] ?? '';
+  const font = `${toggled('b', style?.bl)}${toggled('i', style?.it)}${toggled('strike', style?.st?.s)}${style?.ul?.s ? '<u/>' : style?.ul ? '<u val="none"/>' : ''}${color ? `<color rgb="${color}"/>` : ''}`;
+  return `<dxf>${font && `<font>${font}</font>`}${kept('numFmt')}${fill ? `<fill><patternFill patternType="solid"><fgColor rgb="${fill}"/><bgColor rgb="${fill}"/></patternFill></fill>` : ''}${kept('alignment')}${borderXml(style?.bd)}${kept('protection')}</dxf>`;
 }
 
 function averageArea(ranges: readonly string[]) {
@@ -81,8 +92,7 @@ function textRule(rule: FormatRule, anchor: string): RuleXml | null {
   }
 }
 
-function highlightRule(rule: FormatRule, ranges: readonly string[], read: ReadFormula): RuleXml | null {
-  const anchor = ranges[0].split(':')[0];
+function highlightRule(rule: FormatRule, ranges: readonly string[], read: ReadFormula, anchor: string): RuleXml | null {
   switch (rule.subType) {
     case 'text': return textRule(rule, anchor);
     case 'number': {
@@ -113,6 +123,34 @@ function threshold(value: ValueConfig, read: ReadFormula, exclusive = false) {
   return `<cfvo type="${escapeXml(value.type)}"${value.type === 'min' || value.type === 'max' ? '' : ` val="${escapeXml(text)}"`}${exclusive ? ' gte="0"' : ''}/>`;
 }
 
+function extendedThreshold(value: ValueConfig, read: ReadFormula, exclusive = false) {
+  if (value.type === 'min' || value.type === 'max') return `<x14:cfvo type="${value.type}"/>`;
+  const text = value.type === 'formula' ? read(String(value.value ?? '')) : String(value.value ?? 0);
+  return `<x14:cfvo type="${escapeXml(value.type)}"${exclusive ? ' gte="0"' : ''}><xm:f>${escapeXml(text)}</xm:f></x14:cfvo>`;
+}
+
+type IconLevel = { operator: string; value: ValueConfig; iconType: string; iconId: string };
+
+const iconSize = (type: string) => Number(type.replace('_', '')[0]);
+const filePosition = ({ iconType, iconId }: IconLevel) => (ASCENDING_ICON_SETS.has(iconType) ? Number(iconId) : iconSize(iconType) - 1 - Number(iconId));
+
+function iconRule(rule: FormatRule, read: ReadFormula, hidden: string): RuleXml | null {
+  const levels = ((rule.config ?? []) as IconLevel[]).map((level) => (level.iconType === FACE_ICONS ? { ...level, iconType: '5Arrows' } : level)).reverse();
+  if (levels.length < 3 || levels.length > 5) return null;
+  if (levels.some((level) => level.iconType !== EMPTY_ICON && !ICON_SETS.test(level.iconType) && !EXTENDED_ICON_SETS.test(level.iconType))) return null;
+  const set = levels[0].iconType;
+  const uniform = levels.every((level) => level.iconType === set) && set !== EMPTY_ICON && iconSize(set) === levels.length;
+  const forward = uniform && levels.every((level, index) => filePosition(level) === index);
+  const backward = uniform && levels.every((level, index) => filePosition(level) === levels.length - 1 - index);
+  const limits = (write: typeof threshold, first: string) => first + levels.slice(1).map((level) => write(level.value, read, level.operator === 'greaterThan')).join('');
+  const reverse = backward ? ' reverse="1"' : '';
+  if ((forward || backward) && ICON_SETS.test(set)) return { attributes: 'type="iconSet"', body: `<iconSet iconSet="${set}"${hidden}${reverse}>${limits(threshold, '<cfvo type="percent" val="0"/>')}</iconSet>`, styled: false };
+  const custom = !forward && !backward;
+  const base = custom ? `${levels.length}${levels.length === 3 ? 'TrafficLights1' : 'Arrows'}` : set;
+  const icons = custom ? levels.map((level) => (level.iconType === EMPTY_ICON ? '<x14:cfIcon iconSet="NoIcons" iconId="0"/>' : `<x14:cfIcon iconSet="${level.iconType}" iconId="${filePosition(level)}"/>`)).join('') : '';
+  return { attributes: 'type="iconSet"', body: `<x14:iconSet iconSet="${base}"${hidden}${reverse}${custom ? ' custom="1"' : ''}>${limits(extendedThreshold, '<x14:cfvo type="percent"><xm:f>0</xm:f></x14:cfvo>')}${icons}</x14:iconSet>`, styled: false, extended: true };
+}
+
 function scaleRule(rule: FormatRule, read: ReadFormula): RuleXml | null {
   const hidden = rule.isShowValue === false ? ' showValue="0"' : '';
   if (rule.type === 'colorScale') {
@@ -122,17 +160,26 @@ function scaleRule(rule: FormatRule, read: ReadFormula): RuleXml | null {
     return { attributes: 'type="colorScale"', body: `<colorScale>${stops.map((stop) => threshold(stop.value, read)).join('')}${colors}</colorScale>`, styled: false };
   }
   if (rule.type === 'dataBar') {
-    const config = rule.config as { min?: ValueConfig; max?: ValueConfig; positiveColor?: string } | undefined;
+    const config = rule.config as { min?: ValueConfig; max?: ValueConfig; positiveColor?: string; nativeColor?: string; isGradient?: boolean } | undefined;
     if (!config?.min || !config.max) return null;
-    return { attributes: 'type="dataBar"', body: `<dataBar${hidden}>${threshold(config.min, read)}${threshold(config.max, read)}<color rgb="${argb(config.positiveColor) ?? 'FF638EC6'}"/></dataBar>`, styled: false };
+    const positive = argb(config.positiveColor) ?? 'FF638EC6';
+    const negative = argb(config.nativeColor) ?? positive;
+    const colors = negative === positive ? '' : `<x14:negativeFillColor rgb="${negative}"/>`;
+    return {
+      attributes: 'type="dataBar"',
+      body: `<dataBar${hidden}>${threshold(config.min, read)}${threshold(config.max, read)}<color rgb="${positive}"/></dataBar>`,
+      styled: false,
+      companion: `<x14:dataBar minLength="0" maxLength="100"${hidden}${config.isGradient === false ? ' gradient="0"' : ''}${colors ? '' : ' negativeBarColorSameAsPositive="1"'}>${extendedThreshold(config.min, read)}${extendedThreshold(config.max, read)}${colors}<x14:axisColor rgb="FF000000"/></x14:dataBar>`,
+    };
   }
-  const icons = (rule.config ?? []) as { operator: string; value: ValueConfig; iconType: string; iconId: string }[];
-  const set = icons[0]?.iconType ?? '';
-  if (rule.type !== 'iconSet' || !ICON_SETS.test(set) || icons.length !== Number(set[0])) return null;
-  const limits = icons.slice(0, -1).reverse().map((icon) => threshold(icon.value, read, icon.operator === 'greaterThan')).join('');
-  const reversed = Number(icons[0].iconId) > Number(icons[icons.length - 1].iconId) ? ' reverse="1"' : '';
-  return { attributes: 'type="iconSet"', body: `<iconSet iconSet="${set}"${hidden}${reversed}><cfvo type="percent" val="0"/>${limits}</iconSet>`, styled: false };
+  return rule.type === 'iconSet' ? iconRule(rule, read, hidden) : null;
 }
 
-export const formatRuleXml = (rule: FormatRule, ranges: readonly string[], read: ReadFormula) =>
-  (rule.type === 'highlightCell' ? highlightRule(rule, ranges, read) : scaleRule(rule, read));
+export function formatRuleXml(rule: FormatRule, ranges: readonly string[], read: ReadFormula) {
+  const starts = ranges.flatMap((range) => parseArea(range)?.start ?? []);
+  const first = [...starts].sort((a, b) => a.row - b.row || a.column - b.column)[0] ?? { row: 0, column: 0 };
+  const corner = { row: first.row, column: Math.min(first.column, ...starts.map((start) => start.column)) };
+  const fromCorner = (formula: string) => offsetFormula(read(formula), 0, corner.column - first.column);
+  return rule.type === 'highlightCell' ? highlightRule(rule, ranges, fromCorner, cellName(corner.row, corner.column)) : scaleRule(rule, fromCorner);
+}
+

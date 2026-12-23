@@ -1,4 +1,6 @@
 import JSZip from 'jszip';
+import type { ShapeAttach, WordShape } from './docShapeBlocks';
+import { shapeScene, wordShapeOf } from './docShapes';
 import { drawingShapes, joinFrameText, picturePlacement, vmlShapes, type DrawingContext } from './docxDrawing';
 import { DEFAULT_CLR_MAP, DEFAULT_THEME, parseTheme } from './drawingStyle';
 import { parseXml as parseDrawingXml } from './miniXml';
@@ -8,13 +10,15 @@ import { ommlToLatex } from './ommlLatex';
 import { basePage, PAGE_SIZES, type PageSettings } from './storage';
 import { readDocxWatermark } from './watermarkDocx';
 import { symbolText } from './wordSymbols';
+import { writeStamp } from '../editors/doc/breakStamp';
 
 const TWIP_PER_PX = 15;
 const EMU_PER_PX = 9525;
 
 type StyleInfo = { name: string; basedOn: string | null; pPr: Element | null; rPr: Element | null };
 type Numbering = Map<string, Map<number, { format: string; text: string; start: number }>>;
-type Context = { styles: Map<string, StyleInfo>; numbering: Numbering; rels: Map<string, string>; media: Map<string, string>; footnotes: Map<string, string>; endnotes: Map<string, string>; counters: Map<string, Map<number, number>>; counterKeys: Map<string, string>; boxes: string[]; drawing: DrawingContext };
+type Box = string | { shape: WordShape; texts: string[] };
+type Context = { styles: Map<string, StyleInfo>; numbering: Numbering; rels: Map<string, string>; media: Map<string, string>; footnotes: Map<string, string>; endnotes: Map<string, string>; counters: Map<string, Map<number, number>>; counterKeys: Map<string, string>; boxes: Box[]; drawing: DrawingContext };
 const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PAGE_BREAK = '\u0000';
 const INLINE_CONTAINERS = new Set(['moveTo', 'smartTag', 'sdt', 'sdtContent', 'fldSimple', 'customXml', 'bdo', 'dir']);
@@ -146,7 +150,23 @@ function imageHtml(drawing: Element, ctx: Context) {
 const textBoxHtml = (content: Element, attributes: string, ctx: Context) =>
   `<div data-text-box="true"${attributes}>${bodyHtml(childrenOf(content), ctx) || '<p></p>'}</div>`;
 
+const jsonAttr = (value: unknown) => ` data-word-shape="${escapeHtml(JSON.stringify(value))}"`;
+
+function shapeHtml({ shape, texts }: Exclude<Box, string>, attach: ShapeAttach, align?: string, row = false): string {
+  const own = { ...shape.place, ...(align ? { align } : {}), ...(row ? { row } : {}) };
+  const attributes = jsonAttr({ ...shape, place: { ...own, attach } });
+  if (shape.tree.name === 'wsp') return `<div data-text-box="true"${attributes}>${texts[0]}</div>`;
+  const areas = shapeScene(shape).areas;
+  return `<div data-shape-group="true"${attributes}>${texts.map((html, index) => `<div data-text-box="true"${jsonAttr(areas.find((area) => area.member === index + 1))}>${html}</div>`).join('')}</div>`;
+}
+
 function drawingHtml(node: Element, ctx: Context): string {
+  const box = node.localName === 'drawing' ? wordShapeOf(node, ctx.drawing) : undefined;
+  if (box) {
+    const texts = box.texts.map(({ content }) => bodyHtml(childrenOf(content), ctx) || '<p></p>');
+    ctx.boxes.push({ shape: box.shape, texts });
+    return '';
+  }
   const shapes = node.localName === 'drawing' ? drawingShapes(node, ctx.drawing) : undefined;
   if (shapes) {
     ctx.boxes.push(...shapes.texts.map(({ content, attributes }) => textBoxHtml(content, attributes, ctx)));
@@ -215,8 +235,8 @@ function inlineHtml(nodes: Element[], baseRuns: (Element | null)[], ctx: Context
     } else if (node.localName === 'oMathPara') {
       childrenOf(node).filter((math) => math.localName === 'oMath').forEach((math) => { html += equationHtml(math, true); });
     } else if (node.localName === 'ins' || node.localName === 'del') {
-      const stamp = Date.parse(attr(node, 'date') ?? '');
-      const open = `<${node.localName} data-author="${escapeHtml(attr(node, 'author') ?? '')}" data-date="${Number.isFinite(stamp) ? stamp : 0}">`;
+      const { author, date } = revisionStamp(node);
+      const open = `<${node.localName} data-author="${escapeHtml(author)}" data-date="${date}">`;
       html += inlineHtml(childrenOf(node), baseRuns, ctx).split(PAGE_BREAK).map((segment) => (segment ? `${open}${segment}</${node.localName}>` : '')).join(PAGE_BREAK);
     } else if (INLINE_CONTAINERS.has(node.localName)) {
       html += inlineHtml(childrenOf(node), baseRuns, ctx);
@@ -312,6 +332,13 @@ function listNumber(ctx: Context, numId: string, level: number) {
   return value;
 }
 
+const revisionStamp = (el: Element) => {
+  const stamp = Date.parse(attr(el, 'date') ?? '');
+  return { author: attr(el, 'author') ?? '', date: Number.isFinite(stamp) ? stamp : 0 };
+};
+
+const breakAttr = (name: string, el: Element) => ` ${name}="${escapeHtml(writeStamp(revisionStamp(el)))}"`;
+
 function paragraphBlock(paragraph: Element, ctx: Context): Block[] {
   const pPr = child(paragraph, 'pPr');
   const styleId = attr(child(pPr, 'pStyle'), 'val');
@@ -321,20 +348,25 @@ function paragraphBlock(paragraph: Element, ctx: Context): Block[] {
   ctx.boxes = [];
   const parts = inlineHtml(childrenOf(paragraph), chain.map((s) => s.rPr), ctx).split(PAGE_BREAK);
   const lastPart = parts.length - 1;
-  if (child(child(pPr, 'rPr'), 'del') && parts[lastPart].endsWith('</del>')) {
-    const open = parts[lastPart].lastIndexOf('<del ');
-    if (open >= 0) parts[lastPart] = `${parts[lastPart].slice(0, open)}<del data-scope="A" ${parts[lastPart].slice(open + 5)}`;
-  }
-  const boxes: Block[] = ctx.boxes.map((html) => ({ kind: 'html', html }));
+  const deletedMark = child(child(pPr, 'rPr'), 'del');
+  const insertedMark = child(child(pPr, 'rPr'), 'ins');
+  const scopedAt = deletedMark && parts[lastPart].endsWith('</del>') ? parts[lastPart].lastIndexOf('<del ') : -1;
+  if (scopedAt >= 0) parts[lastPart] = `${parts[lastPart].slice(0, scopedAt)}<del data-scope="A" ${parts[lastPart].slice(scopedAt + 5)}`;
+  const markAttrs = deletedMark ? (scopedAt < 0 ? breakAttr('data-deleted-break', deletedMark) : '') : insertedMark ? breakAttr('data-inserted-break', insertedMark) : '';
+  const boxes: Block[] = ctx.boxes.flatMap((html) => (typeof html === 'string' ? [{ kind: 'html' as const, html }] : []));
+  const shapes = ctx.boxes.filter((box) => typeof box !== 'string');
   ctx.boxes = outerBoxes;
-  const { attrs } = paragraphAttrs([...chain.map((s) => s.pPr), pPr]);
+  const [anchored, inline] = [shapes.filter((box) => box.shape.place.attach === 'next'), shapes.filter((box) => box.shape.place.attach !== 'next')];
+  const before: Block[] = anchored.map((box) => ({ kind: 'html', html: shapeHtml(box, 'next') }));
+  const plain = paragraphAttrs([...chain.map((s) => s.pPr), pPr]).attrs;
+  const attrs = parts.length === 1 ? `${markAttrs}${plain}` : plain;
   const headingMatch = /^heading (\d)/.exec(name);
   const outline = attr(child(pPr, 'outlineLvl'), 'val');
   const heading = headingMatch ? Number(headingMatch[1]) : outline !== null && Number(outline) < 6 ? Number(outline) + 1 : 0;
   const numPr = child(pPr, 'numPr') ?? chain.map((s) => child(s.pPr, 'numPr')).reverse().find(Boolean) ?? null;
   const numId = attr(child(numPr, 'numId'), 'val');
   const pageBreak: Block = { kind: 'html', html: '<div data-page-break="true"></div>' };
-  if (parts.length > 1 && !parts.some(hasVisibleContent)) return [...parts.slice(1).map(() => pageBreak), ...boxes];
+  if (parts.length > 1 && !parts.some(hasVisibleContent)) return [...parts.slice(1).map(() => pageBreak), ...before, ...inline.map((box): Block => ({ kind: 'html', html: shapeHtml(box, 'own') })), ...boxes];
   const lead = (html: string): Block => {
     if (numId && numId !== '0' && !heading) {
       const level = Number(attr(child(numPr, 'ilvl'), 'val') ?? 0);
@@ -346,14 +378,24 @@ function paragraphBlock(paragraph: Element, ctx: Context): Block[] {
     if (name === 'quote' || name === 'intense quote') return { kind: 'html', html: `<blockquote><p${attrs}>${html}</p></blockquote>` };
     return { kind: 'html', html: `<p${attrs}>${html}</p>` };
   };
-  const continued = attrs.replace(' data-break-before="true"', '');
+  const listed = Boolean(numId && numId !== '0' && !heading);
+  if (inline.length && parts.length === 1 && !markAttrs && !listed && !heading && !/^(title|subtitle|quote|intense quote)$/.test(name) && !hasVisibleContent(parts[0])) {
+    const align = /text-align:\s*(center|right)/.exec(plain)?.[1];
+    return [...before, ...inline.map((box, index): Block => ({ kind: 'html', html: shapeHtml(box, index ? 'prev' : 'own', align, inline.length > 1) })), ...boxes];
+  }
+  const continued = plain.replace(' data-break-before="true"', '');
   const blocks: Block[] = [];
   parts.forEach((part, index) => {
     if (index) blocks.push(pageBreak);
     if (index === 0 && (parts.length === 1 || hasVisibleContent(part))) blocks.push(lead(part));
-    else if (index > 0 && hasVisibleContent(part)) blocks.push({ kind: 'html', html: `<p${continued}>${part}</p>` });
+    else if (index > 0 && hasVisibleContent(part)) blocks.push({ kind: 'html', html: `<p${index === lastPart ? markAttrs : ''}${continued}>${part}</p>` });
   });
-  return [...blocks, ...boxes];
+  const first = blocks[0];
+  if (shapes.length && first?.kind === 'item') {
+    first.html += shapes.map((box) => shapeHtml(box, 'prev', undefined, inline.length > 1 && inline.includes(box))).join('');
+    return [...blocks, ...boxes];
+  }
+  return [...before, ...blocks, ...inline.map((box): Block => ({ kind: 'html', html: shapeHtml(box, 'prev', undefined, inline.length > 1) })), ...boxes];
 }
 
 function renderList(items: { numId: string; level: number; number: number; html: string }[], ctx: Context) {

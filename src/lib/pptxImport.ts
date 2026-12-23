@@ -5,6 +5,7 @@ import type {
   ChartType,
   PresentationData,
   SlideBackground,
+  SlideComment,
   SlideData,
   SlideElement,
   SlideTableCellStyle,
@@ -18,6 +19,7 @@ import { readSlideAnimations, shapeIdOf } from './pptxAnimations';
 import { dateFieldFormat, shareHeaderFooter } from './pptxHeaderFooter';
 import { readTransitionEffect } from './pptxTransitions';
 import { css, DEFAULT_CLR_MAP, hexToRgb, parseTheme, readColor, readFill, readLine, rgbToHex, type ColorContext, type Fill, type Line, type Theme } from './drawingStyle';
+import { readCommentAuthors, readCommentList } from './pptxCommentsRead';
 import { tintRgb } from './ooxmlColor';
 import { arrowHead, customGeometry, presetGeometry, readAdjustments } from './shapeGeometry';
 import { exactShapeFromPrst, isFilledPath } from './slideShapes';
@@ -1435,6 +1437,7 @@ export async function importPptxDetailed(
   const footers: (HeaderFooterSettings | undefined)[] = [];
   const notesFooters: Pick<HeaderFooterSettings, 'notesHeader' | 'notesFooter'> = {};
   let watermark: SlideWatermark | undefined;
+  const commentAuthors = readCommentAuthors(await readXml(zip, relByType(presentationRels, '/authors') ?? ''), await readXml(zip, relByType(presentationRels, '/commentAuthors') ?? ''));
   const slideNodes = childrenOf(path(presentationDoc, 'p:presentation', 'p:sldIdLst'), 'p:sldId');
   const sections = descendants(presentationDoc, 'p14:section').map((node, position) => ({
     id: `imported-section-${position + 1}-${stamp}`,
@@ -1498,7 +1501,15 @@ export async function importPptxDetailed(
     footers.push(takeHeaderFooter(slideTree, env, animated));
     elements.push(...(await treeElements(slideTree, env, IDENTITY, undefined, false)));
     readSlideAnimations(root, env.shapeIds, slideCx / slideCy);
+    const shapeIds = env.shapeIds;
     env.shapeIds = undefined;
+    const comments: SlideComment[] = [];
+    for (const rel of rels.values()) {
+      if (rel.type.endsWith('/comments')) comments.push(...readCommentList(await readXml(zip, rel.target), commentAuthors, { cx: slideCx, cy: slideCy }, (id) => shapeIds.get(id)?.[0]?.id));
+    }
+    for (const [id, members] of shapeIds) {
+      for (const member of members) if (Number(id)) member.sourceShapeId ??= Number(id);
+    }
 
     const background =
       (await readBackground(root, env, rels)) ??
@@ -1516,6 +1527,7 @@ export async function importPptxDetailed(
       transition: readTransition(root),
       notes: await readNotes(zip, relByType(rels, '/notesSlide'), notesFooters),
       hidden: slideNode?.attrs.show === '0' ? true : undefined,
+      ...(comments.length ? { comments } : {}),
       ...(sections.length ? { sectionId: sections.find((section) => section.slides.includes(slideNodes[index]?.attrs.id))?.id } : {}),
       elements,
     });

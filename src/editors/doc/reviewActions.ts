@@ -3,7 +3,7 @@ import type { DocCtx, ViewState } from './DocContext';
 import { currentAuthor } from './DocContext';
 import { sha256 } from './docTools';
 import { LOCK_META } from './extReview';
-import { collectChanges, type TrackedChange } from './trackChanges';
+import { changeSelection, collectChanges, type TrackedChange } from './trackChanges';
 
 export const TRACK_LOCK_PREFIX = 'lock:';
 export const TRACK_EVERYONE = 'everyone';
@@ -32,8 +32,13 @@ export function jumpChange(ctx: DocCtx, dir: 1 | -1) {
     return false;
   }
   const { from, to } = editor.state.selection;
-  const target = dir > 0 ? list.find((change) => change.from >= to && !(change.from === from && change.to === to)) ?? list[0] : [...list].reverse().find((change) => change.to <= from) ?? list[list.length - 1];
-  editor.chain().focus().setTextSelection({ from: target.from, to: target.to }).scrollIntoView().run();
+  const { doc } = editor.state;
+  const selected = (change: TrackedChange) => {
+    const range = changeSelection(doc, change);
+    return range.from === from && range.to === to;
+  };
+  const target = dir > 0 ? list.find((change) => change.from >= to && !selected(change)) ?? list[0] : [...list].reverse().find((change) => change.to <= from && !selected(change)) ?? list[list.length - 1];
+  editor.chain().focus().setTextSelection(changeSelection(doc, target)).scrollIntoView().run();
   return true;
 }
 

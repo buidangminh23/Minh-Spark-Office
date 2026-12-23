@@ -6,88 +6,29 @@ import { RECORDED_VBA_MODULE, addMinhBundle, addVbaProject, readCodeNames, readM
 import { readSheetObjects } from './formButtons';
 import { applyCenterAcross, isCenterAcrossMerge } from './centerAcross';
 import { captureSourcePackage, restoreSourcePackage, valuePackage, writeRelativeTargets, type MovedFormulas } from './xlsxPreserve';
-import { DEFAULT_THEME_COLORS, OUTLINE_KEY, TAIL_COLUMNS_KEY, VERY_HIDDEN_KEY, ZERO_HEIGHT_KEY, attachWorkbookExtras, definedNamesOf, excelColumnPixels, excelDigitWidth, excelFontName, readWorkbookFonts, type TailColumns, type WorkbookFonts } from './xlsxExtras';
+import { OUTLINE_KEY, TAIL_COLUMNS_KEY, VERY_HIDDEN_KEY, ZERO_HEIGHT_KEY, attachWorkbookExtras, definedNamesOf, excelColumnPixels, excelDigitWidth, excelFontName, readWorkbookFonts, type TailColumns, type WorkbookFonts } from './xlsxExtras';
 import type { CellStyle, CellValue, ImportTruncation, SheetData, WorkbookData } from './sheetTypes';
 import { emptySheet, uid } from './workbookBasics';
 import { EXCEL_EPOCH, MAX_CELL_TEXT, cellTooLong, MAX_IMPORT_COLS, MAX_IMPORT_ROWS, delimitedCellValue, importedFontFamily, normalizeHexColor, resolveCellStyle, toNfc } from './xlsxShared';
 import { inferDelimitedRows, readDelimitedTable } from './delimitedTable';
-import { openSpreadsheetPackage } from './openOfficeZip';
+import { openOfficeZip, openSpreadsheetPackage } from './openOfficeZip';
 import { MAX_SHEET_COLUMN, MAX_SHEET_ROW, formulaFromExcel, formulaToExcel, joinFormula, needsArrayEvaluation, offsetFormula, tokenizeFormula } from './xlsxFormula';
 import { readAxis, shiftFormula } from './sheetShift';
+import { lookCellStyle, type SheetLook } from './bookLooks';
+import { readXlsbLooks } from './xlsbStyles';
+import { attachShownRules, type ShownRules } from './xlsxShownRules';
 import { writeWorkbookResources } from './xlsxResources';
 import { attachSheetJsExtras, readWithSheetJs, spreadsheetReadError } from './sheetJsReader';
 import { withOutlineLevels, writePageSetup } from './xlsxPageSetup';
+import { BORDER_FROM_UNIVER, BORDER_TO_UNIVER, readColor, readFillColor, toArgb } from './xlsxColors';
 import { binaryNumberFormat, exportedNumberFormat, importedNumberFormat, nameBuiltInFormats, restoreBuiltInFormats } from './xlsxSystemFormats';
 
-const INDEXED_PALETTE = [
-  '000000', 'FFFFFF', 'FF0000', '00FF00', '0000FF', 'FFFF00', 'FF00FF', '00FFFF',
-  '000000', 'FFFFFF', 'FF0000', '00FF00', '0000FF', 'FFFF00', 'FF00FF', '00FFFF',
-  '800000', '008000', '000080', '808000', '800080', '008080', 'C0C0C0', '808080',
-  '9999FF', '993366', 'FFFFCC', 'CCFFFF', '660066', 'FF8080', '0066CC', 'CCCCFF',
-  '000080', 'FF00FF', 'FFFF00', '00FFFF', '800080', '800000', '008080', '0000FF',
-  '00CCFF', 'CCFFFF', 'CCFFCC', 'FFFF99', '99CCFF', 'FF99CC', 'CC99FF', 'FFCC99',
-  '3366FF', '33CCCC', '99CC00', 'FFCC00', 'FF9900', 'FF6600', '666699', '969696',
-  '003366', '339966', '003300', '333300', '993300', '993366', '333399', '333333',
-];
-const SYSTEM_FOREGROUND_INDEX = 64;
-const SYSTEM_BACKGROUND_INDEX = 65;
-const INDEXED_COLORS: Record<number, string> = { ...INDEXED_PALETTE, [SYSTEM_FOREGROUND_INDEX]: '000000', [SYSTEM_BACKGROUND_INDEX]: 'FFFFFF' };
-
-const BORDER_TO_UNIVER: Record<string, number> = {
-  thin: 1, hair: 2, dotted: 3, dashed: 4, dashDot: 5, dashDotDot: 6, double: 7, medium: 8,
-  mediumDashed: 9, mediumDashDot: 10, mediumDashDotDot: 11, slantDashDot: 12, thick: 13,
-};
-const BORDER_FROM_UNIVER = Object.fromEntries(Object.entries(BORDER_TO_UNIVER).map(([key, value]) => [value, key])) as Record<number, ExcelJS.BorderStyle>;
+export { applyTint } from './xlsxColors';
 
 const H_ALIGN_TO_UNIVER: Record<string, number> = { left: 1, center: 2, right: 3, justify: 4, fill: 1, centerContinuous: 2, distributed: 6 };
 const H_ALIGN_FROM_UNIVER: Record<number, ExcelJS.Alignment['horizontal']> = { 1: 'left', 2: 'center', 3: 'right', 4: 'justify', 5: 'justify', 6: 'distributed' };
 const V_ALIGN_TO_UNIVER: Record<string, number> = { top: 1, middle: 2, bottom: 3, justify: 2, distributed: 2 };
 const V_ALIGN_FROM_UNIVER: Record<number, ExcelJS.Alignment['vertical']> = { 1: 'top', 2: 'middle', 3: 'bottom' };
-
-export const applyTint = (hex: string, tint = 0) => {
-  if (!tint) return hex;
-  const [red, green, blue] = [0, 2, 4].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255);
-  if ([red, green, blue].some(Number.isNaN)) return hex;
-  const max = Math.max(red, green, blue);
-  const min = Math.min(red, green, blue);
-  const delta = max - min;
-  let lightness = (max + min) / 2;
-  const saturation = delta === 0 ? 0 : delta / (1 - Math.abs(2 * lightness - 1));
-  let hue = 0;
-  if (delta !== 0) {
-    if (max === red) hue = ((green - blue) / delta + 6) % 6;
-    else if (max === green) hue = (blue - red) / delta + 2;
-    else hue = (red - green) / delta + 4;
-  }
-  lightness = tint < 0 ? lightness * (1 + tint) : lightness * (1 - tint) + tint;
-  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
-  const second = chroma * (1 - Math.abs((hue % 2) - 1));
-  const base = lightness - chroma / 2;
-  const sector = Math.floor(hue) % 6;
-  const [r, g, b] = [[chroma, second, 0], [second, chroma, 0], [0, chroma, second], [0, second, chroma], [second, 0, chroma], [chroma, 0, second]][sector];
-  return [r, g, b].map((channel) => Math.max(0, Math.min(255, Math.round((channel + base) * 255))).toString(16).padStart(2, '0')).join('').toUpperCase();
-};
-
-const readColor = (color?: Partial<ExcelJS.Color> & { indexed?: number; tint?: number }, theme: readonly string[] = DEFAULT_THEME_COLORS) => {
-  if (!color) return undefined;
-  if (color.argb) return normalizeHexColor(color.argb);
-  if (color.theme !== undefined) return `#${applyTint(theme[color.theme] ?? '000000', color.tint)}`;
-  if (color.indexed !== undefined && INDEXED_COLORS[color.indexed]) return `#${INDEXED_COLORS[color.indexed]}`;
-  return undefined;
-};
-
-const readFillColor = (color?: Partial<ExcelJS.Color> & { indexed?: number; tint?: number }, theme?: readonly string[]) =>
-  color?.indexed === SYSTEM_FOREGROUND_INDEX || color?.indexed === SYSTEM_BACKGROUND_INDEX ? undefined : readColor(color, theme);
-
-const toArgb = (rgb?: string) => {
-  if (!rgb) return undefined;
-  const value = rgb.replace('#', '').trim();
-  if (/^[0-9a-f]{6}$/i.test(value)) return `FF${value.toUpperCase()}`;
-  if (/^[0-9a-f]{3}$/i.test(value)) return `FF${value.split('').map((char) => char + char).join('').toUpperCase()}`;
-  const match = /rgba?\((\d+),\s*(\d+),\s*(\d+)/i.exec(rgb);
-  if (match) return `FF${match.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
-  return undefined;
-};
 
 const dateToSerial = (date: Date) => (date.getTime() - EXCEL_EPOCH) / 86400000;
 const DATE_1904_OFFSET = (Date.UTC(1904, 0, 1) - EXCEL_EPOCH) / 86400000;
@@ -296,6 +237,8 @@ const sheetJsContentExtent = (worksheet: XLSX.WorkSheet) => {
   return { rows, columns };
 };
 
+const MAX_STYLED_COLUMNS = 512;
+
 async function excelJsToWorkbook(buffer: ArrayBuffer, name: string, zip: JSZip): Promise<WorkbookData> {
   const workbook = new ExcelJS.Workbook();
   const data: WorkbookData = { id: uid('wb'), name, appVersion: '0.1.0', locale: 'viVN', styles: {}, sheetOrder: [], sheets: {} };
@@ -321,7 +264,9 @@ async function excelJsToWorkbook(buffer: ArrayBuffer, name: string, zip: JSZip):
   const spillRanges: { sheet: SheetData; spills: string[] }[] = [];
   workbook.eachSheet((worksheet) => {
     const rowLimit = Math.min(Math.max(worksheet.rowCount, 1), MAX_IMPORT_ROWS);
-    const colLimit = Math.min(Math.max(worksheet.columnCount, 1), MAX_IMPORT_COLS);
+    let styledColumns = 0;
+    worksheet.eachRow({ includeEmpty: true }, (row) => { styledColumns = Math.max(styledColumns, row.cellCount); });
+    const colLimit = Math.min(Math.max(worksheet.columnCount, Math.min(styledColumns, MAX_STYLED_COLUMNS), 1), MAX_IMPORT_COLS);
     const sheet = emptySheet(worksheet.name, Math.max(rowLimit + 50, 1000), Math.max(colLimit + 5, 26));
     sheet.defaultStyle = data.defaultStyle;
     if (worksheet.properties.defaultRowHeight > 0) sheet.defaultRowHeight = worksheet.properties.defaultRowHeight * 4 / 3;
@@ -477,12 +422,38 @@ const wholeAxisReferences = (formula: string, biff: boolean) => {
   }));
 };
 
+function applySheetLook(sheet: SheetData, look: SheetLook | undefined, styleId: (style: number) => string) {
+  if (!look) return;
+  for (const [index, row] of look.rows) {
+    if (index >= sheet.rowCount) continue;
+    if (row.height || row.hidden) sheet.rowData[index] = { ...(row.height && { h: Math.round(row.height * 4 / 3) }), ...(row.hidden && { hd: 1 as const }) };
+    for (const [column, style] of row.cells) if (style && column < sheet.columnCount && !sheet.cellData[index]?.[column]) (sheet.cellData[index] ??= {})[column] = { s: styleId(style) };
+  }
+  for (const column of look.columns) {
+    for (let index = column.first; index <= Math.min(column.last, sheet.columnCount - 1); index += 1) {
+      if (column.width || column.hidden) sheet.columnData[index] = { ...(column.width && { w: Math.round(column.width * 7) }), ...(column.hidden && { hd: 1 as const }) };
+    }
+  }
+}
+
 async function sheetJsToWorkbook(buffer: ArrayBuffer, name: string, extension: string): Promise<WorkbookData> {
   const ods = extension === 'ods';
   const workbook = await readWithSheetJs(XLSX, buffer, extension, { cellFormula: true, cellNF: true, cellDates: false, cellStyles: true, raw: false, codepage: 65001 });
   const readFormula = (formula: string, array = true) => formulaFromExcel(wholeAxisReferences(ods ? odsFormulaToExcel(formula) : formula, extension === 'xls'), array);
   const data: WorkbookData = { id: uid('wb'), name, appVersion: '0.1.0', locale: 'viVN', styles: {}, sheetOrder: [], sheets: {} };
+  const looks = extension === 'xlsb' ? await openOfficeZip(buffer).then((zip) => readXlsbLooks(zip, data.locale)).catch((error: unknown) => { console.warn('XLSB cell styles could not be read:', error); return null; }) : null;
+  const lookStyles = looks?.styles.map(lookCellStyle);
   const styleIds = new Map<string, string>();
+  const styleId = (style: CellStyle) => {
+    const key = JSON.stringify(style);
+    let id = styleIds.get(key);
+    if (!id) {
+      id = `n${styleIds.size + 1}`;
+      styleIds.set(key, id);
+      data.styles[id] = style;
+    }
+    return id;
+  };
   for (const [index, sheetName] of workbook.SheetNames.entries()) {
     const worksheet = workbook.Sheets[sheetName];
     const range = worksheet['!ref'] ? XLSX.utils.decode_range(worksheet['!ref']) : { s: { r: 0, c: 0 }, e: { r: 0, c: 0 } };
@@ -515,17 +486,9 @@ async function sheetJsToWorkbook(buffer: ArrayBuffer, name: string, extension: s
         else if (cell.v !== undefined) { entry.v = toNfc(String(cell.v)); entry.t = 1; }
         const fill = cell.s as { patternType?: string; fgColor?: { rgb?: string } } | undefined;
         const background = fill?.patternType === 'solid' ? normalizeHexColor(fill.fgColor?.rgb) : undefined;
-        const style: CellStyle = { ...(background && { bg: { rgb: background } }), ...(cell.z && cell.z !== 'General' ? { n: binaryNumberFormat(String(cell.z)) } : cell.f ? { n: FORMULA_GENERAL } : {}) };
-        if (Object.keys(style).length) {
-          const key = JSON.stringify(style);
-          let id = styleIds.get(key);
-          if (!id) {
-            id = `n${styleIds.size + 1}`;
-            styleIds.set(key, id);
-            data.styles[id] = style;
-          }
-          entry.s = id;
-        }
+        const look = lookStyles && looks?.sheets.get(sheetName)?.rows.get(r)?.cells.get(c);
+        const style: CellStyle = { ...(look !== undefined && lookStyles?.[look]), ...(background && !look && { bg: { rgb: background } }), ...(cell.z && cell.z !== 'General' ? { n: binaryNumberFormat(String(cell.z)) } : cell.f ? { n: FORMULA_GENERAL } : {}) };
+        if (Object.keys(style).length) entry.s = styleId(style);
         (sheet.cellData[r] ??= {})[c] = entry;
       }
     }
@@ -545,6 +508,7 @@ async function sheetJsToWorkbook(buffer: ArrayBuffer, name: string, extension: s
     for (const merge of worksheet['!merges'] ?? []) {
       sheet.mergeData.push({ startRow: merge.s.r, endRow: merge.e.r, startColumn: merge.s.c, endColumn: merge.e.c });
     }
+    if (looks && lookStyles) applySheetLook(sheet, looks.sheets.get(sheetName), (style) => styleId(lookStyles[style] ?? {}));
     data.sheetOrder.push(sheet.id);
     data.sheets[sheet.id] = sheet;
   }
@@ -572,14 +536,15 @@ async function parseSpreadsheet(buffer: ArrayBuffer, fileName: string): Promise<
     } catch {
       data = await valuePackage(zip).then((values) => excelJsToWorkbook(values, name, zip)).catch(() => sheetJsToWorkbook(buffer, name, 'xlsx'));
     }
-    await attachAutomation(data, zip);
-    data.sourcePackage = await captureSourcePackage(zip, data).catch(() => undefined);
+    const displayed = await attachAutomation(data, zip);
+    data.sourcePackage = await captureSourcePackage(zip, data, displayed).catch(() => undefined);
     return data;
   }
   return sheetJsToWorkbook(buffer, name, extension);
 }
 
-async function attachAutomation(data: WorkbookData, zip: JSZip) {
+async function attachAutomation(data: WorkbookData, zip: JSZip): Promise<ShownRules | undefined> {
+  let shown: ShownRules | undefined;
   const sheetNames = data.sheetOrder.map((id) => data.sheets[id]?.name ?? '');
   const vbaFile = zip.file('xl/vbaProject.bin');
   if (vbaFile) {
@@ -606,6 +571,7 @@ async function attachAutomation(data: WorkbookData, zip: JSZip) {
     });
     if (Object.keys(images).length) data.formImages = images;
     await attachWorkbookExtras(data, zip, sheetPaths);
+    shown = await attachShownRules(data, zip, sheetPaths);
   } catch (error) {
     console.warn('Workbook objects could not be read:', error);
   }
@@ -622,6 +588,7 @@ async function attachAutomation(data: WorkbookData, zip: JSZip) {
       cell.custom = { ...(cell.custom ?? {}), minhMacro: button.target };
     }
   }
+  return shown;
 }
 
 const AUTOMATION_KEY = 'minhMacro';
@@ -872,10 +839,10 @@ export async function writeWorkbookXlsx(source: WorkbookData, options: { macroEn
           const border: Partial<ExcelJS.Borders> = {};
           for (const [key, side] of [['t', 'top'], ['b', 'bottom'], ['l', 'left'], ['r', 'right']] as const) {
             const item = style.bd[key];
-            if (item && item.s) border[side] = { style: BORDER_FROM_UNIVER[item.s] ?? 'thin', color: { argb: toArgb(item.cl?.rgb) ?? 'FF000000' } };
+            if (item && item.s) border[side] = { style: (BORDER_FROM_UNIVER[item.s] ?? 'thin') as ExcelJS.BorderStyle, color: { argb: toArgb(item.cl?.rgb) ?? 'FF000000' } };
           }
           const diagonal = style.bd.tl_br?.s ? style.bd.tl_br : style.bd.bl_tr;
-          if (diagonal?.s) border.diagonal = { style: BORDER_FROM_UNIVER[diagonal.s] ?? 'thin', color: { argb: toArgb(diagonal.cl?.rgb) ?? 'FF000000' }, up: Boolean(style.bd.bl_tr?.s), down: Boolean(style.bd.tl_br?.s) } as ExcelJS.BorderDiagonal;
+          if (diagonal?.s) border.diagonal = { style: (BORDER_FROM_UNIVER[diagonal.s] ?? 'thin') as ExcelJS.BorderStyle, color: { argb: toArgb(diagonal.cl?.rgb) ?? 'FF000000' }, up: Boolean(style.bd.bl_tr?.s), down: Boolean(style.bd.tl_br?.s) } as ExcelJS.BorderDiagonal;
           if (Object.keys(border).length) target.border = border;
         }
         if (style.n?.pattern) target.numFmt = exportedNumberFormat(style.n);

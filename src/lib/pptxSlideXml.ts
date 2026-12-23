@@ -196,7 +196,7 @@ function groupXml(members: Segment[], id: number): string | null {
 
 export type SlideXmlInput = { xml: string; rels: string; slide: SlideData; slides: SlideData[]; ratio: number; dateFormat?: string };
 
-export function finishSlideXml({ xml, rels, slide, slides, ratio, dateFormat }: SlideXmlInput): { xml: string; rels: string } {
+export function finishSlideXml({ xml, rels, slide, slides, ratio, dateFormat }: SlideXmlInput): { xml: string; rels: string; shapeIds: Map<string, number> } {
   let relationships = rels;
   let nextRel = Math.max(0, ...[...rels.matchAll(/\bId="rId(\d+)"/g)].map((match) => Number(match[1]))) + 1;
   const relate: Relate = (type, target) => {
@@ -242,5 +242,7 @@ export function finishSlideXml({ xml, rels, slide, slides, ratio, dateFormat }: 
   if (transition && !result.includes('<p:transition')) result = result.replace('</p:sld>', () => `${transition}</p:sld>`);
   const timing = animationTimingXml(slideAnimationTargets(slide.elements, tokenOf), ids, ratio);
   if (timing && !result.includes('<p:timing')) result = result.replace('</p:sld>', () => `${timing}</p:sld>`);
-  return { xml: result, rels: relationships };
+  const shapeIds = new Map<string, number>();
+  for (const { element, id } of segments) if (element && !shapeIds.has(element.id)) shapeIds.set(element.id, id);
+  return { xml: result, rels: relationships, shapeIds };
 }

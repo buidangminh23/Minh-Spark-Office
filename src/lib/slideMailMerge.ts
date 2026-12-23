@@ -1,3 +1,4 @@
+import { duplicateComments } from './slideComments';
 import type { SlideData, SlideElement } from './slideTypes';
 import { detectDelimiter, parseDelimited } from './delimitedTable';
 import { remapAnimationTriggers } from './slideEffects';
@@ -64,6 +65,7 @@ export function buildMergedSlides(template: SlideData, table: MergeTable, stamp:
       ...template,
       id: `slide_merge_${stamp}_${index}`,
       elements: remapAnimationTriggers(elements, ids),
+      ...(template.comments ? { comments: duplicateComments(template.comments, ids) } : {}),
       notes: template.notes?.trim() ? fillMergeTags(template.notes, record) : `Tạo tự động từ Trộn Thư (Mail Merge) cho: ${label}`,
     };
   });

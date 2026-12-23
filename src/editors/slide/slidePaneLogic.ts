@@ -98,7 +98,7 @@ export function diffSlide(current: SlideData, previousSlides: SlideData[] | unde
   const changedIds = current.elements
     .filter((el) => {
       const old = before.get(el.id);
-      return !old || DIFF_KEYS.some((key) => old[key] !== el[key]) || JSON.stringify([old.tableData, old.chartSeries]) !== JSON.stringify([el.tableData, el.chartSeries]);
+      return !old || DIFF_KEYS.some((key) => old[key] !== el[key]) || JSON.stringify([old.tableData, old.tableMerges, old.chartSeries]) !== JSON.stringify([el.tableData, el.tableMerges, el.chartSeries]);
     })
     .map((el) => el.id);
   const kept = new Set(current.elements.map((el) => el.id));

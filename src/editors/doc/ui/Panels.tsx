@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Check, CheckCheck, MessageSquare, Reply, Trash2, X, XCircle, FileDiff, Navigation } from 'lucide-react';
 import { useEditorState } from '@tiptap/react';
 import { currentAuthor, newId, useDoc } from '../DocContext';
-import { collectChanges } from '../trackChanges';
+import { changeSelection, collectChanges } from '../trackChanges';
 import { addComment } from '../actions';
 import { jumpToPage } from '../actionsExtra';
 import { getPagination } from '../pagination';
@@ -162,7 +162,7 @@ export function ChangesPanel() {
       <div className="comments-list">
         {changes.length === 0 && <div className="panel-empty">Không có thay đổi nào. Bật “Theo dõi thay đổi” ở tab Xem lại để mọi chỉnh sửa được đánh dấu.</div>}
         {changes.map((c) => (
-          <div key={c.id} className={`comment-card change-${c.kind}`} onClick={() => editor.chain().focus().setTextSelection({ from: c.from, to: c.to }).scrollIntoView().run()}>
+          <div key={c.id} className={`comment-card change-${c.kind}`} onClick={() => editor.chain().focus().setTextSelection(changeSelection(editor.state.doc, c)).scrollIntoView().run()}>
             <div className="comment-card-top">
               <span className="change-kind">{c.kind === 'insertion' ? 'Đã chèn' : 'Đã xoá'}</span>
               <div className="comment-tools">
