@@ -5,6 +5,7 @@ use std::time::Duration;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+const SLOWEST_UPLOAD_BYTES_PER_SECOND: u64 = 16 * 1024;
 
 #[allow(deprecated)]
 pub(crate) fn install_tls() {
@@ -23,7 +24,16 @@ pub(crate) fn client() -> Result<reqwest::Client> {
 }
 
 pub(crate) fn block_on<T>(work: impl std::future::Future<Output = Result<T>>) -> Result<T> {
-    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(work)
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    let outcome = runtime.block_on(work);
+    runtime.shutdown_background();
+    outcome
+}
+
+pub(crate) fn with_json(request: reqwest::RequestBuilder, body: &Value) -> Result<reqwest::RequestBuilder> {
+    let bytes = serde_json::to_vec(body).map_err(|_| CoreError::invalid_data("request"))?;
+    let timeout = REQUEST_TIMEOUT + Duration::from_secs(bytes.len() as u64 / SLOWEST_UPLOAD_BYTES_PER_SECOND);
+    Ok(request.header(reqwest::header::CONTENT_TYPE, "application/json").timeout(timeout).body(bytes))
 }
 
 fn network_error(error: &reqwest::Error) -> CoreError {

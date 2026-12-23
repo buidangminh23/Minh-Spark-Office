@@ -109,6 +109,12 @@ struct Running {
     thread: JoinHandle<()>,
 }
 
+#[derive(Default)]
+struct InEditor {
+    active: Option<String>,
+    open: Vec<String>,
+}
+
 struct Inner {
     config: CoreConfig,
     store: SharedStore,
@@ -116,8 +122,7 @@ struct Inner {
     events: Arc<Events>,
     status: Arc<Mutex<SyncStatus>>,
     running: Mutex<Option<Running>>,
-    active: Mutex<Option<String>>,
-    open: Mutex<Vec<String>>,
+    in_editor: Mutex<InEditor>,
     held: Held,
     sign_in: Mutex<Option<oneshot::Sender<()>>>,
 }
@@ -178,8 +183,7 @@ impl Core {
             events: Arc::default(),
             status: Arc::new(Mutex::new(connecting())),
             running: Mutex::default(),
-            active: Mutex::default(),
-            open: Mutex::default(),
+            in_editor: Mutex::default(),
             held: Held::default(),
             sign_in: Mutex::default(),
         })))
@@ -304,11 +308,14 @@ impl Core {
     pub fn finish_import(&self, scope: &Scope, manifest: &ImportManifest) -> Result<()> {
         self.store().finish_import(scope, manifest)?;
         self.0.events.emit(&CoreEvent::FilesChanged(scope.clone()));
+        self.signal(Signal::SyncNow);
         Ok(())
     }
 
     pub fn mark_ready(&self) -> Result<()> {
-        self.store().mark_ready()
+        self.store().mark_ready()?;
+        self.signal(Signal::SyncNow);
+        Ok(())
     }
 
     pub fn push_web_chore(&self, chore: &WebChore) -> Result<()> {
@@ -446,32 +453,38 @@ impl Core {
         self.signal(Signal::SyncNow);
     }
 
-    fn update_held(&self) {
-        let next: HashSet<String> = lock(&self.0.open).iter().cloned().chain(lock(&self.0.active).clone()).collect();
+    fn update_held(&self, change: impl FnOnce(&mut InEditor)) {
+        let mut in_editor = lock(&self.0.in_editor);
+        change(&mut in_editor);
+        let next: HashSet<String> = in_editor.open.iter().chain(&in_editor.active).cloned().collect();
         let changed = std::mem::replace(&mut *lock(&self.0.held), next.clone()) != next;
+        drop(in_editor);
         if changed {
             self.signal(Signal::HeldChanged);
         }
     }
 
     pub fn set_active_file(&self, id: Option<&str>) {
-        *lock(&self.0.active) = id.map(str::to_owned);
-        self.update_held();
+        self.update_held(|in_editor| in_editor.active = id.map(str::to_owned));
     }
 
     pub fn set_open_files(&self, ids: &[String]) {
-        *lock(&self.0.open) = ids.to_vec();
-        self.update_held();
+        self.update_held(|in_editor| in_editor.open = ids.to_vec());
     }
 }
 
 impl Inner {
-    async fn sync(&self, account: Option<String>, signals: mpsc::UnboundedReceiver<Signal>) -> Result<()> {
+    async fn sync(&self, account: Option<String>, mut signals: mpsc::UnboundedReceiver<Signal>) -> Result<()> {
         let _lease = take_lease(&self.config.data_dir.join("engine.lock")).await?;
         let Some(uid) = account else {
             return std::future::pending().await;
         };
         let scope = Scope::Account(uid.clone());
+        while !lock(&self.store).may_sync(&scope)? {
+            if signals.recv().await.is_none() {
+                return Ok(());
+            }
+        }
         let cloud = Cloud { http: http::client()?, auth: Arc::clone(&self.auth), store: Arc::clone(&self.store), config: self.config.clone(), uid };
         let observer = EngineObserver { scope: scope.clone(), events: Arc::clone(&self.events), status: Arc::clone(&self.status) };
         Engine::new(scope, Arc::clone(&self.store), cloud, observer, Arc::clone(&self.held)).run(signals).await;

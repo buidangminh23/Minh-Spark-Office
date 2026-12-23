@@ -9,6 +9,7 @@ use std::time::Duration;
 const SCHEMA_VERSION: i64 = 1;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE_CACHE_KIB: i64 = 512;
+const ATTEMPT_LIMIT: i64 = 50;
 const ORPHAN_LIMIT: i64 = 200;
 const ORPHAN_MAX_ATTEMPTS: i64 = 20;
 const ORPHAN_SAFE_AGE_MS: f64 = 60.0 * 60.0 * 1000.0;
@@ -29,10 +30,10 @@ CREATE TABLE bases (scope TEXT NOT NULL, file_id TEXT NOT NULL, revision TEXT NO
 CREATE TABLE pending (
     scope TEXT NOT NULL, file_id TEXT NOT NULL, generation INTEGER NOT NULL, base TEXT, deleted INTEGER NOT NULL, blocked TEXT,
     PRIMARY KEY (scope, file_id)) WITHOUT ROWID;
-CREATE TABLE attempts (scope TEXT NOT NULL, file_id TEXT NOT NULL, generation INTEGER NOT NULL, revision TEXT NOT NULL, PRIMARY KEY (scope, file_id)) WITHOUT ROWID;
+CREATE TABLE attempts (scope TEXT NOT NULL, file_id TEXT NOT NULL, generation INTEGER NOT NULL, revision TEXT NOT NULL, PRIMARY KEY (scope, file_id, revision)) WITHOUT ROWID;
 CREATE TABLE remote (scope TEXT NOT NULL, file_id TEXT NOT NULL, revision TEXT NOT NULL, name TEXT, changed INTEGER NOT NULL, PRIMARY KEY (scope, file_id)) WITHOUT ROWID;
 CREATE TABLE orphans (
-    scope TEXT NOT NULL, revision TEXT NOT NULL, file_id TEXT NOT NULL, chunks INTEGER NOT NULL, since REAL NOT NULL, attempts INTEGER NOT NULL,
+    scope TEXT NOT NULL, revision TEXT NOT NULL, file_id TEXT NOT NULL, chunks INTEGER NOT NULL, digest TEXT NOT NULL, since REAL NOT NULL, attempts INTEGER NOT NULL,
     PRIMARY KEY (scope, revision)) WITHOUT ROWID;
 CREATE TABLE chores (id INTEGER PRIMARY KEY AUTOINCREMENT, chore TEXT NOT NULL);
 ";
@@ -69,6 +70,7 @@ pub(crate) struct Orphan {
     pub revision: String,
     pub file_id: String,
     pub chunks: usize,
+    pub digest: String,
 }
 
 pub(crate) enum Remote<'a> {
@@ -208,6 +210,15 @@ fn drop_pending(connection: &Connection, scope: &str, id: &str) -> Result<()> {
     Ok(())
 }
 
+fn clear_attempts(connection: &Connection, scope: &str, id: &str) -> Result<()> {
+    connection.execute("DELETE FROM attempts WHERE scope = ?1 AND file_id = ?2", [scope, id])?;
+    Ok(())
+}
+
+fn read_orphan(row: &Row) -> rusqlite::Result<Orphan> {
+    Ok(Orphan { revision: row.get(0)?, file_id: row.get(1)?, chunks: row.get::<_, i64>(2)? as usize, digest: row.get(3)? })
+}
+
 fn get_base(connection: &Connection, scope: &str, id: &str) -> Result<Option<String>> {
     let mut statement = connection.prepare_cached("SELECT revision FROM bases WHERE scope = ?1 AND file_id = ?2")?;
     Ok(statement.query_row([scope, id], |row| row.get(0)).optional()?)
@@ -231,6 +242,23 @@ fn queue_change(connection: &Connection, scope: &Scope, id: &str, deleted: bool)
         None => get_base(connection, &key, id)?,
     };
     put_pending(connection, &key, id, base.as_deref(), deleted)
+}
+
+fn begin_attempt(connection: &Connection, scope: &str, entry: &Pending) -> Result<Attempt> {
+    let started: Option<String> = connection
+        .query_row("SELECT revision FROM attempts WHERE scope = ?1 AND file_id = ?2 AND generation = ?3", params![scope, entry.id, entry.generation], |row| row.get(0))
+        .optional()?;
+    if let Some(revision) = started {
+        return Ok(Attempt { generation: entry.generation, revision });
+    }
+    let attempt = Attempt { generation: entry.generation, revision: new_uuid() };
+    connection.execute("INSERT INTO attempts (scope, file_id, generation, revision) VALUES (?1, ?2, ?3, ?4)", params![scope, entry.id, attempt.generation, attempt.revision])?;
+    connection.execute(
+        "DELETE FROM attempts WHERE scope = ?1 AND file_id = ?2 AND generation NOT IN
+         (SELECT generation FROM attempts WHERE scope = ?1 AND file_id = ?2 ORDER BY generation DESC LIMIT ?3)",
+        params![scope, entry.id, ATTEMPT_LIMIT],
+    )?;
+    Ok(attempt)
 }
 
 fn load_record(connection: &Connection, scope: &str, id: &str) -> Result<Record> {
@@ -525,20 +553,22 @@ impl Store {
         get_base(&self.connection, &scope.key(), id)
     }
 
-    pub fn attempt(&self, scope: &Scope, id: &str) -> Result<Option<Attempt>> {
-        let mut statement = self.connection.prepare_cached("SELECT generation, revision FROM attempts WHERE scope = ?1 AND file_id = ?2")?;
-        Ok(statement.query_row([scope.key().as_str(), id], |row| Ok(Attempt { generation: row.get(0)?, revision: row.get(1)? })).optional()?)
+    pub fn may_sync(&self, scope: &Scope) -> Result<bool> {
+        Ok(self.is_ready()? || self.setting(&imported_key(scope))?.is_some())
+    }
+
+    pub fn own_attempt(&self, scope: &Scope, id: &str, revision: &str) -> Result<Option<Attempt>> {
+        let mut statement = self.connection.prepare_cached("SELECT generation, revision FROM attempts WHERE scope = ?1 AND file_id = ?2 AND revision = ?3")?;
+        Ok(statement.query_row([scope.key().as_str(), id, revision], |row| Ok(Attempt { generation: row.get(0)?, revision: row.get(1)? })).optional()?)
     }
 
     pub fn prepare_upload(&mut self, scope: &Scope, entry: &Pending) -> Result<Option<(Record, Attempt)>> {
         let key = scope.key();
-        let previous = self.attempt(scope, &entry.id)?.filter(|attempt| attempt.generation == entry.generation);
         self.write(|transaction| {
             if get_pending(transaction, &key, &entry.id)?.map(|pending| pending.generation) != Some(entry.generation) {
                 return Ok(None);
             }
-            let attempt = previous.unwrap_or_else(|| Attempt { generation: entry.generation, revision: new_uuid() });
-            transaction.execute("INSERT OR REPLACE INTO attempts (scope, file_id, generation, revision) VALUES (?1, ?2, ?3, ?4)", params![key, entry.id, attempt.generation, attempt.revision])?;
+            let attempt = begin_attempt(transaction, &key, entry)?;
             Ok(Some((load_record(transaction, &key, &entry.id)?, attempt)))
         })
     }
@@ -549,7 +579,7 @@ impl Store {
             put_base(transaction, &key, id, Some(&attempt.revision))?;
             transaction.execute("DELETE FROM pending WHERE scope = ?1 AND file_id = ?2 AND generation = ?3", params![key, id, attempt.generation])?;
             transaction.execute("UPDATE pending SET base = ?3 WHERE scope = ?1 AND file_id = ?2", [&key, id, &attempt.revision])?;
-            transaction.execute("DELETE FROM attempts WHERE scope = ?1 AND file_id = ?2", [&key, id])?;
+            transaction.execute("DELETE FROM attempts WHERE scope = ?1 AND file_id = ?2 AND generation <= ?3", params![key, id, attempt.generation])?;
             Ok(())
         })
     }
@@ -567,6 +597,7 @@ impl Store {
             }
             put_record(transaction, &key, record)?;
             put_base(transaction, &key, &record.id, Some(revision))?;
+            clear_attempts(transaction, &key, &record.id)?;
             Ok(true)
         })
     }
@@ -586,6 +617,7 @@ impl Store {
             if queued {
                 drop_pending(transaction, &key, &pending.id)?;
                 put_base(transaction, &key, &pending.id, Some(revision))?;
+                clear_attempts(transaction, &key, &pending.id)?;
             }
             Ok(queued)
         })
@@ -598,6 +630,7 @@ impl Store {
                 return Ok(false);
             }
             drop_pending(transaction, &key, id)?;
+            clear_attempts(transaction, &key, id)?;
             if let Some(meta) = mine.meta.clone() {
                 let copy_id = new_uuid();
                 let name = format!("{} (bản xung đột {})", meta.name, local_time_label());
@@ -643,13 +676,13 @@ impl Store {
         Ok(())
     }
 
-    pub fn suspect_orphan(&mut self, scope: &Scope, revision: &str, file_id: &str, chunks: usize) -> Result<()> {
+    pub fn suspect_orphan(&mut self, scope: &Scope, orphan: &Orphan) -> Result<()> {
         let key = scope.key();
         self.write(|transaction| {
             transaction.execute(
-                "INSERT INTO orphans (scope, revision, file_id, chunks, since, attempts) VALUES (?1, ?2, ?3, ?4, ?5, 0)
-                 ON CONFLICT (scope, revision) DO UPDATE SET chunks = max(chunks, excluded.chunks)",
-                params![key, revision, file_id, chunks as i64, now_ms()],
+                "INSERT INTO orphans (scope, revision, file_id, chunks, digest, since, attempts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
+                 ON CONFLICT (scope, revision) DO UPDATE SET chunks = max(chunks, excluded.chunks), digest = excluded.digest",
+                params![key, orphan.revision, orphan.file_id, orphan.chunks as i64, orphan.digest, now_ms()],
             )?;
             transaction.execute(
                 "DELETE FROM orphans WHERE scope = ?1 AND revision NOT IN (SELECT revision FROM orphans WHERE scope = ?1 ORDER BY since DESC LIMIT ?2)",
@@ -657,6 +690,11 @@ impl Store {
             )?;
             Ok(())
         })
+    }
+
+    pub fn orphan(&self, scope: &Scope, revision: &str) -> Result<Option<Orphan>> {
+        let mut statement = self.connection.prepare_cached("SELECT revision, file_id, chunks, digest FROM orphans WHERE scope = ?1 AND revision = ?2")?;
+        Ok(statement.query_row([scope.key().as_str(), revision], read_orphan).optional()?)
     }
 
     pub fn forget_orphan(&mut self, scope: &Scope, revision: &str) -> Result<()> {
@@ -671,11 +709,9 @@ impl Store {
     }
 
     pub fn orphans(&self, scope: &Scope, now: f64, limit: usize) -> Result<Vec<Orphan>> {
-        let mut statement = self.connection.prepare_cached("SELECT revision, file_id, chunks FROM orphans WHERE scope = ?1 AND since <= ?2 ORDER BY since LIMIT ?3")?;
+        let mut statement = self.connection.prepare_cached("SELECT revision, file_id, chunks, digest FROM orphans WHERE scope = ?1 AND since <= ?2 ORDER BY since LIMIT ?3")?;
         let found = statement
-            .query_map(params![scope.key(), now - ORPHAN_SAFE_AGE_MS, limit as i64], |row| {
-                Ok(Orphan { revision: row.get(0)?, file_id: row.get(1)?, chunks: row.get::<_, i64>(2)? as usize })
-            })?
+            .query_map(params![scope.key(), now - ORPHAN_SAFE_AGE_MS, limit as i64], read_orphan)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(found)
     }

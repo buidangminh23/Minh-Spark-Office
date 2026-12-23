@@ -177,6 +177,24 @@ describe('the native core and the web app share one workspace', { skip: !process
     await until(() => chunks('large-app'), (count) => count === 1, 'old chunks removed');
   });
 
+  test('a large upload that was cut off continues at once', async () => {
+    await app.synced();
+    const large = randomBytes(20_000_000).toString('base64');
+    await app.call('save', { meta: meta('cut-off'), content: paragraph(large) });
+    await app.call('syncNow');
+    await until(() => chunks('cut-off'), (count) => count > 0, 'the first chunks');
+    await app.call('stop');
+    const uploaded = await chunks('cut-off');
+    assert.equal((await getDoc(doc(web(), `users/${UID}/files/cut-off`))).exists(), false);
+    await app.call('start');
+    const stored = await until(() => cloud().read('cut-off'), Boolean, 'the rest of the upload');
+    assert.deepEqual(stored?.content, paragraph(large));
+    assert.ok(uploaded < await chunks('cut-off'));
+    await app.synced();
+    await app.call('remove', { id: 'cut-off' });
+    await until(() => chunks('cut-off'), (count) => count === 0, 'removed chunks');
+  });
+
   test('edits on both sides are both kept', async () => {
     await app.synced();
     await app.call('hold', { id: 'from-web' });

@@ -1,15 +1,16 @@
 use crate::auth::Auth;
 use crate::codec::{encode_record, Assembly, Encoded, Manifest, Record};
 use crate::error::{CoreError, Result};
-use crate::http::send;
+use crate::http::{send, with_json};
 use crate::model::{now_ms, valid_id, FileMeta, Scope};
 use crate::remote::{Change, Fetched, RemoteWorkspace, Written};
-use crate::store::RemoteFile;
+use crate::store::{Orphan, RemoteFile};
 use crate::wire::{from_fields, micros, to_fields};
 use crate::{lock, CoreConfig, SharedStore};
 use futures_util::{stream, StreamExt, TryStreamExt};
 use reqwest::Method;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -67,6 +68,20 @@ fn manifest_fields(encoded: &Encoded, revision: &str, meta: Option<&FileMeta>) -
     body.as_object().map(to_fields).ok_or_else(|| CoreError::invalid_data("manifest"))
 }
 
+fn percent_encoded(text: &str) -> String {
+    text.bytes().map(|byte| if byte.is_ascii_alphanumeric() { char::from(byte).to_string() } else { format!("%{byte:02X}") }).collect()
+}
+
+fn remote_file(document: &Value) -> Result<RemoteFile> {
+    let find = |pointer: &str| document.pointer(pointer).and_then(Value::as_str).map(str::to_owned);
+    Ok(RemoteFile {
+        id: text(document, "name").rsplit('/').next().unwrap_or_default().to_owned(),
+        revision: find("/fields/revision/stringValue").ok_or_else(|| CoreError::invalid_data("manifest revision"))?,
+        name: find("/fields/meta/mapValue/fields/name/stringValue"),
+        changed: micros(&text(document, "updateTime")),
+    })
+}
+
 async fn pause(attempt: u32) {
     tokio::time::sleep(RETRY * attempt + crate::engine::jitter(RETRY)).await;
 }
@@ -98,7 +113,7 @@ impl Cloud {
         loop {
             let token = self.auth.id_token(&self.http, &self.uid).await?;
             let request = self.http.request(method.clone(), &url).bearer_auth(token);
-            let request = if let Some(body) = body { request.json(body) } else { request };
+            let request = if let Some(body) = body { with_json(request, body)? } else { request };
             match send(request).await {
                 Err(error) if error.is(&["unauthenticated"]) && !renewed => {
                     renewed = true;
@@ -161,12 +176,49 @@ impl Cloud {
         Ok(Some(Fetched { revision: manifest.revision, record, changed: micros(&update_time) }))
     }
 
-    async fn upload_chunks(&self, id: &str, revision: &str, encoded: &Encoded) -> Result<()> {
-        let count = encoded.chunk_count();
-        stream::iter((0..count).step_by(UPLOAD_BATCH_CHUNKS))
-            .map(|start| async move {
-                let writes = (start..count.min(start + UPLOAD_BATCH_CHUNKS))
-                    .map(|index| json!({ "update": { "name": self.chunk(id, &revision_chunk(revision, index)), "fields": chunk_fields(revision, index, encoded.chunk(index)) } }))
+    async fn documents(&self, collection: &str, fields: &str) -> Result<Vec<Value>> {
+        let mut documents = Vec::new();
+        let mut page = String::new();
+        loop {
+            let mut reply = self.call(Method::GET, &format!("{collection}?pageSize={LIST_PAGE}&{fields}{page}"), None).await?;
+            if let Some(Value::Array(found)) = reply.get_mut("documents").map(Value::take) {
+                documents.extend(found);
+            }
+            match reply.get("nextPageToken").and_then(Value::as_str) {
+                Some(token) if !token.is_empty() => page = format!("&pageToken={}", percent_encoded(token)),
+                _ => return Ok(documents),
+            }
+        }
+    }
+
+    async fn staged_chunks(&self, id: &str, revision: &str) -> Result<HashSet<usize>> {
+        let documents = self.documents(&format!("{}/chunks", self.file(id)), "mask.fieldPaths=index").await?;
+        let index = |document: &Value| text(document, "name").rsplit('/').next()?.strip_prefix(revision)?.strip_prefix('_')?.parse().ok();
+        Ok(documents.iter().filter_map(index).collect())
+    }
+
+    async fn stage(&self, id: &str, revision: &str, encoded: &Encoded) -> Result<()> {
+        let (scope, count) = (self.scope(), encoded.chunk_count());
+        let earlier = lock(&self.store).orphan(&scope, revision)?;
+        let uploaded = match earlier {
+            None => HashSet::new(),
+            Some(orphan) if orphan.digest == encoded.sha256 && orphan.chunks == count => self.staged_chunks(id, revision).await?,
+            Some(orphan) => {
+                self.remove_chunks(id, revision, orphan.chunks).await?;
+                HashSet::new()
+            }
+        };
+        lock(&self.store).suspect_orphan(&scope, &Orphan { revision: revision.to_owned(), file_id: id.to_owned(), chunks: count, digest: encoded.sha256.clone() })?;
+        let missing: Vec<usize> = (0..count).filter(|index| !uploaded.contains(index)).collect();
+        self.upload_chunks(id, revision, encoded, &missing).await
+    }
+
+    async fn upload_chunks(&self, id: &str, revision: &str, encoded: &Encoded, missing: &[usize]) -> Result<()> {
+        stream::iter(missing.chunks(UPLOAD_BATCH_CHUNKS))
+            .map(|batch| async move {
+                let writes = batch
+                    .iter()
+                    .map(|&index| json!({ "update": { "name": self.chunk(id, &revision_chunk(revision, index)), "fields": chunk_fields(revision, index, encoded.chunk(index)) } }))
                     .collect();
                 self.commit(writes).await
             })
@@ -218,7 +270,7 @@ impl Cloud {
             }
             let replaced = previous.as_ref().map(|stored| &stored.manifest).filter(|manifest| manifest.schema == 2 && manifest.chunk_count > 0);
             if let Some(manifest) = replaced {
-                lock(&self.store).suspect_orphan(&self.scope(), &manifest.revision, &record.id, manifest.chunk_count)?;
+                lock(&self.store).suspect_orphan(&self.scope(), &Orphan { revision: manifest.revision.clone(), file_id: record.id.clone(), chunks: manifest.chunk_count, digest: String::new() })?;
             }
             match self.commit(self.manifest_writes(record, encoded, revision, previous.as_ref())?).await {
                 Ok(changed) => {
@@ -238,24 +290,8 @@ impl Cloud {
 
 impl RemoteWorkspace for Cloud {
     async fn list(&self) -> Result<Vec<RemoteFile>> {
-        let mut files = Vec::new();
-        let mut page = String::new();
-        loop {
-            let path = format!("{}/files?pageSize={LIST_PAGE}&mask.fieldPaths=revision&mask.fieldPaths=meta.name{page}", self.owner());
-            let reply = self.call(Method::GET, &path, None).await?;
-            for document in reply.get("documents").and_then(Value::as_array).into_iter().flatten() {
-                let id = text(document, "name").rsplit('/').next().unwrap_or_default().to_owned();
-                let find = |pointer: &str| document.pointer(pointer).and_then(Value::as_str).map(str::to_owned);
-                let revision = find("/fields/revision/stringValue").ok_or_else(|| CoreError::invalid_data("manifest revision"))?;
-                files.push(RemoteFile { id, revision, name: find("/fields/meta/mapValue/fields/name/stringValue"), changed: micros(&text(document, "updateTime")) });
-            }
-            match reply.get("nextPageToken").and_then(Value::as_str) {
-                Some(token) if !token.is_empty() => {
-                    page = format!("&pageToken={}", token.bytes().map(|byte| if byte.is_ascii_alphanumeric() { char::from(byte).to_string() } else { format!("%{byte:02X}") }).collect::<String>());
-                }
-                _ => return Ok(files),
-            }
-        }
+        let documents = self.documents(&format!("{}/files", self.owner()), "mask.fieldPaths=revision&mask.fieldPaths=meta.name").await?;
+        documents.iter().map(remote_file).collect()
     }
 
     async fn read(&self, id: &str) -> Result<Option<Fetched>> {
@@ -272,8 +308,11 @@ impl RemoteWorkspace for Cloud {
         let encoded = encode_record(record)?;
         let staged = if encoded.schema() == 2 { encoded.chunk_count() } else { 0 };
         if staged > 0 {
-            lock(&self.store).suspect_orphan(&self.scope(), revision, &record.id, staged)?;
-            self.upload_chunks(&record.id, revision, &encoded).await?;
+            if let Some(stored) = self.manifest(&record.id).await?.filter(|stored| stored.manifest.revision == revision) {
+                lock(&self.store).forget_orphan(&self.scope(), revision)?;
+                return Ok(Written::Committed(micros(&stored.update_time)));
+            }
+            self.stage(&record.id, revision, &encoded).await?;
         }
         if let Some(changed) = self.commit_manifest(record, &encoded, base, revision).await? {
             return Ok(Written::Committed(changed));

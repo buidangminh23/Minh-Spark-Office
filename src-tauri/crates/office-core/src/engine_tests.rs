@@ -22,6 +22,9 @@ struct Server {
     reads: Cell<usize>,
     writes: Cell<usize>,
     listens: Cell<usize>,
+    lists: Cell<usize>,
+    listen_blocked: Cell<bool>,
+    stale_list: RefCell<Option<Vec<RemoteFile>>>,
     read_errors: RefCell<HashMap<String, CoreError>>,
     write_errors: RefCell<HashMap<String, CoreError>>,
     list_error: RefCell<Option<CoreError>>,
@@ -58,6 +61,10 @@ struct Fake(Rc<Server>);
 
 impl RemoteWorkspace for Fake {
     async fn list(&self) -> Result<Vec<RemoteFile>> {
+        self.0.lists.set(self.0.lists.get() + 1);
+        if let Some(files) = self.0.stale_list.borrow_mut().take() {
+            return Ok(files);
+        }
         self.0.list_error.borrow().clone().map_or_else(|| Ok(self.0.snapshot()), Err)
     }
 
@@ -96,7 +103,7 @@ impl RemoteWorkspace for Fake {
 
     async fn listen(&self, on_change: &dyn Fn(Change) -> Result<()>) -> Result<()> {
         self.0.listens.set(self.0.listens.get() + 1);
-        if self.0.listens.get() == 1 {
+        if self.0.listens.get() == 1 || self.0.listen_blocked.get() {
             return Err(CoreError::new("unavailable", "dropped"));
         }
         on_change(Change::Files(self.0.snapshot()))?;
@@ -440,4 +447,37 @@ async fn the_running_engine_reopens_its_listener_and_syncs_both_ways() {
         () = device.engine.run(received) => panic!("the engine stopped"),
         () = script => {}
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_view_of_the_cloud_does_not_turn_our_own_save_into_a_conflict() {
+    let server = Rc::new(Server::default());
+    let device = Device::new(&server);
+    device.save("a", "one");
+    device.engine.pass().await;
+    let before = server.snapshot();
+    device.hold("a", true);
+    device.save("a", "two");
+    server.lose_reply.set(true);
+    device.engine.pass().await;
+    device.save("a", "three");
+    *server.stale_list.borrow_mut() = Some(before);
+    device.engine.pass().await;
+    assert_eq!((server.text("a"), device.files().len(), device.pending()), (slide("three"), 1, 0));
+    assert_eq!(device.last().state, SyncState::Synced);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_blocked_listener_does_not_list_the_cloud_every_minute() {
+    let server = Rc::new(Server::default());
+    server.listen_blocked.set(true);
+    let device = Device::new(&server);
+    server.put(record("a", "remote"), &crate::model::new_uuid());
+    let (_signals, received) = mpsc::unbounded_channel();
+    tokio::select! {
+        () = device.engine.run(received) => panic!("the engine stopped"),
+        () = tokio::time::sleep(Duration::from_secs(1000)) => {}
+    }
+    assert_eq!((device.text("a"), device.last().state), (slide("remote"), SyncState::Synced));
+    assert!((3..=4).contains(&server.lists.get()), "{} lists", server.lists.get());
 }

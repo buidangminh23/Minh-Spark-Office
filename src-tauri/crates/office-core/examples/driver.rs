@@ -57,6 +57,7 @@ fn main() -> Result<()> {
         firebase: FirebaseConfig { api_key: "demo".to_owned(), project_id: project_id.clone() },
         endpoints: Endpoints { identity: format!("{auth}/identitytoolkit.googleapis.com"), token: format!("{auth}/securetoken.googleapis.com"), firestore: firestore.clone() },
     })?;
+    core.mark_ready()?;
     let _subscription = core.subscribe(|event| {
         if let CoreEvent::SignIn(SignInEvent::Failed(code)) = &event {
             eprintln!("sign-in failed: {code}");

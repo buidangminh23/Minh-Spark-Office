@@ -2,7 +2,7 @@ use crate::error::{CoreError, Result};
 use crate::messages::{describe, is_offline, unreadable, CONFLICT_KEPT, WAITING_FOR_CLOSE};
 use crate::model::{Scope, SyncState, SyncStatus};
 use crate::remote::{Change, Fetched, RemoteWorkspace, Written};
-use crate::store::{Attempt, Pending, Remote, RemoteFile};
+use crate::store::{Attempt, Pending, Remote, RemoteFile, Store};
 use crate::{lock, SharedStore};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -165,15 +165,11 @@ impl<R: RemoteWorkspace, O: Observer> Engine<R, O> {
         let mut failures = 0;
         loop {
             let ended = self.remote.listen(&|change| self.hear(change)).await;
-            if self.listener_current.replace(false) {
-                failures = 0;
-            }
-            failures += 1;
-            if let Err(error) = ended {
-                if failures > 1 && !error.is(&["aborted"]) {
-                    self.fail(&error);
-                    self.heard.notify_one();
-                }
+            let was_current = self.listener_current.replace(false);
+            failures = if was_current { 1 } else { failures + 1 };
+            if was_current && ended.is_err() {
+                self.schedule(FIRST_RETRY);
+                self.heard.notify_one();
             }
             tokio::time::sleep(backoff(failures)).await;
         }
@@ -266,7 +262,7 @@ impl<R: RemoteWorkspace, O: Observer> Engine<R, O> {
         if store.base(&self.scope, &file.id)?.as_deref() == Some(&file.revision) {
             return Ok(false);
         }
-        match store.attempt(&self.scope, &file.id)?.filter(|attempt| attempt.revision == file.revision) {
+        match store.own_attempt(&self.scope, &file.id, &file.revision)? {
             Some(attempt) => {
                 store.adopt_own_commit(&self.scope, &file.id, &attempt)?;
                 self.deferred.borrow_mut().remove(&file.id);
@@ -323,17 +319,23 @@ impl<R: RemoteWorkspace, O: Observer> Engine<R, O> {
 
     fn adopt(&self, id: &str, fetched: Fetched) -> Result<()> {
         self.see(id, &fetched)?;
-        if self.holds(id) {
-            self.deferred.borrow_mut().insert(id.to_owned());
-            return Ok(());
-        }
         if lock(&self.store).has_pending(&self.scope, id)? {
             return self.resolve(id, Some(fetched));
         }
-        if lock(&self.store).adopt_remote(&self.scope, &fetched.revision, &fetched.record)? {
+        let adopted = self.unless_held(id, |store| store.adopt_remote(&self.scope, &fetched.revision, &fetched.record))?;
+        if adopted {
             self.observer.files_changed();
         }
         Ok(())
+    }
+
+    fn unless_held(&self, id: &str, change: impl FnOnce(&mut Store) -> Result<bool>) -> Result<bool> {
+        let mut store = lock(&self.store);
+        if self.holds(id) {
+            self.deferred.borrow_mut().insert(id.to_owned());
+            return Ok(false);
+        }
+        change(&mut store)
     }
 
     fn resolve(&self, id: &str, current: Option<Fetched>) -> Result<()> {
@@ -350,7 +352,8 @@ impl<R: RemoteWorkspace, O: Observer> Engine<R, O> {
             }
         }
         let remote = current.as_ref().map_or(Remote::Missing, |fetched| Remote::Found { revision: &fetched.revision, record: &fetched.record });
-        if lock(&self.store).keep_both(&self.scope, &pending, mine, remote)? {
+        let kept = self.unless_held(id, |store| store.keep_both(&self.scope, &pending, mine, remote))?;
+        if kept {
             self.conflict_kept.set(true);
             self.observer.files_changed();
         }
@@ -374,17 +377,7 @@ impl<R: RemoteWorkspace, O: Observer> Engine<R, O> {
                 lock(&self.store).see_remote(&self.scope, &[file])?;
                 self.adopt_own(&entry.id, &attempt)?;
             }
-            Ok(Written::Conflict(Some(current))) if current.revision == attempt.revision => self.adopt_own(&entry.id, &attempt)?,
-            Ok(Written::Conflict(current)) if self.holds(&entry.id) => {
-                current.map_or(Ok(()), |fetched| self.see(&entry.id, &fetched))?;
-                self.deferred.borrow_mut().insert(entry.id.clone());
-            }
-            Ok(Written::Conflict(current)) => {
-                if let Some(fetched) = &current {
-                    self.see(&entry.id, fetched)?;
-                }
-                self.resolve(&entry.id, current)?;
-            }
+            Ok(Written::Conflict(current)) => self.settle(&entry.id, current)?,
             Err(error) => {
                 round.failed.insert(entry.id.clone());
                 if error.is(&BLOCKING) {
@@ -396,6 +389,21 @@ impl<R: RemoteWorkspace, O: Observer> Engine<R, O> {
             }
         }
         Ok(true)
+    }
+
+    fn settle(&self, id: &str, current: Option<Fetched>) -> Result<()> {
+        if let Some(fetched) = &current {
+            self.see(id, fetched)?;
+            let own = lock(&self.store).own_attempt(&self.scope, id, &fetched.revision)?;
+            if let Some(attempt) = own {
+                return self.adopt_own(id, &attempt);
+            }
+        }
+        if self.holds(id) {
+            self.deferred.borrow_mut().insert(id.to_owned());
+            return Ok(());
+        }
+        self.resolve(id, current)
     }
 
     fn adopt_own(&self, id: &str, attempt: &Attempt) -> Result<()> {
