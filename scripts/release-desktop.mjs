@@ -35,7 +35,8 @@ const OPENSSH_DIR = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'O
 const SSH = process.platform === 'win32' ? join(OPENSSH_DIR, 'ssh.exe') : 'ssh';
 const SCP = process.platform === 'win32' ? join(OPENSSH_DIR, 'scp.exe') : 'scp';
 const SSH_OPTIONS = ['-n', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4'];
-const LINUX_DISTRO = process.env.MINHSPARK_LINUX_DISTRO || 'Ubuntu-26.04';
+const LINUX_IMAGE = 'minh-spark-office-linux:22.04';
+const LINUX_BUILD_VOLUME = 'minh-spark-office-linux-build';
 const STEPS = ['bump', 'windows', 'mac', 'linux', 'package', 'commit', 'deploy', 'verify', 'push'];
 const LIVE_RETRIES = 6;
 const LIVE_RETRY_MS = 10_000;
@@ -182,7 +183,7 @@ function preflight({ checkClean }) {
     throw new Error('Updater signing key not found; never generate a replacement key');
   }
   if (sshCapture('echo ok', { timeout: 60_000 }) !== 'ok') throw new Error(`Mac ${MAC_HOST} unreachable`);
-  run('wsl.exe', ['-d', LINUX_DISTRO, '--', 'docker', 'info', '--format', '{{.ServerVersion}}']);
+  run('docker', ['info', '--format', '{{.ServerVersion}}']);
   run('npx', ['--yes', 'wrangler@4.168.0', 'whoami']);
   console.log('Preflight OK');
 }
@@ -231,6 +232,7 @@ function buildMac(version) {
   const bundle = join(work, bundleName);
   run('git', ['archive', '--format=tar', '-o', bundle, 'HEAD', 'src-tauri', ':(exclude)src-tauri/gen', 'scripts', 'package.json', 'package-lock.json']);
   run(WINDOWS_TAR, ['-rf', bundle, 'dist']);
+  sshCapture(`mkdir -p "$HOME/${MAC_BUILD_DIR}"`, { timeout: 60_000 });
   run(SCP, ['-q', bundleName, `${MAC_HOST}:${MAC_BUILD_DIR}/${bundleName}`], { cwd: work });
   const script = [
     'set -euo pipefail',
@@ -252,7 +254,7 @@ function buildMac(version) {
 }
 
 function buildLinux(version) {
-  heading(`Build Linux ${version} on Ubuntu 22.04 in WSL`);
+  heading(`Build Linux ${version} on Ubuntu 22.04 in Docker`);
   if (!existsSync(join(root, 'dist/index.html')) || existsSync(join(root, 'dist/downloads'))) {
     throw new Error('dist is not the prepared desktop build; run --from windows first');
   }
@@ -261,26 +263,28 @@ function buildLinux(version) {
   const bundle = join(work, 'source.tar');
   run('git', ['archive', '--format=tar', '-o', bundle, 'HEAD', 'src-tauri', ':(exclude)src-tauri/gen', 'scripts', 'package.json', 'package-lock.json']);
   run(WINDOWS_TAR, ['-rf', bundle, 'dist']);
-  const linuxPath = (path) => capture('wsl.exe', ['-d', LINUX_DISTRO, '--', 'wslpath', '-a', '-u', path.replace(/\\/g, '/')]);
-  const source = linuxPath(bundle);
-  const output = linuxPath(join(root, 'release'));
+  const output = join(root, 'release');
+  mkdirSync(output, { recursive: true });
+  run('docker', ['build', '-t', LINUX_IMAGE, '-f', 'scripts/linux-build.Dockerfile', 'scripts']);
   const script = [
     'set -euo pipefail',
-    'build="$HOME/.cache/minh-spark-office/linux-build"',
-    'mkdir -p "$build"',
-    'cd "$build"',
-    'test "$PWD" = "$HOME/.cache/minh-spark-office/linux-build"',
-    'rm -rf dist',
-    'tar -xf "$1"',
-    'docker build -t minh-spark-office-linux:22.04 -f scripts/linux-build.Dockerfile scripts',
-    'docker run --rm --init --memory=10g --cpus=4 -v "$build:/build" -v minh-spark-office-cargo:/root/.cargo/registry -v minh-spark-office-tauri-cache:/root/.cache minh-spark-office-linux:22.04',
+    'cd /build',
+    'rm -rf dist release',
+    'tar -xf /input/source.tar',
+    'bash scripts/build-linux.sh',
     'cd release',
     'sha256sum -c SHA256SUMS-linux.txt',
-    'cp "MinhSparkOffice-$3-linux-x64.deb" "MinhSparkOffice-$3-linux-x64.rpm" "MinhSparkOffice-$3-linux-x64.AppImage" SHA256SUMS-linux.txt "$2/"',
+    `cp "MinhSparkOffice-${version}-linux-x64.deb" "MinhSparkOffice-${version}-linux-x64.rpm" "MinhSparkOffice-${version}-linux-x64.AppImage" SHA256SUMS-linux.txt /output/`,
   ].join('\n');
-  const quote = (value) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
-  const command = `set -- ${[source, output, version].map(quote).join(' ')}\n${script}`;
-  run('wsl.exe', ['-d', LINUX_DISTRO, '--', 'bash', '-lc', remoteBash(command)]);
+  run('docker', [
+    'run', '--rm', '--init', '--memory=10g', '--cpus=4',
+    '-v', `${LINUX_BUILD_VOLUME}:/build`,
+    '-v', 'minh-spark-office-cargo:/root/.cargo/registry',
+    '-v', 'minh-spark-office-tauri-cache:/root/.cache',
+    '-v', `${work}:/input:ro`,
+    '-v', `${output}:/output`,
+    LINUX_IMAGE, 'bash', '-c', script,
+  ]);
   for (const { hash, file } of parseChecksums(readFileSync(join(root, 'release/SHA256SUMS-linux.txt'), 'utf8'))) {
     if (sha256(readFileSync(join(root, 'release', file))) !== hash) throw new Error(`${file} changed in transfer`);
   }
