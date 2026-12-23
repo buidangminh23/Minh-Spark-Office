@@ -3008,15 +3008,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 
 .pro-issue.error {
-  border-left-color: #dc2626;
+  border-color: #dc2626;
 }
 
 .pro-issue.warning {
-  border-left-color: #d97706;
+  border-color: #d97706;
 }
 
 .pro-issue.tip {
-  border-left-color: #2563eb;
+  border-color: #2563eb;
 }
 
 .pro-issue-title {
