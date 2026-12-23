@@ -11,6 +11,7 @@ import { iconDataUrl } from './slideIconImage';
 import { tableSpanLookup } from './slideTableMerge';
 import { downloadBlob } from './download';
 import { hasComments, writePptxComments } from './pptxComments';
+import { orderPackage } from './ooxmlOrder';
 import { buildPptxKeepingSource, shapeKey, type PptxShapeIds } from './sourceExport';
 import { activeGeometry, getShapeDef, parseSimplePath } from './slideShapes';
 import { slideAspectInfo } from './settings/slideOptions';
@@ -374,6 +375,7 @@ export async function addSlideTransitions(
   }
   const types = await zip.file('[Content_Types].xml')?.async('string');
   if (types) zip.file('[Content_Types].xml', types.replace(/<Override\b[^>]*PartName="\/([^"]+)"[^>]*\/>/g, (tag, part: string) => (zip.file(part) ? tag : '')));
+  await orderPackage(zip);
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 

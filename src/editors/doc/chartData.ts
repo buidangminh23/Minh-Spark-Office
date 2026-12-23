@@ -2,7 +2,7 @@ import type { Node as PMNode } from '@tiptap/pm/model';
 import { shapeOf } from '../../lib/docShapeBlocks';
 import { chartInfo } from '../../lib/docxChart';
 import { openChartBook } from '../../lib/docxChartBook';
-import { chartProblem, chartTable, chartWorkbook, draftFromTable, writeChart } from '../../lib/docxChartEdit';
+import { chartCountsByFormula, chartProblem, chartTable, chartWorkbook, draftFromTable, writeChart } from '../../lib/docxChartEdit';
 import type { DocCtx } from './DocContext';
 import { chartNumber } from './insertCharts';
 import { commitShape } from './shapeBoxes';
@@ -43,12 +43,13 @@ export async function editChartData(ctx: DocCtx, pos: number, key: string) {
     fields: [
       { name: 'title', label: 'Tiêu đề', type: draft.title.includes('\n') ? 'textarea' : 'text', value: draft.title },
       { name: 'data', label: 'Dữ liệu: dòng đầu là tên chuỗi, mỗi dòng sau là một nhóm, các ô cách nhau bằng dấu chấm phẩy', type: 'textarea', value: chartTable(draft) },
+      ...(chartCountsByFormula(object, book) ? [{ name: 'freeze', label: 'Thay công thức bằng số trong bảng Excel kèm theo', type: 'checkbox' as const, value: false }] : []),
     ],
     confirmText: 'Áp dụng',
-    validate: (values) => chartProblem(object, read(values), book),
+    validate: (values) => chartProblem(object, read(values), book, values.freeze === true),
   });
   if (!chosen) return;
-  const next = await writeChart(object, read(chosen), book);
+  const next = await writeChart(object, read(chosen), book, chosen.freeze === true);
   const at = next === object || editor.isDestroyed ? undefined : placeOf(editor.state.doc, pos, source);
   if (at !== undefined) commitShape(editor, at, { ...shape, objects: { ...shape.objects, [key]: next } });
 }

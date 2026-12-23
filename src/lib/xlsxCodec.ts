@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
+import { orderPackage } from './ooxmlOrder';
 import { buildVbaProject, fromBase64, readVbaProject, updateVbaProject } from './vbaProject';
 import { RECORDED_VBA_MODULE, addMinhBundle, addVbaProject, readCodeNames, readMinhBundle, worksheetPaths } from './xlsmPackage';
 import { readSheetObjects } from './formButtons';
@@ -17,6 +18,7 @@ import { readAxis, shiftFormula } from './sheetShift';
 import { lookCellStyle, type SheetLook } from './bookLooks';
 import { readXlsbLooks } from './xlsbStyles';
 import { readFileRules } from './bookRules';
+import { DATE_1904_OFFSET, calendarFormat, rebaseCellFormulas, rebasePackageDates, workbookUses1904 } from './dateSystem1904';
 import { attachBookRules } from './xlsxRuleXml';
 import { attachShownRules, type ShownRules } from './xlsxShownRules';
 import { writeWorkbookResources } from './xlsxResources';
@@ -33,12 +35,6 @@ const V_ALIGN_TO_UNIVER: Record<string, number> = { top: 1, middle: 2, bottom: 3
 const V_ALIGN_FROM_UNIVER: Record<number, ExcelJS.Alignment['vertical']> = { 1: 'top', 2: 'middle', 3: 'bottom' };
 
 const dateToSerial = (date: Date) => (date.getTime() - EXCEL_EPOCH) / 86400000;
-const DATE_1904_OFFSET = (Date.UTC(1904, 0, 1) - EXCEL_EPOCH) / 86400000;
-const calendarFormat = (pattern: string) => {
-  const format = pattern.replace(/"[^"]*"|\\.|\[(?![hms]+\])[^\]]*\]/gi, '');
-  if (/\[[hms]+\]/i.test(format)) return false;
-  return XLSX.SSF.is_date(pattern) && (/[yd]/i.test(format) || /m/i.test(format) && !/[hs]/i.test(format));
-};
 
 const INDENT_PIXELS = 9;
 const CELL_PADDING = 2;
@@ -246,7 +242,7 @@ async function excelJsToWorkbook(buffer: ArrayBuffer, name: string, zip: JSZip):
   const data: WorkbookData = { id: uid('wb'), name, appVersion: '0.1.0', locale: 'viVN', styles: {}, sheetOrder: [], sheets: {} };
   nameBuiltInFormats(workbook.xlsx);
   const [fonts, , workbookXml] = await Promise.all([readWorkbookFonts(zip, data.locale), workbook.xlsx.load(buffer), zip.file('xl/workbook.xml')?.async('string')]);
-  const date1904 = workbook.properties.date1904 || /<workbookPr\b[^>]*\bdate1904\s*=\s*["']true["']/.test(workbookXml ?? '');
+  const date1904 = workbook.properties.date1904 || workbookUses1904(workbookXml ?? '');
   const { normal } = fonts;
   const digitWidth = excelDigitWidth(normal);
   data.defaultStyle = { ff: importedFontFamily(normal.name), fs: normal.size, ...(normal.bold && { bl: 1 }), ...(normal.italic && { it: 1 }) };
@@ -372,6 +368,7 @@ async function excelJsToWorkbook(buffer: ArrayBuffer, name: string, zip: JSZip):
       if (raw !== undefined) { value.v = raw + offset; value.t = 2; }
     }
   }
+  if (date1904) rebaseCellFormulas(data);
   for (const { sheet, spills } of spillRanges) for (const ref of spills) releaseSpillRange(sheet, ref);
   return data;
 }
@@ -515,7 +512,8 @@ async function sheetJsToWorkbook(buffer: ArrayBuffer, name: string, extension: s
     data.sheets[sheet.id] = sheet;
   }
   if (!data.sheetOrder.length) throw new Error('Bảng tính không có trang tính.');
-  if (extension !== 'ods') await attachBookRules(data, await readFileRules(new Uint8Array(buffer))).catch((error: unknown) => console.warn('Conditional formats and filters could not be shown:', error));
+  if (workbook.Workbook?.WBProps?.date1904) rebaseCellFormulas(data);
+  if (extension !== 'ods') await attachBookRules(data, await readFileRules(new Uint8Array(buffer)), !!workbook.Workbook?.WBProps?.date1904).catch((error: unknown) => console.warn('Conditional formats and filters could not be shown:', error));
   if (['xls', 'xlsb', 'ods'].includes(extension)) attachSheetJsExtras(data, workbook, XLSX, ods ? (formula) => readFormula(formula.replace(MANGLED_ODS_RANGE, '$1$$$2')) : readFormula);
   return data;
 }
@@ -539,6 +537,7 @@ async function parseSpreadsheet(buffer: ArrayBuffer, fileName: string): Promise<
     } catch {
       data = await valuePackage(zip).then((values) => excelJsToWorkbook(values, name, zip)).catch(() => sheetJsToWorkbook(buffer, name, 'xlsx'));
     }
+    if (workbookUses1904(await zip.file('xl/workbook.xml')?.async('string') ?? '')) await rebasePackageDates(zip, data, await worksheetPaths(zip)).catch((error: unknown) => console.warn('Date rules of the workbook could not be adjusted:', error));
     const displayed = await attachAutomation(data, zip);
     data.sourcePackage = await captureSourcePackage(zip, data, displayed).catch(() => undefined);
     return data;
@@ -687,6 +686,7 @@ async function finishPackage(data: WorkbookData, written: ArrayBuffer, macroEnab
     await addVbaProject(zip, vbaBytes, { workbook: workbookCodeName, sheets: codeNames.sheetCodeNames });
   }
   await writeRelativeTargets(zip);
+  await orderPackage(zip);
   const output = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
   return output.buffer.slice(output.byteOffset, output.byteOffset + output.byteLength) as ArrayBuffer;
 }

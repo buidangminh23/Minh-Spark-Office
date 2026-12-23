@@ -1,6 +1,6 @@
 import type { ObjectPart, ShapeObject } from './docShapeBlocks';
 import { chartSource, readChart, type Cache, type ChartDraft, type ChartInfo, type ReadSeries } from './docxChart';
-import { planCells, saveBook, type CellEdit, type ChartBook } from './docxChartBook';
+import { countsByFormula, planCells, saveBook, type CellEdit, type ChartBook } from './docxChartBook';
 import { dateSerial } from './docxChartDates';
 import { CHART_LINK, linkedPart, relatedPart, withPart } from './docxObjects';
 import { applyPatches, escapeXml, part, partsOf, withAttribute, type Patch, type SpanNode } from './xmlSpans';
@@ -80,7 +80,12 @@ export function chartWorkbook(object: ShapeObject): { linked: boolean; part?: Ob
   return { linked: true, part: found?.binary && /\.xls[xm]$/i.test(found.path) ? found : undefined };
 }
 
-export function chartProblem(object: ShapeObject, next: ChartDraft, book: ChartBook | null | undefined): string | null {
+export function chartCountsByFormula(object: ShapeObject, book: ChartBook | null | undefined): boolean {
+  const read = readChart(chartSource(object));
+  return !!read && countsByFormula(editsOf(read, read.info.draft), book);
+}
+
+export function chartProblem(object: ShapeObject, next: ChartDraft, book: ChartBook | null | undefined, freeze = false): string | null {
   const read = readChart(chartSource(object));
   if (!read) return 'Không đọc được dữ liệu của biểu đồ này.';
   const { info } = read;
@@ -94,7 +99,7 @@ export function chartProblem(object: ShapeObject, next: ChartDraft, book: ChartB
     if (dates && added.some((value) => dateSerial(value, dates.from1904) === undefined)) return 'Tên nhóm của biểu đồ này phải là ngày, ví dụ 31/12/2026.';
     if (!dates && info.numericCategories && added.some((value) => value !== '' && !Number.isFinite(Number(value)))) return 'Tên nhóm của biểu đồ này phải là số.';
   }
-  const plan = planCells(read.root, editsOf(read, next), book);
+  const plan = planCells(read.root, editsOf(read, next), book, freeze);
   return typeof plan === 'string' ? plan : null;
 }
 
@@ -109,13 +114,13 @@ function namePatches(source: string, item: ReadSeries, index: number, name: stri
   return [{ start: known?.start ?? at, end: known?.end ?? at, text: `<${prefix}tx><${prefix}v>${escapeXml(name)}</${prefix}v></${prefix}tx>` }];
 }
 
-export async function writeChart(object: ShapeObject, next: ChartDraft, book: ChartBook | null | undefined): Promise<ShapeObject> {
+export async function writeChart(object: ShapeObject, next: ChartDraft, book: ChartBook | null | undefined, freeze = false): Promise<ShapeObject> {
   const chart = linkedPart(object, CHART_LINK);
   const read = readChart(chartSource(object));
-  if (!chart || !read || chartProblem(object, next, book)) return object;
+  if (!chart || !read || chartProblem(object, next, book, freeze)) return object;
   const { draft } = read.info;
   const edits = editsOf(read, next);
-  const plan = planCells(read.root, edits, book);
+  const plan = planCells(read.root, edits, book, freeze);
   if (typeof plan === 'string') return object;
   const patches: Patch[] = next.title === draft.title ? [] : titlePatches(read.source, read.root, read.chart, read.title, next.title);
   read.series.forEach((item, index) => patches.push(...namePatches(read.source, item, index, next.names[index])));

@@ -3,6 +3,7 @@ import type { ObjectPart } from './docShapeBlocks';
 import type { Cache } from './docxChart';
 import { partPath } from './docxObjects';
 import { localName } from './miniXml';
+import { offsetFormula } from './xlsxFormula';
 import { readRelationships, relsPathOf } from './xlsxPreserve';
 import { applyPatches, escapeXml, parseSpans, part, partsOf, withAttribute, type Patch, type SpanNode } from './xmlSpans';
 
@@ -12,7 +13,7 @@ const MAX_CELLS = 20_000;
 const BEFORE_CALCULATION = new Set(['sheets', 'functionGroups', 'externalReferences', 'definedNames']);
 
 const LINKED = 'Số liệu của biểu đồ này nằm trong tệp Excel liên kết hoặc tệp chưa ghi được, nên ở đây chỉ sửa được tiêu đề.';
-const FORMULA = 'Số liệu của biểu đồ này được tính bằng công thức trong bảng Excel kèm theo, nên ở đây chỉ sửa được tiêu đề.';
+const FORMULA = 'Số liệu của biểu đồ này được tính bằng công thức trong bảng Excel kèm theo. Muốn sửa số liệu, hãy đánh dấu ô “Thay công thức bằng số”.';
 const RANGE = 'Vùng số liệu của biểu đồ này trong bảng Excel kèm theo chưa ghi được, nên ở đây chỉ sửa được tiêu đề.';
 const SHARED = 'Một ô trong bảng Excel kèm theo được dùng ở nhiều chỗ của biểu đồ. Hãy nhập cùng một giá trị ở các chỗ đó.';
 const HEADER = 'Tên chuỗi này là tên cột trong bảng Excel kèm theo nên không được để trống, trùng nhau hoặc đang dùng trong công thức.';
@@ -34,10 +35,11 @@ export interface ChartBook {
   names: Map<string, string>;
   formulas: boolean;
   structured: boolean;
+  chain?: { path: string; removed: BookPlan };
 }
 
 export type CellEdit = { cache: Cache; next: string[] };
-export type BookPlan = Map<string, string>;
+export type BookPlan = Map<string, string | null>;
 
 type Area = { left: number; top: number; right: number; bottom: number };
 type Cell = { sheet: string; column: number; row: number };
@@ -108,7 +110,22 @@ async function readBook(zip: JSZip): Promise<ChartBook | null> {
       tables: await Promise.all(tables.map(async (table) => ({ path: table, xml: await read(table) }))),
     });
   }
+  book.chain = await calculationChain(zip, path);
   return book;
+}
+
+async function calculationChain(zip: JSZip, workbook: string): Promise<ChartBook['chain']> {
+  const [rels, types] = [relsPathOf(workbook), '[Content_Types].xml'];
+  const [relations, listed] = await Promise.all([rels, types].map(async (path) => (await zip.file(path)?.async('string')) ?? ''));
+  const link = readRelationships(relations).find((item) => /\/calcChain$/.test(item.type));
+  if (!link) return undefined;
+  const path = partPath(workbook, link.target, (item) => Boolean(zip.file(item)));
+  const without = (xml: string, drop: (item: SpanNode) => boolean) => applyPatches(xml, (parseSpans(xml)?.children ?? []).filter(drop).map(({ start, end }) => ({ start, end, text: '' })));
+  return { path, removed: new Map([
+    [path, null],
+    [rels, without(relations, (item) => item.attrs.Id === link.id)],
+    [types, without(listed, (item) => item.attrs.PartName?.replace(/^\//, '').toLowerCase() === path.toLowerCase())],
+  ]) };
 }
 
 const UNION = /(?:'(?:[^']|'')*'|[^',])+/g;
@@ -137,7 +154,58 @@ function cellsOf(formula: string, book: ChartBook, depth = 0): Cell[] | undefine
   return cells.length ? cells : undefined;
 }
 
-export function planCells(chart: SpanNode, edits: CellEdit[], book: ChartBook | null | undefined): BookPlan | string {
+const cellAt = (node: SpanNode) => areaOf(node.attrs.r ?? '');
+const isArray = (formula: SpanNode | undefined) => /^(?:array|dataTable)$/.test(formula?.attrs.t ?? '');
+
+function withValues(sheet: Sheet, charted: Cell[]): Sheet {
+  const own = new Set(charted.map(({ column, row }) => `${column}:${row}`));
+  const patches: Patch[] = [];
+  const masters = new Map<string, { at: Area; text: string }>();
+  const followers: { at: Area; formula: SpanNode; group: string }[] = [];
+  for (const cell of partsOf(sheet.data, 'row').flatMap((row) => partsOf(row, 'c'))) {
+    const formula = part(cell, 'f');
+    const at = cellAt(cell);
+    if (!formula || !at) continue;
+    const covered = isArray(formula) ? areaOf(formula.attrs.ref ?? '') ?? at : at;
+    const frozen = own.has(`${at.left}:${at.top}`) || (isArray(formula) && charted.some(({ column, row }) => holds(covered, column, row)));
+    const group = formula.attrs.t === 'shared' ? formula.attrs.si ?? '' : undefined;
+    if (frozen) {
+      patches.push({ start: cell.start, end: cell.inner, text: ['cm', 'vm'].reduce((tag, name) => withAttribute(tag, name, undefined), sheet.xml.slice(cell.start, cell.inner)) }, { start: formula.start, end: formula.end, text: '' });
+      if (group !== undefined && formula.text) masters.set(group, { at, text: formula.text });
+    } else if (group !== undefined && !formula.text) followers.push({ at, formula, group });
+  }
+  for (const { at, formula, group } of followers) {
+    const master = masters.get(group);
+    if (master) patches.push({ start: formula.start, end: formula.end, text: `<${formula.name}>${escapeXml(offsetFormula(master.text, at.top - master.at.top, at.left - master.at.left))}</${formula.name}>` });
+  }
+  if (!patches.length) return sheet;
+  const xml = applyPatches(sheet.xml, patches);
+  return { ...sheet, xml, data: part(parseSpans(xml), 'sheetData'), arrays: sheet.arrays.filter((area) => !charted.some(({ column, row }) => holds(area, column, row))) };
+}
+
+function hasTotal(xml: string, charted: Cell[]): boolean {
+  const table = parseSpans(xml);
+  const area = areaOf(table?.attrs.ref ?? '');
+  return !!area && Number(table?.attrs.totalsRowCount) > 0 && charted.some(({ column, row }) => row === area.bottom && holds(area, column, row));
+}
+
+const hasValue = ({ data }: Sheet, { column, row }: Cell) => {
+  const cell = partsOf(partsOf(data, 'row').find((item) => Number(item.attrs.r) === row), 'c').find((item) => item.attrs.r === `${columnName(column)}${row}`);
+  return !cell || !part(cell, 'f') || Boolean(part(cell, 'v'));
+};
+
+export function countsByFormula(edits: CellEdit[], book: ChartBook | null | undefined): boolean {
+  if (!book) return false;
+  const cells = edits.flatMap(({ cache }) => (cache.range ? cellsOf(cache.formula, book) ?? [] : []));
+  return [...new Set(cells.map(({ sheet }) => sheet))].some((name) => {
+    const { data, arrays } = book.sheets.get(name)!;
+    const own = cells.filter(({ sheet }) => sheet === name);
+    const keys = new Set(own.map(({ column, row }) => `${columnName(column)}${row}`));
+    return arrays.some((area) => own.some(({ column, row }) => holds(area, column, row))) || partsOf(data, 'row').some((row) => partsOf(row, 'c').some((cell) => part(cell, 'f') && keys.has(cell.attrs.r ?? '')));
+  });
+}
+
+export function planCells(chart: SpanNode, edits: CellEdit[], book: ChartBook | null | undefined, freeze = false): BookPlan | string {
   const plan: BookPlan = new Map();
   const changed = edits.some(({ cache, next }) => cache.range && next.some((value, index) => value !== cache.values[index]));
   if (!changed || book === undefined) return plan;
@@ -151,7 +219,7 @@ export function planCells(chart: SpanNode, edits: CellEdit[], book: ChartBook | 
     if (!cells || cells.length !== next.length) return RANGE;
     cells.forEach((cell, index) => {
       places.push({ cell, value: next[index] });
-      if (next[index] !== cache.values[index]) wanted.set(cellKey(cell), { ...cell, value: next[index], numeric: cache.numeric });
+      if (next[index] !== cache.values[index] || (freeze && next[index] && !hasValue(book.sheets.get(cell.sheet)!, cell))) wanted.set(cellKey(cell), { ...cell, value: next[index], numeric: cache.numeric });
     });
   }
   if (places.some(({ cell, value }) => (wanted.get(cellKey(cell))?.value ?? value) !== value)) return SHARED;
@@ -159,11 +227,15 @@ export function planCells(chart: SpanNode, edits: CellEdit[], book: ChartBook | 
   if (spansNamed(chart, 'f').some((item) => !own.has(item) && cellsOf(item.text, book)?.some((cell) => wanted.has(cellKey(cell))))) return RANGE;
 
   for (const sheet of new Set(places.map(({ cell }) => cell.sheet))) {
-    const target = book.sheets.get(sheet)!;
-    const written = writeCells(target, places.flatMap(({ cell }) => (cell.sheet === sheet ? [cell] : [])), [...wanted.values()].filter((cell) => cell.sheet === sheet));
+    const source = book.sheets.get(sheet)!;
+    const charted = places.flatMap(({ cell }) => (cell.sheet === sheet ? [cell] : []));
+    const target = freeze ? withValues(source, charted) : source;
+    if (target !== source) for (const [path, xml] of book.chain?.removed ?? []) plan.set(path, xml);
+    const written = writeCells(target, charted, [...wanted.values()].filter((cell) => cell.sheet === sheet));
     if (typeof written !== 'string') return written.problem;
-    if (written !== target.xml) plan.set(target.path, written);
+    if (written !== source.xml) plan.set(target.path, written);
     for (const table of target.tables) {
+      if (target !== source && hasTotal(table.xml, charted)) return RANGE;
       const renamed = renamedTable(table.xml, [...wanted.values()].filter((cell) => cell.sheet === sheet), book.structured);
       if (renamed === undefined) return HEADER;
       if (renamed !== table.xml) plan.set(table.path, renamed);
@@ -250,6 +322,9 @@ function recalculated({ workbook, root }: ChartBook): string {
 
 export async function saveBook({ zip }: ChartBook, plan: BookPlan): Promise<string> {
   const copy = await JSZip.loadAsync(await zip.generateAsync({ type: 'uint8array' }));
-  for (const [path, xml] of plan) copy.file(path, xml);
+  for (const [path, xml] of plan) {
+    if (xml === null) copy.remove(path);
+    else copy.file(path, xml);
+  }
   return copy.generateAsync({ type: 'base64', compression: 'DEFLATE' });
 }

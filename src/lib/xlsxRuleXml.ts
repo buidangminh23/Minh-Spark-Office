@@ -1,3 +1,4 @@
+import { dateReader, laterRules } from './dateSystem1904';
 import type JSZip from 'jszip';
 import type { WorkbookData } from './sheetTypes';
 import { insertSheetChild, joinRoot, splitRoot } from './xlsxPreserve';
@@ -118,7 +119,8 @@ function lookTable(existing: string[] = []) {
   };
 }
 
-export async function attachBookRules(data: WorkbookData, rules: BookRules) {
+export async function attachBookRules(data: WorkbookData, rules: BookRules, from1904 = false) {
+  const holdsDates = dateReader(data);
   const formats: Record<string, unknown> = {};
   const filters: Record<string, unknown> = {};
   for (const [index, id] of data.sheetOrder.entries()) {
@@ -128,9 +130,10 @@ export async function attachBookRules(data: WorkbookData, rules: BookRules) {
     const looks = lookTable();
     const { plain, extension } = ruleBlocksXml(own.blocks, looks.add);
     const filter = own.filter ?? own.tables[0];
-    const filterText = filter && filterModelXml(filter, looks.add);
+    const rebased = (xml: string) => (from1904 ? laterRules(xml, data, sheet, holdsDates) : xml);
+    const filterText = filter && rebased(filterModelXml(filter, looks.add));
     const styles: FormatStyles = { differentials: looks.all, theme: [] };
-    const shown = shownFormats(readConditionalFormats(`${plain.join('')}${extension}`, styles, sheet.rowCount, sheet.columnCount, formatPrefix(index)), sheet);
+    const shown = shownFormats(readConditionalFormats(rebased(`${plain.join('')}${extension}`), styles, sheet.rowCount, sheet.columnCount, formatPrefix(index)), sheet);
     const model = filterText && await readShownFilter(filterText, [], data, sheet, styles);
     if (shown.length) formats[id] = shown;
     if (model) filters[id] = model.model;
