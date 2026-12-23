@@ -400,24 +400,44 @@ const BLOCK_CONTAINERS = new Set(['sdt', 'sdtContent', 'customXml', 'smartTag', 
 
 const unwrapped = (parent: Element, name: string): Element[] => childrenOf(parent).flatMap((node) => (node.localName === name ? [node] : BLOCK_CONTAINERS.has(node.localName) ? unwrapped(node, name) : []));
 
+const spanOf = (cell: Element) => Math.min(100, Math.max(1, Math.floor(Number(attr(child(child(cell, 'tcPr'), 'gridSpan'), 'val') ?? 1)) || 1));
+
+function columnPlaces(grid: number[], rows: Element[]): (column: number) => number {
+  const places = [0];
+  grid.forEach((width, index) => places.push(places[index] + (width > 0 ? 1 : 0)));
+  const place = (column: number) => places[Math.min(column, grid.length)] + Math.max(0, column - grid.length);
+  const usable = grid.some(Boolean) && rows.every((row) => {
+    let column = 0;
+    return unwrapped(row, 'tc').every((cell) => {
+      const start = place(column);
+      column += spanOf(cell);
+      return place(column) > start;
+    });
+  });
+  return usable ? place : (column) => column;
+}
+
 function tableHtml(table: Element, ctx: Context) {
-  const grid = childrenOf(child(table, 'tblGrid') ?? table).filter((c) => c.localName === 'gridCol').map((c) => Math.round(Number(attr(c, 'w') ?? 0) / TWIP_PER_PX));
+  const written = childrenOf(child(table, 'tblGrid') ?? table).filter((c) => c.localName === 'gridCol').map((c) => Math.round(Number(attr(c, 'w') ?? 0) / TWIP_PER_PX));
   const rows = unwrapped(table, 'tr');
+  const place = columnPlaces(written, rows);
+  const grid = place(written.length) === written.length ? written : written.filter(Boolean);
   const vMerge = new Map<number, { row: number; cell: number }>();
   const matrix: { html: string; colspan: number; rowspan: number; header: boolean; style: string; widths: number[] }[][] = [];
   rows.forEach((row, rowIndex) => {
     const cells: (typeof matrix)[number] = [];
     const header = on(child(child(row, 'trPr'), 'tblHeader')) === true;
-    let column = 0;
+    let gridColumn = 0;
     for (const cell of unwrapped(row, 'tc')) {
       const tcPr = child(cell, 'tcPr');
-      const span = Math.min(100, Math.max(1, Math.floor(Number(attr(child(tcPr, 'gridSpan'), 'val') ?? 1)) || 1));
+      const column = place(gridColumn);
+      gridColumn += spanOf(cell);
+      const span = place(gridColumn) - column;
       const merge = child(tcPr, 'vMerge');
       const mergeValue = merge ? attr(merge, 'val') ?? 'continue' : null;
       if (mergeValue === 'continue') {
         const origin = vMerge.get(column);
         if (origin) matrix[origin.row][origin.cell].rowspan += 1;
-        column += span;
         continue;
       }
       const fill = attr(child(tcPr, 'shd'), 'fill');
@@ -426,7 +446,6 @@ function tableHtml(table: Element, ctx: Context) {
       if (mergeValue === 'restart') vMerge.set(column, { row: rowIndex, cell: cells.length });
       else vMerge.delete(column);
       cells.push({ html: bodyHtml(childrenOf(cell).filter((c) => c.localName !== 'tcPr'), ctx) || '<p></p>', colspan: span, rowspan: 1, header, style: css, widths: grid.slice(column, column + span) });
-      column += span;
     }
     matrix.push(cells);
   });
