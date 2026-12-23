@@ -36,12 +36,19 @@ export function attachKeyboardInset(shell: HTMLElement, typesHere: (element: Ele
     if (open) settle = window.setTimeout(onOpen, SETTLE_MS);
   };
 
+  const watchViewport = () => viewport.addEventListener('resize', update);
+  const releaseViewport = () => viewport.removeEventListener('resize', update);
+
   update();
-  viewport.addEventListener('resize', update);
+  watchViewport();
   document.addEventListener('focusin', update);
+  window.addEventListener('pagehide', releaseViewport);
+  window.addEventListener('pageshow', watchViewport);
   return () => {
     window.clearTimeout(settle);
-    viewport.removeEventListener('resize', update);
+    releaseViewport();
     document.removeEventListener('focusin', update);
+    window.removeEventListener('pagehide', releaseViewport);
+    window.removeEventListener('pageshow', watchViewport);
   };
 }
