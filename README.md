@@ -200,7 +200,7 @@ Windows installers register Open With entries and Default Apps capabilities for 
 
 ## Linux releases
 
-The Linux x86_64 release includes a Debian package, an RPM package and an AppImage, built in Ubuntu 22.04 for Ubuntu 22.04+ and Debian 12+. The release orchestrator uses Docker in WSL (`MINHSPARK_LINUX_DISTRO`, default `Ubuntu-26.04`) and keeps its isolated build cache in `~/.cache/minh-spark-office/linux-build`. Run `npm run release:desktop` on the signing workstation to build and publish Windows, macOS and Linux together.
+The Linux x86_64 release includes a Debian package, an RPM package and an AppImage, built in Ubuntu 22.04 for Ubuntu 22.04+ and Debian 12+. The release orchestrator uses Docker Desktop and keeps its isolated build cache in the `minh-spark-office-linux-build` volume. Run `npm run release:desktop` on the signing workstation to build and publish Windows, macOS and Linux together.
 
 For a standalone Linux build, prepare the frontend with `npm run build` and `node scripts/prepare-desktop.mjs`, then run `bash scripts/build-linux.sh` in the environment defined by `scripts/linux-build.Dockerfile`. Transfer the three artifacts and verify `SHA256SUMS-linux.txt` before running `node scripts/package-linux.mjs` on the signing workstation. Signing keys stay on Windows. The shared update manifest has separate `linux-x86_64-deb`, `linux-x86_64-rpm` and `linux-x86_64-appimage` targets; the generic Linux target uses AppImage.
 
