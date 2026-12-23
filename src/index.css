@@ -1523,6 +1523,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   position: relative;
 }
 
+.sheet-editor[data-typing] > .editor-top,
+.sheet-editor[data-typing] > .ribbon,
+.sheet-editor[data-typing] > .sheet-status-bar {
+  display: none;
+}
+
 .sheet-watermark-layer {
   position: absolute;
   inset: 0;

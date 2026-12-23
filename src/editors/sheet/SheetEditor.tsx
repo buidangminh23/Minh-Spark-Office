@@ -476,6 +476,7 @@ import { normalizeWatermark, watermarkCss } from '../../lib/watermark';
 import { useLiveFields } from '../../lib/live/useLiveFields';
 import { SHEET_FIELD_MAP } from '../../lib/live/sheetSync';
 import { uid } from '../../lib/workbookBasics';
+import { attachKeyboardInset } from '../../lib/keyboardInset';
 import { attachTouchPan } from './sheetTouchPan';
 import { useSheetLive, type SheetLiveBinding } from './useSheetLive';
 import { isShareableFileId, requestTeamShare } from '../../lib/teamShare';
@@ -1661,7 +1662,16 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     const mountEl = document.createElement('div');
     mountEl.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;overflow:hidden;';
     host.appendChild(mountEl);
-    const detachTouchPan = attachTouchPan(mountEl);
+    const detachTouchPan = attachTouchPan(mountEl, () => isCellEditingRef.current);
+    const shell = host.closest<HTMLElement>('.sheet-editor');
+    const detachKeyboardInset = shell ? attachKeyboardInset(shell, (element) => element.id.startsWith('__editor_') || Boolean(element.closest('.sheet-formula-bar')), () => {
+      const active = getActiveContext();
+      if (!active) return;
+      const row = active.fRange.getRow();
+      const visible = active.fWorksheet.getVisibleRange();
+      if (visible && row >= visible.startRow && row < visible.endRow) return;
+      active.fWorksheet.scrollToCell(row, visible?.startColumn ?? active.fRange.getColumn());
+    }) : null;
 
     let instanceToDispose: ReturnType<typeof createUniver>['univer'] | null = null;
     let cancelled = false;
@@ -1777,6 +1787,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     return () => {
       cancelled = true;
       detachTouchPan();
+      detachKeyboardInset?.();
       mountEl.style.display = 'none';
       mountEl.style.pointerEvents = 'none';
       workbookSubsRef.current.forEach((sub) => {
@@ -1804,7 +1815,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
         mountEl.remove();
       }
     };
-  }, [bootAttempt]);
+  }, [bootAttempt, getActiveContext]);
 
   useSheetLive({
     live,

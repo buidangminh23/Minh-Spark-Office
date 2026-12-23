@@ -32,6 +32,7 @@ import type {
   SlideBackground,
   SlideTheme,
 } from '../../lib/slideTypes';
+import { attachKeyboardInset } from '../../lib/keyboardInset';
 import { SuiteLogo } from '../../components/SuiteLogo';
 import { useUi } from '../../components/ui';
 import { useDocumentCloser } from '../../lib/documentCloser';
@@ -192,6 +193,14 @@ export default function SlideEditor({
     observer.observe(container);
     return () => observer.disconnect();
   }, [canvasContainer, slideBaseWidth]);
+
+  useEffect(() => {
+    const shell = canvasContainer?.closest<HTMLElement>('.ppt-editor');
+    if (!canvasContainer || !shell) return;
+    return attachKeyboardInset(shell, (element) => canvasContainer.contains(element), () => {
+      document.activeElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+  }, [canvasContainer]);
   const showNotes = settings.slideNotes;
   const setShowNotes = (value: boolean) => setSettings({ slideNotes: value });
 
