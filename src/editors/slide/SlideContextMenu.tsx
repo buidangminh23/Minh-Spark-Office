@@ -31,6 +31,8 @@ import {
   AlignVerticalDistributeCenter,
 } from 'lucide-react';
 import type { ShapeType, SlideLayout } from '../../lib/slideTypes';
+import { TableContextItems } from './SlideTableTools';
+import type { SlideTableTools } from './useSlideTableTools';
 
 export interface ContextMenuPosition {
   x: number;
@@ -65,6 +67,7 @@ interface SlideContextMenuProps {
   onAddSlide: (layout: SlideLayout) => void;
   onChangeLayout: (layout: SlideLayout) => void;
   onDuplicateSlide: () => void;
+  tableTools?: SlideTableTools;
 }
 
 export function SlideContextMenu({
@@ -95,6 +98,7 @@ export function SlideContextMenu({
   onAddSlide,
   onChangeLayout,
   onDuplicateSlide,
+  tableTools,
 }: SlideContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -104,7 +108,9 @@ export function SlideContextMenu({
         onClose();
       }
     };
-    const handleScroll = () => onClose();
+    const handleScroll = (e: Event) => {
+      if (!menuRef.current?.contains(e.target as Node)) onClose();
+    };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -123,18 +129,20 @@ export function SlideContextMenu({
 
   // Keep menu on screen
   const menuX = Math.min(position.x, window.innerWidth - 240);
-  const menuY = Math.max(8, Math.min(position.y, window.innerHeight - 520));
+  const onTable = Boolean(targetElementId && tableTools?.elementId === targetElementId);
+  const menuY = Math.max(8, Math.min(position.y, window.innerHeight - (onTable ? 760 : 520)));
 
   return (
     <div
       ref={menuRef}
       className="ppt-context-menu"
-      style={{ left: `${menuX}px`, top: `${menuY}px` }}
+      style={{ left: `${menuX}px`, top: `${menuY}px`, ...(onTable ? { maxHeight: `calc(100vh - ${menuY + 8}px)`, overflowY: 'auto' } : {}) }}
       onClick={(e) => e.stopPropagation()}
     >
       {targetElementId ? (
         /* Element Context Menu */
         <>
+          {onTable && tableTools && <TableContextItems tools={tableTools} onClose={onClose} />}
           <button
             className="ppt-ctx-item"
             onClick={() => {
@@ -213,7 +221,7 @@ export function SlideContextMenu({
             <button onClick={() => { onDistribute?.('vertical'); onClose(); }} title="Giãn đều theo chiều dọc"><AlignVerticalDistributeCenter size={14} /></button>
           </div>
 
-          {/* Change shape submenu */}
+          {!onTable && <>
           <div className="ppt-ctx-group-label">Đổi hình dạng:</div>
           <div className="ppt-ctx-shape-grid">
             <button onClick={() => { onChangeShape('rectangle'); onClose(); }} title="Hình chữ nhật">
@@ -235,6 +243,7 @@ export function SlideContextMenu({
               <ArrowRight size={14} />
             </button>
           </div>
+          </>}
 
           <div className="ppt-ctx-divider" />
 

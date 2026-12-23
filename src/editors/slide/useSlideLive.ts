@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
 import type { CommentItem } from '../../lib/storage';
 import type { PresentationData } from '../../lib/slideTypes';
-import { readFlat, writeFlat } from '../../lib/live/flatSync';
-import { flattenPresentation, SLIDE_MAP, unflattenPresentation } from '../../lib/live/slideSync';
+import { diffFlat, type FlatState } from '../../lib/live/flatSync';
+import { flattenPresentation, readSlides, sharedBase, SLIDE_COMMENT_MAP, SLIDE_MAP, unflattenPresentation, writeSlides } from '../../lib/live/slideSync';
 import { useLocalPresence, useLocalUser, useRemotePresence, type LiveUser } from '../../lib/live/presence';
 
 export type SlideLiveBinding = {
@@ -31,6 +32,7 @@ export function useSlideLive(
   const latest = useRef({ presentation, comments });
   latest.current = { presentation, comments };
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const synced = useRef<{ ydoc: Y.Doc; state: FlatState } | null>(null);
   const remoteRef = useRef(onRemote);
   remoteRef.current = onRemote;
   const ydoc = live?.ydoc;
@@ -39,9 +41,11 @@ export function useSlideLive(
 
   const flush = useCallback(() => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-    if (!ydoc || readOnly) return;
+    if (!ydoc || readOnly || synced.current?.ydoc !== ydoc) return;
     const { presentation: current, comments: notes } = latest.current;
-    writeFlat(ydoc.getMap(SLIDE_MAP), flattenPresentation({ kind: 'slide', presentation: current, comments: notes }), LOCAL_ORIGIN);
+    const local = flattenPresentation({ kind: 'slide', presentation: current, comments: notes });
+    writeSlides(ydoc, synced.current.state, local, LOCAL_ORIGIN);
+    synced.current = { ydoc, state: local };
   }, [ydoc, readOnly]);
 
   useEffect(() => {
@@ -53,16 +57,34 @@ export function useSlideLive(
 
   useEffect(() => {
     if (!ydoc) return;
-    const map = ydoc.getMap(SLIDE_MAP);
+    const maps = [ydoc.getMap(SLIDE_MAP), ydoc.getMap(SLIDE_COMMENT_MAP)];
+    const flatten = () => flattenPresentation({ kind: 'slide', presentation: latest.current.presentation, comments: latest.current.comments });
+    const show = () => {
+      const shared = readSlides(ydoc);
+      const next = unflattenPresentation(shared);
+      if (!next) return;
+      const shown = flatten();
+      const state = flattenPresentation({ ...next, comments: latest.current.comments });
+      const { set, removed } = diffFlat(shown, state);
+      const base = sharedBase(state, shared);
+      synced.current = { ydoc, state: base };
+      if (!readOnly && !timer.current && [...state].some(([key, value]) => base.get(key) !== value)) timer.current = setTimeout(flush, WRITE_DELAY_MS);
+      if (!set.length && !removed.length) return;
+      latest.current = { ...latest.current, presentation: next.presentation };
+      remoteRef.current(next.presentation);
+    };
     const pull = (_event: Y.YMapEvent<unknown>, transaction: Y.Transaction) => {
       if (transaction.origin === LOCAL_ORIGIN) return;
-      if (timer.current) flush();
-      const next = unflattenPresentation(readFlat(map));
-      if (next && JSON.stringify(next.presentation) !== JSON.stringify(latest.current.presentation)) remoteRef.current(next.presentation);
+      flush();
+      flushSync(show);
     };
-    map.observe(pull);
-    return () => map.unobserve(pull);
-  }, [ydoc, flush]);
+    if (synced.current?.ydoc !== ydoc) {
+      synced.current = { ydoc, state: flatten() };
+      show();
+    }
+    maps.forEach((map) => map.observe(pull));
+    return () => maps.forEach((map) => map.unobserve(pull));
+  }, [ydoc, readOnly, flush]);
 
   useLocalUser(awareness ?? null, live?.user ?? null);
   useLocalPresence(awareness ?? null, 'slide', live ? presence : null);

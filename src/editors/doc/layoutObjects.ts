@@ -238,14 +238,20 @@ export function ungroupImage(ctx: DocCtx) {
   ctx.ui.toast(`Đã tách thành ${list.length} ảnh`);
 }
 
-export type ObjectRow = { pos: number; kind: 'image' | 'textBox'; name: string; hidden: boolean; wrap: string; z: number };
+export type ObjectRow = { pos: number; kind: 'image' | 'textBox' | 'shapeGroup'; name: string; hidden: boolean; wrap: string; z: number };
 
 export function listObjects(doc: PMNode) {
   const rows: ObjectRow[] = [];
   let images = 0;
   let boxes = 0;
-  doc.descendants((node, pos) => {
-    if (node.type.name === 'image') {
+  let groups = 0;
+  doc.descendants((node, pos, parent) => {
+    if (node.type.name === 'shapeGroup') {
+      groups += 1;
+      rows.push({ pos, kind: 'shapeGroup', name: String(node.attrs.name ?? '') || `Nhóm hình ${groups}`, hidden: Boolean(node.attrs.hidden), wrap: 'textBox', z: 0 });
+    } else if (parent?.type.name === 'shapeGroup') {
+      return true;
+    } else if (node.type.name === 'image') {
       images += 1;
       rows.push({ pos, kind: 'image', name: String(node.attrs.name ?? '') || `Ảnh ${images}`, hidden: Boolean(node.attrs.hidden), wrap: wrapOf(node.attrs), z: Number(node.attrs.zIndex) || 0 });
     } else if (node.type.name === 'textBox') {

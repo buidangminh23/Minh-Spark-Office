@@ -72,3 +72,22 @@ test('import maps tracked insertions, deletions and deleted paragraph marks', as
   assert.match(html, /<p><del data-scope="A" data-author="A" data-date="1700000000000">ef<\/del><\/p>/);
   assert.match(html, /<p><ins data-author="B" data-date="1700000000000">new<\/ins><\/p>/);
 });
+
+test('tracked paragraph marks survive a save and reopen', async () => {
+  const stamp = JSON.stringify({ author: 'Tester', date: 1700000000000 });
+  const none = { insertedBreak: null, deletedBreak: null };
+  const blob = await exportDocx({ type: 'doc', content: [
+    { type: 'paragraph', attrs: { ...none, insertedBreak: stamp }, content: [t('one')] },
+    { type: 'paragraph', attrs: { ...none, deletedBreak: stamp }, content: [t('two')] },
+    { type: 'heading', attrs: { ...none, level: 1, deletedBreak: stamp }, content: [] },
+    { type: 'paragraph', attrs: none, content: [t('typed', ins)] },
+  ] } as any, pageSettings, 'T');
+  const xml = await (await JSZip.loadAsync(await blob.arrayBuffer())).file('word/document.xml')!.async('string');
+  assert.equal((xml.match(/<w:rPr><w:ins [^>]*w:author="Tester"[^>]*\/><\/w:rPr><\/w:pPr>/g) ?? []).length, 1);
+  assert.equal((xml.match(/<w:rPr><w:del [^>]*w:author="Tester"[^>]*\/><\/w:rPr><\/w:pPr>/g) ?? []).length, 2);
+  const { html } = await importDocxFull(await blob.arrayBuffer());
+  const written = stamp.replaceAll('"', '&quot;');
+  assert.match(html, new RegExp(`<p data-inserted-break="${written.replace(/[{}]/g, '\\$&')}"[^>]*>(?:(?!</p>).)*one`));
+  assert.match(html, new RegExp(`<p data-deleted-break="${written.replace(/[{}]/g, '\\$&')}"[^>]*>(?:(?!</p>).)*two`));
+  assert.match(html, /<h1 data-deleted-break="/);
+});

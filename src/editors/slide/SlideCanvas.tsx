@@ -8,6 +8,8 @@ import { isLineShape, shapeTextInset } from '../../lib/slideShapes';
 import { ShapeSvg } from './SlideShapeSvg';
 import { tableCellStyle, tableFractions } from '../../lib/slideTable';
 import { tableSpanLookup } from '../../lib/slideTableMerge';
+import { TableCellEditor } from './SlideTableTools';
+import type { SlideTableTools } from './useSlideTableTools';
 import { chartMarkup, chartNeedsMarkup } from '../../lib/slideChartSvg';
 import { SlidePlot } from './SlidePlot';
 import { ToneDot } from './slideIcons';
@@ -45,6 +47,7 @@ interface SlideCanvasProps {
   inkWidth?: number;
   onAddInkElement?: (el: Partial<SlideElement>) => void;
   onContextMenu?: (e: React.MouseEvent, elementId: string | null) => void;
+  tableTools?: SlideTableTools;
   geometryOverrides?: Record<string, MorphGeometry>;
   geometryTransitionSec?: number;
   showAnimBadges?: boolean;
@@ -66,6 +69,16 @@ interface SlideCanvasProps {
 }
 
 export type RemoteSlidePeer = { key: string; name: string; color: string; ids: string[] };
+
+const CLICK_SLOP = 4;
+const CELL_DIRECTIONS: Record<string, 'up' | 'down' | 'left' | 'right' | undefined> = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+
+function tableCellAt(target: EventTarget | null, elementId: string): { row: number; col: number } | null {
+  const cell = (target as Element | null)?.closest?.('td[data-cell]');
+  if (!cell || cell.closest('[data-el-id]')?.getAttribute('data-el-id') !== elementId) return null;
+  const [row, col] = cell.getAttribute('data-cell')!.split(':').map(Number);
+  return { row, col };
+}
 
 function focusEditableAtEnd(node: HTMLDivElement | null) {
   if (!node || node.ownerDocument.activeElement === node) return;
@@ -105,6 +118,7 @@ export function SlideCanvas({
   inkWidth = 3,
   onAddInkElement,
   onContextMenu,
+  tableTools,
   geometryOverrides,
   geometryTransitionSec = 0,
   showAnimBadges = true,
@@ -146,6 +160,27 @@ export function SlideCanvas({
   const [dragOrigins, setDragOrigins] = useState<Record<string, Box>>({});
   const [marquee, setMarquee] = useState<{ startX: number; startY: number; x: number; y: number } | null>(null);
   const suppressClickRef = useRef(false);
+  const pressRef = useRef<{ x: number; y: number } | null>(null);
+  const [cellDragId, setCellDragId] = useState<string | null>(null);
+  const tableToolsRef = useRef(tableTools);
+  tableToolsRef.current = tableTools;
+  useEffect(() => {
+    if (!cellDragId) return;
+    const view = containerRef.current?.ownerDocument ?? document;
+    const move = (event: PointerEvent) => {
+      const cell = tableCellAt(view.elementFromPoint(event.clientX, event.clientY), cellDragId);
+      if (cell) tableToolsRef.current?.extendTo(cell);
+    };
+    const stop = () => setCellDragId(null);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+    return () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+  }, [cellDragId]);
 
   const selectedElement = slide.elements.find((el) => el.id === selectedElementId);
   const selectedIds = selectedElementIds ?? (selectedElementId ? [selectedElementId] : []);
@@ -203,6 +238,16 @@ export function SlideCanvas({
       if ((active as HTMLElement | null)?.isContentEditable) (active as HTMLElement).blur();
       setEditingTextId(null);
     }
+    pressRef.current = { x: e.clientX, y: e.clientY };
+    if (tableTools?.editing) tableTools.stopEdit();
+    const pressedCell = tableTools?.elementId === el.id && !e.ctrlKey && !e.metaKey ? tableCellAt(e.target, el.id) : null;
+    if (tableTools && pressedCell) {
+      if (e.shiftKey && tableTools.active) {
+        tableTools.extendTo(pressedCell);
+      } else tableTools.select(el.id, pressedCell);
+      setCellDragId(el.id);
+      return;
+    }
     const members = expandSelection(slide.elements, [el.id]);
     const additive = e.shiftKey || e.ctrlKey || e.metaKey;
     let nextIds: string[];
@@ -251,6 +296,7 @@ export function SlideCanvas({
   const handleHandlePointerDown = (e: React.PointerEvent, handle: string) => {
     if (readOnly || !selectedElement) return;
     e.stopPropagation();
+    tableTools?.stopEdit();
     onInteractionStart?.();
     setResizingHandle(handle);
     setDragStart({
@@ -267,6 +313,7 @@ export function SlideCanvas({
   const handleRotatePointerDown = (e: React.PointerEvent) => {
     if (readOnly || !selectedElement) return;
     e.stopPropagation();
+    tableTools?.stopEdit();
     onInteractionStart?.();
     setIsRotating(true);
     setDragStart({
@@ -493,11 +540,32 @@ export function SlideCanvas({
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
         e.preventDefault();
+        if (tableTools?.range) {
+          tableTools.selectAll();
+          return;
+        }
         const ids = slide.elements.filter((item) => !item.hidden).map((item) => item.id);
         selectMany(ids, ids[ids.length - 1] ?? null);
         return;
       }
       if (selectedIds.length === 0) return;
+      if (tableTools?.range && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const onButton = Boolean((e.target as Element | null)?.closest?.('button, a, summary'));
+        const direction = CELL_DIRECTIONS[e.key];
+        const action = direction ? () => tableTools.move(direction, e.shiftKey)
+          : e.key === 'Escape' ? tableTools.clearSelection
+          : e.key === 'Delete' || e.key === 'Backspace' ? tableTools.clearText
+          : onButton ? null
+          : e.key === 'Tab' ? () => tableTools.tab(e.shiftKey)
+          : e.key === 'Enter' || e.key === 'F2' ? () => tableTools.startEdit()
+          : e.key.length === 1 ? () => tableTools.startEdit(e.key)
+          : null;
+        if (action) {
+          e.preventDefault();
+          action();
+          return;
+        }
+      }
 
       if (e.key === 'Delete' || e.key === 'Backspace') {
         if (onDeleteElements) onDeleteElements(selectedIds);
@@ -740,11 +808,15 @@ export function SlideCanvas({
             onPointerDown={(e) => handlePointerDown(e, el)}
             onClick={(e) => {
               if (drawMode === 'select' && !readOnly) e.stopPropagation();
+              const press = pressRef.current;
+              const cell = tableTools?.elementId === el.id && !tableTools.range && !e.shiftKey && !e.ctrlKey && !e.metaKey ? tableCellAt(e.target, el.id) : null;
+              if (cell && press && Math.hypot(e.clientX - press.x, e.clientY - press.y) < CLICK_SLOP) tableTools?.select(el.id, cell);
             }}
             onDoubleClick={(e) => {
               if (readOnly) return;
               e.stopPropagation();
               if (el.type === 'text') setEditingTextId(el.id);
+              if (tableTools?.elementId === el.id) tableTools.startEdit();
             }}
             onContextMenu={(e) => {
               e.preventDefault();
@@ -754,6 +826,9 @@ export function SlideCanvas({
               } else {
                 selectMany(expandSelection(slide.elements, [el.id]), el.id);
               }
+              const cell = tableTools && el.type === 'table' ? tableCellAt(e.target, el.id) : null;
+              const range = tableTools?.elementId === el.id ? tableTools.range : null;
+              if (cell && !(range && cell.row >= range.top && cell.row <= range.bottom && cell.col >= range.left && cell.col <= range.right)) tableTools?.select(el.id, cell);
               onContextMenu?.(e, el.id);
             }}
           >
@@ -840,7 +915,8 @@ export function SlideCanvas({
               </div>
             )}
             {!readOnly && <LinkBadge el={el} />}
-            {renderElementContent(el, isEditing, (newText) => { if (newText !== (el.text ?? '')) onUpdateElement(el.id, { text: newText, field: undefined }); }, (updates) => onUpdateElement(el.id, updates), { slideIndex, presenting, readOnly, thumbnail, showMediaControls, canRotateModel: showHandles && drawMode === 'select' && !el.locked, aspectRatio, onLinkedSlide: drawMode === 'select' ? onLinkedSlide : undefined, onInteractionStart, onInteractionEnd })}
+            {renderElementContent(el, isEditing, (newText) => { if (newText !== (el.text ?? '')) onUpdateElement(el.id, { text: newText, field: undefined }); }, (updates) => onUpdateElement(el.id, updates), { slideIndex, presenting, readOnly, thumbnail, showMediaControls, canRotateModel: showHandles && drawMode === 'select' && !el.locked, aspectRatio, onLinkedSlide: drawMode === 'select' ? onLinkedSlide : undefined, onInteractionStart, onInteractionEnd, tableTools: !readOnly && tableTools?.elementId === el.id ? tableTools : undefined })}
+            {showHandles && drawMode === 'select' && tableTools?.elementId === el.id && ['top', 'right', 'bottom', 'left'].map((side) => <div key={side} className={`ppt-table-move is-${side}`} title="Kéo để di chuyển bảng" />)}
 
             {showHandles && drawMode === 'select' && !el.locked && (
               <>
@@ -934,7 +1010,7 @@ function renderElementContent(
   isEditing: boolean,
   onTextChange: (val: string) => void,
   onUpdateElementProps?: (updates: Partial<SlideElement>) => void,
-  ctx: { slideIndex: number; presenting: boolean; readOnly: boolean; thumbnail?: boolean; showMediaControls?: boolean; canRotateModel?: boolean; aspectRatio?: SlideAspect; onLinkedSlide?: (id: string) => void; onInteractionStart?: () => void; onInteractionEnd?: () => void } = { slideIndex: 0, presenting: false, readOnly: false }
+  ctx: { slideIndex: number; presenting: boolean; readOnly: boolean; thumbnail?: boolean; showMediaControls?: boolean; canRotateModel?: boolean; aspectRatio?: SlideAspect; onLinkedSlide?: (id: string) => void; onInteractionStart?: () => void; onInteractionEnd?: () => void; tableTools?: SlideTableTools } = { slideIndex: 0, presenting: false, readOnly: false }
 ): ReactNode {
   if (el.type === 'icon') return <IconElementView el={el} />;
   if (el.type === 'audio') return <AudioElementView el={el} presenting={ctx.presenting} />;
@@ -1065,6 +1141,8 @@ function renderElementContent(
     const widths = tableFractions(el.tableColumnWidths, el.tableCols ?? el.tableData[0]?.length ?? 0);
     const heights = tableFractions(el.tableRowHeights, el.tableData.length);
     const spanAt = tableSpanLookup(el);
+    const tools = ctx.tableTools;
+    const range = tools?.range;
     return (
       <table className="ppt-table" style={{ tableLayout: widths ? 'fixed' : undefined }}>
         {widths && <colgroup>{widths.map((width, index) => <col key={index} style={{ width: `${width * 100}%` }} />)}</colgroup>}
@@ -1076,9 +1154,13 @@ function renderElementContent(
                   const span = spanAt(rIdx, cIdx);
                   if (!span) return null;
                   const style = tableCellStyle(el, rIdx, cIdx);
+                  const picked = Boolean(range && rIdx >= range.top && rIdx <= range.bottom && cIdx >= range.left && cIdx <= range.right);
+                  const typing = Boolean(tools?.editing && tools.active?.row === rIdx && tools.active.col === cIdx);
                   return (
                     <td
                       key={cIdx}
+                      data-cell={ctx.readOnly ? undefined : `${rIdx}:${cIdx}`}
+                      className={picked && !typing ? 'is-cell-selected' : undefined}
                       colSpan={span.colSpan > 1 ? span.colSpan : undefined}
                       rowSpan={span.rowSpan > 1 ? span.rowSpan : undefined}
                       style={{
@@ -1096,6 +1178,7 @@ function renderElementContent(
                       }}
                     >
                       {cell}
+                      {typing && tools && <TableCellEditor value={cell} onChange={tools.setText} onDone={tools.stopEdit} onTab={tools.tab} />}
                     </td>
                   );
                 })}

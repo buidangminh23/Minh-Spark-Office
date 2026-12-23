@@ -4,6 +4,7 @@ import { decodeXmlEntities } from './miniXml';
 import { cellName, relativeFormulaShift, sheetAxes, shiftFormula, tagAxis, unmoved, type ShiftContext, type ShiftTarget } from './sheetShift';
 import type { SheetData, SourcePackage, WorkbookData } from './sheetTypes';
 import { columnNumber } from './xlsxFormula';
+import { uniquePriorities } from './xlsxConditionalImport';
 import { readDataValidations } from './xlsxExtras';
 import { escapeXml, readAttribute, rebuildTable, shiftPart, shiftSheetChild, writeAttribute } from './xlsxRewrite';
 
@@ -191,7 +192,7 @@ const trimmedStyles = (styleSheet: string) => {
   return root && `${root}${styleSection(styleSheet, 'dxfs') ?? ''}${styleSection(styleSheet, 'tableStyles') ?? ''}</styleSheet>`;
 };
 
-export async function captureSourcePackage(zip: JSZip, data: WorkbookData): Promise<SourcePackage | undefined> {
+export async function captureSourcePackage(zip: JSZip, data: WorkbookData, displayed?: SourcePackage['displayed']): Promise<SourcePackage | undefined> {
   const paths = await worksheetPaths(zip);
   const sheets: Record<string, string> = {};
   data.sheetOrder.forEach((id, index) => {
@@ -208,7 +209,7 @@ export async function captureSourcePackage(zip: JSZip, data: WorkbookData): Prom
       kept.file(path, await file.async('uint8array'));
       continue;
     }
-    const xml = (await file.async('string')).replace(/<sheetData\b[^>]*>[\s\S]*<\/sheetData>/, '<sheetData/>');
+    const xml = uniquePriorities((await file.async('string')).replace(/<sheetData\b[^>]*>[\s\S]*<\/sheetData>/, '<sheetData/>'));
     positional ||= POSITIONAL_CHILD.test(xml);
     kept.file(path, xml);
   }
@@ -216,7 +217,7 @@ export async function captureSourcePackage(zip: JSZip, data: WorkbookData): Prom
   if (styles) kept.file(STYLES_PART, styles);
   const archive = await kept.generateAsync({ type: 'base64', compression: 'DEFLATE' });
   if (archive.length > MAX_ARCHIVE_CHARS) return undefined;
-  if (!positional) return { archive, sheets, order: paths };
+  if (!positional) return { archive, sheets, order: paths, ...(displayed && { displayed }) };
   const tagged: Record<string, [number, number]> = {};
   for (const id of data.sheetOrder) {
     const sheet = data.sheets[id];
@@ -224,7 +225,7 @@ export async function captureSourcePackage(zip: JSZip, data: WorkbookData): Prom
     tagAxis(sheet.columnData, sheet.columnCount);
     tagged[id] = [sheet.rowCount, sheet.columnCount];
   }
-  return { archive, sheets, order: paths, tagged };
+  return { archive, sheets, order: paths, tagged, ...(displayed && { displayed }) };
 }
 
 export class PartCopier {

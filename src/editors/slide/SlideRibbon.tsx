@@ -1,4 +1,6 @@
 import { resizeTable, updateTableHeader } from '../../lib/slideTable';
+import { TableRibbonGroups } from './SlideTableTools';
+import type { SlideTableTools } from './useSlideTableTools';
 import { useRef, useState } from 'react';
 import { FeatureMenu, type FeatureItem } from '../../components/FeatureMenu';
 import {
@@ -375,6 +377,7 @@ export type RibbonTab =
   | 'chart-design';
 
 interface SlideRibbonProps {
+  tableTools: SlideTableTools;
   fileName?: string;
   activeTab: RibbonTab;
   onTabChange: (tab: RibbonTab) => void;
@@ -505,6 +508,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
     selectedElement,
     onUpdateSelectedElement,
     onDeleteSelectedElement,
+    tableTools,
     selectionCount = 0,
     canGroup = false,
     canUngroup = false,
@@ -2975,6 +2979,8 @@ export function SlideRibbon(props: SlideRibbonProps) {
               </div>
               <div className="ppt-group-footer">Kiểu bảng</div>
             </div>
+
+            <TableRibbonGroups tools={tableTools} />
 
             {/* Rows & Columns Operations */}
             <div className="ppt-ribbon-group">

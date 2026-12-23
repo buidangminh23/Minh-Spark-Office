@@ -35,6 +35,10 @@
 .doc-editor .tiptap ins.track-insertion { color: var(--track-ins, #1e7b34); text-decoration-color: var(--track-ins, #1e7b34); }
 .doc-editor .tiptap del.track-deletion { color: var(--track-del, #b3261e); }
 .doc-editor .tiptap .track-format { border-bottom: 1px dotted #7c3aed; }
+.doc-editor .doc-paper .tiptap:not([data-markup='simple'], [data-markup='none'], [data-markup='original'], [data-markup-insdel='off']) :is(p, h1, h2, h3, h4, h5, h6):is([data-inserted-break], [data-deleted-break], :has(del[data-scope*='a' i]))::after { content: '¶'; margin-left: 2px; font-weight: 400; pointer-events: none; }
+.doc-editor .doc-paper .tiptap:not([data-markup='simple'], [data-markup='none'], [data-markup='original'], [data-markup-insdel='off']) :is(p, h1, h2, h3, h4, h5, h6)[data-inserted-break]::after { color: var(--track-ins, #1e7b34); text-decoration: underline; background: rgba(30, 123, 52, 0.07); }
+.doc-editor .doc-paper .tiptap:not([data-markup='simple'], [data-markup='none'], [data-markup='original'], [data-markup-insdel='off']) :is(p, h1, h2, h3, h4, h5, h6):is([data-deleted-break], :has(del[data-scope*='a' i]))::after { color: var(--track-del, #b3261e); text-decoration: line-through; background: rgba(179, 38, 30, 0.06); }
+.doc-editor .doc-paper .tiptap:not([data-markup='simple'], [data-markup='none'], [data-markup='original'], [data-markup-insdel='off']) :is(p, h1, h2, h3, h4, h5, h6):is([data-inserted-break], [data-deleted-break]):has(> br.ProseMirror-trailingBreak:only-child)::after { position: absolute; margin-top: -1lh; }
 
 .doc-editor .tiptap[data-markup='simple'] ins.track-insertion,
 .doc-editor .tiptap[data-markup='none'] ins.track-insertion,
@@ -44,7 +48,7 @@
 .doc-editor .tiptap[data-markup-insdel='off'] del.track-deletion { display: none; }
 .doc-editor .tiptap[data-markup='original'] ins.track-insertion { display: none; }
 .doc-editor .tiptap[data-markup='original'] del.track-deletion { color: inherit; background: none; text-decoration: none; }
-.doc-editor .tiptap[data-markup='simple'] :is(p, h1, h2, h3, h4, h5, h6):has(ins.track-insertion, del.track-deletion, .track-format) { box-shadow: -14px 0 0 -12px #b3261e; }
+.doc-editor .tiptap[data-markup='simple'] :is(p, h1, h2, h3, h4, h5, h6):is(:has(ins.track-insertion, del.track-deletion, .track-format), [data-inserted-break], [data-deleted-break]) { box-shadow: -14px 0 0 -12px #b3261e; }
 .doc-editor .tiptap[data-markup='simple'] .track-format,
 .doc-editor .tiptap[data-markup='none'] .track-format,
 .doc-editor .tiptap[data-markup='original'] .track-format,

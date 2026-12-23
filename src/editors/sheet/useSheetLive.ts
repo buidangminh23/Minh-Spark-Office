@@ -5,12 +5,13 @@ import type { Awareness } from 'y-protocols/awareness';
 import type { createUniver } from '@univerjs/presets';
 import type { CellStyle, CellValue, WorkbookData } from '../../lib/sheetTypes';
 import type { SheetContent } from '../../lib/storage';
-import { parseJson, readFlat, writeFlat } from '../../lib/live/flatSync';
-import { flattenWorkbook, onlyCellChanges, SHEET_MAP, unflattenWorkbook, type CellChange } from '../../lib/live/sheetSync';
+import { parseJson, readFlat, type FlatState } from '../../lib/live/flatSync';
+import { writeLocalChanges } from '../../lib/live/localChanges';
+import { cellKey, flattenWorkbook, isStyleKey, mergeSheetText, onlyCellChanges, SHEET_MAP, staleCells, styleKeyOfCell, unflattenWorkbook, type CellChange } from '../../lib/live/sheetSync';
 import { readRemotePresence, useLocalUser, type LiveUser } from '../../lib/live/presence';
 import { getLanguage } from '../../lib/i18n/language';
 import { restoreAuthoredRowHeights } from './fitWrappedRows';
-import { usesVietnameseNumbers, withLocalizedFilters } from './sheetUiHelpers';
+import { usesVietnameseNumbers, withLocalizedFilters, withoutFilteredRowFlags } from './sheetUiHelpers';
 
 type UniverApi = ReturnType<typeof createUniver>['univerAPI'];
 type Disposable = { dispose: () => void };
@@ -69,13 +70,24 @@ function applyCells(api: UniverApi, map: Y.Map<unknown>, cells: CellChange[]) {
   return true;
 }
 
+function rememberCells(api: UniverApi, base: FlatState, cells: CellChange[]) {
+  const workbook = api.getActiveWorkbook();
+  if (!workbook) return;
+  for (const { sheetId, row, column } of cells) {
+    const cell = workbook.getSheetBySheetId(sheetId)?.getSheet().getCellRaw(row, column);
+    const key = cellKey(sheetId, row, column);
+    if (cell && Object.keys(cell).length) base.set(key, JSON.stringify(cell));
+    else base.delete(key);
+  }
+}
+
 export function reloadLiveWorkbook(api: Pick<UniverApi, 'getActiveWorkbook' | 'disposeUnit' | 'createWorkbook'>, workbook: WorkbookData, release: () => void) {
   const current = api.getActiveWorkbook();
   const activeSheet = current?.getActiveSheet()?.getSheetId();
   release();
   if (current) api.disposeUnit(current.getId());
   const snapshot = workbook as Parameters<typeof withLocalizedFilters>[0];
-  api.createWorkbook(withLocalizedFilters(snapshot, usesVietnameseNumbers(snapshot.locale, getLanguage())) as never);
+  api.createWorkbook(withLocalizedFilters(withoutFilteredRowFlags(snapshot), usesVietnameseNumbers(snapshot.locale, getLanguage())) as never);
   if (activeSheet && workbook.sheets[activeSheet]) api.getActiveWorkbook()?.getSheetBySheetId(activeSheet)?.activate();
 }
 
@@ -98,19 +110,25 @@ export function useSheetLive(options: {
   releaseRef.current = options.onBeforeReload;
   const applying = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const synced = useRef<{ ydoc: Y.Doc; state: FlatState } | null>(null);
+
+  const currentState = useCallback((): FlatState | null => {
+    const workbook = apiRef.current?.getActiveWorkbook();
+    if (!workbook || !ydoc) return null;
+    const extras = parseJson<Omit<SheetContent, 'kind' | 'workbook'>>(ydoc.getMap(SHEET_MAP).get('x') as string | undefined) ?? {};
+    const snapshot = workbook.save() as unknown as WorkbookData;
+    Object.values(snapshot.sheets).forEach(restoreAuthoredRowHeights);
+    return flattenWorkbook(snapshot, extras);
+  }, [ydoc, apiRef]);
 
   const flush = useCallback(() => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-    const api = apiRef.current;
-    if (!ydoc || readOnly || !api) return;
-    const workbook = api.getActiveWorkbook();
-    if (!workbook) return;
-    const map = ydoc.getMap(SHEET_MAP);
-    const extras = parseJson<Omit<SheetContent, 'kind' | 'workbook'>>(map.get('x') as string | undefined) ?? {};
-    const snapshot = workbook.save() as unknown as WorkbookData;
-    Object.values(snapshot.sheets).forEach(restoreAuthoredRowHeights);
-    writeFlat(map, flattenWorkbook(snapshot, extras), LOCAL_ORIGIN);
-  }, [ydoc, readOnly, apiRef]);
+    if (!ydoc || readOnly || synced.current?.ydoc !== ydoc) return;
+    const local = currentState();
+    if (!local) return;
+    writeLocalChanges(ydoc.getMap(SHEET_MAP), synced.current.state, local, LOCAL_ORIGIN, { merge: mergeSheetText, keep: isStyleKey, require: styleKeyOfCell });
+    synced.current = { ydoc, state: local };
+  }, [ydoc, readOnly, currentState]);
 
   useLocalUser(awareness ?? null, live?.user ?? null);
 
@@ -143,13 +161,24 @@ export function useSheetLive(options: {
     const reload = () => {
       retry = null;
       if (editingRef.current) { retry = setTimeout(reload, RELOAD_RETRY_MS); return; }
+      if (timer.current) flush();
       const content = unflattenWorkbook(readFlat(map));
       if (!content) return;
       applying.current = true;
       try {
         reloadLiveWorkbook(api, content.workbook, releaseRef.current);
       } finally { applying.current = false; }
+      const state = currentState();
+      if (state) synced.current = { ydoc, state };
       reloadedRef.current(api);
+    };
+    const show = (cells: CellChange[]) => {
+      if (!cells.length) return;
+      applying.current = true;
+      let done = false;
+      try { done = applyCells(api, map, cells); } finally { applying.current = false; }
+      if (!done) reload();
+      else if (synced.current) rememberCells(api, synced.current.state, cells);
     };
     const pull = (event: Y.YMapEvent<unknown>, transaction: Y.Transaction) => {
       if (transaction.origin === LOCAL_ORIGIN) return;
@@ -159,19 +188,24 @@ export function useSheetLive(options: {
       if (retry) return;
       if (cells) {
         pending.clear();
-        if (!cells.length) return;
-        applying.current = true;
-        let done = false;
-        try { done = applyCells(api, map, cells); } finally { applying.current = false; }
-        if (!done) reload();
+        show(cells);
         return;
       }
       pending.clear();
       reload();
     };
+    if (synced.current?.ydoc !== ydoc) {
+      const state = currentState();
+      if (state) {
+        synced.current = { ydoc, state };
+        const missed = map.size ? staleCells(state, readFlat(map)) : [];
+        if (missed) show(missed);
+        else reload();
+      }
+    } else if (!readOnly && !timer.current) timer.current = setTimeout(flush, WRITE_DELAY_MS);
     map.observe(pull);
     return () => { map.unobserve(pull); if (retry) clearTimeout(retry); };
-  }, [ydoc, apiRef, epoch, editingRef, flush]);
+  }, [ydoc, apiRef, epoch, editingRef, readOnly, flush, currentState]);
 
   useEffect(() => {
     const api = apiRef.current;

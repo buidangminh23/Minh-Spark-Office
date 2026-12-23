@@ -1,3 +1,4 @@
+import { uid } from '../../lib/workbookBasics';
 import {
   AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart, ArrowDownAZ, BetweenHorizontalStart, Brush, ClipboardPaste,
   Columns2, Columns3, Copy, Eraser, FileImage, FileType2, Highlighter, IndentDecrease, IndentIncrease, LayoutTemplate, List, ListOrdered,
@@ -89,7 +90,7 @@ export function SlideGroupExtras() {
   const sections = x.presentation.sections ?? [];
   const sectionOfCurrent = sections.find((sec) => sec.id === x.currentSlide.sectionId);
   const addSection = () => {
-    const id = `sec-${Date.now()}`;
+    const id = uid('sec');
     x.commit((p) => {
       const list = [...(p.sections ?? [])];
       list.push({ id, name: `Phần ${list.length + 1}` });

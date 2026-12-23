@@ -13,8 +13,8 @@ const DRAWN_TEXT_LIMIT = 120;
 const MAX_DEPTH = 12;
 const CHAR_WIDTH = 0.52;
 const TEXT_FRAMES = /^(rect|roundRect|snip\w*Rect|round\w*Rect|flowChartProcess|flowChartAlternateProcess)$/;
-const SHAPE_NODES = new Set(['wsp', 'sp', 'cxnSp']);
-const GROUP_NODES = new Set(['wgp', 'grpSp', 'wpc', 'spTree']);
+export const SHAPE_NODES = new Set(['wsp', 'sp', 'cxnSp']);
+export const GROUP_NODES = new Set(['wgp', 'grpSp', 'wpc', 'spTree']);
 
 type Matrix = [number, number, number, number, number, number];
 type Point = [number, number];
@@ -39,14 +39,40 @@ export interface DrawnShape {
   texts: DrawnText[];
 }
 
-interface Canvas {
+export interface DrawnLine {
+  text: string;
+  size: number;
+  align: string;
+  bold: boolean;
+  italic: boolean;
+  color?: string;
+}
+
+export interface TextArea {
+  member: number;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  angle: number;
+  padding: [number, number, number, number];
+  anchor: string;
+  grows: boolean;
+  color: string;
+}
+
+export interface Canvas {
   single: boolean;
   parts: string[];
   labels: string[];
   texts: DrawnText[];
   bounds: Bounds;
   definitions: number;
+  areas?: TextArea[];
+  written?: Map<number, DrawnLine[]>;
 }
+
+export type DrawNode = XmlNode & { source?: Element };
 
 interface Frame {
   width: number;
@@ -54,25 +80,26 @@ interface Frame {
 }
 
 const escapeXml = (value: string) => value.replace(/[&<>"]/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char] ?? char);
-const svgUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg).replace(/'/g, '%27')}`;
-const elementsOf = (el: Element | undefined | null) => (el ? Array.from(el.children) : []);
-const childElement = (el: Element | undefined | null, name: string) => elementsOf(el).find((node) => node.localName === name);
-const allElements = (el: Element, name: string) => Array.from(el.getElementsByTagNameNS('*', name));
+export const svgUrl = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg).replace(/'/g, '%27')}`;
+export const elementsOf = (el: Element | undefined | null) => (el ? Array.from(el.children) : []);
+export const childElement = (el: Element | undefined | null, name: string) => elementsOf(el).find((node) => node.localName === name);
+export const allElements = (el: Element, name: string) => Array.from(el.getElementsByTagNameNS('*', name));
 const wordValue = (el: Element | undefined) => (el ? el.getAttribute('w:val') ?? el.getAttribute('val') : null);
-const round = (value: number) => Math.round(value * 100) / 100 || 0;
+export const round = (value: number) => Math.round(value * 100) / 100 || 0;
 
-function toXmlNode(el: Element): XmlNode {
+export function toXmlNode(el: Element): DrawNode {
   const attrs: Record<string, string> = {};
   for (const item of Array.from(el.attributes)) attrs[item.namespaceURI === REL_NS ? `r:${item.localName}` : item.name] = item.value;
   return {
     name: el.namespaceURI === DRAWING_NS ? `a:${el.localName}` : el.localName,
     attrs,
-    children: elementsOf(el).map(toXmlNode),
+    children: el.localName === 'txbxContent' ? [] : elementsOf(el).map(toXmlNode),
     text: '',
+    ...(el.localName === 'txbxContent' || el.localName === 'txBody' ? { source: el } : {}),
   };
 }
 
-const multiply = (outer: Matrix, inner: Matrix): Matrix => [
+export const multiply = (outer: Matrix, inner: Matrix): Matrix => [
   outer[0] * inner[0] + outer[2] * inner[1],
   outer[1] * inner[0] + outer[3] * inner[1],
   outer[0] * inner[2] + outer[2] * inner[3],
@@ -83,7 +110,7 @@ const multiply = (outer: Matrix, inner: Matrix): Matrix => [
 
 const project = (matrix: Matrix, x: number, y: number): Point => [matrix[0] * x + matrix[2] * y + matrix[4], matrix[1] * x + matrix[3] * y + matrix[5]];
 
-function boxMatrix(xfrm: XmlNode | undefined, x: number, y: number, { width, height }: Frame): Matrix {
+export function boxMatrix(xfrm: XmlNode | undefined, x: number, y: number, { width, height }: Frame): Matrix {
   const angle = ((Number(xfrm?.attrs.rot) || 0) / 60000) * (Math.PI / 180);
   const mirror = (name: string) => (['1', 'true'].includes(xfrm?.attrs[name] ?? '') ? -1 : 1);
   const [flipX, flipY, cos, sin] = [mirror('flipH'), mirror('flipV'), Math.cos(angle), Math.sin(angle)];
@@ -122,8 +149,9 @@ const paragraphText = (paragraph: Element) =>
   }).join('');
 
 const paragraphsOf = (content: Element) => (/^(txbxContent|txBody)$/.test(content.localName) ? allElements(content, 'p') : []);
-const shapeText = (content: Element) => paragraphsOf(content).map(paragraphText).join('\n').trim();
-const isComplex = (content: Element, text: string) => text.length > DRAWN_TEXT_LIMIT || ['tbl', 'drawing', 'pict', 'object', 'numPr'].some((name) => allElements(content, name).length > 0);
+export const shapeText = (content: Element) => paragraphsOf(content).map(paragraphText).join('\n').trim();
+export const isComplexText = (text: string) => text.length > DRAWN_TEXT_LIMIT;
+export const isComplex = (content: Element, text: string) => isComplexText(text) || ['tbl', 'drawing', 'pict', 'object', 'numPr'].some((name) => allElements(content, name).length > 0);
 
 function wrapLine(line: string, limit: number): string[] {
   const lines: string[] = [];
@@ -137,8 +165,8 @@ function wrapLine(line: string, limit: number): string[] {
   return current ? [...lines, current] : lines;
 }
 
-function textLines(content: Element, room: number, fallback: string, color: ColorContext) {
-  return paragraphsOf(content).flatMap((paragraph) => {
+function linesOf(content: Element, color: ColorContext): DrawnLine[] {
+  return paragraphsOf(content).map((paragraph) => {
     const style = childElement(allElements(paragraph, 'r')[0], 'rPr');
     const drawing = style?.namespaceURI === DRAWING_NS ? toXmlNode(style) : undefined;
     const enabled = (name: string) => {
@@ -151,42 +179,58 @@ function textLines(content: Element, room: number, fallback: string, color: Colo
     const drawn = drawing && readFill(drawing, color);
     const properties = childElement(paragraph, 'pPr');
     const align = properties?.getAttribute('algn') ?? wordValue(childElement(properties, 'jc')) ?? 'left';
-    const size = points * PX_PER_PT;
-    const limit = Math.max(4, Math.floor(room / (size * CHAR_WIDTH)));
-    const lines = paragraphText(paragraph).split('\n').flatMap((line) => wrapLine(line, limit));
-    return (lines.length ? lines : ['']).map((line) => ({
-      line,
-      size,
-      align: /^(ctr|center|both|just|distribute)$/.test(align) ? 'middle' : /^(r|right|end)$/.test(align) ? 'end' : 'start',
+    return {
+      text: paragraphText(paragraph),
+      size: points * PX_PER_PT,
+      align,
       bold: enabled('b'),
       italic: enabled('i'),
-      color: own && /^[0-9a-f]{6}$/i.test(own) ? `#${own}` : drawn?.kind === 'solid' ? css(drawn.color) : fallback,
-    }));
+      color: own && /^[0-9a-f]{6}$/i.test(own) ? `#${own}` : drawn?.kind === 'solid' ? css(drawn.color) : undefined,
+    };
   });
 }
 
-function drawText(canvas: Canvas, content: Element, body: XmlNode | undefined, matrix: Matrix, frame: Frame, inset: Inset | undefined, fallback: string, context: DrawingContext) {
-  const scale = 1 / EMU_PER_PX;
-  const margin = (name: string, standard: number) => Number(body?.attrs[name] ?? standard) * scale || 0;
+const wrappedLines = (paragraphs: DrawnLine[], room: number) => paragraphs.flatMap((item) => {
+  const limit = Math.max(4, Math.floor(room / (item.size * CHAR_WIDTH)));
+  const lines = item.text.split('\n').flatMap((line) => wrapLine(line, limit));
+  const align = /^(ctr|center|both|just|distribute|justify)$/.test(item.align) ? 'middle' : /^(r|right|end)$/.test(item.align) ? 'end' : 'start';
+  return (lines.length ? lines : ['']).map((line) => ({ ...item, line, align }));
+});
+
+function textArea(body: XmlNode | undefined, matrix: Matrix, frame: Frame, inset: Inset | undefined, color: string, member: number): TextArea {
+  const margin = (name: string, standard: number) => Number(body?.attrs[name] ?? standard) / EMU_PER_PX || 0;
   const width = frame.width * Math.hypot(matrix[0], matrix[1]);
   const height = frame.height * Math.hypot(matrix[2], matrix[3]);
-  const left = ((inset?.left ?? 0) / 100) * width + margin('lIns', 91440);
-  const right = width - ((inset?.right ?? 0) / 100) * width - margin('rIns', 91440);
-  const top = ((inset?.top ?? 0) / 100) * height + margin('tIns', 45720);
-  const bottom = height - ((inset?.bottom ?? 0) / 100) * height - margin('bIns', 45720);
-  const lines = textLines(content, right - left, fallback, context.color);
-  const total = lines.reduce((sum, item) => sum + item.size * 1.2, 0);
-  const anchor = body?.attrs.anchor ?? 't';
-  let y = anchor === 'ctr' ? (top + bottom - total) / 2 : anchor === 'b' ? bottom - total : top;
-  const center = project(matrix, frame.width / 2, frame.height / 2);
+  const [x, y] = project(matrix, frame.width / 2, frame.height / 2);
   const mirrored = matrix[0] * matrix[3] - matrix[1] * matrix[2] < 0;
-  const angle = mirrored ? 0 : round((Math.atan2(matrix[1], matrix[0]) * 180) / Math.PI);
-  const place = `translate(${round(center[0])} ${round(center[1])})${angle ? ` rotate(${angle})` : ''} translate(${round(-width / 2)} ${round(-height / 2)})`;
+  const side = (share: number | undefined, whole: number, pad: number) => round(((share ?? 0) / 100) * whole + pad);
+  return {
+    member,
+    left: round(x - width / 2),
+    top: round(y - height / 2),
+    width: round(width),
+    height: round(height),
+    angle: mirrored ? 0 : round((Math.atan2(matrix[1], matrix[0]) * 180) / Math.PI),
+    padding: [side(inset?.top, height, margin('tIns', 45720)), side(inset?.right, width, margin('rIns', 91440)), side(inset?.bottom, height, margin('bIns', 45720)), side(inset?.left, width, margin('lIns', 91440))],
+    anchor: body?.attrs.anchor ?? 't',
+    grows: Boolean(child(body, 'a:spAutoFit')),
+    color,
+  };
+}
+
+function drawText(canvas: Canvas, paragraphs: DrawnLine[], area: TextArea) {
+  const { width, height, angle, anchor } = area;
+  const [top, , , left] = area.padding;
+  const [right, bottom] = [width - area.padding[1], height - area.padding[2]];
+  const lines = wrappedLines(paragraphs, right - left);
+  const total = lines.reduce((sum, item) => sum + item.size * 1.2, 0);
+  let y = anchor === 'ctr' ? (top + bottom - total) / 2 : anchor === 'b' ? bottom - total : top;
+  const place = `translate(${round(area.left + width / 2)} ${round(area.top + height / 2)})${angle ? ` rotate(${angle})` : ''} translate(${round(-width / 2)} ${round(-height / 2)})`;
   const drawn = lines.map((item) => {
     y += item.size * 1.2;
     if (!item.line) return '';
     const x = item.align === 'middle' ? (left + right) / 2 : item.align === 'end' ? right : left;
-    return `<text x="${round(x)}" y="${round(y - item.size * 0.28)}" text-anchor="${item.align}" font-size="${round(item.size)}" fill="${item.color}"${item.bold ? ' font-weight="700"' : ''}${item.italic ? ' font-style="italic"' : ''}>${escapeXml(item.line)}</text>`;
+    return `<text x="${round(x)}" y="${round(y - item.size * 0.28)}" text-anchor="${item.align}" font-size="${round(item.size)}" fill="${escapeXml(item.color ?? area.color)}"${item.bold ? ' font-weight="700"' : ''}${item.italic ? ' font-style="italic"' : ''}>${escapeXml(item.line)}</text>`;
   }).join('');
   if (drawn) canvas.parts.push(`<g transform="${place}" font-family="Calibri, Arial, sans-serif">${drawn}</g>`);
 }
@@ -196,7 +240,7 @@ function imageMarkup(src: string, matrix: Matrix, frame: Frame): string {
   return `<image href="${escapeXml(src)}" width="1" height="1" preserveAspectRatio="none" transform="matrix(${values.map((value) => Math.round(value * 1e4) / 1e4).join(' ')})"/>`;
 }
 
-function shapeLine(properties: XmlNode | undefined, style: XmlNode | undefined, color: ColorContext): (Line & { color: NonNullable<Line['color']> }) | undefined {
+export function shapeLine(properties: XmlNode | undefined, style: XmlNode | undefined, color: ColorContext): (Line & { color: NonNullable<Line['color']> }) | undefined {
   const reference = child(style, 'a:lnRef');
   const index = Number(reference?.attrs.idx) || 0;
   const themed = readColor(reference, color);
@@ -207,14 +251,21 @@ function shapeLine(properties: XmlNode | undefined, style: XmlNode | undefined, 
   return { color: paint, width, dash: own?.dash, head: Boolean(own?.head), tail: Boolean(own?.tail), none: false };
 }
 
-function shapeFill(properties: XmlNode | undefined, style: XmlNode | undefined, color: ColorContext): Fill | undefined {
+export function shapeFill(properties: XmlNode | undefined, style: XmlNode | undefined, color: ColorContext): Fill | undefined {
   const reference = child(style, 'a:fillRef');
   const themed = readColor(reference, color);
   return readFill(properties, color, themed) ?? (themed && Number(reference?.attrs.idx) > 0 ? { kind: 'solid', color: themed } : undefined);
 }
 
-function drawShape(source: Element, matrix: Matrix, frame: Frame, canvas: Canvas, context: DrawingContext) {
-  const node = toXmlNode(source);
+const contentOf = (node: DrawNode): Element | undefined => {
+  for (const item of node.children as DrawNode[]) {
+    const found = item.source ?? (localName(item.name) === 'txbx' ? contentOf(item) : undefined);
+    if (found) return found;
+  }
+  return undefined;
+};
+
+function drawShape(node: DrawNode, matrix: Matrix, frame: Frame, canvas: Canvas, context: DrawingContext) {
   const part = (name: string) => node.children.find((item) => localName(item.name) === name);
   const [properties, style] = [part('spPr'), part('style')];
   const fill = shapeFill(properties, style, context.color);
@@ -222,7 +273,7 @@ function drawShape(source: Element, matrix: Matrix, frame: Frame, canvas: Canvas
   const preset = child(properties, 'a:prstGeom');
   const custom = customGeometry(child(properties, 'a:custGeom'), frame.width, frame.height);
   const geometry = custom ?? presetGeometry(preset?.attrs.prst ?? 'rect', frame.width, frame.height, readAdjustments(preset));
-  const content = allElements(source, 'txbxContent')[0] ?? childElement(source, 'txBody');
+  const content = contentOf(node);
   const text = content ? shapeText(content) : '';
   const wordContent = content?.localName === 'txbxContent';
   const frameLike = !custom && TEXT_FRAMES.test(preset?.attrs.prst ?? 'rect');
@@ -273,48 +324,52 @@ function drawShape(source: Element, matrix: Matrix, frame: Frame, canvas: Canvas
     canvas.parts.push(`<path d="${d}" fill="${own}" fill-rule="evenodd"${overlay ? '' : edge}/>`);
     if (overlay) canvas.parts.push(`<path d="${d}" fill="${overlay}" fill-rule="evenodd"${edge}/>`);
   }
-  if (content && text && !framed) {
-    canvas.labels.push(text);
+  const member = Number(node.attrs.member) || 0;
+  const written = canvas.written?.get(member);
+  if (member || (content && text && !framed)) {
     const fontColor = readColor(child(style, 'a:fontRef'), context.color);
-    drawText(canvas, content, part('bodyPr') ?? child(part('txBody'), 'a:bodyPr'), matrix, frame, geometry?.text, fontColor ? css(fontColor) : '#000000', context);
+    const area = textArea(part('bodyPr') ?? child(part('txBody'), 'a:bodyPr'), matrix, frame, geometry?.text, fontColor ? css(fontColor) : '#000000', member);
+    if (member) canvas.areas?.push(area);
+    if (text) canvas.labels.push(text);
+    if (written) drawText(canvas, written, area);
+    else if (content && !member) drawText(canvas, linesOf(content, context.color), area);
   }
 }
 
-function drawPicture(source: Element, matrix: Matrix, frame: Frame, canvas: Canvas, context: DrawingContext) {
-  const blip = allElements(source, 'blip')[0];
-  const id = blip?.getAttributeNS(REL_NS, 'embed') || blip?.getAttribute('r:embed');
+function drawPicture(source: XmlNode, matrix: Matrix, frame: Frame, canvas: Canvas, context: DrawingContext) {
+  const id = child(source.children.find((item) => localName(item.name) === 'blipFill'), 'a:blip')?.attrs['r:embed'];
   const src = id ? context.media(id) : undefined;
   if (!src) return;
   for (const [x, y] of [[0, 0], [frame.width, 0], [0, frame.height], [frame.width, frame.height]]) grow(canvas, project(matrix, x, y), 0);
   canvas.parts.push(imageMarkup(src, matrix, frame));
 }
 
-function drawMember(source: Element, parent: Matrix, canvas: Canvas, context: DrawingContext, depth: number) {
+const partOf = (node: XmlNode, name: string) => node.children.find((item) => localName(item.name) === name);
+
+function drawMember(source: DrawNode, parent: Matrix, canvas: Canvas, context: DrawingContext, depth: number) {
   if (depth > MAX_DEPTH) return;
-  const group = GROUP_NODES.has(source.localName);
-  const transform = childElement(childElement(source, group ? 'grpSpPr' : 'spPr'), 'xfrm');
-  const xfrm = transform && toXmlNode(transform);
+  const group = GROUP_NODES.has(source.name);
+  const xfrm = child(partOf(source, group ? 'grpSpPr' : 'spPr'), 'a:xfrm');
   const [x, y] = pairOf(child(xfrm, 'a:off'), 'x', 'y');
   const [width, height] = pairOf(child(xfrm, 'a:ext'), 'cx', 'cy');
   const frame = { width, height };
   const matrix = multiply(parent, boxMatrix(xfrm, x, y, frame));
   if (group) drawGroup(source, matrix, frame, canvas, context, depth);
-  else if (source.localName === 'pic') drawPicture(source, matrix, frame, canvas, context);
+  else if (source.name === 'pic') drawPicture(source, matrix, frame, canvas, context);
   else drawShape(source, matrix, frame, canvas, context);
 }
 
-function drawGroup(source: Element, matrix: Matrix, frame: Frame, canvas: Canvas, context: DrawingContext, depth: number) {
-  const transform = childElement(childElement(source, 'grpSpPr'), 'xfrm');
-  const xfrm = transform && toXmlNode(transform);
+function drawGroup(source: DrawNode, matrix: Matrix, frame: Frame, canvas: Canvas, context: DrawingContext, depth: number) {
+  const xfrm = child(partOf(source, 'grpSpPr'), 'a:xfrm');
   const [chX, chY] = pairOf(child(xfrm, 'a:chOff'), 'x', 'y');
   const [chW, chH] = pairOf(child(xfrm, 'a:chExt'), 'cx', 'cy');
   const inner: Matrix = chW && chH ? multiply([frame.width / chW, 0, 0, frame.height / chH, 0, 0], [1, 0, 0, 1, -chX, -chY]) : [1, 0, 0, 1, 0, 0];
-  for (const member of elementsOf(source)) {
-    if (GROUP_NODES.has(member.localName) || SHAPE_NODES.has(member.localName) || member.localName === 'pic') drawMember(member, multiply(matrix, inner), canvas, context, depth + 1);
+  for (const member of source.children) {
+    if (GROUP_NODES.has(member.name) || SHAPE_NODES.has(member.name) || member.name === 'pic') drawMember(member, multiply(matrix, inner), canvas, context, depth + 1);
   }
 }
 
-function placement(holder: Element, width: number, [left, top]: Point, context: DrawingContext): { attributes: string; align: 'left' | 'center' | 'right' } {
+export function placement(holder: Element, width: number, [left, top]: Point, context: DrawingContext): { attributes: string; align: 'left' | 'center' | 'right' } {
   if (holder.localName !== 'anchor') return { attributes: '', align: 'center' };
   const axis = (name: string) => {
     const node = childElement(holder, name);
@@ -352,6 +407,23 @@ export function picturePlacement(drawing: Element, context: DrawingContext): str
   return `${holder ? placement(holder, width, [0, 0], context).attributes : ''}${turned ? ` data-rotate="${round(turned)}"` : ''}${flipped('flipH') ? ' data-flip-h="true"' : ''}${flipped('flipV') ? ' data-flip-v="true"' : ''}`;
 }
 
+export function drawRoot(root: DrawNode, frame: Frame, canvas: Canvas, context: DrawingContext) {
+  const xfrm = child(partOf(root, canvas.single ? 'spPr' : 'grpSpPr'), 'a:xfrm');
+  const matrix = multiply([1 / EMU_PER_PX, 0, 0, 1 / EMU_PER_PX, 0, 0], boxMatrix(xfrm, 0, 0, frame));
+  if (canvas.single) drawShape(root, matrix, frame, canvas, context);
+  else drawGroup(root, matrix, frame, canvas, context, 0);
+}
+
+export const blankCanvas = (single: boolean): Canvas => ({ single, parts: [], labels: [], texts: [], bounds: [Infinity, Infinity, -Infinity, -Infinity], definitions: 0 });
+
+export const svgMarkup = ([left, top]: Point, [w, h]: Point, parts: string[]) => `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${left} ${top} ${w} ${h}">${parts.join('')}</svg>`;
+
+export function drawnBounds({ bounds }: Canvas): { corner: Point; size: Point } | undefined {
+  if (!Number.isFinite(bounds[0])) return undefined;
+  const [left, top] = [Math.floor(bounds[0]), Math.floor(bounds[1])];
+  return { corner: [left, top], size: [Math.max(1, Math.ceil(bounds[2]) - left), Math.max(1, Math.ceil(bounds[3]) - top)] };
+}
+
 export function drawingShapes(drawing: Element, context: DrawingContext): DrawnShape | undefined {
   const holder = elementsOf(drawing).find((node) => node.localName === 'anchor' || node.localName === 'inline');
   const data = childElement(childElement(holder, 'graphic'), 'graphicData');
@@ -363,20 +435,17 @@ export function drawingShapes(drawing: Element, context: DrawingContext): DrawnS
   const extent = childElement(holder, 'extent');
   const frame = { width: Number(extent?.getAttribute('cx')) || 0, height: Number(extent?.getAttribute('cy')) || 0 };
   const single = SHAPE_NODES.has(root.localName);
-  const canvas: Canvas = { single, parts: [], labels: [], texts: [], bounds: [Infinity, Infinity, -Infinity, -Infinity], definitions: 0 };
-  const transform = childElement(childElement(root, single ? 'spPr' : 'grpSpPr'), 'xfrm');
-  const matrix = multiply([1 / EMU_PER_PX, 0, 0, 1 / EMU_PER_PX, 0, 0], boxMatrix(transform && toXmlNode(transform), 0, 0, frame));
-  if (single) drawShape(root, matrix, frame, canvas, context);
-  else drawGroup(root, matrix, frame, canvas, context, 0);
+  const canvas = blankCanvas(single);
+  drawRoot(toXmlNode(root), frame, canvas, context);
 
   const width = frame.width / EMU_PER_PX;
   const percent = Math.round((width / Math.max(1, context.contentWidth)) * 100);
   const size = single && percent > 0 && percent < 92 ? ` data-align="${placement(holder, width, [0, 0], context).align}" data-boxWidth="${Math.max(15, percent)}"` : '';
   const texts = canvas.texts.map((item) => ({ ...item, attributes: `${item.attributes}${size}` }));
-  if (!canvas.parts.length || !Number.isFinite(canvas.bounds[0])) return { html: '', texts };
-  const [left, top] = [Math.floor(canvas.bounds[0]), Math.floor(canvas.bounds[1])];
-  const [w, h] = [Math.max(1, Math.ceil(canvas.bounds[2]) - left), Math.max(1, Math.ceil(canvas.bounds[3]) - top)];
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="${left} ${top} ${w} ${h}">${canvas.parts.join('')}</svg>`;
+  const drawn = drawnBounds(canvas);
+  if (!canvas.parts.length || !drawn) return { html: '', texts };
+  const { corner: [left, top], size: [w, h] } = drawn;
+  const svg = svgMarkup([left, top], [w, h], canvas.parts);
   const label = canvas.labels.join(' ').replace(/\s+/g, ' ').trim();
   const alt = info?.getAttribute('descr') || label || info?.getAttribute('title') || info?.getAttribute('name') || '';
   return { html: `<img src="${svgUrl(svg)}" alt="${escapeXml(alt)}" width="${w}" height="${h}"${placement(holder, width, [left, top], context).attributes}>`, texts };

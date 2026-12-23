@@ -1,3 +1,4 @@
+import { uid } from '../../lib/workbookBasics';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Sparkles,
@@ -149,7 +150,7 @@ export function SlideAiModal({
         s4.elements = [
           s4.elements[0],
           {
-            id: `el-chart-${Date.now()}`,
+            id: uid('el-chart'),
             type: 'chart',
             chartType: 'column',
             chartTitle: `Mục tiêu tăng trưởng chỉ số KPI "${prompt.slice(0, 25)}"`,
@@ -173,7 +174,7 @@ export function SlideAiModal({
         s5.elements = [
           s5.elements[0],
           {
-            id: `el-smartart-${Date.now()}`,
+            id: uid('el-smartart'),
             type: 'smartart',
             x: 8,
             y: 26,
@@ -281,7 +282,7 @@ export function SlideAiModal({
         break;
       case 'code': {
         const newEl: SlideElement = {
-          id: `code-${Date.now()}`,
+          id: uid('code'),
           type: 'code',
           x: 15,
           y: 25,
@@ -296,7 +297,7 @@ export function SlideAiModal({
       }
       case 'math': {
         const newEl: SlideElement = {
-          id: `math-${Date.now()}`,
+          id: uid('math'),
           type: 'math',
           x: 20,
           y: 35,
@@ -310,7 +311,7 @@ export function SlideAiModal({
       }
       case 'chart': {
         const newEl: SlideElement = {
-          id: `chart-${Date.now()}`,
+          id: uid('chart'),
           type: 'chart',
           chartType: 'column',
           chartTitle: 'Chỉ Số Tăng Trưởng Doanh Nghiệp',

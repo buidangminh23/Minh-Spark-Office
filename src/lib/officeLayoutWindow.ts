@@ -139,6 +139,7 @@ function start() {
       if (!bytes?.byteLength || bytes.byteLength > 200 * 1024 * 1024) throw new Error('Bộ chuyển đổi chưa tạo được tệp trong giới hạn 200 MB.');
       if (binaryFormat === 'doc' && /^do[ct][xm]$/.test(sourceExt)) bytes = await (await import('./docShapeTypes')).keepNativeDocShapes(bytes, source).catch(() => bytes!);
       if (outputFormat === 'rtf' && /^do[ct][xm]$/.test(sourceExt)) bytes = await (await import('./docShapeTypes')).keepNativeRtfShapes(bytes, written).catch(() => bytes!);
+      if (binaryFormat === 'xls') bytes = await (await import('./xlsEngineSource')).repairEngineXls(bytes);
       if (outputFormat === 'dot' || outputFormat === 'xlt') bytes = await (await import('./legacyOfficeTemplates')).createLegacyTemplate(bytes, outputFormat);
       if (outputFormat === 'xlsx') bytes = await (await import('./xlsxEngineRepair')).repairEngineXlsx(bytes);
       if (['odt', 'fodt', 'odp', 'fodp'].includes(outputFormat)) bytes = await (await import('./odfShapeRepair')).repairEngineOdf(bytes, outputFormat);

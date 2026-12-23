@@ -358,7 +358,9 @@ import {
   extractFormulaRefs,
   usesVietnameseNumbers,
   replacedDecimalText,
+  withFilteredRowsHidden,
   withLocalizedFilters,
+  withoutFilteredRowFlags,
   compareSortCells,
   copySheetName,
   replaceActiveWorkbook,
@@ -471,6 +473,10 @@ import { nextFontSize, SHEET_FONT_SIZES } from '../../lib/fontSizeStep';
 import ComboBox from '../../components/ComboBox';
 import WatermarkDialog from '../../components/WatermarkDialog';
 import { normalizeWatermark, watermarkCss } from '../../lib/watermark';
+import { useLiveFields } from '../../lib/live/useLiveFields';
+import { SHEET_FIELD_MAP } from '../../lib/live/sheetSync';
+import { uid } from '../../lib/workbookBasics';
+import { attachTouchPan } from './sheetTouchPan';
 import { useSheetLive, type SheetLiveBinding } from './useSheetLive';
 import { isShareableFileId, requestTeamShare } from '../../lib/teamShare';
 
@@ -1443,7 +1449,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     return { ranges: model.getArrayFormulaRange()[unitId]?.[sheetId], cells: model.getArrayFormulaCellData()[unitId]?.[sheetId] } as SheetSpills;
   };
 
-  const workbookForDisplay = () => withSpilledValues(captureHydratedWorkbook(), spillsOfSheet);
+  const workbookForDisplay = () => withSpilledValues(withFilteredRowsHidden(captureHydratedWorkbook()), spillsOfSheet);
 
   const persistWorkbook = useCallback(async (explicit = false) => {
     const savedRevision = changeRevision.current;
@@ -1655,6 +1661,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     const mountEl = document.createElement('div');
     mountEl.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;overflow:hidden;';
     host.appendChild(mountEl);
+    const detachTouchPan = attachTouchPan(mountEl);
 
     let instanceToDispose: ReturnType<typeof createUniver>['univer'] | null = null;
     let cancelled = false;
@@ -1739,7 +1746,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
       delete clonedWb.formImages;
       delete clonedWb.sourcePackage;
       const openedWb = clonedWb as Parameters<typeof withLocalizedFilters>[0];
-      univer.createUnit(UniverInstanceType.UNIVER_SHEET, withLocalizedFilters(openedWb, usesVietnameseNumbers(openedWb.locale, getLanguage())));
+      univer.createUnit(UniverInstanceType.UNIVER_SHEET, withLocalizedFilters(withoutFilteredRowFlags(openedWb), usesVietnameseNumbers(openedWb.locale, getLanguage())));
       workbookReady = true;
       registerWrappedCellSpacing(univer);
       registerBackspaceClearsSelection(univer);
@@ -1769,6 +1776,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
 
     return () => {
       cancelled = true;
+      detachTouchPan();
       mountEl.style.display = 'none';
       mountEl.style.pointerEvents = 'none';
       workbookSubsRef.current.forEach((sub) => {
@@ -5421,7 +5429,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     }
   };
 
-  const adoptWorkbookExtras = (cont: Partial<SheetContent>) => {
+  const adoptSharedExtras = (cont: Partial<SheetContent>) => {
     setComments(cont.comments ?? []);
     setPrintSettings(cont.printSettings ?? DEFAULT_PRINT_SETTINGS);
     setOutlines(cont.outlines ?? {});
@@ -5430,8 +5438,12 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     formButtonsRef.current = sanitizeFormButtons(cont.formButtons);
     setFormButtons(formButtonsRef.current);
     setFormImages(sanitizeFormImages(cont.formImages));
-    setSourcePackage(cont.sourcePackage);
     parity.replaceExcel(cont.excel ?? {});
+  };
+
+  const adoptWorkbookExtras = (cont: Partial<SheetContent>) => {
+    adoptSharedExtras(cont);
+    setSourcePackage(cont.sourcePackage);
   };
 
   const handleResetBlankWorkbook = async () => {
@@ -5551,7 +5563,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
   const handleAddComment = () => {
     if (!newCommentText.trim()) return;
     const cmt: CommentItem = {
-      id: `cmt-${Date.now()}`,
+      id: uid('cmt'),
       author: currentAuthorName(),
       quote: newCommentCell.trim() || activeRangeA1,
       text: newCommentText.trim(),
@@ -5574,7 +5586,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
               replies: [
                 ...(c.replies ?? []),
                 {
-                  id: `rep-${Date.now()}`,
+                  id: uid('rep'),
                   author: currentAuthorName(),
                   text: replyText.trim(),
                   createdAt: Date.now(),
@@ -5680,6 +5692,13 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
   });
   excelStateRef.current = parity.excel;
   macroCalculationRef.current = parity.macroCalculation;
+  useLiveFields({
+    ydoc: live?.ydoc,
+    mapName: SHEET_FIELD_MAP,
+    readOnly: live?.readOnly ?? true,
+    values: { comments, printSettings, outlines, macros, vba: vbaProject ?? undefined, formButtons, formImages, excel: parity.excel },
+    onRemote: (values) => adoptSharedExtras(values as Partial<SheetContent>),
+  });
 
   return (
     <div className="editor-shell sheet-editor">

@@ -1,6 +1,8 @@
 import type { Editor } from '@tiptap/core';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { diffWords, normalizeLines } from './docTools';
+import { writeStamp } from './breakStamp';
+import { marksBreaks } from './trackBreaks';
 import { SKIP_META } from './trackChanges';
 
 const LEAF = '￼';
@@ -60,7 +62,9 @@ const alignBlocks = (base: BaseBlock[], other: string[]): Step[] => {
 
 export function combineAsTrackedChanges(editor: Editor, otherText: string, author: string) {
   const schema = editor.schema;
-  const insertion = schema.marks.insertion.create({ author, date: Date.now() });
+  const stamp = { author, date: Date.now() };
+  const insertion = schema.marks.insertion.create(stamp);
+  const insertedBreak = marksBreaks(schema.nodes.paragraph) ? { insertedBreak: writeStamp(stamp) } : null;
   const deletion = schema.marks.deletion.create({ author, date: Date.now() });
   const other = normalizeLines(otherText).split('\n').filter(Boolean);
   const steps = alignBlocks(baseBlocks(editor.state.doc), other);
@@ -116,7 +120,7 @@ export function combineAsTrackedChanges(editor: Editor, otherText: string, autho
     else if (edit.text) tr.insert(edit.from, schema.text(edit.text, [insertion]));
   }
   [...inserts].sort((a, b) => b.at - a.at).forEach((group) => {
-    tr.insert(tr.mapping.map(group.at), group.texts.map((text) => schema.nodes.paragraph.create(null, schema.text(text, [insertion]))));
+    tr.insert(tr.mapping.map(group.at), group.texts.map((text) => schema.nodes.paragraph.create(insertedBreak, schema.text(text, [insertion]))));
     counts.insertions += group.texts.length;
   });
   if (tr.docChanged) editor.view.dispatch(tr.setMeta(SKIP_META, true));

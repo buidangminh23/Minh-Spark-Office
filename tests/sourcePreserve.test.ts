@@ -47,7 +47,8 @@ test('signatures change with content and stay stable for equal content', () => {
   assert.notEqual(docSignature({ type: 'doc' }, { size: 'A4' }), docSignature({ type: 'doc' }, { size: 'A3' }));
   const presentation = { title: 'T', slides: [{ id: 's1' }, { id: 's2' }] } as unknown as PresentationData;
   const stamp = presentationStamp(presentation);
-  assert.equal(stamp.parts?.length, 3);
+  assert.equal(stamp.parts?.length, 4);
+  assert.equal(stamp.parts?.[3], 'comments');
   const edited = { ...presentation, slides: [presentation.slides[0], { id: 'changed' }] } as unknown as PresentationData;
   const next = presentationStamp(edited);
   assert.equal(next.parts?.[0], stamp.parts?.[0]);

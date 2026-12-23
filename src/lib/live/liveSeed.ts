@@ -2,7 +2,7 @@ import type { FileContent } from '../storage';
 import { writeFlat } from './flatSync';
 import type { LiveDocument } from './liveDoc';
 import { flattenWorkbook, SHEET_MAP } from './sheetSync';
-import { flattenPresentation, SLIDE_MAP } from './slideSync';
+import { flattenPresentation, SLIDE_MAP, writeSlides } from './slideSync';
 
 type SeedTarget = Pick<LiveDocument, 'ydoc'>;
 
@@ -19,7 +19,7 @@ export function seedStructured(live: SeedTarget, content: FileContent) {
     return true;
   }
   if (content.kind === 'slide') {
-    writeFlat(live.ydoc.getMap(SLIDE_MAP), flattenPresentation(content));
+    writeSlides(live.ydoc, new Map(), flattenPresentation(content));
     return true;
   }
   return false;

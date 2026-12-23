@@ -1,3 +1,4 @@
+import { uid } from '../../lib/workbookBasics';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { DomScrollBar } from '../sheet/SheetScrollBar';
 import {
@@ -98,7 +99,12 @@ import './slideExtras.css';
 import { SlideExtrasContext } from './slideExtrasContext';
 import { useSlideExtrasController } from './useSlideExtrasController';
 import { SlideDialogHost, useShowSession } from './SlideExtrasHost';
-import { AccessibilityPane, CommentsPane, NotesPageView, OutlinePanel, SelectionPane } from './SlideExtraPanes';
+import { CommentsPane } from './SlideCommentsPane';
+import { SlideCommentMarkers } from './SlideCommentMarkers';
+import { SplitCellsDialog } from './SlideTableTools';
+import { useSlideTableTools } from './useSlideTableTools';
+import { duplicateComments } from '../../lib/slideComments';
+import { AccessibilityPane, NotesPageView, OutlinePanel, SelectionPane } from './SlideExtraPanes';
 import { masterForSlide } from '../../lib/slideHeaderFooter';
 import WatermarkDialog from '../../components/WatermarkDialog';
 import { slideWatermarkSpec, toSlideWatermark, type WatermarkSpec } from '../../lib/watermark';
@@ -528,18 +534,25 @@ export default function SlideEditor({
     setSelectedElementId(null);
   };
 
+  const tableTools = useSlideTableTools({
+    element: !liveReadOnly && selectedIds.length === 1 ? selectedElement : null,
+    update: updateSlideElement,
+    beginInteraction,
+    endInteraction,
+    notify: (message) => ui.toast(message, true),
+  });
+
   // Duplicate Element
   const cloneElements = (source: SlideElement[], offset: number): SlideElement[] => {
-    const stamp = Date.now();
     const groupIds = new Map<string, string>();
     const idMap = new Map<string, string>();
-    const cloned = source.map((el, index) => {
+    const cloned = source.map((el) => {
       let groupId = el.groupId;
       if (groupId) {
-        if (!groupIds.has(groupId)) groupIds.set(groupId, `grp-${stamp}-${groupIds.size}`);
+        if (!groupIds.has(groupId)) groupIds.set(groupId, uid('grp'));
         groupId = groupIds.get(groupId);
       }
-      const id = `el-${stamp}-${index}-${Math.random().toString(36).slice(2, 6)}`;
+      const id = uid('el');
       idMap.set(el.id, id);
       return {
         ...el,
@@ -600,7 +613,7 @@ export default function SlideEditor({
       ui.toast('Hãy chọn từ hai đối tượng trở lên để nhóm');
       return;
     }
-    updateSlideElements(groupElements(currentSlide.elements, selectedIds, `grp-${Date.now()}`));
+    updateSlideElements(groupElements(currentSlide.elements, selectedIds, uid('grp')));
     selectElements(expandSelection(currentSlide.elements, selectedIds), selectedElementId);
     ui.toast('Đã nhóm các đối tượng');
   };
@@ -644,7 +657,7 @@ export default function SlideEditor({
   const handleAddInkElement = (inkData: Partial<SlideElement>) => {
     pushHistory(presentation);
     const newEl: SlideElement = {
-      id: `el-ink-${Date.now()}`,
+      id: uid('el-ink'),
       type: 'ink',
       x: inkData.x || 10,
       y: inkData.y || 10,
@@ -713,16 +726,17 @@ export default function SlideEditor({
     const duplicateIds = new Map<string, string>();
     const duplicated: SlideData = {
       ...sourceSlide,
-      id: `slide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: uid('slide'),
       elements: remapAnimationTriggers(
         sourceSlide.elements.map((el) => {
-          const id = `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const id = uid('el');
           duplicateIds.set(el.id, id);
           return { ...el, id };
         }),
         duplicateIds,
       ),
     };
+    if (sourceSlide.comments) duplicated.comments = duplicateComments(sourceSlide.comments, duplicateIds);
 
     const newSlides = [...presentation.slides];
     newSlides.splice(index + 1, 0, duplicated);
@@ -768,7 +782,7 @@ export default function SlideEditor({
     pushHistory(presentation);
     const theme = resolveTheme(presentation);
     const newEl: SlideElement = {
-      id: `el-text-${Date.now()}`,
+      id: uid('el-text'),
       type: 'text',
       x: 25,
       y: 35,
@@ -793,7 +807,7 @@ export default function SlideEditor({
     pushHistory(presentation);
     const theme = resolveTheme(presentation);
     const newEl: SlideElement = {
-      id: `el-shape-${Date.now()}`,
+      id: uid('el-shape'),
       type: 'shape',
       shapeType,
       x: 35,
@@ -820,7 +834,7 @@ export default function SlideEditor({
     );
 
     const newEl: SlideElement = {
-      id: `el-table-${Date.now()}`,
+      id: uid('el-table'),
       type: 'table',
       x: 10,
       y: 20,
@@ -846,7 +860,7 @@ export default function SlideEditor({
   const handleAddChart = (chartType: ChartType) => {
     pushHistory(presentation);
     const newEl: SlideElement = {
-      id: `el-chart-${Date.now()}`,
+      id: uid('el-chart'),
       type: 'chart',
       chartType,
       chartTitle: 'Biểu đồ tăng trưởng doanh số',
@@ -873,7 +887,7 @@ export default function SlideEditor({
   const handleAddSmartArt = (type: 'process' | 'cycle' | 'pyramid') => {
     pushHistory(presentation);
     const newEl: SlideElement = {
-      id: `el-smartart-${Date.now()}`,
+      id: uid('el-smartart'),
       type: 'smartart',
       smartArtType: type,
       smartArtItems: [
@@ -900,7 +914,7 @@ export default function SlideEditor({
   const handleAddImage = (src: string) => {
     pushHistory(presentation);
     const newEl: SlideElement = {
-      id: `el-img-${Date.now()}`,
+      id: uid('el-img'),
       type: 'image',
       src,
       x: 20,
@@ -924,7 +938,7 @@ export default function SlideEditor({
     const qrDataUrl = await QRCode.toDataURL(url, { width: 512, margin: 1 });
     pushHistory(presentation);
     const newEl: SlideElement = {
-      id: `el-qr-${Date.now()}`,
+      id: uid('el-qr'),
       type: 'image',
       src: qrDataUrl,
       x: 40,
@@ -946,7 +960,7 @@ export default function SlideEditor({
   const handleAddCode = (lang: string = 'typescript') => {
     pushHistory(presentation);
     const newEl: SlideElement = {
-      id: `code-${Date.now()}`,
+      id: uid('code'),
       type: 'code',
       x: 15,
       y: 25,
@@ -968,7 +982,7 @@ export default function SlideEditor({
   const handleAddMath = () => {
     pushHistory(presentation);
     const newEl: SlideElement = {
-      id: `math-${Date.now()}`,
+      id: uid('math'),
       type: 'math',
       x: 20,
       y: 35,
@@ -1004,7 +1018,7 @@ export default function SlideEditor({
 
   const handleAdd3dModel = () => {
     const newEl: SlideElement = {
-      id: `el_3d_${Date.now()}`,
+      id: uid('el_3d'),
       type: '3d',
       x: 25,
       y: 20,
@@ -1025,7 +1039,7 @@ export default function SlideEditor({
 
   const handleAddVideo = () => {
     const newEl: SlideElement = {
-      id: `el_video_${Date.now()}`,
+      id: uid('el_video'),
       type: 'video',
       x: 20,
       y: 20,
@@ -1046,7 +1060,7 @@ export default function SlideEditor({
 
   const handleAddCountdown = () => {
     const newEl: SlideElement = {
-      id: `el_countdown_${Date.now()}`,
+      id: uid('el_countdown'),
       type: 'countdown',
       x: 30,
       y: 30,
@@ -1066,7 +1080,7 @@ export default function SlideEditor({
 
   const handleAddLivePoll = () => {
     const newEl: SlideElement = {
-      id: `el_poll_${Date.now()}`,
+      id: uid('el_poll'),
       type: 'poll',
       x: 20,
       y: 18,
@@ -1091,7 +1105,7 @@ export default function SlideEditor({
   const handleAddSlideZoom = () => {
     const otherSlide = presentation.slides.find((s) => s.id !== currentSlide.id) || currentSlide;
     const newEl: SlideElement = {
-      id: `el_zoom_${Date.now()}`,
+      id: uid('el_zoom'),
       type: 'zoom',
       x: 30,
       y: 30,
@@ -1358,7 +1372,7 @@ export default function SlideEditor({
     const direction = def?.direction as AnimationDirection | undefined;
     const lastOrder = Math.max(0, ...collectSlideAnimations(currentSlide.elements).map(({ anim }) => anim.order || 0));
     const newAnim: ElementAnimation = {
-      id: `anim-${Date.now()}`,
+      id: uid('anim'),
       type,
       category,
       duration,
@@ -1430,7 +1444,7 @@ export default function SlideEditor({
       const others = currentSlide.elements.filter((el) => el.id !== elId);
       const lastOrder = Math.max(0, ...collectSlideAnimations(others).map(({ anim }) => anim.order || 0));
       updateSlideElement(elId, {
-        animations: [{ ...copiedAnimation, id: `anim-${Date.now()}`, order: lastOrder + 1 }],
+        animations: [{ ...copiedAnimation, id: uid('anim'), order: lastOrder + 1 }],
         animation: {
           type: copiedAnimation.type,
           duration: copiedAnimation.duration,
@@ -1628,6 +1642,7 @@ export default function SlideEditor({
           updateSlideElements(buildSelectionStylePatch(currentSlide.elements, selectedIds, selectedElementId, updates));
         }}
         onDeleteSelectedElement={() => deleteSlideElements(selectedIds)}
+        tableTools={tableTools}
         selectionCount={selectedIds.length}
         canGroup={Boolean(currentSlide) && canGroup(currentSlide.elements, selectedIds)}
         canUngroup={Boolean(currentSlide) && canUngroup(currentSlide.elements, selectedIds)}
@@ -1794,6 +1809,7 @@ export default function SlideEditor({
                     zoom={zoom}
                     remotePeers={livePresence.onSlide}
                     readOnly={liveReadOnly}
+                    tableTools={tableTools}
                     selectedElementId={selectedElementId}
                     selectedElementIds={selectedIds}
                     slideMaster={currentMaster}
@@ -1829,6 +1845,7 @@ export default function SlideEditor({
                     showAnimBadges={activeTab === 'animations' || isAnimationPaneOpen}
                     watermark={presentation.watermark}
                   />
+                  <SlideCommentMarkers />
                   </div>
                 </div>
               </div>
@@ -1913,7 +1930,7 @@ export default function SlideEditor({
         )}
 
         {extrasCtl.pane === 'selection' && <SelectionPane onClose={extrasCtl.closePane} />}
-        {extrasCtl.pane === 'comments' && <CommentsPane onClose={extrasCtl.closePane} />}
+        {extrasCtl.pane === 'comments' && <CommentsPane author={live?.user.name} onClose={extrasCtl.closePane} />}
         {extrasCtl.pane === 'accessibility' && <AccessibilityPane onClose={extrasCtl.closePane} />}
 
         {/* Right-Hand AI Designer Pane */}
@@ -2068,7 +2085,9 @@ export default function SlideEditor({
         onAddSlide={handleAddSlide}
         onChangeLayout={handleChangeLayout}
         onDuplicateSlide={() => handleDuplicateSlide(activeSlideIndex)}
+        tableTools={tableTools}
       />
+      <SplitCellsDialog tools={tableTools} />
 
       {/* Find & Replace Modal */}
       <SlideFindReplaceModal

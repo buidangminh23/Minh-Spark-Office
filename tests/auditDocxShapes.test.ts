@@ -70,14 +70,16 @@ test('rectangles with text stay editable and carry fill and outline', async () =
   assert.equal(boxes[0]['data-boxWidth'], '17');
 });
 
-test('text of other shapes is drawn inside and escaped', async () => {
-  const { svgs, images } = await open(inline(shape('ellipse', FILL, undefined, 'A &lt; B')));
-  assert.match(svgs[0], />A &lt; B<\/text>/);
-  assert.equal(images[0].alt, 'A &lt; B');
+test('text of other shapes stays editable and escaped', async () => {
+  const { html, images, boxes } = await open(inline(shape('ellipse', FILL, undefined, 'A &lt; B')));
+  assert.equal(images.length, 0);
+  assert.equal(boxes.length, 1);
+  assert.match(html, /<p>A &lt; B<\/p><\/div>/);
+  assert.match(boxes[0]['data-word-shape'], /&quot;prst&quot;:&quot;ellipse&quot;/);
 });
 
-test('every member of a group is drawn and scaled into the group', async () => {
-  const group = `<wpg:wgp><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="476250"/><a:chOff x="1000" y="1000"/><a:chExt cx="2000" cy="1000"/></a:xfrm></wpg:grpSpPr>${shape('rect', FILL, xfrm(1000, 1000, 1000, 1000), 'One')}${shape('ellipse', LINE, xfrm(2000, 1000, 1000, 1000), 'Two')}</wpg:wgp>`;
+test('every member of a group with a chart is drawn and scaled into the group', async () => {
+  const group = `<wpg:wgp><wpg:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="952500" cy="476250"/><a:chOff x="1000" y="1000"/><a:chExt cx="2000" cy="1000"/></a:xfrm></wpg:grpSpPr>${shape('rect', FILL, xfrm(1000, 1000, 1000, 1000), 'One')}${shape('ellipse', LINE, xfrm(2000, 1000, 1000, 1000), 'Two')}<wpg:graphicFrame/></wpg:wgp>`;
   const { svgs, images } = await open(inline(group));
   assert.equal(images.length, 1);
   assert.match(svgs[0], /One/);

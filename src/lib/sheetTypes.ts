@@ -1,5 +1,6 @@
 import type { VbaProjectData } from './vbaProject';
 import type { FormButtonMap, FormImageMap } from './formButtons';
+import type { ShownRules } from './xlsxShownRules';
 import type { Outlines, SheetPageSetup } from './xlsxPageSetup';
 
 export type ColorStyle = { rgb?: string };
@@ -55,7 +56,7 @@ export type SheetData = {
   custom?: Record<string, unknown>;
 };
 
-export type SourcePackage = { archive: string; sheets: Record<string, string>; order: string[]; tagged?: Record<string, [number, number]> };
+export type SourcePackage = { archive: string; sheets: Record<string, string>; order: string[]; tagged?: Record<string, [number, number]>; displayed?: ShownRules };
 
 export type ImportTruncation = { sheet: string; rows: number; columns: number; keptRows: number; keptColumns: number };
 

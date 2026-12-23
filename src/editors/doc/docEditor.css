@@ -174,6 +174,7 @@
 .doc-editor .tiptap .doc-object-handle[data-object-handle$='left'] { left: -12px; }
 .doc-editor .tiptap .doc-object-handle[data-object-handle$='right'] { right: -12px; }
 .doc-editor .tiptap .doc-object-handle[data-object-handle='left'], .doc-editor .tiptap .doc-object-handle[data-object-handle='right'] { top: calc(50% - 12px); }
+.doc-editor .tiptap .doc-object-handle[data-object-handle='bottom'] { left: calc(50% - 12px); }
 .doc-editor .tiptap .doc-video:hover > .doc-object-handle, .doc-editor .tiptap .doc-video.ProseMirror-selectednode > .doc-object-handle, .doc-editor .tiptap .doc-textbox:hover > .doc-object-handle, .doc-editor .tiptap [data-resize-state='true'] > .doc-object-handle { visibility: visible; }
 .doc-editor .tiptap.row-resize-cursor { cursor: row-resize; }
 body.doc-object-resizing { user-select: none; }
@@ -535,6 +536,13 @@ button.symbol-cell.symbol-cell-invisible { padding: 0; font-size: 10px; font-wei
 .outline-page span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #586071; }
 
 .doc-editor .doc-paper .tiptap .doc-textbox { position: relative; box-sizing: border-box; padding: var(--doc-gap-3); margin: var(--doc-gap-3) 0; border: 1px solid #94a3b8; border-radius: 4px; }
+.doc-editor .doc-paper .tiptap .doc-shape-text, .doc-editor .doc-paper .tiptap .doc-shape-members { pointer-events: none; }
+.doc-editor .doc-paper .tiptap .doc-shape-text > * { flex: none; pointer-events: auto; }
+.doc-editor .doc-paper .tiptap .doc-shape-text > :last-child { margin-bottom: 0; }
+.doc-editor .doc-paper .tiptap .doc-shape:is(.wrap-front, .wrap-behind, .wrap-square, .wrap-topBottom) { cursor: move; }
+.doc-editor .doc-paper .tiptap .doc-shape-text > * { cursor: text; }
+.doc-editor .doc-paper .tiptap .doc-shape.ProseMirror-selectednode { outline: 1px solid #5b8def; outline-offset: 2px; }
+.doc-editor .doc-paper .tiptap .doc-shape:is(:hover, .ProseMirror-selectednode) > .doc-object-handle { visibility: visible; }
 .doc-editor .doc-paper .tiptap .doc-textbox.align-left { float: left; margin: var(--doc-gap-1) var(--doc-gap-4) var(--doc-gap-2) 0; }
 .doc-editor .doc-paper .tiptap .doc-textbox.align-right { float: right; margin: var(--doc-gap-1) 0 var(--doc-gap-2) var(--doc-gap-4); }
 .doc-editor .doc-paper .tiptap .doc-textbox.align-center { margin-inline: auto; }

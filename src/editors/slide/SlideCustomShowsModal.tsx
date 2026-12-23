@@ -1,3 +1,4 @@
+import { uid } from '../../lib/workbookBasics';
 import { useState } from 'react';
 import { Presentation, X, Plus, Trash2 } from 'lucide-react';
 import type { SlideData } from '../../lib/slideTypes';
@@ -49,7 +50,7 @@ export function SlideCustomShowsModal({
 
   const handleAddNewShow = () => {
     const newShow = {
-      id: `cs_${Date.now()}`,
+      id: uid('cs'),
       name: `Bài chiếu tùy biến #${shows.length + 1}`,
       slideIds: slides.slice(0, 2).map((s) => s.id),
     };

@@ -478,7 +478,7 @@ export const replacedDecimalText = (cell: Nullable<ICellData>, query: string, re
   return text.split(query).join(replacement);
 };
 
-type FilteredWorkbook = { locale?: string; resources?: { name: string; data: string }[] };
+type FilteredWorkbook = { locale?: string; resources?: { name: string; data: string }[]; sheets?: unknown };
 
 type FilterResource = Record<string, { filterColumns?: { filters?: { filters?: string[] } }[] } | null>;
 
@@ -504,6 +504,35 @@ export const withLocalizedFilters = <T extends FilteredWorkbook>(workbook: T, vi
   });
   return changed ? { ...workbook, resources } : workbook;
 };
+
+type HiddenRows = Record<number, { hd?: number } & Record<string, unknown>>;
+type RowHidingWorkbook = { resources?: unknown; sheets?: unknown };
+
+const markFilteredRows = <T extends RowHidingWorkbook>(workbook: T, hidden: boolean): T => {
+  const stored = (workbook.resources as { name: string; data: string }[] | undefined)?.find((resource) => resource?.name === 'SHEET_FILTER_PLUGIN')?.data;
+  if (!workbook.sheets || !stored?.includes('"cachedFilteredOut"')) return workbook;
+  let filters: Record<string, { cachedFilteredOut?: number[] } | null>;
+  try {
+    filters = JSON.parse(stored) as typeof filters;
+  } catch {
+    return workbook;
+  }
+  const sheets = { ...workbook.sheets } as Record<string, { rowData?: HiddenRows } | undefined>;
+  for (const [id, filter] of Object.entries(filters)) {
+    const sheet = sheets[id];
+    if (!sheet || !filter?.cachedFilteredOut?.length) continue;
+    const rowData: HiddenRows = { ...sheet.rowData };
+    for (const row of filter.cachedFilteredOut) {
+      if (hidden) rowData[row] = { ...rowData[row], hd: 1 };
+      else if (rowData[row]?.hd) rowData[row] = { ...rowData[row], hd: 0 };
+    }
+    sheets[id] = { ...sheet, rowData };
+  }
+  return { ...workbook, sheets };
+};
+
+export const withoutFilteredRowFlags = <T extends RowHidingWorkbook>(workbook: T): T => markFilteredRows(workbook, false);
+export const withFilteredRowsHidden = <T extends RowHidingWorkbook>(workbook: T): T => markFilteredRows(workbook, true);
 
 type RegionCells = Record<string, Record<string, { v?: unknown; f?: unknown } | null | undefined> | undefined>;
 
@@ -589,7 +618,7 @@ export const replaceActiveWorkbook = (
   const previous = structuredClone(current.save());
   api.disposeUnit(current.getId());
   try {
-    api.createWorkbook(withLocalizedFilters(next as FilteredWorkbook, usesVietnameseNumbers((next as FilteredWorkbook).locale, getLanguage())) as never);
+    api.createWorkbook(withLocalizedFilters(withoutFilteredRowFlags(next as FilteredWorkbook), usesVietnameseNumbers((next as FilteredWorkbook).locale, getLanguage())) as never);
   } catch (error) {
     api.createWorkbook(previous as never);
     throw error;

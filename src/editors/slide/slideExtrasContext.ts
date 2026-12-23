@@ -1,3 +1,4 @@
+import { uid } from '../../lib/workbookBasics';
 import { createContext, useContext } from 'react';
 import type { PresentationData, SlideData, SlideElement, SlideTheme } from '../../lib/slideTypes';
 
@@ -78,6 +79,10 @@ export interface SlideExtrasApi {
   openDialog: (dialog: SlideDialog) => void;
   pane: SlidePane | null;
   togglePane: (pane: SlidePane) => void;
+  activeCommentId: string | null;
+  openComment: (id: string | null) => void;
+  composeComment: boolean;
+  setComposeComment: (open: boolean) => void;
   viewMode: ViewModeExtra;
   setViewMode: (mode: ViewModeExtra) => void;
   colorView: ColorView;
@@ -100,4 +105,4 @@ export function useSlideExtras(): SlideExtrasApi {
   return value;
 }
 
-export const newElementId = (prefix: string) => `el-${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+export const newElementId = (prefix: string) => uid(`el-${prefix}`);

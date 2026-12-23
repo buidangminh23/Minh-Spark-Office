@@ -9,7 +9,7 @@ import { getRefs, setRefs, type NoteFormat } from '../extensionsExtra';
 import { refreshNoteNumbers } from '../extReview';
 import { AUTHORITY_CATEGORIES, convertNotes, findNodes, insertAuthority } from '../refsActions';
 import { exportBibtex, parseSourcesFile } from '../refsImport';
-import { collectChanges } from '../trackChanges';
+import { changeSelection, collectChanges, type TrackedChange } from '../trackChanges';
 import { TRACK_EVERYONE, changeAuthors, countLocked, readabilityReport, setLocked, startProtection, stopProtection, trackLocked, visibleChanges } from '../reviewActions';
 import { combineAsTrackedChanges } from '../reviewCombine';
 import { matchCase, thesaurusLookup } from '../reviewThesaurus';
@@ -570,7 +570,7 @@ function ReviewPane() {
   const changes = useMemo(() => visibleChanges(editor, view), [editor, view, version]);
   const all = useMemo(() => collectChanges(version), [version]);
   const shownComments = view.markupComments ? comments.filter((comment) => !comment.resolved && (!view.markupAuthor || comment.author === view.markupAuthor)) : [];
-  const select = (from: number, to: number) => editor.chain().focus().setTextSelection({ from, to }).scrollIntoView().run();
+  const select = (change: TrackedChange) => editor.chain().focus().setTextSelection(changeSelection(editor.state.doc, change)).scrollIntoView().run();
   const labels = { insertion: 'Đã chèn', deletion: 'Đã xoá', format: 'Định dạng' };
   const horizontal = view.reviewPane === 'horizontal';
   return (
@@ -585,7 +585,7 @@ function ReviewPane() {
       <div className="comments-list">
         {changes.length + shownComments.length === 0 && <div className="panel-empty">Không có mục nào khớp bộ lọc đánh dấu.</div>}
         {changes.map((change) => (
-          <div key={change.id} className={`comment-card change-${change.kind}`} onClick={() => select(change.from, change.to)}>
+          <div key={change.id} className={`comment-card change-${change.kind}`} onClick={() => select(change)}>
             <div className="comment-card-top">
               <span className="change-kind">{change.label ?? labels[change.kind]}</span>
               <div className="comment-tools">
@@ -668,6 +668,8 @@ function MarkupStyles() {
   const others = comments.filter((comment) => comment.author !== author).map((comment) => `.doc-editor .tiptap [data-comment-id=${cssValue(comment.id)}] { background: none; border: 0; }`).join('\n');
   const css = `.doc-editor .tiptap ins.track-insertion:not([data-author=${cssValue(author)}]) { color: inherit; background: none; text-decoration: none; }
 .doc-editor .tiptap del.track-deletion:not([data-author=${cssValue(author)}]) { display: none; }
+.doc-editor .tiptap [data-inserted-break]:not([data-inserted-break-author=${cssValue(author)}])::after,
+.doc-editor .tiptap [data-deleted-break]:not([data-deleted-break-author=${cssValue(author)}])::after { content: none !important; }
 .doc-editor .tiptap .track-format:not([data-author=${cssValue(author)}]) { border-bottom: 0; }
 ${others}`;
   return <style>{css}</style>;

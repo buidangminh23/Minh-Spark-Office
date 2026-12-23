@@ -46,7 +46,7 @@ export function scaleColumns(widths: number[], targetWidth: number, minWidth = M
   return widths.map((value) => Math.max(minWidth, Math.round(value * factor)));
 }
 
-const zoomOf = (element: HTMLElement) => {
+export const zoomOf = (element: HTMLElement) => {
   const measured = element.getBoundingClientRect().width;
   return element.offsetWidth > 0 && measured > 0 ? measured / element.offsetWidth : 1;
 };
@@ -58,7 +58,7 @@ const setResizing = (on: boolean, cursor?: string) => {
 
 const pointOf = (event: MouseEvent | TouchEvent) => ('touches' in event ? event.touches[0] ?? event.changedTouches[0] : event);
 
-function trackPointer(start: MouseEvent | TouchEvent, cursor: string, onMove: (dx: number, dy: number, event: MouseEvent | TouchEvent) => void, onEnd: (moved: boolean) => void) {
+export function trackPointer(start: MouseEvent | TouchEvent, cursor: string, onMove: (dx: number, dy: number, event: MouseEvent | TouchEvent) => void, onEnd: (moved: boolean) => void) {
   const origin = pointOf(start);
   let moved = false;
   setResizing(true, cursor);
@@ -87,7 +87,7 @@ function trackPointer(start: MouseEvent | TouchEvent, cursor: string, onMove: (d
   document.addEventListener('touchcancel', end);
 }
 
-const CURSORS: Record<HandleDirection, string> = {
+export const CURSORS: Record<HandleDirection, string> = {
   'top-left': 'nwse-resize',
   'bottom-right': 'nwse-resize',
   'top-right': 'nesw-resize',

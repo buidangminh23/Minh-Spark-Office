@@ -3,6 +3,7 @@ import type { Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { getSettings } from '../../lib/appSettings';
+import { floatsFree } from '../../lib/docShapeBlocks';
 
 export const PAGE_GAP = 24;
 export const pageGap = () => (getSettings().docPageGap ? PAGE_GAP : 0);
@@ -57,6 +58,7 @@ function footnotesOf(node: PMNode) {
 
 function collectUnits(doc: PMNode) {
   const units: Unit[] = [];
+  let floatingFrom: number | null = null;
   let forceNext = false;
   let parityNext: number | null = null;
   const push = (node: PMNode, pos: number, breakPos: number, kind: Unit['kind'], colspan = 1) => {
@@ -67,7 +69,13 @@ function collectUnits(doc: PMNode) {
     parityNext = breakKind === 'even' ? 0 : breakKind === 'odd' ? 1 : null;
     units.push({ pos, size: node.nodeSize, breakPos, kind, node, colspan, notes: footnotesOf(node), keepNext: node.type.name === 'heading' || Boolean(node.attrs?.keepNext), force, parity });
   };
-  const visit = (node: PMNode, pos: number, breakPos: number) => {
+  const visit = (node: PMNode, pos: number, boundary: number) => {
+    if (floatsFree(node)) {
+      floatingFrom ??= boundary;
+      return;
+    }
+    const breakPos = floatingFrom ?? boundary;
+    floatingFrom = null;
     const name = node.type.name;
     if (name === 'table') {
       const colspan = node.firstChild?.childCount ?? 1;

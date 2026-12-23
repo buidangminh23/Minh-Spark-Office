@@ -1,11 +1,17 @@
-import type JSZip from 'jszip';
+import JSZip from 'jszip';
 import { worksheetPaths } from './xlsmPackage';
 import type { CellValue, SheetData, WorkbookData } from './sheetTypes';
 import { cellName, quoteSheetName, sheetAxes } from './sheetShift';
 import { TAIL_COLUMNS_KEY, ZERO_HEIGHT_KEY, definedNamesOf, resourceData, type DefinedName, type GridRange, type TailColumns, type ValidationRule } from './xlsxExtras';
 import { MAX_SHEET_COLUMN, MAX_SHEET_ROW, formatArea, formulaToExcel, parseArea, tokenizeFormula } from './xlsxFormula';
 import { attribute, insertSheetChild, insertStyles, joinRoot, readRelationships, relationshipsXml, relsPathOf, resolveTarget, splitRoot, type MovedFormulas, type Relationship, type SplitXml } from './xlsxPreserve';
-import { formatRuleXml, differentialStyle, type ConditionalFormat } from './xlsxConditionalFormat';
+import type { ConditionalFormat } from './xlsxConditionalFormat';
+import { readConditionalFormats, readDifferentials, uniquePriorities, type FormatStyles, type SourceFormat } from './xlsxConditionalImport';
+import { withoutThemeColors } from './xlsxColors';
+import { mergeConditionalFormats } from './xlsxConditionalMerge';
+import { filterArea, filterElement, filterXml, tableName, type AppFilter, type ShownFilter } from './xlsxFilters';
+import { NOTE_HEIGHT, NOTE_SHAPE, NOTE_WIDTH, readSheetNotes, type AppNote } from './xlsxNotes';
+import { FILTER_RESOURCE, FORMAT_RESOURCE, NOTE_RESOURCE, formatPrefix, notePrefix, readFormatStyles } from './xlsxShownRules';
 import { escapeXml, readAttribute, writeAttribute } from './xlsxRewrite';
 
 const DOCUMENT_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -17,12 +23,10 @@ const LITERAL_LIMIT = 255;
 const XML_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 
 type Rename = (formula: string) => string;
-type AppFilter = { ref: GridRange; filterColumns?: { colId: number; filters?: { blank?: boolean; filters?: string[] }; customFilters?: { and?: number; customFilters: { val: string | number; operator?: string }[] } }[]; cachedFilteredOut?: number[] };
-type AppNote = { row: number; col: number; note: string; show?: boolean };
 type Corner = { row: number; rowOffset?: number; column: number; columnOffset?: number };
 type AppDrawing = { source?: string; sheetTransform?: { from: Corner; to: Corner }; description?: string; name?: string };
 type SheetPart = { path: string; sheet: SheetData; xml: SplitXml; relationships: Relationship[] };
-type Types = { defaults: Map<string, string>; overrides: Map<string, string> };
+type Types = { defaults: Map<string, string>; overrides: Map<string, string>; removed: Set<string> };
 
 const stripUnit = (formula: string) => formula
   .replace(/'\[[^\]]*\]((?:[^']|'')*)'!/g, (_, name: string) => `${quoteSheetName(name.replaceAll("''", "'"))}!`)
@@ -161,26 +165,6 @@ function writeValidations(part: SheetPart, rules: ValidationRule[], grid: readon
   if (written.length) insertSheetChild(part.xml, 'dataValidations', `<dataValidations count="${written.length}">${written.join('')}</dataValidations>`);
 }
 
-function writeConditionalFormats(part: SheetPart, rules: ConditionalFormat[], addStyle: (xml: string) => number, rename: Rename) {
-  const written: string[] = [];
-  for (const item of rules) {
-    const ranges = rangeList(item.ranges ?? [], part.sheet);
-    const rule = ranges.length && item.rule ? formatRuleXml(item.rule, ranges, (formula) => formulaBody(formula, rename)) : null;
-    if (!rule) continue;
-    const style = rule.styled ? ` dxfId="${addStyle(differentialStyle(item.rule.style))}"` : '';
-    written.push(`<conditionalFormatting sqref="${ranges.join(' ')}"><cfRule ${rule.attributes}${style} priority="${written.length + 1}"${item.stopIfTrue && rule.styled ? ' stopIfTrue="1"' : ''}>${rule.body}</cfRule></conditionalFormatting>`);
-  }
-  if (!written.length) return;
-  for (const child of part.xml.children) {
-    if (child.name !== 'conditionalFormatting' && child.name !== 'extLst') continue;
-    child.xml = child.xml.replace(/<(?:x14:)?cfRule\b[^>]*>/g, (tag) => {
-      const priority = readAttribute(tag, 'priority');
-      return priority === undefined ? tag : writeAttribute(tag, 'priority', String(Number(priority) + written.length));
-    });
-  }
-  for (const xml of written) insertSheetChild(part.xml, 'conditionalFormatting', xml);
-}
-
 function hideRows(part: SheetPart, rows: readonly number[]) {
   const data = part.xml.children.find((child) => child.name === 'sheetData');
   if (!data) return;
@@ -188,19 +172,32 @@ function hideRows(part: SheetPart, rows: readonly number[]) {
   data.xml = data.xml.replace(/<row\b[^>]*>/g, (tag) => (hidden.has(Number(readAttribute(tag, 'r'))) ? writeAttribute(tag, 'hidden', '1') : tag));
 }
 
-function writeFilter(part: SheetPart, filter: AppFilter) {
-  const { ref } = filter;
-  const range = `${cellName(ref.startRow, ref.startColumn)}:${cellName(ref.endRow, ref.endColumn)}`;
-  const columns = [...(filter.filterColumns ?? [])].sort((a, b) => a.colId - b.colId).map((column) => {
-    let body = '';
-    if (column.filters) body = `<filters${column.filters.blank ? ' blank="1"' : ''}>${(column.filters.filters ?? []).map((value) => `<filter val="${escapeXml(String(value))}"/>`).join('')}</filters>`;
-    else if (column.customFilters) body = `<customFilters${column.customFilters.and ? ' and="1"' : ''}>${column.customFilters.customFilters.slice(0, 2).map((item) => `<customFilter${item.operator && item.operator !== 'equal' ? ` operator="${escapeXml(item.operator)}"` : ''} val="${escapeXml(String(item.val))}"/>`).join('')}</customFilters>`;
-    return body && `<filterColumn colId="${column.colId - ref.startColumn}">${body}</filterColumn>`;
-  }).join('');
-  part.xml.children = part.xml.children.filter((child) => child.name !== 'autoFilter');
-  insertSheetChild(part.xml, 'autoFilter', `<autoFilter ref="${range}">${columns}</autoFilter>`);
-  if (filter.cachedFilteredOut?.length) hideRows(part, filter.cachedFilteredOut);
-  return formatFixed(range);
+async function writeFilter(zip: JSZip, part: SheetPart, filter: AppFilter | undefined, shown: ShownFilter | undefined, tagged: readonly [number, number] | undefined, addStyle: (xml: string) => number) {
+  const axes = sheetAxes(part.sheet, tagged);
+  const own = part.xml.children.find((child) => child.name === 'autoFilter');
+  let tablePath = '';
+  let table = '';
+  if (shown?.table) {
+    for (const item of part.relationships) {
+      if (!item.type.endsWith('/table') || item.external) continue;
+      const path = resolveTarget(part.path, item.target);
+      const xml = await zip.file(path)?.async('string') ?? '';
+      if (tableName(xml) === shown.table) { tablePath = path; table = xml; }
+    }
+  }
+  const inTable = filterElement(table);
+  if (filter?.cachedFilteredOut?.length) hideRows(part, filter.cachedFilteredOut);
+  if (inTable) {
+    const area = readAttribute(inTable, 'ref') ?? '';
+    const sameTable = filter && area === filterArea(filter);
+    const replacement = sameTable ? filterXml(filter, inTable, shown?.model, axes, addStyle, area) : '';
+    if (replacement !== inTable) zip.file(tablePath, table.replace(inTable, () => replacement));
+    if (sameTable || !filter) return undefined;
+  }
+  part.xml.children = part.xml.children.filter((child) => child !== own);
+  if (!filter) return own ? '' : undefined;
+  insertSheetChild(part.xml, 'autoFilter', filterXml(filter, own?.xml, shown?.model, axes, addStyle));
+  return formatFixed(filterArea(filter));
 }
 
 function markFilterMode(xml: SplitXml) {
@@ -262,15 +259,54 @@ function freePath(zip: JSZip, prefix: string, extension: string) {
   return `${prefix}${index}.${extension}`;
 }
 
-function noteShape(note: AppNote, id: number) {
+function noteAnchor(note: AppNote, sheet: SheetData) {
+  const walk = (from: number, offset: number, length: number, size: (index: number) => number) => {
+    let index = from;
+    let rest = offset + length;
+    for (let step = size(index); rest > step && index - from < 500; step = size(index)) { rest -= step; index += 1; }
+    return [index, Math.max(0, Math.round(rest))];
+  };
+  const top = Math.max(0, note.row - 1);
+  const right = walk(note.col + 1, 15, note.width ?? NOTE_WIDTH, (index) => (sheet.columnData?.[index]?.hd ? 0 : sheet.columnData?.[index]?.w ?? sheet.defaultColumnWidth ?? 72));
+  const bottom = walk(top, 2, note.height ?? NOTE_HEIGHT, (index) => (sheet.rowData?.[index]?.hd ? 0 : sheet.rowData?.[index]?.h ?? sheet.defaultRowHeight ?? 20));
+  return [note.col + 1, 15, top, 2, ...right, ...bottom].join(', ');
+}
+
+const points = (pixels: number) => `${Math.round(pixels * 75) / 100}pt`;
+
+function noteShape(note: AppNote, id: number, sheet: SheetData) {
   const { row, col } = note;
-  const top = Math.max(0, row - 1);
-  return `<v:shape id="_x0000_s${id}" type="#_x0000_t202" style="position:absolute;margin-left:60pt;margin-top:2pt;width:150pt;height:75pt;z-index:${id % 1024};visibility:${note.show ? 'visible' : 'hidden'}" fillcolor="#ffffe1" o:insetmode="auto"><v:fill color2="#ffffe1"/><v:shadow on="t" color="black" obscured="t"/><v:path o:connecttype="none"/><v:textbox style="mso-direction-alt:auto"><div style="text-align:left"></div></v:textbox><x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>${col + 1}, 15, ${top}, 2, ${col + 4}, 15, ${top + 5}, 1</x:Anchor><x:AutoFill>False</x:AutoFill><x:Row>${row}</x:Row><x:Column>${col}</x:Column>${note.show ? '<x:Visible/>' : ''}</x:ClientData></v:shape>`;
+  return `<v:shape id="_x0000_s${id}" type="#_x0000_t202" style="position:absolute;margin-left:60pt;margin-top:2pt;width:${points(note.width ?? NOTE_WIDTH)};height:${points(note.height ?? NOTE_HEIGHT)};z-index:${id % 1024};visibility:${note.show ? 'visible' : 'hidden'}" fillcolor="#ffffe1" o:insetmode="auto"><v:fill color2="#ffffe1"/><v:shadow on="t" color="black" obscured="t"/><v:path o:connecttype="none"/><v:textbox style="mso-direction-alt:auto"><div style="text-align:left"></div></v:textbox><x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>${noteAnchor(note, sheet)}</x:Anchor><x:AutoFill>False</x:AutoFill><x:Row>${row}</x:Row><x:Column>${col}</x:Column>${note.show ? '<x:Visible/>' : ''}</x:ClientData></v:shape>`;
+}
+
+function adjustedShape(shape: string, note: AppNote, sheet: SheetData, resized: boolean) {
+  const styled = shape.replace(/(\bstyle=)(?:"([^"]*)"|'([^']*)')/, (_, lead: string, double?: string, single?: string) => {
+    const kept = (double ?? single ?? '').split(';').map((item) => item.trim()).filter((item) => item && !/^visibility:/.test(item) && !(resized && /^(?:width|height):/.test(item)));
+    const quote = double === undefined ? "'" : '"';
+    return `${lead}${quote}${[...kept, ...(resized ? [`width:${points(note.width ?? NOTE_WIDTH)}`, `height:${points(note.height ?? NOTE_HEIGHT)}`] : []), `visibility:${note.show ? 'visible' : 'hidden'}`].join(';')}${quote}`;
+  });
+  const placed = resized ? styled.replace(/<x:Anchor>[^<]*<\/x:Anchor>/, () => `<x:Anchor>${noteAnchor(note, sheet)}</x:Anchor>`) : styled;
+  const hidden = placed.replace(/<x:Visible\s*\/>|<x:Visible>[^<]*<\/x:Visible>/g, '');
+  return note.show ? hidden.replace('</x:ClientData>', '<x:Visible/></x:ClientData>') : hidden;
 }
 
 const VML_HEAD = '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel"><v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>';
 
-async function writeNotes(zip: JSZip, part: SheetPart, notes: AppNote[], types: Types, sheetNumber: number) {
+const shapeCell = (shape: string) => {
+  const row = /<x:Row>\s*(\d+)/.exec(shape)?.[1];
+  const column = /<x:Column>\s*(\d+)/.exec(shape)?.[1];
+  return row === undefined || column === undefined ? '' : cellName(Number(row), Number(column));
+};
+
+async function writeNotes(zip: JSZip, part: SheetPart, notes: AppNote[], types: Types, sheetNumber: number, displayed: boolean) {
+  const known = displayed ? await readSheetNotes(zip, part.path, part.sheet, notePrefix(sheetNumber), part.relationships) : new Map<string, AppNote>();
+  const wanted = new Map(notes.map((note) => [cellName(note.row, note.col), note]));
+  const sized = (note: AppNote | undefined) => `${Math.round(note?.width ?? NOTE_WIDTH)}x${Math.round(note?.height ?? NOTE_HEIGHT)}`;
+  const changed = [...wanted].filter(([ref, note]) => known.get(ref)?.note !== note.note).map(([, note]) => note);
+  const removed = new Set([...known.keys()].filter((ref) => !wanted.has(ref)));
+  const reshaped = new Set([...wanted].filter(([ref, note]) => !known.has(ref) || !known.get(ref)!.show !== !note.show || sized(known.get(ref)) !== sized(note)).map(([ref]) => ref));
+  if (!changed.length && !removed.size && !reshaped.size) return;
+  const rewritten = new Set([...changed.map((note) => cellName(note.row, note.col)), ...removed]);
   const commentsLink = part.relationships.find((item) => item.type.endsWith('/comments') && !item.external);
   const commentsPath = commentsLink ? resolveTarget(part.path, commentsLink.target) : freePath(zip, 'xl/comments', 'xml');
   const existing = await zip.file(commentsPath)?.async('string');
@@ -278,22 +314,40 @@ async function writeNotes(zip: JSZip, part: SheetPart, notes: AppNote[], types: 
   const legacyLink = legacy && part.relationships.find((item) => item.id === attribute(legacy.xml, 'r:id'));
   const vmlPath = legacyLink ? resolveTarget(part.path, legacyLink.target) : freePath(zip, 'xl/drawings/vmlDrawing', 'vml');
   let vml = await zip.file(vmlPath)?.async('string') ?? `${VML_HEAD}</xml>`;
-  const refs = new Set(notes.map((note) => cellName(note.row, note.col)));
   let comments = (existing ?? `${XML_HEAD}<comments xmlns="${SHEET_MAIN}"><authors></authors><commentList></commentList></comments>`)
-    .replace(/<comment\b[^>]*?(?:\/>|>[\s\S]*?<\/comment>)/g, (item) => (refs.has(readAttribute(item, 'ref') ?? '') ? '' : item))
+    .replace(/<comment\b[^>]*?(?:\/>|>[\s\S]*?<\/comment>)/g, (item) => (rewritten.has(readAttribute(item, 'ref') ?? '') ? '' : item))
     .replace(/<authors\s*\/>/, '<authors></authors>')
     .replace(/<commentList\s*\/>/, '<commentList></commentList>');
   const authors = /<authors>([\s\S]*?)<\/authors>/.exec(comments);
   if (!authors) comments = comments.replace('<commentList', '<authors></authors><commentList');
   const authorId = (authors?.[1].match(/<author\b/g) ?? []).length;
-  const listed = notes.map((note) => `<comment ref="${cellName(note.row, note.col)}" authorId="${authorId}"><text><t xml:space="preserve">${escapeXml(note.note)}</t></text></comment>`).join('');
-  comments = comments.replace('</authors>', '<author>Office 23</author></authors>').replace('</commentList>', () => `${listed}</commentList>`);
-  const drawn = new Set([...vml.matchAll(/<x:Row>\s*(\d+)\s*<\/x:Row>\s*<x:Column>\s*(\d+)\s*<\/x:Column>/g)].map((match) => cellName(Number(match[1]), Number(match[2]))));
+  const listed = changed.map((note) => `<comment ref="${cellName(note.row, note.col)}" authorId="${authorId}"><text><t xml:space="preserve">${escapeXml(note.note)}</t></text></comment>`).join('');
+  if (listed) comments = comments.replace('</authors>', '<author>Office 23</author></authors>').replace('</commentList>', () => `${listed}</commentList>`);
+  const drawn = new Set<string>();
+  vml = vml.replace(NOTE_SHAPE, (shape) => {
+    const ref = shapeCell(shape);
+    if (removed.has(ref)) return '';
+    drawn.add(ref);
+    const note = wanted.get(ref);
+    return displayed && note && reshaped.has(ref) ? adjustedShape(shape, note, part.sheet, sized(known.get(ref)) !== sized(note)) : shape;
+  });
   let shapeId = Math.max((sheetNumber + 40) * 1024, ...[...vml.matchAll(/id="_x0000_s(\d+)"/g)].map((match) => Number(match[1])));
-  const shapes = notes.filter((note) => !drawn.has(cellName(note.row, note.col))).map((note) => noteShape(note, shapeId += 1)).join('');
+  const shapes = notes.filter((note) => !drawn.has(cellName(note.row, note.col))).map((note) => noteShape(note, shapeId += 1, part.sheet)).join('');
   vml = vml.replace(/<\/xml>\s*$/, () => `${shapes}</xml>`);
   zip.file(commentsPath, comments);
   zip.file(vmlPath, vml);
+  const threads = part.relationships.find((item) => item.type.endsWith('/threadedComment') && !item.external);
+  const threadPath = threads && resolveTarget(part.path, threads.target);
+  const thread = threadPath && await zip.file(threadPath)?.async('string');
+  if (thread) {
+    const kept = thread.replace(/<threadedComment\b[^>]*?(?:\/>|>[\s\S]*?<\/threadedComment>)/g, (item) => (rewritten.has(readAttribute(item, 'ref') ?? '') ? '' : item));
+    if (/<threadedComment\b/.test(kept)) zip.file(threadPath, kept);
+    else {
+      zip.remove(threadPath);
+      types.removed.add(threadPath);
+      part.relationships.splice(part.relationships.indexOf(threads), 1);
+    }
+  }
   types.overrides.set(commentsPath, 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml');
   types.defaults.set('vml', 'application/vnd.openxmlformats-officedocument.vmlDrawing');
   if (!commentsLink) link(part, 'comments', `/${commentsPath}`);
@@ -406,7 +460,7 @@ function writeNames(workbook: string, data: WorkbookData, rename: Rename, filter
     written.add(key);
     items.push(`<definedName name="${escapeXml(entry.name)}"${local < 0 ? '' : ` localSheetId="${local}"`}${entry.hidden ? ' hidden="1"' : ''}>${escapeXml(formula)}</definedName>`);
   }
-  for (const [index, range] of filters) items.push(`<definedName name="_xlnm._FilterDatabase" localSheetId="${index}" hidden="1">${escapeXml(`${quoteSheetName(sheetNames[index])}!${range}`)}</definedName>`);
+  for (const [index, range] of filters) if (range) items.push(`<definedName name="_xlnm._FilterDatabase" localSheetId="${index}" hidden="1">${escapeXml(`${quoteSheetName(sheetNames[index])}!${range}`)}</definedName>`);
   const without = block ? workbook.replace(block[0], '') : workbook;
   if (!items.length) return without;
   const anchor = /<\/externalReferences>/.exec(without)?.[0] ?? '</sheets>';
@@ -417,6 +471,7 @@ async function addContentTypes(zip: JSZip, types: Types) {
   let xml = await zip.file('[Content_Types].xml')!.async('string');
   for (const [extension, type] of types.defaults) if (!new RegExp(`<Default\\b[^>]*Extension="${extension}"`, 'i').test(xml)) xml = xml.replace(/<Types\b[^>]*>/, (head) => `${head}<Default Extension="${extension}" ContentType="${type}"/>`);
   for (const [path, type] of types.overrides) if (!xml.includes(`PartName="/${path}"`)) xml = xml.replace('</Types>', () => `<Override PartName="/${path}" ContentType="${type}"/></Types>`);
+  for (const path of types.removed) xml = xml.replace(new RegExp(`<Override\\b[^>]*PartName="/${path.replaceAll('.', '\\.')}"[^>]*/>`), '');
   zip.file('[Content_Types].xml', xml);
 }
 
@@ -447,13 +502,26 @@ export async function writeWorkbookResources(zip: JSZip, data: WorkbookData, she
     const split = xml ? splitRoot(xml, 'worksheet') : null;
     if (split) parts[index] = { path: paths[index], sheet: data.sheets[id], xml: split, relationships: readRelationships(await zip.file(relsPathOf(paths[index]))?.async('string')) };
   }
-  const types: Types = { defaults: new Map(), overrides: new Map() };
+  const types: Types = { defaults: new Map(), overrides: new Map(), removed: new Set() };
   const validations = resourceData<Record<string, ValidationRule[]>>(data, 'SHEET_DATA_VALIDATION_PLUGIN');
-  const formats = resourceData<Record<string, ConditionalFormat[]>>(data, 'SHEET_CONDITIONAL_FORMATTING_PLUGIN') ?? {};
-  const filters = resourceData<Record<string, AppFilter>>(data, 'SHEET_FILTER_PLUGIN') ?? {};
-  const notes = resourceData<Record<string, Record<string, Record<string, AppNote>>>>(data, 'SHEET_NOTE_PLUGIN') ?? {};
+  const displayed = data.sourcePackage?.displayed;
+  const shownResource = <T extends object>(name: string) => resourceData<T>(data, name) ?? (displayed && (data.resources as { name: string }[] | undefined)?.some((item) => item.name === name) ? {} as T : undefined);
+  const formats = shownResource<Record<string, ConditionalFormat[]>>(FORMAT_RESOURCE);
+  const filters = shownResource<Record<string, AppFilter>>(FILTER_RESOURCE);
+  const notes = shownResource<Record<string, Record<string, Record<string, AppNote>>>>(NOTE_RESOURCE);
+  let source: Promise<JSZip> | undefined;
   const drawings = resourceData<Record<string, { data?: Record<string, AppDrawing>; order?: string[] }>>(data, 'SHEET_DRAWING_PLUGIN') ?? {};
-  const styleSheet = await zip.file('xl/styles.xml')?.async('string') ?? '';
+  let styleSheet = await zip.file('xl/styles.xml')?.async('string') ?? '';
+  const shownTheme = displayed?.theme;
+  if (shownTheme) {
+    const { theme } = await readFormatStyles(zip, data.locale);
+    if (theme.join() !== shownTheme.join()) {
+      styleSheet = styleSheet.replace(/<dxfs\b[\s\S]*<\/dxfs>/, (section) => withoutThemeColors(section, shownTheme));
+      zip.file('xl/styles.xml', styleSheet);
+      for (const part of parts) part?.xml.children.forEach((child) => { if (/cfRule\b/.test(child.xml)) child.xml = withoutThemeColors(child.xml, shownTheme); });
+    }
+  }
+  const look: FormatStyles = { differentials: readDifferentials(styleSheet), theme: shownTheme ?? [] };
   const styleList = /<dxfs\b[^>]*?(?:\/>|>([\s\S]*?)<\/dxfs>)/.exec(styleSheet);
   const firstStyle = (styleList?.[1]?.match(/<dxf\b/g) ?? []).length;
   const added: string[] = [];
@@ -468,16 +536,35 @@ export async function writeWorkbookResources(zip: JSZip, data: WorkbookData, she
     return `${quoteSheetName(sheetNames[index])}!${query.get('range') || 'A1'}`;
   };
   const filterNames = new Map<number, string>();
+  const writeFormats = async (part: SheetPart, id: string) => {
+    const path = data.sourcePackage?.sheets[id];
+    const prefix = formatPrefix(data.sourcePackage && path ? data.sourcePackage.order.indexOf(path) : -1);
+    const shape = (sheetXml: string, grid: readonly [number, number]) => readConditionalFormats(uniquePriorities(sheetXml), look, grid[0], grid[1], prefix);
+    const text = part.xml.children.filter((child) => child.name === 'conditionalFormatting' || child.name === 'extLst').map((child) => child.xml).join('');
+    const current = shape(text, [part.sheet.rowCount, part.sheet.columnCount]);
+    let initial: SourceFormat[] = [];
+    if (displayed && path && current.length) {
+      const archive = await (source ??= JSZip.loadAsync(data.sourcePackage!.archive, { base64: true }));
+      const sheetXml = await archive.file(path)?.async('string') ?? '';
+      initial = shape(sheetXml, data.sourcePackage!.tagged?.[id] ?? [part.sheet.rowCount, part.sheet.columnCount]);
+    }
+    mergeConditionalFormats({ xml: part.xml, sheet: part.sheet, rules: formats?.[id] ?? (displayed ? [] : undefined), source: current, original: () => initial, displayed: !!displayed && !!path, addStyle, rangeList, read: (formula) => formulaBody(formula, rename) });
+  };
   for (const [index, id] of sheetIds.entries()) {
     const part = parts[index];
     if (!part) continue;
     if (validations) writeValidations(part, (validations[id] ?? []).map((rule) => followMoves(rule, moved)), sourceGrid(data, id), rename);
-    if (formats[id]?.length) writeConditionalFormats(part, formats[id], addStyle, rename);
-    if (filters[id]?.ref) filterNames.set(index, writeFilter(part, filters[id]));
-    const sheetNotes = Object.entries(notes[id] ?? {})
+    if (formats?.[id]?.length || (formats && displayed)) await writeFormats(part, id);
+    const filter = filters?.[id]?.ref ? filters[id] : undefined;
+    const shownFilter = displayed?.filters[id];
+    if (filter || (filters && shownFilter)) {
+      const range = await writeFilter(zip, part, filter, shownFilter, data.sourcePackage?.tagged?.[id], addStyle);
+      if (range !== undefined) filterNames.set(index, range);
+    }
+    const sheetNotes = Object.entries(notes?.[id] ?? {})
       .flatMap(([row, columns]) => Object.entries(columns ?? {}).map(([col, note]) => ({ ...note, row: Number(row), col: Number(col) })))
       .filter((note) => note.note);
-    if (sheetNotes.length) await writeNotes(zip, part, sheetNotes, types, index);
+    if (sheetNotes.length || (notes && displayed)) await writeNotes(zip, part, sheetNotes, types, index, !!displayed);
     const links = cellLinks(part.sheet);
     if (links.length) writeLinks(part, links, locate);
     const images = drawings[id];
@@ -494,5 +581,5 @@ export async function writeWorkbookResources(zip: JSZip, data: WorkbookData, she
   if (added.length) zip.file('xl/styles.xml', insertStyles(styleSheet, `<dxfs count="${firstStyle + added.length}">${styleList?.[1] ?? ''}${added.join('')}</dxfs>`));
   const workbook = await zip.file('xl/workbook.xml')?.async('string');
   if (workbook) zip.file('xl/workbook.xml', writeNames(workbook, data, rename, filterNames, sheetNames));
-  if (types.defaults.size || types.overrides.size) await addContentTypes(zip, types);
+  if (types.defaults.size || types.overrides.size || types.removed.size) await addContentTypes(zip, types);
 }
