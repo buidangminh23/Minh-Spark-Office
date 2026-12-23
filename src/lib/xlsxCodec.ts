@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { orderPackage } from './ooxmlOrder';
-import { buildVbaProject, fromBase64, readVbaProject, updateVbaProject } from './vbaProject';
+import { buildVbaProject, extractWorkbookVba, fromBase64, readVbaProject, updateVbaProject } from './vbaProject';
 import { RECORDED_VBA_MODULE, addMinhBundle, addVbaProject, readCodeNames, readMinhBundle, worksheetPaths } from './xlsmPackage';
 import { readSheetObjects } from './formButtons';
 import { applyCenterAcross, isCenterAcrossMerge } from './centerAcross';
@@ -12,7 +12,7 @@ import type { CellStyle, CellValue, ImportTruncation, SheetData, WorkbookData } 
 import { emptySheet, uid } from './workbookBasics';
 import { EXCEL_EPOCH, MAX_CELL_TEXT, cellTooLong, MAX_IMPORT_COLS, MAX_IMPORT_ROWS, delimitedCellValue, importedFontFamily, normalizeHexColor, resolveCellStyle, toNfc } from './xlsxShared';
 import { inferDelimitedRows, readDelimitedTable } from './delimitedTable';
-import { openOfficeZip, openSpreadsheetPackage } from './openOfficeZip';
+import { isOleFile, openOfficeZip, openSpreadsheetPackage } from './openOfficeZip';
 import { MAX_SHEET_COLUMN, MAX_SHEET_ROW, formulaFromExcel, formulaToExcel, joinFormula, needsArrayEvaluation, offsetFormula, tokenizeFormula } from './xlsxFormula';
 import { readAxis, shiftFormula } from './sheetShift';
 import { lookCellStyle, type SheetLook } from './bookLooks';
@@ -435,6 +435,25 @@ function applySheetLook(sheet: SheetData, look: SheetLook | undefined, styleId: 
   }
 }
 
+async function attachBinaryVba(data: WorkbookData, workbook: XLSX.WorkBook, buffer: ArrayBuffer, extension: string) {
+  try {
+    const bytes = extension === 'xlsb' ? await (await openOfficeZip(buffer)).file('xl/vbaProject.bin')?.async('uint8array')
+      : isOleFile(buffer) ? extractWorkbookVba(new Uint8Array(buffer)) : null;
+    if (!bytes) return;
+    const project = readVbaProject(bytes);
+    project.workbookCodeName = workbook.Workbook?.WBProps?.CodeName || 'ThisWorkbook';
+    project.sheetCodeNames = {};
+    workbook.SheetNames.forEach((name, index) => {
+      const codeName = workbook.Workbook?.Sheets?.[index]?.CodeName;
+      if (codeName) project.sheetCodeNames![name] = codeName;
+    });
+    data.vba = project;
+  } catch (error) {
+    console.warn('VBA project could not be read:', error);
+    data.vbaError = error instanceof Error ? error.message : String(error);
+  }
+}
+
 async function sheetJsToWorkbook(buffer: ArrayBuffer, name: string, extension: string): Promise<WorkbookData> {
   const ods = extension === 'ods';
   const workbook = await readWithSheetJs(XLSX, buffer, extension, { cellFormula: true, cellNF: true, cellDates: false, cellStyles: true, raw: false, codepage: 65001 });
@@ -514,6 +533,7 @@ async function sheetJsToWorkbook(buffer: ArrayBuffer, name: string, extension: s
   if (!data.sheetOrder.length) throw new Error('Bảng tính không có trang tính.');
   if (workbook.Workbook?.WBProps?.date1904) rebaseCellFormulas(data);
   if (extension !== 'ods') await attachBookRules(data, await readFileRules(new Uint8Array(buffer)), !!workbook.Workbook?.WBProps?.date1904).catch((error: unknown) => console.warn('Conditional formats and filters could not be shown:', error));
+  if (extension === 'xls' || extension === 'xlsb') await attachBinaryVba(data, workbook, buffer, extension);
   if (['xls', 'xlsb', 'ods'].includes(extension)) attachSheetJsExtras(data, workbook, XLSX, ods ? (formula) => readFormula(formula.replace(MANGLED_ODS_RANGE, '$1$$$2')) : readFormula);
   return data;
 }

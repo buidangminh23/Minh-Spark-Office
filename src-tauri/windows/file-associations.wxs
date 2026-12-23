@@ -414,4 +414,64 @@
   <RegistryValue Root="HKCU" Key="Software\Classes\.sylk\OpenWithProgids" Name="MinhSparkOffice.sylk" Type="string" Value="" />
   <RegistryValue Root="HKCU" Key="Software\Classes\Applications\minh-spark-office.exe\SupportedTypes" Name=".sylk" Type="string" Value="" />
   <RegistryValue Root="HKCU" Key="Software\Minh Spark\Office 23\Capabilities\FileAssociations" Name=".sylk" Type="string" Value="MinhSparkOffice.sylk" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xla" Type="string" Value="Office 23 xla" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xla\DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot;,0" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xla\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot; &quot;%1&quot;" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\.xla\OpenWithProgids" Name="MinhSparkOffice.xla" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\Applications\minh-spark-office.exe\SupportedTypes" Name=".xla" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Minh Spark\Office 23\Capabilities\FileAssociations" Name=".xla" Type="string" Value="MinhSparkOffice.xla" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlam" Type="string" Value="Office 23 xlam" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlam\DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot;,0" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlam\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot; &quot;%1&quot;" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\.xlam\OpenWithProgids" Name="MinhSparkOffice.xlam" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\Applications\minh-spark-office.exe\SupportedTypes" Name=".xlam" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Minh Spark\Office 23\Capabilities\FileAssociations" Name=".xlam" Type="string" Value="MinhSparkOffice.xlam" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlk" Type="string" Value="Office 23 xlk" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlk\DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot;,0" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlk\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot; &quot;%1&quot;" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\.xlk\OpenWithProgids" Name="MinhSparkOffice.xlk" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\Applications\minh-spark-office.exe\SupportedTypes" Name=".xlk" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Minh Spark\Office 23\Capabilities\FileAssociations" Name=".xlk" Type="string" Value="MinhSparkOffice.xlk" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xll" Type="string" Value="Office 23 xll" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xll\DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot;,0" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xll\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot; &quot;%1&quot;" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\.xll\OpenWithProgids" Name="MinhSparkOffice.xll" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\Applications\minh-spark-office.exe\SupportedTypes" Name=".xll" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Minh Spark\Office 23\Capabilities\FileAssociations" Name=".xll" Type="string" Value="MinhSparkOffice.xll" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlm" Type="string" Value="Office 23 xlm" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlm\DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot;,0" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlm\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot; &quot;%1&quot;" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\.xlm\OpenWithProgids" Name="MinhSparkOffice.xlm" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\Applications\minh-spark-office.exe\SupportedTypes" Name=".xlm" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Minh Spark\Office 23\Capabilities\FileAssociations" Name=".xlm" Type="string" Value="MinhSparkOffice.xlm" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlw" Type="string" Value="Office 23 xlw" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlw\DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot;,0" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlw\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot; &quot;%1&quot;" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\.xlw\OpenWithProgids" Name="MinhSparkOffice.xlw" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\Applications\minh-spark-office.exe\SupportedTypes" Name=".xlw" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Minh Spark\Office 23\Capabilities\FileAssociations" Name=".xlw" Type="string" Value="MinhSparkOffice.xlw" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlshtml" Type="string" Value="Office 23 xlshtml" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlshtml\DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot;,0" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlshtml\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot; &quot;%1&quot;" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\.xlshtml\OpenWithProgids" Name="MinhSparkOffice.xlshtml" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\Applications\minh-spark-office.exe\SupportedTypes" Name=".xlshtml" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Minh Spark\Office 23\Capabilities\FileAssociations" Name=".xlshtml" Type="string" Value="MinhSparkOffice.xlshtml" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlthtml" Type="string" Value="Office 23 xlthtml" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlthtml\DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot;,0" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.xlthtml\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot; &quot;%1&quot;" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\.xlthtml\OpenWithProgids" Name="MinhSparkOffice.xlthtml" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\Applications\minh-spark-office.exe\SupportedTypes" Name=".xlthtml" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Minh Spark\Office 23\Capabilities\FileAssociations" Name=".xlthtml" Type="string" Value="MinhSparkOffice.xlthtml" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.iqy" Type="string" Value="Office 23 iqy" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.iqy\DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot;,0" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.iqy\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot; &quot;%1&quot;" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\.iqy\OpenWithProgids" Name="MinhSparkOffice.iqy" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\Applications\minh-spark-office.exe\SupportedTypes" Name=".iqy" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Minh Spark\Office 23\Capabilities\FileAssociations" Name=".iqy" Type="string" Value="MinhSparkOffice.iqy" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.odc" Type="string" Value="Office 23 odc" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.odc\DefaultIcon" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot;,0" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\MinhSparkOffice.odc\shell\open\command" Type="string" Value="&quot;[INSTALLDIR]minh-spark-office.exe&quot; &quot;%1&quot;" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\.odc\OpenWithProgids" Name="MinhSparkOffice.odc" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Classes\Applications\minh-spark-office.exe\SupportedTypes" Name=".odc" Type="string" Value="" />
+  <RegistryValue Root="HKCU" Key="Software\Minh Spark\Office 23\Capabilities\FileAssociations" Name=".odc" Type="string" Value="MinhSparkOffice.odc" />
 </Component></DirectoryRef></Fragment></Wix>

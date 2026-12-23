@@ -1,8 +1,9 @@
 import type { ConversionTarget } from './conversionTypes';
 import { DATA_EXCHANGE_EXTENSIONS, dataExchangeTargets } from './dataExchangeFormats';
+import { EXCEL_COMPAT_EXTENSIONS } from './excelCompatFormats';
 
 export const OFFICE_DOCUMENT_EXTENSIONS = ['docx', 'doc', 'dot', 'dotx', 'docm', 'dotm', 'odt', 'ott', 'fodt', 'rtf', 'txt', 'md', 'html', 'htm', 'xhtml', 'epub'] as const;
-export const OFFICE_SHEET_EXTENSIONS = ['xlsx', 'xls', 'xlt', 'xltx', 'xlsm', 'xltm', 'xlsb', 'ods', 'ots', 'fods', 'csv', 'tsv', 'json', ...DATA_EXCHANGE_EXTENSIONS] as const;
+export const OFFICE_SHEET_EXTENSIONS = ['xlsx', 'xls', 'xlt', 'xltx', 'xlsm', 'xltm', 'xlsb', 'ods', 'ots', 'fods', 'csv', 'tsv', 'json', ...DATA_EXCHANGE_EXTENSIONS, ...EXCEL_COMPAT_EXTENSIONS] as const;
 export const OFFICE_SLIDE_EXTENSIONS = ['pptx', 'ppt', 'pps', 'pot', 'ppsx', 'potx', 'pptm', 'ppsm', 'potm', 'odp', 'otp', 'fodp'] as const;
 
 export const officeTargets: Record<string, ConversionTarget> = {

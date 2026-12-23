@@ -97,7 +97,7 @@ export interface SheetAnalysisResult {
 }
 
 export const stripSpreadsheetExt = (name: string): string => {
-  const cleaned = name.trim().replace(/\.(xlsx|xlsm|xls|csv|tsv|pdf|png|html|json)$/i, '').trim();
+  const cleaned = name.trim().replace(/\.(xls[xmb]?|xlt[xm]?|xla|xlam|xl[klmw]|xl[st]html|iqy|odc|ods|csv|tsv|pdf|png|html|json)$/i, '').trim();
   return cleaned || 'Bang-tinh';
 };
 
