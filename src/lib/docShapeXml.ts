@@ -1,5 +1,6 @@
 import { BuilderElement, XmlComponent, type IContext, type IXmlableObject, type Paragraph, type Table } from 'docx';
-import type { ShapePlace, WordShape } from './docShapeBlocks';
+import type { ShapeObject, ShapePlace, WordShape } from './docShapeBlocks';
+import { CHART_LINK, DRAWING_LINK, type PlacedObject } from './docxObjects';
 import { imageToPng } from './imagePng';
 import { localName, type XmlNode } from './miniXml';
 
@@ -10,6 +11,9 @@ const DRAWING = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const PICTURE = 'http://schemas.openxmlformats.org/drawingml/2006/picture';
 const SHAPE_URI = 'http://schemas.microsoft.com/office/word/2010/wordprocessingShape';
 const GROUP_URI = 'http://schemas.microsoft.com/office/word/2010/wordprocessingGroup';
+const CHART_URI = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
+const DIAGRAM_URI = 'http://schemas.openxmlformats.org/drawingml/2006/diagram';
+const RELATIONSHIPS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const SAFE_NAME = /^[a-zA-Z][\w]*(:[a-zA-Z][\w]*)?$/;
 const IMAGE_TYPES: Record<string, 'png' | 'jpg' | 'gif' | 'bmp'> = { png: 'png', jpeg: 'jpg', jpg: 'jpg', gif: 'gif', bmp: 'bmp' };
 
@@ -18,11 +22,15 @@ type Media = { type: 'png' | 'jpg' | 'gif' | 'bmp'; fileName: string; data: Uint
 
 let drawingId = 0;
 let mediaId = 0;
+let placedObjects: PlacedObject[] = [];
 
 export const restartShapeIds = () => {
   drawingId = 100000;
   mediaId = 0;
+  placedObjects = [];
 };
+
+export const placedShapeObjects = () => placedObjects;
 
 const emu = (value: number) => String(Math.round(value * EMU_PER_PX));
 
@@ -40,10 +48,10 @@ class TextElement extends XmlComponent {
 
 class ShapeRun extends XmlComponent {
   private readonly media: Media[];
-  constructor(drawing: XmlComponent, requires: string, media: Media[]) {
+  constructor(drawing: XmlComponent, requires: string | undefined, media: Media[]) {
     super('w:r');
     this.media = media;
-    (this as unknown as { root: unknown[] }).root.push(xml('mc:AlternateContent', {}, [xml('mc:Choice', { Requires: requires }, [drawing]), xml('mc:Fallback')]));
+    (this as unknown as { root: unknown[] }).root.push(!requires ? drawing : xml('mc:AlternateContent', {}, [xml('mc:Choice', { Requires: requires }, [drawing]), xml('mc:Fallback')]));
   }
   override prepForXml(context: IContext): IXmlableObject | undefined {
     for (const item of this.media) context.file.Media.addImage(item.fileName, item as never);
@@ -58,6 +66,16 @@ async function mediaFrom(source: string): Promise<Media | undefined> {
   if (!match || !type) return undefined;
   mediaId += 1;
   return { type, fileName: `word-shape-${mediaId}.${type}`, data: Uint8Array.from(atob(match[2]), (char) => char.charCodeAt(0)), transformation: { pixels: { x: 1, y: 1 }, emus: { x: EMU_PER_PX, y: EMU_PER_PX } } };
+}
+
+function objectGraphic(object: ShapeObject): XmlComponent {
+  const order = placedObjects.length + 1;
+  const ids = Object.fromEntries(object.links.filter((link) => link.name !== DRAWING_LINK).map((link, index) => [link.name, `rIdObject${order}x${index + 1}`]));
+  placedObjects.push({ object, ids });
+  const chart = object.kind === 'chart';
+  const uri = chart ? CHART_URI : DIAGRAM_URI;
+  const reference = xml(chart ? 'c:chart' : 'dgm:relIds', { [chart ? 'xmlns:c' : 'xmlns:dgm']: uri, 'xmlns:r': RELATIONSHIPS, ...(chart ? { [CHART_LINK]: ids[CHART_LINK] } : ids) });
+  return xml('a:graphic', { 'xmlns:a': DRAWING }, [xml('a:graphicData', { uri }, [reference])]);
 }
 
 export async function shapeRun(shape: WordShape, textOf: (member: number) => Content | undefined): Promise<XmlComponent> {
@@ -104,6 +122,12 @@ export async function shapeRun(shape: WordShape, textOf: (member: number) => Con
       const own = xml('wpg:grpSpPr', {}, await each(root ? fitted(properties) : properties?.children ?? []));
       return [root ? xml('wpg:wgp', {}, [xml('wpg:cNvGrpSpPr'), own, ...children]) : xml('wpg:grpSp', {}, [namedPart('wpg:cNvPr'), xml('wpg:cNvGrpSpPr'), own, ...children])];
     }
+    if (node.name === 'graphicFrame') {
+      const object = shape.objects?.[node.attrs.object];
+      const place = partOf(node, 'xfrm');
+      if (!object || !place) return [];
+      return [xml('wpg:graphicFrame', {}, [namedPart('wpg:cNvPr'), xml('wpg:cNvFrPr'), xml('wpg:xfrm', place.attrs, await each(place.children)), objectGraphic(object)])];
+    }
     const properties = partOf(node, 'spPr');
     if (node.name === 'pic') {
       const parts = partOf(node, 'blipFill')?.children ?? [];
@@ -127,10 +151,11 @@ export async function shapeRun(shape: WordShape, textOf: (member: number) => Con
   };
 
   const group = shape.tree.name === 'wgp';
-  const graphic = xml('a:graphic', { 'xmlns:a': DRAWING }, [xml('a:graphicData', { uri: group ? GROUP_URI : SHAPE_URI }, await member(shape.tree, true))]);
+  const alone = shape.tree.name === 'graphicFrame' ? shape.objects?.[shape.tree.attrs.object] : undefined;
+  const graphic = alone ? objectGraphic(alone) : xml('a:graphic', { 'xmlns:a': DRAWING }, [xml('a:graphicData', { uri: group ? GROUP_URI : SHAPE_URI }, await member(shape.tree, true))]);
   drawingId += 1;
   const info = xml('wp:docPr', { id: String(drawingId), name: shape.name || `Shape ${drawingId}`, ...(shape.alt ? { descr: shape.alt } : {}) });
-  return new ShapeRun(xml('w:drawing', {}, [holder(shape, [info, xml('wp:cNvGraphicFramePr'), graphic])]), group ? 'wpg' : 'wps', media);
+  return new ShapeRun(xml('w:drawing', {}, [holder(shape, [info, xml('wp:cNvGraphicFramePr'), graphic])]), alone ? undefined : group ? 'wpg' : 'wps', media);
 }
 
 const plainNode = (node: XmlNode): XmlComponent => (node.name === 'posOffset' || node.name === 'align' ? new TextElement(`wp:${node.name}`, node.text) : xml(`wp:${node.name}`, node.attrs, node.children.map(plainNode)));

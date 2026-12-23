@@ -1,14 +1,17 @@
 import {
-  GROUP_NODES, SHAPE_NODES, allElements, blankCanvas, childElement, drawRoot, drawnBounds, elementsOf, isComplex, placement, shapeFill, shapeLine, shapeText, svgMarkup, svgUrl, toXmlNode,
-  type DrawingContext, type DrawNode, type DrawnLine,
+  GROUP_NODES, OBJECT_NODE, SHAPE_NODES, allElements, blankCanvas, childElement, drawRoot, drawnBounds, elementsOf, isComplex, isVertical, placement, shapeFill, shapeLine, shapeText, svgMarkup, svgUrl, toXmlNode,
+  type ChartArea, type DrawingContext, type DrawNode, type DrawnLine,
 } from './docxDrawing';
-import type { MemberArea, ShapePlace, WordShape } from './docShapeBlocks';
+import type { BlockNode, MemberArea, ShapeObject, ShapePlace, WordShape } from './docShapeBlocks';
+import { chartPicture } from './docxChart';
+import { diagramTexts, writeDiagramTexts } from './docxDiagram';
+import { DRAWING_LINK, linkedPart, partMedia } from './docxObjects';
 import { DEFAULT_CLR_MAP, DEFAULT_THEME, readColor, readColorNode, type ColorContext, type Rgba } from './drawingStyle';
 import { child, localName, type XmlNode } from './miniXml';
 
 const EMU_PER_PX = 9525;
 const EMU_PER_PT = 12700;
-const GROUP_PARTS = new Set(['cNvPr', 'cNvGrpSpPr', 'grpSpPr', 'bg', 'whole', 'extLst']);
+const GROUP_PARTS = new Set(['cNvPr', 'nvGrpSpPr', 'cNvGrpSpPr', 'grpSpPr', 'bg', 'whole', 'extLst']);
 const FILLS = /^a:(noFill|solidFill|gradFill|blipFill|pattFill|grpFill)$/;
 const AFTER_FILL = /^a:(ln|effectLst|effectDag|scene3d|sp3d)$/;
 const ANCHOR_PARTS = new Set(['simplePos', 'positionH', 'positionV', 'wrapNone', 'wrapSquare', 'wrapTight', 'wrapThrough', 'wrapTopAndBottom']);
@@ -16,7 +19,14 @@ const ANCHOR_ATTRIBUTES = ['distT', 'distB', 'distL', 'distR', 'simplePos', 'rel
 
 export interface ShapeText {
   member: number;
-  content: Element;
+  content?: Element;
+  html?: string;
+}
+
+interface Gathered {
+  texts: ShapeText[];
+  objects: Record<string, ShapeObject>;
+  points?: Map<string, string>;
 }
 
 const element = (name: string, attrs: Record<string, string> = {}, children: XmlNode[] = []): XmlNode => ({ name, attrs, children, text: '' });
@@ -64,12 +74,65 @@ function shapeProperties(node: DrawNode, context: DrawingContext): XmlNode {
   return element('spPr', {}, children);
 }
 
-function modelled(node: DrawNode, context: DrawingContext, texts: ShapeText[]): XmlNode[] | null {
+const boxOf = (width: number, height: number): XmlNode => element('a:xfrm', {}, [element('a:off', { x: '0', y: '0' }), element('a:ext', { cx: String(width), cy: String(height) })]);
+
+const descendant = (node: XmlNode | undefined, name: string): DrawNode | undefined => {
+  for (const item of node?.children ?? []) {
+    const found = item.name === name ? item : descendant(item, name);
+    if (found) return found;
+  }
+  return undefined;
+};
+
+function objectNode(data: Element | undefined, xfrm: XmlNode, context: DrawingContext, gathered: Gathered): XmlNode[] | null {
+  try {
+    return liveObject(data, xfrm, context, gathered);
+  } catch {
+    return null;
+  }
+}
+
+function liveObject(data: Element | undefined, xfrm: XmlNode, context: DrawingContext, gathered: Gathered): XmlNode[] | null {
+  const object = data && context.object?.(data);
+  if (!object) return null;
+  const key = `o${Object.keys(gathered.objects).length + 1}`;
+  if (object.kind === 'chart') {
+    if (!chartPicture(object)) return null;
+    gathered.objects[key] = object;
+    return [element(OBJECT_NODE, { object: key }, [xfrm])];
+  }
+  const drawing = linkedPart(object, DRAWING_LINK);
+  const points = diagramTexts(object);
+  const root = points && drawing ? childElement(new DOMParser().parseFromString(drawing.data, 'application/xml').documentElement, 'spTree') : undefined;
+  if (!root) return null;
+  gathered.objects[key] = object;
+  const shapes = modelled(toXmlNode(root), { ...context, media: (id) => partMedia(object, drawing, id) }, { ...gathered, points });
+  return shapes && [element(OBJECT_NODE, { object: key }, [xfrm, ...shapes])];
+}
+
+function pointText(node: DrawNode, gathered: Gathered, attrs: Record<string, string>): boolean {
+  const content = (partOf(node, 'txBody') as DrawNode | undefined)?.source;
+  const html = gathered.points?.get(node.attrs.modelId ?? '');
+  if (html === undefined) return !content || !shapeText(content);
+  gathered.texts.push({ member: gathered.texts.length + 1, html });
+  attrs.member = String(gathered.texts.length);
+  attrs.point = node.attrs.modelId;
+  return true;
+}
+
+function modelled(node: DrawNode, context: DrawingContext, gathered: Gathered): XmlNode[] | null {
+  const { texts } = gathered;
+  if (node.name === OBJECT_NODE && !gathered.points) {
+    const xfrm = partOf(node, 'xfrm');
+    const inner = (xfrm?.children ?? []).flatMap((item) => cleaned(item, context));
+    if (!child({ ...node, children: inner }, 'a:ext')) return null;
+    return objectNode(descendant(node, 'a:graphicData')?.source, element('a:xfrm', xfrm?.attrs, inner), context, gathered);
+  }
   if (GROUP_NODES.has(node.name)) {
     const children: XmlNode[] = [];
     for (const item of node.children) {
       if (GROUP_PARTS.has(item.name)) continue;
-      const inner = modelled(item, context, texts);
+      const inner = modelled(item, context, gathered);
       if (!inner) return null;
       children.push(...inner);
     }
@@ -86,15 +149,18 @@ function modelled(node: DrawNode, context: DrawingContext, texts: ShapeText[]): 
   const content = (partOf(partOf(node, 'txbx') ?? element(''), 'txbxContent') as DrawNode | undefined)?.source;
   const text = content ? shapeText(content) : '';
   const attrs: Record<string, string> = {};
+  if (gathered.points && !pointText(node, gathered, attrs)) return null;
   if (content && (text || isComplex(content, text))) {
     texts.push({ member: texts.length + 1, content });
     attrs.member = String(texts.length);
   }
   if (partOf(node, 'cNvCnPr')) attrs.connector = '1';
   const font = readColor(child(partOf(node, 'style'), 'a:fontRef'), context.color);
-  const body = partOf(node, 'bodyPr');
+  const body = partOf(node, 'bodyPr') ?? child(partOf(node, 'txBody'), 'a:bodyPr');
+  const frame = partOf(node, 'txXfrm');
   return [element('wsp', attrs, [
     shapeProperties(node, context),
+    ...(frame ? [element('txXfrm', frame.attrs, frame.children.flatMap((item) => cleaned(item, context)))] : []),
     ...(font ? [element('style', {}, [element('a:fontRef', { idx: 'minor' }, [colorNode(font)])])] : []),
     element('bodyPr', Object.fromEntries(Object.entries(body?.attrs ?? {}).filter(([name]) => !name.includes(':'))), (body?.children ?? []).flatMap((item) => cleaned(item, context))),
   ])];
@@ -130,31 +196,35 @@ export function wordShapeOf(drawing: Element, context: DrawingContext): { shape:
   const holder = elementsOf(drawing).find((node) => node.localName === 'anchor' || node.localName === 'inline');
   const data = childElement(childElement(holder, 'graphic'), 'graphicData');
   const source = elementsOf(data).find((node) => GROUP_NODES.has(node.localName) || SHAPE_NODES.has(node.localName));
-  if (!holder || !source || !allElements(source, 'txbxContent').length) return undefined;
+  const framed = [data, ...(source ? allElements(source, 'graphicData') : [])].some((item) => childElement(item, 'chart') || childElement(item, 'relIds'));
+  if (!holder || !data || (source ? !framed && !allElements(source, 'txbxContent').length : !framed)) return undefined;
   const info = childElement(holder, 'docPr');
   if (['1', 'true'].includes(info?.getAttribute('hidden') ?? '')) return undefined;
   const extent = childElement(holder, 'extent');
   const [cx, cy] = ['cx', 'cy'].map((name) => Math.max(0, Number(extent?.getAttribute(name)) || 0));
-  const root = toXmlNode(source);
-  if (SHAPE_NODES.has(root.name)) {
+  const root = source && toXmlNode(source);
+  if (root && SHAPE_NODES.has(root.name)) {
     const properties = partOf(root, 'spPr');
     const preset = child(properties, 'a:prstGeom')?.attrs.prst ?? 'rect';
-    if (preset === 'rect' && !child(properties, 'a:custGeom')) return undefined;
+    if (preset === 'rect' && !child(properties, 'a:custGeom') && !isVertical(partOf(root, 'bodyPr')?.attrs.vert)) return undefined;
   }
   const texts: ShapeText[] = [];
-  const tree = modelled(root, context, texts)?.[0];
-  if (!tree || !texts.length) return undefined;
+  const objects: Record<string, ShapeObject> = {};
+  const gathered = { texts, objects };
+  const tree = (root ? modelled(root, context, gathered) : objectNode(data, boxOf(cx, cy), context, gathered))?.[0];
+  const known = Object.keys(objects).length > 0;
+  if (!tree || !(texts.length || known)) return undefined;
   if (tree.name === 'grpSp') {
     tree.name = 'wgp';
     if (!child(tree.children[0], 'a:xfrm')) {
-      const box = (offset: string, size: string) => [element(offset, { x: '0', y: '0' }), element(size, { cx: String(cx), cy: String(cy) })];
-      tree.children[0].children = [element('a:xfrm', {}, [...box('a:off', 'a:ext'), ...box('a:chOff', 'a:chExt')])];
+      const box = boxOf(cx, cy);
+      tree.children[0].children = [{ ...box, children: [...box.children, ...box.children.map((item) => ({ ...item, name: item.name === 'a:off' ? 'a:chOff' : 'a:chExt' }))] }];
     }
   }
   const width = cx / EMU_PER_PX;
   return {
     texts,
-    shape: { width, height: cy / EMU_PER_PX, tree, place: placeOf(holder, width, context), name: info?.getAttribute('name') ?? '', alt: info?.getAttribute('descr') ?? '' },
+    shape: { width, height: cy / EMU_PER_PX, tree, place: placeOf(holder, width, context), name: info?.getAttribute('name') ?? '', alt: info?.getAttribute('descr') ?? '', ...(known ? { objects } : {}) },
   };
 }
 
@@ -170,22 +240,40 @@ const modelContext: DrawingContext = {
 export interface ShapeScene {
   art?: { src: string; left: number; top: number; width: number; height: number };
   areas: MemberArea[];
+  charts: ChartArea[];
+}
+
+const objectKeys = new WeakMap<ShapeObject, number>();
+let objectCount = 0;
+
+function objectKey(object: ShapeObject): number {
+  const key = objectKeys.get(object) ?? (objectCount += 1);
+  objectKeys.set(object, key);
+  return key;
 }
 
 const scenes = new Map<string, ShapeScene>();
 const MAX_SCENES = 200;
 
 export function shapeScene(shape: WordShape, written?: Map<number, DrawnLine[]>): ShapeScene {
-  const key = written ? '' : JSON.stringify([shape.width, shape.height, shape.tree]);
+  const key = written ? '' : JSON.stringify([shape.width, shape.height, shape.tree, ...Object.values(shape.objects ?? {}).map(objectKey)]);
   const known = key ? scenes.get(key) : undefined;
   if (known) return known;
   const canvas = blankCanvas(shape.tree.name === 'wsp');
   canvas.areas = [];
+  canvas.charts = [];
   canvas.written = written;
-  drawRoot(shape.tree, { width: shape.width * EMU_PER_PX, height: shape.height * EMU_PER_PX }, canvas, modelContext);
+  drawRoot(shape.tree, { width: shape.width * EMU_PER_PX, height: shape.height * EMU_PER_PX }, canvas, {
+    ...modelContext,
+    chart: (name) => {
+      const object = shape.objects?.[name];
+      return object?.kind === 'chart' ? chartPicture(object) : undefined;
+    },
+  });
   const drawn = canvas.parts.length ? drawnBounds(canvas) : undefined;
   const scene: ShapeScene = {
     areas: canvas.areas,
+    charts: canvas.charts,
     ...(drawn ? { art: { src: svgUrl(svgMarkup(drawn.corner, drawn.size, canvas.parts)), left: drawn.corner[0], top: drawn.corner[1], width: drawn.size[0], height: drawn.size[1] } } : {}),
   };
   if (key) {
@@ -193,6 +281,22 @@ export function shapeScene(shape: WordShape, written?: Map<number, DrawnLine[]>)
     scenes.set(key, scene);
   }
   return scene;
+}
+
+const pointsOf = (node: XmlNode): [number, string][] => [...(node.attrs.point && node.attrs.member ? [[Number(node.attrs.member), node.attrs.point] as [number, string]] : []), ...node.children.flatMap(pointsOf)];
+const objectNodes = (node: XmlNode): XmlNode[] => (node.name === OBJECT_NODE ? [node] : node.children.flatMap(objectNodes));
+
+export const diagramMembers = (shape: WordShape): Set<number> => new Set(pointsOf(shape.tree).map(([member]) => member));
+
+export function writtenShape(shape: WordShape, contents: Map<number, BlockNode[]>): WordShape {
+  if (!shape.objects) return shape;
+  const objects = { ...shape.objects };
+  for (const node of objectNodes(shape.tree)) {
+    const object = objects[node.attrs.object];
+    const texts = pointsOf(node).flatMap(([member, point]): [string, BlockNode[]][] => (contents.has(member) ? [[point, contents.get(member)!]] : []));
+    if (object?.kind === 'diagram' && texts.length) objects[node.attrs.object] = writeDiagramTexts(object, new Map(texts));
+  }
+  return { ...shape, objects };
 }
 
 export function shapePaint(shape: WordShape): { fill: string; stroke: string } {

@@ -1,9 +1,10 @@
 import JSZip from 'jszip';
-import type { ShapeAttach, WordShape } from './docShapeBlocks';
+import { readShape, writeObjects, writeShape, type ShapeAttach, type ShapeSpot, type WordShape } from './docShapeBlocks';
 import { shapeScene, wordShapeOf } from './docShapes';
+import { objectBytes, readObjectSource, shapeObjectOf, withoutLinkedFiles } from './docxObjects';
 import { drawingShapes, joinFrameText, picturePlacement, vmlShapes, type DrawingContext } from './docxDrawing';
 import { DEFAULT_CLR_MAP, DEFAULT_THEME, parseTheme } from './drawingStyle';
-import { parseXml as parseDrawingXml } from './miniXml';
+import { decodeXmlEntities, parseXml as parseDrawingXml } from './miniXml';
 import { missingImageSrc } from '../editors/doc/safeUrl';
 import { openOfficeZip } from './openOfficeZip';
 import { ommlToLatex } from './ommlLatex';
@@ -18,9 +19,12 @@ const EMU_PER_PX = 9525;
 type StyleInfo = { name: string; basedOn: string | null; pPr: Element | null; rPr: Element | null };
 type Numbering = Map<string, Map<number, { format: string; text: string; start: number }>>;
 type Box = string | { shape: WordShape; texts: string[] };
-type Context = { styles: Map<string, StyleInfo>; numbering: Numbering; rels: Map<string, string>; media: Map<string, string>; footnotes: Map<string, string>; endnotes: Map<string, string>; counters: Map<string, Map<number, number>>; counterKeys: Map<string, string>; boxes: Box[]; drawing: DrawingContext };
+type Context = { styles: Map<string, StyleInfo>; numbering: Numbering; rels: Map<string, string>; media: Map<string, string>; footnotes: Map<string, string>; endnotes: Map<string, string>; counters: Map<string, Map<number, number>>; counterKeys: Map<string, string>; boxes: Box[]; objectBytes: number; pictured: boolean; drawing: DrawingContext; picture?: DrawingContext };
 const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PAGE_BREAK = '\u0000';
+const SHAPE_SPOT = '\u0001';
+const SPOT_CONTEXT = 40;
+const MAX_OBJECT_BYTES = 12_000_000;
 const INLINE_CONTAINERS = new Set(['moveTo', 'smartTag', 'sdt', 'sdtContent', 'fldSimple', 'customXml', 'bdo', 'dir']);
 const VISIBLE_CONTENT = /<img\b|data-latex=|data-footnote=/;
 const hasVisibleContent = (html: string) => VISIBLE_CONTENT.test(html) || html.replace(/<[^>]+>/g, '').trim() !== '';
@@ -150,31 +154,62 @@ function imageHtml(drawing: Element, ctx: Context) {
 const textBoxHtml = (content: Element, attributes: string, ctx: Context) =>
   `<div data-text-box="true"${attributes}>${bodyHtml(childrenOf(content), ctx) || '<p></p>'}</div>`;
 
-const jsonAttr = (value: unknown) => ` data-word-shape="${escapeHtml(JSON.stringify(value))}"`;
+const shapeAttr = (json: string) => ` data-word-shape="${escapeHtml(json)}"`;
 
-function shapeHtml({ shape, texts }: Exclude<Box, string>, attach: ShapeAttach, align?: string, row = false): string {
-  const own = { ...shape.place, ...(align ? { align } : {}), ...(row ? { row } : {}) };
-  const attributes = jsonAttr({ ...shape, place: { ...own, attach } });
+function shapeHtml({ shape, texts }: Exclude<Box, string>, attach: ShapeAttach, align?: string, row = false, at?: ShapeSpot): string {
+  const own = { ...shape.place, ...(align ? { align } : {}), ...(row ? { row } : {}), ...(at ? { at } : {}) };
+  const objects = writeObjects(shape.objects);
+  const attributes = `${shapeAttr(writeShape({ ...shape, place: { ...own, attach } }))}${objects ? ` data-word-objects="${escapeHtml(objects)}"` : ''}`;
   if (shape.tree.name === 'wsp') return `<div data-text-box="true"${attributes}>${texts[0]}</div>`;
   const areas = shapeScene(shape).areas;
-  return `<div data-shape-group="true"${attributes}>${texts.map((html, index) => `<div data-text-box="true"${jsonAttr(areas.find((area) => area.member === index + 1))}>${html}</div>`).join('')}</div>`;
+  return `<div data-shape-group="true"${attributes}>${texts.map((html, index) => `<div data-text-box="true"${shapeAttr(JSON.stringify(areas.find((area) => area.member === index + 1)))}>${html}</div>`).join('')}</div>`;
+}
+
+const attempt = <T>(task: () => T): T | undefined => {
+  try {
+    return task();
+  } catch {
+    return undefined;
+  }
+};
+
+function liveBox(node: Element, drawing: DrawingContext) {
+  return attempt(() => {
+    const box = wordShapeOf(node, drawing);
+    return box && readShape(writeShape(box.shape)) ? { ...box, scene: shapeScene(box.shape) } : undefined;
+  });
+}
+
+function objectPicture(node: Element, ctx: Context, src?: string): string {
+  const data = NS_LOCAL(node, 'graphicData').find((item) => childrenOf(item).some((own) => own.localName === 'chart' || own.localName === 'relIds'));
+  const info = NS_LOCAL(node, 'docPr')[0];
+  if (!data || insideTextBox(data, node) || ['1', 'true'].includes(info?.getAttribute('hidden') ?? '')) return '';
+  const extent = NS_LOCAL(node, 'extent')[0];
+  const [width, height] = ['cx', 'cy'].map((name) => Math.round((Number(extent?.getAttribute(name)) || 0) / EMU_PER_PX));
+  const alt = info?.getAttribute('descr') || info?.getAttribute('name') || '';
+  ctx.pictured = true;
+  const picture = src ?? (ctx.picture && liveBox(node, ctx.picture)?.scene.art?.src);
+  return `<img src="${picture ?? missingImageSrc('', alt, width, height)}" alt="${escapeHtml(alt)}"${width ? ` style="width: ${width}px"` : ''}${picturePlacement(node, ctx.drawing)}>`;
 }
 
 function drawingHtml(node: Element, ctx: Context): string {
-  const box = node.localName === 'drawing' ? wordShapeOf(node, ctx.drawing) : undefined;
-  if (box) {
-    const texts = box.texts.map(({ content }) => bodyHtml(childrenOf(content), ctx) || '<p></p>');
+  const box = node.localName === 'drawing' ? liveBox(node, ctx.drawing) : undefined;
+  const bytes = Object.values(box?.shape.objects ?? {}).reduce((sum, object) => sum + objectBytes(object), 0);
+  if (box && ctx.objectBytes + bytes <= MAX_OBJECT_BYTES) {
+    ctx.objectBytes += bytes;
+    const texts = box.texts.map(({ content, html }) => html ?? ((content && bodyHtml(childrenOf(content), ctx)) || '<p></p>'));
     ctx.boxes.push({ shape: box.shape, texts });
-    return '';
+    return box.shape.place.attach === 'next' ? '' : SHAPE_SPOT;
   }
-  const shapes = node.localName === 'drawing' ? drawingShapes(node, ctx.drawing) : undefined;
+  const shapes = node.localName === 'drawing' ? attempt(() => drawingShapes(node, ctx.drawing)) : undefined;
   if (shapes) {
+    if (box) ctx.pictured = true;
     ctx.boxes.push(...shapes.texts.map(({ content, attributes }) => textBoxHtml(content, attributes, ctx)));
     return shapes.html;
   }
   const contents = NS_LOCAL(node, 'txbxContent').filter((item) => !insideTextBox(item, node));
   ctx.boxes.push(...contents.map((content) => textBoxHtml(content, '', ctx)));
-  return imageHtml(node, ctx) + (node.localName === 'pict' ? vmlShapes(node) : '');
+  return (imageHtml(node, ctx) || objectPicture(node, ctx, box?.scene.art?.src)) + (node.localName === 'pict' ? vmlShapes(node) : '');
 }
 
 function runHtml(run: Element, paragraphRuns: (Element | null)[], ctx: Context): string {
@@ -214,7 +249,7 @@ function runHtml(run: Element, paragraphRuns: (Element | null)[], ctx: Context):
     }
   };
   childrenOf(run).forEach(visit);
-  return segments.map((segment) => (segment ? wrapRun(segment, style) : '')).join(PAGE_BREAK);
+  return segments.map((segment) => (segment.replaceAll(SHAPE_SPOT, '') ? wrapRun(segment, style) : segment)).join(PAGE_BREAK);
 }
 
 const equationHtml = (math: Element, display: boolean) => `<span data-latex="${escapeHtml(ommlToLatex(math))}" data-display="${display}"></span>`;
@@ -237,7 +272,7 @@ function inlineHtml(nodes: Element[], baseRuns: (Element | null)[], ctx: Context
     } else if (node.localName === 'ins' || node.localName === 'del') {
       const { author, date } = revisionStamp(node);
       const open = `<${node.localName} data-author="${escapeHtml(author)}" data-date="${date}">`;
-      html += inlineHtml(childrenOf(node), baseRuns, ctx).split(PAGE_BREAK).map((segment) => (segment ? `${open}${segment}</${node.localName}>` : '')).join(PAGE_BREAK);
+      html += inlineHtml(childrenOf(node), baseRuns, ctx).split(PAGE_BREAK).map((segment) => (segment.replaceAll(SHAPE_SPOT, '') ? `${open}${segment}</${node.localName}>` : segment)).join(PAGE_BREAK);
     } else if (INLINE_CONTAINERS.has(node.localName)) {
       html += inlineHtml(childrenOf(node), baseRuns, ctx);
     }
@@ -339,6 +374,13 @@ const revisionStamp = (el: Element) => {
 
 const breakAttr = (name: string, el: Element) => ` ${name}="${escapeHtml(writeStamp(revisionStamp(el)))}"`;
 
+const spotText = (html: string) => decodeXmlEntities(html.replace(/<br>/g, '\n').replace(/<(?:img|sup data-footnote|span data-latex)\b[^>]*>/g, '\ufffc').replace(/<[^>]+>/g, ''));
+
+const spotsIn = (html: string): ShapeSpot[] => html.split(SHAPE_SPOT).slice(0, -1).map((_, index, pieces) => {
+  const text = spotText(pieces.slice(0, index + 1).join(''));
+  return { offset: text.length, before: text.slice(-SPOT_CONTEXT) };
+});
+
 function paragraphBlock(paragraph: Element, ctx: Context): Block[] {
   const pPr = child(paragraph, 'pPr');
   const styleId = attr(child(pPr, 'pStyle'), 'val');
@@ -346,7 +388,9 @@ function paragraphBlock(paragraph: Element, ctx: Context): Block[] {
   const name = chain[chain.length - 1]?.name.toLowerCase() ?? '';
   const outerBoxes = ctx.boxes;
   ctx.boxes = [];
-  const parts = inlineHtml(childrenOf(paragraph), chain.map((s) => s.rPr), ctx).split(PAGE_BREAK);
+  const written = inlineHtml(childrenOf(paragraph), chain.map((s) => s.rPr), ctx);
+  const spots = written.includes(PAGE_BREAK) ? [] : spotsIn(written);
+  const parts = written.replaceAll(SHAPE_SPOT, '').split(PAGE_BREAK);
   const lastPart = parts.length - 1;
   const deletedMark = child(child(pPr, 'rPr'), 'del');
   const insertedMark = child(child(pPr, 'rPr'), 'ins');
@@ -392,10 +436,10 @@ function paragraphBlock(paragraph: Element, ctx: Context): Block[] {
   });
   const first = blocks[0];
   if (shapes.length && first?.kind === 'item') {
-    first.html += shapes.map((box) => shapeHtml(box, 'prev', undefined, inline.length > 1 && inline.includes(box))).join('');
+    first.html += shapes.map((box) => shapeHtml(box, 'prev', undefined, inline.length > 1 && inline.includes(box), spots[inline.indexOf(box)])).join('');
     return [...blocks, ...boxes];
   }
-  return [...before, ...blocks, ...inline.map((box): Block => ({ kind: 'html', html: shapeHtml(box, 'prev', undefined, inline.length > 1) })), ...boxes];
+  return [...before, ...blocks, ...inline.map((box, index): Block => ({ kind: 'html', html: shapeHtml(box, 'prev', undefined, inline.length > 1, spots[index]) })), ...boxes];
 }
 
 function renderList(items: { numId: string; level: number; number: number; html: string }[], ctx: Context) {
@@ -633,13 +677,13 @@ function closestSize(width: number, height: number) {
   return best;
 }
 
-export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: string; page: PageSettings }> {
+export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: string; page: PageSettings; notice?: string }> {
   const zip = await openOfficeZip(buffer);
   const documentXml = await readText(zip, 'word/document.xml');
   if (!documentXml) throw new Error('Tệp không phải tài liệu Word hợp lệ.');
   const doc = parseXml(documentXml);
   joinFrameText(doc);
-  const ctx: Context = { styles: new Map(), numbering: new Map(), rels: new Map(), media: new Map(), footnotes: new Map(), endnotes: new Map(), counters: new Map(), counterKeys: new Map(), boxes: [], drawing: { color: { theme: DEFAULT_THEME, clrMap: DEFAULT_CLR_MAP }, media: () => undefined, diagram: () => undefined, contentWidth: 600, marginLeft: 0 } };
+  const ctx: Context = { styles: new Map(), numbering: new Map(), rels: new Map(), media: new Map(), footnotes: new Map(), endnotes: new Map(), counters: new Map(), counterKeys: new Map(), boxes: [], objectBytes: 0, pictured: false, drawing: { color: { theme: DEFAULT_THEME, clrMap: DEFAULT_CLR_MAP }, media: () => undefined, diagram: () => undefined, contentWidth: 600, marginLeft: 0 } };
   const page = basePage();
 
   const stylesXml = await readText(zip, 'word/styles.xml');
@@ -733,17 +777,23 @@ export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: strin
   const firstSection = NS_LOCAL(doc, 'sectPr')[0];
   const twips = (name: string, key: string, fallback: number) => Number(attr(child(firstSection, name), key) ?? fallback) / TWIP_PER_PX || 0;
   const marginLeft = twips('pgMar', 'left', 1440);
+  const found = await readObjectSource(zip);
+  const color = { theme: parseTheme(themeXml ? parseDrawingXml(themeXml) : undefined), clrMap: DEFAULT_CLR_MAP };
+  const objects = found && { ...found, colors: color.theme.colors };
   ctx.drawing = {
-    color: { theme: parseTheme(themeXml ? parseDrawingXml(themeXml) : undefined), clrMap: DEFAULT_CLR_MAP },
+    color,
     media: (id) => ctx.media.get(ctx.rels.get(id) ?? ''),
     diagram: (data) => {
       const ids = child(data, 'relIds');
       const target = ctx.rels.get(ids?.getAttributeNS(REL_NS, 'dm') ?? ids?.getAttribute('r:dm') ?? '');
       return diagrams.get(/(\d*)\.xml$/.exec(target ?? '')?.[1] ?? '');
     },
+    object: (data) => objects && shapeObjectOf(data, objects),
     contentWidth: Math.max(48, twips('pgSz', 'w', 11906) - marginLeft - twips('pgMar', 'right', 1440)),
     marginLeft,
   };
+  const loose = objects && withoutLinkedFiles(objects);
+  ctx.picture = loose && { ...ctx.drawing, object: (data) => shapeObjectOf(data, loose) };
 
   for (const [part, notes, tag] of [['word/footnotes.xml', ctx.footnotes, 'footnote'], ['word/endnotes.xml', ctx.endnotes, 'endnote']] as const) {
     const xml = await readText(zip, part);
@@ -824,7 +874,7 @@ export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: strin
     }
   }
   const html = bodyHtml(childrenOf(body).filter((c) => c.localName !== 'sectPr'), ctx);
-  return { html: html || '<p></p>', page };
+  return { html: html || '<p></p>', page, ...(ctx.pictured ? { notice: 'Đã nạp tệp Word. Một số biểu đồ hoặc sơ đồ chỉ hiện dưới dạng ảnh, chưa sửa được ở đây.' } : {}) };
 }
 
 export { markdownToHtml } from './markdownImport';

@@ -2,6 +2,8 @@ import { openExternalLink } from '../../../lib/externalLinks';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, BookText, Download, Globe, ListX, RotateCw, Search, Bold, ChevronDown, ChevronUp, ClipboardPaste, Code, Copy, Heading1, Heading2, Heading3, Highlighter, Image as ImageIcon, Italic, Link2, List, ListOrdered, ListTodo, ListTree, MessageSquarePlus, Minus, Quote, Scissors, Sigma, Sparkles, Strikethrough, Table, Type, Underline, X, Calendar, ScissorsLineDashed, BarChart3, Languages, Settings2, Trash2, FileText, Info, AlertTriangle, EyeOff, QrCode, Clock, CheckCircle2, UserCheck, GitBranch, Printer, Presentation } from 'lucide-react';
 import { useEditorState } from '@tiptap/react';
+import { NodeSelection } from '@tiptap/pm/state';
+import { chartKeys, editChartData } from '../chartData';
 import { searchKey } from '../search';
 import { useDoc } from '../DocContext';
 import { addComment, copySelection, editLink, imageSettings, insertDateTime, insertFootnote, insertImageFromDevice, pastePlainText, pasteRich } from '../actions';
@@ -138,6 +140,8 @@ export function ContextMenu({ at, onClose }: { at: { x: number; y: number }; onC
   const chain = () => editor.chain().focus();
   const { from: selFrom, to: selTo, empty: selEmpty } = editor.state.selection;
   const selected = selEmpty ? '' : editor.state.doc.textBetween(selFrom, selTo, ' ').trim().slice(0, 200);
+  const picked = editor.state.selection instanceof NodeSelection ? editor.state.selection.node : null;
+  const charts = chartKeys(picked);
   const entries: MenuEntry[] = [
     { label: 'Cắt', icon: <Scissors size={14} />, hint: 'Ctrl+X', run: () => copySelection(ctx, true) },
     { label: 'Sao chép', icon: <Copy size={14} />, hint: 'Ctrl+C', run: () => copySelection(ctx, false) },
@@ -149,6 +153,10 @@ export function ContextMenu({ at, onClose }: { at: { x: number; y: number }; onC
       { label: 'Sửa ảnh: cắt, xoay, chỉnh màu…', icon: <RotateCw size={14} />, run: () => ctx.openDialog('imageedit') },
       { label: 'Lưu thành ảnh', icon: <Download size={14} />, run: () => saveImageAs(ctx) },
       { label: 'Xoá ảnh', icon: <Trash2 size={14} />, run: () => chain().deleteSelection().run(), danger: true },
+      'sep' as const,
+    ] : []),
+    ...(charts.length ? [
+      ...charts.map((key, index) => ({ label: charts.length > 1 ? `Sửa biểu đồ ${index + 1}…` : 'Sửa biểu đồ…', icon: <BarChart3 size={14} />, run: () => void editChartData(ctx, selFrom, key) })),
       'sep' as const,
     ] : []),
     ...(inTable ? [

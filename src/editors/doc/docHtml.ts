@@ -7,8 +7,10 @@ import 'katex/contrib/mhchem';
 import { EQUATION_CSS, equationClassName, equationInlineStyle, normalizePresentation } from './equationStyle';
 import { katexStrict } from './mathCatalog';
 import { buildMht, type MhtImage } from '../../lib/docWordFormats';
+import { shapesAsPictures } from '../../lib/docShapePictures';
 import { PAGE_SIZES, type PageSettings } from '../../lib/storage';
 import { safeFontName, safeLanguage, safePointSize, styleSheetCss } from './docStyles';
+import { withoutShapeData } from './shapeClipboard';
 
 const PT_PER_PX = 0.75;
 const WORD_IMAGE_ROOT = 'file:///C:/MinhDocs/';
@@ -20,8 +22,9 @@ const BASE_CSS = `table{border-collapse:collapse;width:100%}th,td{border:1px sol
 const relevantStyles = (page: PageSettings) => styleSheetCss(page).replaceAll('.doc-editor .doc-paper .tiptap ', '');
 
 function bodyDocument(editor: Editor, json: JSONContent, math: 'mathml' | 'text') {
-  const html = getHTMLFromFragment(editor.schema.nodeFromJSON(json).content, editor.schema);
+  const html = getHTMLFromFragment(editor.schema.nodeFromJSON(shapesAsPictures(json)).content, editor.schema);
   const doc = new DOMParser().parseFromString(`<!DOCTYPE html><html><body>${html}</body></html>`, 'text/html');
+  withoutShapeData(doc);
   doc.querySelectorAll('span[data-latex]').forEach((node) => {
     const latex = node.getAttribute('data-latex') ?? '';
     const presentation = normalizePresentation({

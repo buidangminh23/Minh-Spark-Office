@@ -27,6 +27,9 @@ import { ALL_DIRECTIONS, TableTools } from './resizeObjects';
 import { Pagination } from './pagination';
 import { editNodeAt } from './actionsExtra';
 import { EQUATION_OPEN_DIALOG } from './equationInline';
+import { CHART_DATA_EVENT } from './shapeBoxes';
+import { copiedShapeText, joinShapeClipboard, restoreCopiedShapes, shapeSerializer } from './shapeClipboard';
+import { editChartData } from './chartData';
 import { SearchAndReplace } from './search';
 import { DeletionMark, InsertionMark, TrackChanges } from './trackChanges';
 import { DocContext, currentAuthor, type DialogId, type DocCtx, type EditingNode, type MergeData, type ViewState } from './DocContext';
@@ -206,6 +209,8 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
   }, []);
 
   const editorRef = useRef<Editor | null>(null);
+  useEffect(joinShapeClipboard, []);
+
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ link: { openOnClick: false, autolink: true, defaultProtocol: 'https' }, heading: { levels: [1, 2, 3, 4, 5, 6] }, ...(live ? { undoRedo: false as const } : {}) }),
@@ -270,6 +275,9 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
     editable: !live?.readOnly,
     editorProps: {
       attributes: { spellcheck: 'true', lang: getSettings().proofLanguage, 'aria-label': 'Nội dung tài liệu' },
+      clipboardSerializer: shapeSerializer,
+      transformCopied: copiedShapeText,
+      transformPastedHTML: restoreCopiedShapes,
       handlePaste: (_view, event) => (editorRef.current ? handleConfiguredPaste(editorRef.current, event) : false),
       handleClick: (editorView, pos, event) => {
         const link = editorView.state.doc.resolve(pos).marks().find((m) => m.type.name === 'link');
@@ -316,8 +324,16 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
       const node = editor.state.doc.nodeAt(pos);
       if (ctxRef.current && node?.type.name === 'equation') void editNodeAt(ctxRef.current, node, pos);
     };
+    const openChartData = (event: Event) => {
+      const { pos, key } = (event as CustomEvent<{ pos: number; key: string }>).detail;
+      if (ctxRef.current) void editChartData(ctxRef.current, pos, key);
+    };
     dom.addEventListener(EQUATION_OPEN_DIALOG, openFullEditor);
-    return () => dom.removeEventListener(EQUATION_OPEN_DIALOG, openFullEditor);
+    dom.addEventListener(CHART_DATA_EVENT, openChartData);
+    return () => {
+      dom.removeEventListener(EQUATION_OPEN_DIALOG, openFullEditor);
+      dom.removeEventListener(CHART_DATA_EVENT, openChartData);
+    };
   }, [editor]);
 
 
