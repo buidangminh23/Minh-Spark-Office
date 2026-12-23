@@ -7,7 +7,7 @@ const LONG_DATE = 'dd mmmm yyyy';
 const TIME = 'h:mm:ss';
 const LONG_TIME = 'h:mm:ss AM/PM';
 
-const BUILT_IN: Record<number, string> = {
+export const BUILT_IN: Record<number, string> = {
   5: '#,##0 "₫";-#,##0 "₫"',
   6: '#,##0 "₫";[Red]-#,##0 "₫"',
   7: '#,##0.00 "₫";-#,##0.00 "₫"',

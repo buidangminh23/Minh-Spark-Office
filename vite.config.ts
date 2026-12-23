@@ -16,6 +16,9 @@ function officeLayoutEngine(): Plugin {
   if (original.split(mapStart).length !== 2) throw new Error('Unexpected LibreOffice 2.3.1 worker format map');
   const singleCore = 'Object.defineProperty(self.navigator,"hardwareConcurrency",{value:1,configurable:true});';
   const worker = singleCore + original.replace(mapStart, mapStart + 'fodt:"fodt",fods:"fods",fodp:"fodp",pot:"pot",');
+  const loadStart = '`,Password=${o}`):d=c.documentLoad(i),d===0';
+  if (original.split(loadStart).length !== 2) throw new Error('Unexpected LibreOffice 2.3.1 document loader');
+  const localWorker = worker.replace(loadStart, () => '`,Password=${o}`):d=/^(?:xl|f?ods|ots)/.test(t)?c.documentLoadWithOptions(i,",Language=vi-VN"):c.documentLoad(i),d===0');
   const engineName = 'soffice.js';
   const poolStart = 'var pthreadPoolSize=4;';
   const engineSource = readFileSync(source(engineName), 'utf8');
@@ -32,7 +35,7 @@ function officeLayoutEngine(): Plugin {
     if (name.endsWith('.js')) res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'unsafe-eval'; worker-src 'self'; connect-src 'self' blob:");
     if (!serveFromPackage) return next();
     res.setHeader('Content-Type', name.endsWith('.js') ? 'text/javascript' : 'application/octet-stream');
-    if (name === workerName) { res.end(worker); return; }
+    if (name === workerName) { res.end(localWorker); return; }
     if (name === engineName) { res.end(engine); return; }
     createReadStream(source(name)).on('error', next).pipe(res);
   };
@@ -41,7 +44,7 @@ function officeLayoutEngine(): Plugin {
     configureServer(server) { server.middlewares.use(middleware(true)); },
     configurePreviewServer(server) { server.middlewares.use(middleware(false)); },
     generateBundle() {
-      for (const name of assets) this.emitFile({ type: 'asset', fileName: prefix.slice(1) + name, source: name === workerName ? worker : name === engineName ? engine : readFileSync(source(name)) });
+      for (const name of assets) this.emitFile({ type: 'asset', fileName: prefix.slice(1) + name, source: name === workerName ? localWorker : name === engineName ? engine : readFileSync(source(name)) });
     },
   };
 }

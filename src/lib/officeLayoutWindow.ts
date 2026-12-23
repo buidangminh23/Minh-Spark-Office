@@ -94,7 +94,7 @@ function start() {
       location.hostname === 'tauri.localhost' ? assetUrl('soffice.js', 'text/javascript') : url('soffice.js?threads=16'),
     ]);
     for (const [attempt, stallLimit] of START_STALL_LIMITS.entries()) {
-      worker = new Worker(url('browser.worker.global.js?formats=3'));
+      worker = new Worker(url('browser.worker.global.js?formats=4'));
       try {
         await request('init', { sofficeJs: script, sofficeWorkerJs: url('soffice.worker.js'), sofficeWasm: wasm, sofficeData: data }, 'ready', stallLimit);
         return;
@@ -134,6 +134,7 @@ function start() {
         const { keepWrittenOdfColors } = await import('./odfShapeRepair');
         source = await keepWrittenOdfColors(source, sourceExt).catch(() => source);
       }
+      if (/^xl[st]$/.test(sourceExt)) source = await (await import('./xlsEngineSource')).localizeXls(source, !/^(?:xls|xlsx|ods|fods)$/.test(binaryFormat)).catch(() => source);
       let bytes = await request('convert', { inputData: source, inputExt: sourceExt, outputFormat: binaryFormat }, 'result');
       if (!bytes?.byteLength || bytes.byteLength > 200 * 1024 * 1024) throw new Error('Bộ chuyển đổi chưa tạo được tệp trong giới hạn 200 MB.');
       if (binaryFormat === 'doc' && /^do[ct][xm]$/.test(sourceExt)) bytes = await (await import('./docShapeTypes')).keepNativeDocShapes(bytes, source).catch(() => bytes!);
