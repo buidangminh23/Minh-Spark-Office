@@ -36,7 +36,7 @@ function paperColor(data: Uint8ClampedArray, width: number, height: number): str
   return `rgb(${[0, 1, 2].map((channel) => samples.map((color) => color[channel]).sort((a, b) => a - b)[Math.floor(samples.length * 0.6)]).join(' ')})`;
 }
 
-async function withPageCanvas<T>(image: Blob, use: (canvas: HTMLCanvasElement, context: CanvasRenderingContext2D) => Promise<T> | T): Promise<T> {
+async function withPageCanvas<T>(image: Blob, paint: (canvas: HTMLCanvasElement, context: CanvasRenderingContext2D) => Promise<T> | T): Promise<T> {
   const url = URL.createObjectURL(image);
   const picture = new Image();
   picture.src = url;
@@ -48,7 +48,7 @@ async function withPageCanvas<T>(image: Blob, use: (canvas: HTMLCanvasElement, c
     const context = canvas.getContext('2d', { willReadFrequently: true });
     if (!context) throw new Error('Không khởi tạo được ảnh để nhận dạng chữ.');
     context.drawImage(picture, 0, 0);
-    return await use(canvas, context);
+    return await paint(canvas, context);
   } finally {
     picture.src = '';
     URL.revokeObjectURL(url);
