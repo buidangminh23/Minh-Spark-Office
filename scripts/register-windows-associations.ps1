@@ -27,6 +27,7 @@ Write-Host "Registering file associations for: $ExePath"
 
 $extensions = @(
     'docx', 'xlsx', 'xlsm', 'xls', 'csv', 'tsv', 'pdf', 'pptx', 'ppt', 'txt', 'md',
+    'xlsb', 'xlt', 'xltx', 'xltm', 'ods', 'slk', 'xla', 'xlam', 'xlk', 'xll', 'xlm', 'xlw', 'xlshtml', 'xlthtml', 'iqy', 'odc',
     'png', 'jpg', 'jpeg', 'jfif', 'jpe', 'webp', 'gif', 'bmp', 'dib', 'ico', 'svg', 'svgz', 'avif', 'tiff', 'tif', 'heic', 'heif'
 )
 

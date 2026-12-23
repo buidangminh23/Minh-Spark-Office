@@ -3,6 +3,7 @@ import { macroOutputBase, packageBase } from './conversionPackages';
 import { conversionAliases, withConversionExtension } from './conversionAliases';
 import { IMAGE_OUTPUT_EXTENSIONS } from './mediaConversionFormats';
 import { isDataExchangeFormat } from './dataExchangeFormats';
+import { excelCompatExtension, excelCompatName } from './excelCompatFormats';
 
 const nativeFamilies: Record<string, readonly string[]> = {
   docx: ['doc', 'dot', 'docx', 'docm', 'odt', 'fodt', 'rtf'],
@@ -17,6 +18,7 @@ const nativeFamily = (ext: string) => Object.keys(nativeFamilies).find(key => na
 export type ConversionStep = { via: 'copy' | 'package' | 'native' | 'office' | 'media' | 'xhtml'; target: string; editable?: boolean };
 
 export function supportsOfficeLayout(name: string, target: string) {
+  name = excelCompatName(name);
   const ext = name.split('.').pop()!.toLowerCase();
   const canonical = conversionAliases[ext] ?? ext;
   const source = isDataExchangeFormat(canonical) ? 'xlsx' : nativeFamily(packageBase[canonical] ?? canonical);
@@ -27,6 +29,7 @@ export function supportsOfficeLayout(name: string, target: string) {
 }
 
 export function conversionPlan(name: string, target: string, fidelity: 'layout' | 'editable' = 'layout'): ConversionStep[] {
+  if (excelCompatExtension(name)) return conversionPlan(excelCompatName(name), target, fidelity);
   const ext = name.split('.').pop()!.toLowerCase();
   if (typeof conversionAliases[ext] === 'string') return conversionPlan(withConversionExtension(name, conversionAliases[ext]), target, fidelity);
   if (typeof conversionAliases[target] === 'string') return conversionPlan(name, conversionAliases[target], fidelity);

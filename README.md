@@ -85,6 +85,8 @@ Formats that open by being converted first:
 
 - ODT, RTF, EPUB and legacy DOC are converted to DOCX.
 - XLSB and ODS are converted to XLSX.
+- XLA, XLAM, XLK, XLM, XLW, XLSHTML and XLTHTML open as spreadsheets.
+- IQY and ODC open as a sheet listing the query or connection, with passwords hidden; no data is fetched. XLL opens as a sheet listing the exported functions; its native code is never run.
 - ODP, PPSX, POTX and legacy PPT are converted to PPTX.
 
 ## Built with

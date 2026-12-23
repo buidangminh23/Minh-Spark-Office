@@ -13,7 +13,8 @@
           "slk", "dif", "dbf", "numbers", "pptx", "ppt", "pps", "pot", "ppsx", "potx",
           "pptm", "ppsm", "potm", "odp", "otp", "fodp", "pdf", "png", "jpg", "jpeg",
           "jfif", "jpe", "webp", "gif", "svg", "svgz", "bmp", "dib", "ico", "avif",
-          "tiff", "tif", "heic", "heif", "xht", "markdown", "tab", "sylk"
+          "tiff", "tif", "heic", "heif", "xht", "markdown", "tab", "sylk",
+          "xla", "xlam", "xlk", "xll", "xlm", "xlw", "xlshtml", "xlthtml", "iqy", "odc"
         ],
         "name": "Office documents",
         "role": "Editor",
