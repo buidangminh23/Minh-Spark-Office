@@ -10887,5 +10887,7 @@
  "Vùng số liệu của biểu đồ này trong bảng Excel kèm theo chưa ghi được, nên ở đây chỉ sửa được tiêu đề.": "This chart's data range in the embedded Excel sheet cannot be written, so only the title can be edited here.",
  "Một ô trong bảng Excel kèm theo được dùng ở nhiều chỗ của biểu đồ. Hãy nhập cùng một giá trị ở các chỗ đó.": "One cell of the embedded Excel sheet is used in several places of the chart. Enter the same value in all of them.",
  "Tên chuỗi này là tên cột trong bảng Excel kèm theo nên không được để trống, trùng nhau hoặc đang dùng trong công thức.": "This series name is a column name in the embedded Excel table, so it cannot be empty, repeated or used in a formula.",
- "Tên nhóm của biểu đồ này phải là ngày, ví dụ 31/12/2026.": "The category names of this chart must be dates, for example 31/12/2026."
+ "Tên nhóm của biểu đồ này phải là ngày, ví dụ 31/12/2026.": "The category names of this chart must be dates, for example 31/12/2026.",
+ "Chưa tải được tài liệu “{0}” từ đám mây. Các tài liệu khác vẫn đồng bộ bình thường; ứng dụng sẽ tự thử lại sau, hoặc hãy bấm “Đồng bộ ngay”.": "Could not download “{0}” from the cloud. Your other documents keep syncing as usual; the app will try again later, or select “Sync now”.",
+ "Chưa tải được một tài liệu từ đám mây. Các tài liệu khác vẫn đồng bộ bình thường; ứng dụng sẽ tự thử lại sau, hoặc hãy bấm “Đồng bộ ngay”.": "Could not download a document from the cloud. Your other documents keep syncing as usual; the app will try again later, or select “Sync now”."
 }

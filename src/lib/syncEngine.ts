@@ -1,7 +1,7 @@
 import { createStore, delMany, get, getMany, keys, set, setMany } from 'idb-keyval';
 import { parseWorkspaceBackup, type FileContent, type FileVersion, type WorkspaceStorage } from './storage';
 import { isDeviceOnlyImage } from './cloudCodec';
-import { RemoteConflictError, type LostPending, type PendingRecord, type RemoteRecord, type RemoteWorkspace, type SyncState, type SyncStateStore, type SyncStatus, type SyncedWorkspace } from './syncTypes';
+import { RemoteConflictError, type LostPending, type PendingRecord, type RemoteFile, type RemoteRecord, type RemoteWorkspace, type SyncState, type SyncStateStore, type SyncStatus, type SyncedWorkspace } from './syncTypes';
 
 type UploadMark = { generation: number; revision: string; editor?: boolean };
 type Attempt = UploadMark;
@@ -16,6 +16,13 @@ const QUOTA_RETRY_MS = 5 * 60_000;
 const MAX_RETRY_MS = 60_000;
 const PERMANENT_ERROR = /cloud\/payload-too-large|cloud\/invalid-data|cloud\/invalid-revision|cloud\/invalid-user|permission-denied/;
 const RECORD_ERROR = /cloud\/payload-too-large|cloud\/invalid-data/;
+const PASSING_READ_ERROR = /unavailable|network|deadline-exceeded|failed to fetch|fetch failed|client is offline|aborted|cancelled|internal|resource-exhausted|permission-denied|unauthenticated|auth\/|cloud\/account-changed/;
+const UNREADABLE_RETRY_MS = 5 * 60_000;
+const MAX_UNREADABLE_RETRY_MS = 60 * 60_000;
+type Unreadable = { revision: string; failures: number; retryAt: number; message: string };
+const unreadableMessage = (name?: string) => name
+  ? `Chưa tải được tài liệu “${name}” từ đám mây. Các tài liệu khác vẫn đồng bộ bình thường; ứng dụng sẽ tự thử lại sau, hoặc hãy bấm “Đồng bộ ngay”.`
+  : 'Chưa tải được một tài liệu từ đám mây. Các tài liệu khác vẫn đồng bộ bình thường; ứng dụng sẽ tự thử lại sau, hoặc hãy bấm “Đồng bộ ngay”.';
 const backoff = (failures: number) => Math.min(MAX_RETRY_MS, 2000 * 2 ** Math.min(Math.max(failures - 1, 0), 5)) + Math.floor(Math.random() * 1000);
 const errorReason = (error: unknown) => {
   const rawCode = (error as { code?: unknown })?.code;
@@ -217,6 +224,7 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
   const unapplied = new Set<string>();
   const deferred = new Set<string>();
   const heldElsewhere = new Set<string>();
+  const unreadable = new Map<string, Unreadable>();
   let failures = 0;
   let firstFailureAt = 0;
   let subscribeFailures = 0;
@@ -249,7 +257,7 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
   const schedule = (delay = 1500) => {
     if (!startCount) return;
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => { timer = undefined; void syncNow(); }, delay);
+    timer = setTimeout(() => { timer = undefined; void runPass(); }, delay);
   };
   const apply = async (record: RemoteRecord) => {
     if (record.deleted || !record.meta) await local.removeFile(record.id);
@@ -408,6 +416,13 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
     else setStatus('syncing', status.pending);
     schedule(quota ? QUOTA_RETRY_MS : backoff(failures));
   };
+  const recordUnreadable = (file: RemoteFile, error: unknown) => {
+    const previous = unreadable.get(file.id);
+    const attempts = previous?.revision === file.revision ? previous.failures + 1 : 1;
+    const delay = Math.min(MAX_UNREADABLE_RETRY_MS, UNREADABLE_RETRY_MS * 2 ** Math.min(attempts - 1, 5));
+    unreadable.set(file.id, { revision: file.revision, failures: attempts, retryAt: Date.now() + delay, message: unreadableMessage(file.name) });
+    console.warn(`sync: revision ${file.revision} of ${file.id} could not be read; next automatic try in ${Math.round(delay / 60_000)} min`, error);
+  };
   const recovered = () => {
     failures = 0;
     firstFailureAt = 0;
@@ -419,6 +434,8 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
     if (token !== epoch) return;
     const failedIds = new Set<string>();
     let lastError: unknown;
+    const present = new Set(manifests.map((manifest) => manifest.id));
+    for (const id of unreadable.keys()) if (!present.has(id)) unreadable.delete(id);
     for (const manifest of manifests) {
       const needsRead = await mutate(async (state) => {
         if (state.bases[manifest.id] === manifest.revision) return false;
@@ -426,12 +443,21 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
         if (attempt && attempt.revision === manifest.revision) { await adoptOwnCommit(state, manifest.id, attempt); return false; }
         return true;
       });
-      if (!needsRead) continue;
-      if (holds(manifest.id)) { deferred.add(manifest.id); continue; }
+      if (!needsRead) { unreadable.delete(manifest.id); continue; }
+      if (holds(manifest.id)) { deferred.add(manifest.id); unreadable.delete(manifest.id); continue; }
+      const skipped = unreadable.get(manifest.id);
+      if (skipped?.revision === manifest.revision && Date.now() < skipped.retryAt) { failedIds.add(manifest.id); continue; }
       let record: RemoteRecord | null;
       try { record = await remote.read(manifest.id); }
-      catch (error) { if (token !== epoch) return; failedIds.add(manifest.id); lastError = error; continue; }
+      catch (error) {
+        if (token !== epoch) return;
+        failedIds.add(manifest.id);
+        if (isOffline() || PASSING_READ_ERROR.test(errorReason(error))) lastError = error;
+        else recordUnreadable(manifest, error);
+        continue;
+      }
       if (token !== epoch) return;
+      unreadable.delete(manifest.id);
       if (!record) continue;
       await mutate(async (state) => {
         if (holds(record.id)) { deferred.add(record.id); return; }
@@ -508,14 +534,20 @@ export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, r
         return;
       }
       recovered();
-      const actionable = Object.entries(state.pending).filter(([id, entry]) => !(holds(id) && deferred.has(id)) && engine.blocked?.[id]?.generation !== entry.generation).length;
+      const actionable = Object.entries(state.pending).filter(([id, entry]) => !(holds(id) && deferred.has(id)) && !unreadable.has(id) && engine.blocked?.[id]?.generation !== entry.generation).length;
       const waiting = (activeId !== null && deferred.has(activeId)) || Object.keys(state.pending).some((id) => holds(id) && deferred.has(id));
-      const message = blocked[0]?.message ?? (waiting ? 'Tài liệu đã thay đổi trên thiết bị khác. Đóng tài liệu để lưu bản xung đột riêng.' : conflictMessage);
-      setStatus(blocked.length || waiting ? 'error' : count ? 'syncing' : 'synced', count, message);
+      const skipped = [...unreadable.values()];
+      const message = blocked[0]?.message ?? skipped[0]?.message ?? (waiting ? 'Tài liệu đã thay đổi trên thiết bị khác. Đóng tài liệu để lưu bản xung đột riêng.' : conflictMessage);
+      setStatus(blocked.length || skipped.length || waiting ? 'error' : count ? 'syncing' : 'synced', count, message);
       if (actionable) schedule();
+      else if (skipped.length) schedule(Math.max(0, Math.min(...skipped.map((entry) => entry.retryAt)) - Date.now()));
     });
   };
-  function syncNow(): Promise<void> {
+  function syncNow() {
+    unreadable.clear();
+    return runPass();
+  }
+  function runPass(): Promise<void> {
     if (running) return running;
     if (timer) clearTimeout(timer);
     timer = undefined;
