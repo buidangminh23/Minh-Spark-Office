@@ -7593,7 +7593,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
                   <div className="comment-text">{c.text}</div>
 
                   {c.replies && c.replies.length > 0 && (
-                    <div style={{ borderLeft: '2px solid #cbd5e1', paddingLeft: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div style={{ background: '#f8fafc', borderRadius: 6, padding: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
                       {c.replies.map((rep) => (
                         <div key={rep.id} style={{ fontSize: 11.5 }}>
                           <strong>{rep.author}:</strong> {rep.text}

@@ -70,7 +70,7 @@ export function CommentsPage({ box, comments, index }: { box: Box; comments: Com
             {comment.quote && <div style={{ color: '#6b7280', fontStyle: 'italic' }}>“{comment.quote}”</div>}
             <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{comment.text}</div>
             {comment.replies?.map((reply) => (
-              <div key={reply.id} style={{ marginTop: 4, paddingLeft: 12, borderLeft: '2px solid #e5e7eb' }}>
+              <div key={reply.id} style={{ marginTop: 4, paddingLeft: 16 }}>
                 <strong>{reply.author}:</strong> {reply.text}
               </div>
             ))}

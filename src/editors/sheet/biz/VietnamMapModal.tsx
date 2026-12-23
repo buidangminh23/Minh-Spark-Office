@@ -97,8 +97,11 @@ export function VietnamMapModal({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
             {REGIONS.map((r) => (
-              <div key={r} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderLeft: `4px solid ${fill(r, 1)}`, borderRadius: 6, padding: 8 }}>
-                <div style={{ fontSize: 11, color: '#64748b' }}>{REGION_LABELS[r]}</div>
+              <div key={r} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 6, padding: 8 }}>
+                <div style={{ fontSize: 11, color: '#64748b', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span aria-hidden style={{ width: 8, height: 8, borderRadius: '50%', flex: 'none', background: fill(r, 1) }} />
+                  {REGION_LABELS[r]}
+                </div>
                 <div style={{ fontSize: 14, fontWeight: 700 }}>{fmt(summary.regions[r])}</div>
                 <div style={{ fontSize: 11, color: '#475569' }}>{percentText(summary.regions[r], summary.total)}</div>
               </div>
