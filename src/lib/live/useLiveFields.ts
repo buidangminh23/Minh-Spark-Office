@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import type * as Y from 'yjs';
 import { diffFlat, readFlat, type FlatState } from './flatSync';
+import { keepConcurrentWrites } from './concurrentWrites';
 import { writeLocalChanges } from './localChanges';
 import { fieldState, flattenFields, unflattenFields, type LiveFieldValues } from './liveFields';
 
@@ -51,8 +52,9 @@ export function useLiveFields(options: {
         if (legacy && Object.keys(legacy).length) show({ ...latest.current.values, ...legacy });
       }
     }
+    const release = keepConcurrentWrites(map);
     map.observe(pull);
-    return () => map.unobserve(pull);
+    return () => { map.unobserve(pull); release(); };
   }, [ydoc, mapName]);
 
   useEffect(() => {

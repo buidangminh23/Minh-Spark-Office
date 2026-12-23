@@ -22,6 +22,13 @@ export async function readFormatStyles(zip: JSZip, locale: string): Promise<Form
   return { differentials: readDifferentials(styles ?? ''), theme };
 }
 
+export function replaceResources(data: WorkbookData, entries: [string, Record<string, unknown>][]) {
+  const resources: Resource[] = entries.flatMap(([name, value]) => (Object.keys(value).length ? [{ name, data: JSON.stringify(value) }] : []));
+  if (!resources.length) return;
+  const replaced = new Set(resources.map((resource) => resource.name));
+  data.resources = [...((data.resources ?? []) as Resource[]).filter((resource) => !replaced.has(resource.name)), ...resources];
+}
+
 export async function attachShownRules(data: WorkbookData, zip: JSZip, sheetPaths: string[]): Promise<ShownRules> {
   const formats: Record<string, ConditionalFormat[]> = {};
   const filters: Record<string, AppFilter> = {};
@@ -53,10 +60,6 @@ export async function attachShownRules(data: WorkbookData, zip: JSZip, sheetPath
     for (const note of (await readSheetNotes(zip, path, sheet, notePrefix(index), relationships)).values()) ((notes[id] ??= {})[note.row] ??= {})[note.col] = note;
   }
   if (styles) shown.theme = [...styles.theme];
-  const resources: Resource[] = [[FORMAT_RESOURCE, formats], [FILTER_RESOURCE, filters], [NOTE_RESOURCE, notes]].flatMap(([name, value]) => (Object.keys(value).length ? [{ name: name as string, data: JSON.stringify(value) }] : []));
-  if (resources.length) {
-    const replaced = new Set(resources.map((resource) => resource.name));
-    data.resources = [...((data.resources ?? []) as Resource[]).filter((resource) => !replaced.has(resource.name)), ...resources];
-  }
+  replaceResources(data, [[FORMAT_RESOURCE, formats], [FILTER_RESOURCE, filters], [NOTE_RESOURCE, notes]]);
   return shown;
 }

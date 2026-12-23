@@ -1,8 +1,10 @@
+import type { RuleLosses } from './ruleLosses';
+import { joinBiffRecords, readBiffRecords, viewOf, type BiffRecord as Entry } from './xlsBiff';
 import { BUILT_IN } from './xlsxSystemFormats';
+import type { BookRules } from './xlsxRuleModel';
 
 const BOF = 0x809;
 const FILE_PASS = 0x2f;
-const BOUND_SHEET = 0x85;
 const FORMAT = 0x41e;
 const EXTENDED_FORMAT = 0xe0;
 const FORMULA = 0x6;
@@ -17,22 +19,6 @@ const RULE = 0x1b1;
 const UNWRITTEN_RULE = 0xffff;
 const BIFF8 = 0x600;
 const ARRAY_MEMBER = 0x01;
-
-type Entry = { type: number; data: Uint8Array; at: number };
-
-const viewOf = (data: Uint8Array) => new DataView(data.buffer, data.byteOffset, data.byteLength);
-
-function readRecords(stream: Uint8Array): Entry[] {
-  const view = viewOf(stream);
-  const records: Entry[] = [];
-  for (let at = 0; at + 4 <= stream.length;) {
-    const size = view.getUint16(at + 2, true);
-    if (at + 4 + size > stream.length) break;
-    records.push({ type: view.getUint16(at, true), data: stream.subarray(at + 4, at + 4 + size), at });
-    at += 4 + size;
-  }
-  return records;
-}
 
 function formatRecord(id: number, pattern: string): Entry {
   const data = new Uint8Array(5 + pattern.length * 2);
@@ -69,28 +55,8 @@ function keepArrayResults(records: Entry[]): Entry[] {
   return kept;
 }
 
-function joinRecords(result: Entry[]): Uint8Array {
-  const moved = new Map<number, number>();
-  let size = 0;
-  for (const { at, data } of result) {
-    if (at >= 0) moved.set(at, size);
-    size += 4 + data.length;
-  }
-  const output = new Uint8Array(size);
-  const view = viewOf(output);
-  let at = 0;
-  for (const { type, data } of result) {
-    view.setUint16(at, type, true);
-    view.setUint16(at + 2, data.length, true);
-    output.set(data, at + 4);
-    if (type === BOUND_SHEET) view.setUint32(at + 4, moved.get(viewOf(data).getUint32(0, true)) ?? viewOf(data).getUint32(0, true), true);
-    at += 4 + data.length;
-  }
-  return output;
-}
-
 export function dropUnwrittenRules(stream: Uint8Array): Uint8Array {
-  const records = readRecords(stream);
+  const records = readBiffRecords(stream);
   if (!records.some(({ type }) => type === UNWRITTEN_RULE)) return stream;
   const kept: Entry[] = [];
   for (let index = 0; index < records.length; index++) {
@@ -110,11 +76,11 @@ export function dropUnwrittenRules(stream: Uint8Array): Uint8Array {
     viewOf(data).setUint16(0, rules.length, true);
     kept.push({ ...record, data }, ...rules);
   }
-  return joinRecords(kept);
+  return joinBiffRecords(kept);
 }
 
 export function localizeWorkbookStream(stream: Uint8Array, display: boolean): Uint8Array {
-  const source = readRecords(stream);
+  const source = readBiffRecords(stream);
   if (source[0]?.type !== BOF || viewOf(source[0].data).getUint16(0, true) !== BIFF8 || source.some(({ type }) => type === FILE_PASS)) return stream;
   const records = display ? keepArrayResults(source) : source;
   const written = new Set(records.filter(({ type }) => type === FORMAT).map(({ data }) => viewOf(data).getUint16(0, true)));
@@ -122,22 +88,45 @@ export function localizeWorkbookStream(stream: Uint8Array, display: boolean): Ui
   const styles = records.findIndex(({ type }) => type === EXTENDED_FORMAT);
   if (styles < 0) return stream;
   const result = [...records.slice(0, styles), ...added, ...records.slice(styles)];
-  return joinRecords(result);
+  return joinBiffRecords(result);
+}
+
+async function workbookStream(bytes: Uint8Array) {
+  const { read, find } = await import('cfb');
+  const file = read(bytes, { type: 'array' });
+  const workbook = find(file, 'Workbook');
+  return { file, workbook, source: workbook ? Uint8Array.from(workbook.content as ArrayLike<number>) : null };
 }
 
 async function rewriteWorkbook(bytes: Uint8Array, change: (stream: Uint8Array) => Uint8Array): Promise<Uint8Array> {
-  const { read, find, write } = await import('cfb');
-  const file = read(bytes, { type: 'array' });
-  const workbook = find(file, 'Workbook');
-  if (!workbook) return bytes;
-  const source = Uint8Array.from(workbook.content as ArrayLike<number>);
+  const { file, workbook, source } = await workbookStream(bytes);
+  if (!workbook || !source) return bytes;
   const stream = change(source);
   if (stream === source) return bytes;
   workbook.content = stream as never;
   workbook.size = stream.length;
+  const { write } = await import('cfb');
   return Uint8Array.from(write(file, { type: 'array', fileType: 'cfb' }) as ArrayLike<number>);
 }
 
 export const localizeXls = (bytes: Uint8Array, display: boolean) => rewriteWorkbook(bytes, (stream) => localizeWorkbookStream(stream, display));
 
-export const repairEngineXls = async (bytes: Uint8Array) => Uint8Array.from(await rewriteWorkbook(bytes, dropUnwrittenRules));
+export async function repairEngineXls(bytes: Uint8Array, rules?: BookRules, losses?: RuleLosses) {
+  const { writeXlsRules } = await import('./xlsRules');
+  const { ruleLosses } = await import('./ruleLosses');
+  const ruled = (stream: Uint8Array, wanted: BookRules) => {
+    try {
+      return writeXlsRules(stream, wanted, losses ?? ruleLosses());
+    } catch (error) {
+      console.warn('Conditional formats and filters could not be written to the XLS file:', error);
+      for (const name of wanted.keys()) losses?.rules.add(name);
+      return stream;
+    }
+  };
+  return Uint8Array.from(await rewriteWorkbook(bytes, (stream) => dropUnwrittenRules(rules ? ruled(stream, rules) : stream)));
+}
+
+export async function readXlsBookRules(bytes: Uint8Array, losses?: RuleLosses): Promise<BookRules> {
+  const { source } = await workbookStream(bytes);
+  return source ? (await import('./xlsRules')).readXlsRules(source, losses) : new Map();
+}

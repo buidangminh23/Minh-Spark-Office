@@ -135,17 +135,28 @@ function start() {
         source = await keepWrittenOdfColors(source, sourceExt).catch(() => source);
       }
       if (/^xl[st]$/.test(sourceExt)) source = await (await import('./xlsEngineSource')).localizeXls(source, !/^(?:xls|xlsx|ods|fods)$/.test(binaryFormat)).catch(() => source);
-      let bytes = await request('convert', { inputData: source, inputExt: sourceExt, outputFormat: binaryFormat }, 'result');
+      let engineExt = sourceExt;
+      if (/^xl(?:s|t|sb)$/.test(sourceExt) && ['pdf', 'ods', 'fods'].includes(outputFormat)) {
+        const { carrySourceRules, engineMissesRules } = await import('./bookRules');
+        const upgraded = await engineMissesRules(written) ? await request('convert', { inputData: source.slice(), inputExt: sourceExt, outputFormat: 'xlsx' }, 'result').catch(() => null) : null;
+        if (upgraded?.byteLength) {
+          source = await carrySourceRules(await (await import('./xlsxEngineRepair')).repairEngineXlsx(upgraded), written);
+          engineExt = 'xlsx';
+        }
+      }
+      let bytes = await request('convert', { inputData: source, inputExt: engineExt, outputFormat: binaryFormat }, 'result');
       if (!bytes?.byteLength || bytes.byteLength > 200 * 1024 * 1024) throw new Error('Bộ chuyển đổi chưa tạo được tệp trong giới hạn 200 MB.');
       if (binaryFormat === 'doc' && /^do[ct][xm]$/.test(sourceExt)) bytes = await (await import('./docShapeTypes')).keepNativeDocShapes(bytes, source).catch(() => bytes!);
       if (outputFormat === 'rtf' && /^do[ct][xm]$/.test(sourceExt)) bytes = await (await import('./docShapeTypes')).keepNativeRtfShapes(bytes, written).catch(() => bytes!);
-      if (binaryFormat === 'xls') bytes = await (await import('./xlsEngineSource')).repairEngineXls(bytes);
+      const losses = (await import('./ruleLosses')).ruleLosses();
+      if (binaryFormat === 'xls') bytes = await (await import('./xlsEngineSource')).repairEngineXls(bytes, await (await import('./bookRules')).readFileRules(written, losses), losses);
       if (outputFormat === 'dot' || outputFormat === 'xlt') bytes = await (await import('./legacyOfficeTemplates')).createLegacyTemplate(bytes, outputFormat);
       if (outputFormat === 'xlsx') bytes = await (await import('./xlsxEngineRepair')).repairEngineXlsx(bytes);
+      if (outputFormat === 'xlsx' && /^xl(?:s|t|sb)$/.test(sourceExt)) bytes = await (await import('./bookRules')).carrySourceRules(bytes, written);
       if (['odt', 'fodt', 'odp', 'fodp'].includes(outputFormat)) bytes = await (await import('./odfShapeRepair')).repairEngineOdf(bytes, outputFormat);
       const blob = new Blob([bytes], { type: nativeOutputMime(outputFormat) });
       await checkNativeFile(await blob.arrayBuffer(), outputFormat);
-      channel.postMessage({ type: 'result', id: active, blob });
+      channel.postMessage({ type: 'result', id: active, blob, warnings: (await import('./ruleLosses')).lossWarnings(losses) });
       status.textContent = 'Đã dàn trang xong.';
       progress.value = progress.max;
     } catch (error) {

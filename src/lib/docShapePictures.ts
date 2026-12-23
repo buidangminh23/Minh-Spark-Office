@@ -1,6 +1,6 @@
 import { isComplexText, type DrawnLine } from './docxDrawing';
-import { readArea, readShape, withHostedShapes, type BlockNode } from './docShapeBlocks';
-import { shapePaint, shapeScene } from './docShapes';
+import { readArea, shapeOf, withHostedShapes, type BlockNode } from './docShapeBlocks';
+import { diagramMembers, shapePaint, shapeScene } from './docShapes';
 
 const PX_PER_PT = 4 / 3;
 const DEFAULT_SIZE = 11 * PX_PER_PT;
@@ -32,15 +32,21 @@ function drawnLines(blocks: BlockNode[]): DrawnLine[] | null {
   });
 }
 
+const listLines = (blocks: BlockNode[]): BlockNode[] => blocks.flatMap((block) => {
+  if (block.type !== 'bulletList' && block.type !== 'orderedList') return [block];
+  return (block.content ?? []).flatMap((item, index) => listLines(item.content ?? []).map((line, at) => (at ? line : { ...line, content: [{ type: 'text', text: block.type === 'bulletList' ? '\u2022 ' : `${index + 1}. `, marks: line.content?.[0]?.marks }, ...(line.content ?? [])] })));
+});
+
 function pictured(node: BlockNode): { image?: BlockNode; boxes: BlockNode[] } {
-  const shape = readShape(node.attrs?.wordShape);
+  const shape = shapeOf(node.attrs);
   if (!shape) return { boxes: [] };
   const members = node.type === 'textBox' ? [{ member: 1, content: node.content ?? [] }] : (node.content ?? []).map((box) => ({ member: readArea(box.attrs?.wordShape)?.member ?? 0, content: box.content ?? [] }));
   const written = new Map<number, DrawnLine[]>();
+  const drawn = diagramMembers(shape);
   const paint = shape.tree.name === 'wsp' ? shapePaint(shape) : { fill: 'transparent', stroke: 'transparent' };
   const boxes: BlockNode[] = [];
   for (const { member, content } of members) {
-    const lines = drawnLines(content);
+    const lines = drawnLines(drawn.has(member) ? listLines(content) : content);
     if (lines) written.set(member, lines);
     else boxes.push({ type: 'textBox', attrs: { align: 'center', boxWidth: '50', ...paint }, content: content.map(plainBlock) });
   }

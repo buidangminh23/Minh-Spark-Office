@@ -5,6 +5,7 @@ import { decodeDelimitedBytes } from '../../lib/delimitedTable';
 import { plainTextHtml } from './insertActions';
 import { resolveImages } from '../../lib/docOtherFormats';
 import { importDocxFull } from '../../lib/docxImport';
+import { restoreCopiedShapes } from './shapeClipboard';
 import { flattenForExport } from './docFlatten';
 import { downloadBlob, pickFile, readAsDataUrl } from '../../lib/download';
 import { type FileMeta, type PageSettings } from '../../lib/storage';
@@ -305,7 +306,7 @@ export const pasteRich = async (ctx: DocCtx) => {
     const items = await navigator.clipboard.read();
     for (const item of items) {
       if (item.types.includes('text/html')) {
-        ctx.editor.chain().focus().insertContent(await (await item.getType('text/html')).text()).run();
+        ctx.editor.chain().focus().insertContent(restoreCopiedShapes(await (await item.getType('text/html')).text())).run();
         return;
       }
       const image = item.types.find((t) => t.startsWith('image/'));

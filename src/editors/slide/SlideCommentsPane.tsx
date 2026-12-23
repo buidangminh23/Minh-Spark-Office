@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Check, MessageSquare, Pencil, Reply, Trash2 } from 'lucide-react';
 import { getSettings } from '../../lib/appSettings';
 import { newCommentReply, newSlideComment } from '../../lib/slideComments';
+import { mergeStrings } from '../../lib/live/textMerge';
 import type { SlideComment } from '../../lib/slideTypes';
 import { elementLabel, PaneShell } from './SlideExtraPanes';
 import { useSlideExtras } from './slideExtrasContext';
@@ -21,7 +22,9 @@ const commentTime = (value: number) => new Date(value).toLocaleString('vi-VN');
 
 function CommentField({ initial = '', label, action, onSubmit, onCancel }: { initial?: string; label: string; action: string; onSubmit: (text: string) => void; onCancel: () => void }) {
   const [text, setText] = useState(initial);
+  const [opened] = useState(initial);
   const value = text.trim();
+  const submit = () => onSubmit(mergeStrings(opened, value, initial));
   return (
     <div className="ppx-comment-new">
       <textarea
@@ -33,13 +36,13 @@ function CommentField({ initial = '', label, action, onSubmit, onCancel }: { ini
         value={text}
         onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => {
-          if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && value) onSubmit(value);
+          if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && value) submit();
           if (event.key === 'Escape') onCancel();
         }}
       />
       <div className="ppx-inline">
         <button type="button" className="ppt-secondary-action-btn" onClick={onCancel}>Hủy</button>
-        <button type="button" className="ppt-primary-action-btn" disabled={!value} onClick={() => onSubmit(value)}>{action}</button>
+        <button type="button" className="ppt-primary-action-btn" disabled={!value} onClick={submit}>{action}</button>
       </div>
     </div>
   );

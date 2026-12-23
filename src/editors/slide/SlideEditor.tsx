@@ -32,6 +32,7 @@ import type {
   SlideBackground,
   SlideTheme,
 } from '../../lib/slideTypes';
+import { attachKeyboardInset } from '../../lib/keyboardInset';
 import { SuiteLogo } from '../../components/SuiteLogo';
 import { useUi } from '../../components/ui';
 import { useDocumentCloser } from '../../lib/documentCloser';
@@ -101,7 +102,7 @@ import { useSlideExtrasController } from './useSlideExtrasController';
 import { SlideDialogHost, useShowSession } from './SlideExtrasHost';
 import { CommentsPane } from './SlideCommentsPane';
 import { SlideCommentMarkers } from './SlideCommentMarkers';
-import { SplitCellsDialog } from './SlideTableTools';
+import { SharedTextarea, SplitCellsDialog } from './SlideTableTools';
 import { useSlideTableTools } from './useSlideTableTools';
 import { duplicateComments } from '../../lib/slideComments';
 import { AccessibilityPane, NotesPageView, OutlinePanel, SelectionPane } from './SlideExtraPanes';
@@ -192,6 +193,14 @@ export default function SlideEditor({
     observer.observe(container);
     return () => observer.disconnect();
   }, [canvasContainer, slideBaseWidth]);
+
+  useEffect(() => {
+    const shell = canvasContainer?.closest<HTMLElement>('.ppt-editor');
+    if (!canvasContainer || !shell) return;
+    return attachKeyboardInset(shell, (element) => canvasContainer.contains(element), () => {
+      document.activeElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+  }, [canvasContainer]);
   const showNotes = settings.slideNotes;
   const setShowNotes = (value: boolean) => setSettings({ slideNotes: value });
 
@@ -1856,11 +1865,12 @@ export default function SlideEditor({
                   <div className="ppt-notes-header">
                     <span>Ghi chú của Diễn giả (Trang chiếu {activeSlideIndex + 1})</span>
                   </div>
-                  <textarea
+                  <SharedTextarea
+                    key={currentSlide?.id}
                     className="ppt-notes-textarea"
                     placeholder="Bấm vào đây để thêm ghi chú cho người thuyết trình..."
                     value={currentSlide?.notes || ''}
-                    onChange={(e) => handleNotesChange(e.target.value)}
+                    onChange={handleNotesChange}
                   />
                 </div>
               )}

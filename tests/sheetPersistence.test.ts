@@ -129,7 +129,7 @@ function createEditor(code = source, failBoot = false) {
   const initial = render();
   const host = nodes(initial).find((node) => node.props?.ref && node.type === 'div' && node.props.ref.current === null);
   assert.ok(host, 'Missing spreadsheet mount');
-  host.props!.ref.current = { appendChild() {} };
+  host.props!.ref.current = { appendChild() {}, closest: () => null };
   const initialize = effects.find((fn) => fn.toString().includes('createUniver'));
   assert.ok(initialize, 'Missing Univer initialization');
   initialize();

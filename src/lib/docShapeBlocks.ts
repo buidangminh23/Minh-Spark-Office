@@ -2,6 +2,11 @@ import type { XmlNode } from './miniXml';
 
 export type ShapeAttach = 'next' | 'prev' | 'own';
 
+export interface ShapeSpot {
+  offset: number;
+  before: string;
+}
+
 export interface ShapePlace {
   attach: ShapeAttach;
   wrap?: 'square' | 'topBottom' | 'front' | 'behind';
@@ -10,7 +15,23 @@ export interface ShapePlace {
   offsetY: number;
   zIndex: number;
   row?: boolean;
+  at?: ShapeSpot;
   anchor?: XmlNode;
+}
+
+export interface ObjectPart {
+  path: string;
+  type: string;
+  data: string;
+  binary?: boolean;
+  rels?: { id: string; type: string; target: string; external: boolean }[];
+}
+
+export interface ShapeObject {
+  kind: 'chart' | 'diagram';
+  links: { name: string; id: string; type: string; path: string }[];
+  parts: ObjectPart[];
+  colors: Record<string, string>;
 }
 
 export interface WordShape {
@@ -20,6 +41,7 @@ export interface WordShape {
   place: ShapePlace;
   name: string;
   alt: string;
+  objects?: Record<string, ShapeObject>;
 }
 
 export interface MemberArea {
@@ -33,13 +55,16 @@ export interface MemberArea {
   anchor: string;
   grows: boolean;
   color: string;
+  vertical?: boolean;
+  upright?: boolean;
 }
 
 export type BlockNode = { type?: string; text?: string; attrs?: Record<string, unknown>; content?: BlockNode[]; marks?: unknown[] };
 
 const MAX_SIZE = 20000;
-const TREE_ROOTS = new Set(['wsp', 'wgp']);
-const NEW_ATTRIBUTES = ['insertedBreak', 'deletedBreak', 'wordShape'];
+const TREE_ROOTS = new Set(['wsp', 'wgp', 'graphicFrame']);
+const NEW_ATTRIBUTES = ['insertedBreak', 'deletedBreak', 'wordShape', 'wordObjects'];
+const BARE_AMPERSAND = /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);)/i;
 const HOSTS = new Set(['paragraph', 'heading']);
 
 const parsed = (value: unknown): Record<string, unknown> | null => {
@@ -57,9 +82,24 @@ const isNode = (value: unknown): value is XmlNode => {
   return typeof node?.name === 'string' && typeof node.attrs === 'object' && Array.isArray(node.children) && node.children.every(isNode);
 };
 
+const texts = (item: Record<string, unknown> | null | undefined, ...names: string[]) => Boolean(item) && names.every((name) => typeof item?.[name] === 'string');
+const listed = (value: unknown, test: (item: Record<string, unknown>) => boolean) => Array.isArray(value) && value.every((item) => item && typeof item === 'object' && test(item as Record<string, unknown>));
+
+const isPartPath = (path: string) => !/^\[content_types\]\.xml$/i.test(path) && path.split('/').every((piece) => /^(?!\.{1,2}$|_rels$)[^\\]+$/i.test(piece));
+
+export function isShapeObject(value: unknown): value is ShapeObject {
+  const item = value as Record<string, unknown> | null;
+  if (!item || (item.kind !== 'chart' && item.kind !== 'diagram') || !item.colors || typeof item.colors !== 'object') return false;
+  const relations = (rels: unknown) => rels === undefined || listed(rels, (rel) => texts(rel, 'id', 'type', 'target') && !/["<>]/.test(`${rel.id}${rel.type}${rel.target}`) && !BARE_AMPERSAND.test(`${rel.id}${rel.type}${rel.target}`));
+  return Object.values(item.colors).every((color) => /^[0-9a-f]{6}$/i.test(String(color)))
+    && listed(item.links, (link) => texts(link, 'name', 'id', 'type', 'path') && !/["<>&]/.test(`${link.id}${link.type}`) && isPartPath(String(link.path)))
+    && listed(item.parts, (part) => texts(part, 'path', 'type', 'data') && isPartPath(String(part.path)) && !/["<>&]/.test(String(part.type)) && relations(part.rels));
+}
+
 const sized = (value: unknown) => typeof value === 'number' && value >= 0 && value <= MAX_SIZE;
 
 const known = new Map<string, WordShape | null>();
+const knownObjects = new Map<string, Record<string, ShapeObject> | undefined>();
 const MAX_KNOWN = 300;
 
 export function readShape(value: unknown): WordShape | null {
@@ -75,6 +115,7 @@ export function readShape(value: unknown): WordShape | null {
 function shapeFrom(item: Record<string, unknown> | null): WordShape | null {
   if (!item || !sized(item.width) || !sized(item.height) || !isNode(item.tree) || !TREE_ROOTS.has(item.tree.name)) return null;
   const place = (item.place ?? {}) as Partial<ShapePlace>;
+  const at = place.at && Number.isInteger(place.at.offset) && typeof place.at.before === 'string' ? place.at : undefined;
   const number = (key: 'offsetX' | 'offsetY' | 'zIndex') => (Number.isFinite(place[key]) ? Number(place[key]) : 0);
   return {
     width: Number(item.width),
@@ -82,8 +123,25 @@ function shapeFrom(item: Record<string, unknown> | null): WordShape | null {
     tree: item.tree,
     name: String(item.name ?? ''),
     alt: String(item.alt ?? ''),
-    place: { ...place, attach: place.attach ?? 'own', offsetX: number('offsetX'), offsetY: number('offsetY'), zIndex: number('zIndex'), anchor: isNode(place.anchor) ? place.anchor : undefined },
+    place: { ...place, attach: place.attach ?? 'own', offsetX: number('offsetX'), offsetY: number('offsetY'), zIndex: number('zIndex'), at, anchor: isNode(place.anchor) ? place.anchor : undefined },
   };
+}
+
+function readObjects(value: unknown): Record<string, ShapeObject> | undefined {
+  if (typeof value !== 'string' || !value) return undefined;
+  if (knownObjects.has(value)) return knownObjects.get(value);
+  if (knownObjects.size >= MAX_KNOWN) knownObjects.clear();
+  const entries = Object.entries(parsed(value) ?? {}).filter((entry): entry is [string, ShapeObject] => isShapeObject(entry[1]));
+  const objects = entries.length ? Object.fromEntries(entries) : undefined;
+  knownObjects.set(value, objects);
+  return objects;
+}
+
+export function shapeOf(attrs: Record<string, unknown> | null | undefined): WordShape | null {
+  const shape = readShape(attrs?.wordShape);
+  const objects = shape && readObjects(attrs?.wordObjects);
+  if (shape?.tree.name === 'graphicFrame' && !objects?.[shape.tree.attrs.object]) return null;
+  return shape && objects ? { ...shape, objects } : shape;
 }
 
 export function readArea(value: unknown): MemberArea | null {
@@ -95,10 +153,39 @@ export function readArea(value: unknown): MemberArea | null {
 
 export const isShapeBox = (node: BlockNode | undefined): boolean => (node?.type === 'textBox' || node?.type === 'shapeGroup') && Boolean(node.attrs?.wordShape);
 
-export const writeShape = (shape: WordShape): string => JSON.stringify(shape);
+export const writeShape = ({ objects: _objects, ...shape }: WordShape): string => JSON.stringify(shape);
+export const writeObjects = (objects: WordShape['objects']): string | null => (objects ? JSON.stringify(objects) : null);
+export const shapeAttributes = (shape: WordShape) => ({ wordShape: writeShape(shape), wordObjects: writeObjects(shape.objects) });
 
 export const floatsFree = (node: { type: { name: string }; attrs: Record<string, unknown> }): boolean =>
   (node.type.name === 'textBox' || node.type.name === 'shapeGroup') && ['front', 'behind'].includes(readShape(node.attrs.wordShape)?.place.wrap ?? '');
+
+const plainText = (node: BlockNode): string => node.text ?? (node.type === 'hardBreak' ? '\n' : node.content?.map(plainText).join('') ?? '\ufffc');
+const boxless = (node: BlockNode) => (isShapeBox(node) ? '' : plainText(node));
+
+function spotOf(text: string, { offset, before }: ShapeSpot): number {
+  if (!before.trim()) return 0;
+  if (text.slice(0, offset).endsWith(before)) return offset;
+  for (let from = 0; before.length - from >= 3 || from === 0; from += 1) {
+    const words = before.slice(from).split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\s+');
+    const ends = [...text.matchAll(new RegExp(`(?=(${words}))`, 'g'))].map((match) => match.index + match[1].length);
+    if (ends.length) return ends.reduce((best, end) => (Math.abs(end - offset) < Math.abs(best - offset) ? end : best));
+  }
+  return text.length;
+}
+
+function insertShape(content: BlockNode[], node: BlockNode, spot: ShapeSpot | undefined): BlockNode[] {
+  if (!spot) return [...content, node];
+  let left = spotOf(content.map(boxless).join(''), spot);
+  let index = 0;
+  while (index < content.length && (isShapeBox(content[index]) || (left > 0 && boxless(content[index]).length <= left))) {
+    left -= boxless(content[index]).length;
+    index += 1;
+  }
+  const split = content[index]?.text;
+  if (!left || split === undefined) return [...content.slice(0, index), node, ...content.slice(index)];
+  return [...content.slice(0, index), { ...content[index], text: split.slice(0, left) }, node, { ...content[index], text: split.slice(left) }, ...content.slice(index + 1)];
+}
 
 export type HostedBlock = { node: BlockNode; from: number; count: number };
 
@@ -117,7 +204,7 @@ export function hostShapes(nodes: BlockNode[]): HostedBlock[] {
       const last = blocks[blocks.length - 1];
       if (attach === 'next') waiting.push(node);
       else if (attach === 'prev' && !waiting.length && last && HOSTS.has(last.node.type ?? '')) {
-        last.node = { ...last.node, content: [...(last.node.content ?? []), node] };
+        last.node = { ...last.node, content: insertShape(last.node.content ?? [], node, readShape(node.attrs?.wordShape)?.place.at) };
         last.count += 1;
         start = index + 1;
       } else {

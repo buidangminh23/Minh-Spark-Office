@@ -775,7 +775,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         const { importDocxFull } = await import('./lib/docxImport');
         const imported = await importDocxFull(bytes.buffer as ArrayBuffer).catch(async () => {
           const { importDocx } = await import('./lib/docxConvert');
-          return { html: await importDocx(bytes.buffer as ArrayBuffer), page: defaultPage() };
+          return { html: await importDocx(bytes.buffer as ArrayBuffer), page: defaultPage(), notice: undefined };
         });
         const id = newFileId('doc');
         const meta: FileMeta = {
@@ -799,7 +799,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         if (/\.docx$/i.test(file.name)) await saveSourceFile(id, { name: file.name, bytes: new Uint8Array(bytes) });
         refreshFilesSoon();
         showDocument(meta, content);
-        ui.toast(`Đã nạp tệp Word "${file.name}"`);
+        ui.toast(imported.notice ?? `Đã nạp tệp Word "${file.name}"`);
       } else if (isText) {
         const source = decodeTextFile(bytes);
         const { extractHtmlBody, markdownToHtml, textToHtml } = await import('./lib/docxImport');

@@ -10,6 +10,8 @@ import { conversionDocumentHtml, conversionNodeText, htmlConversionDocument, tex
 import { spreadsheetDocumentTable } from './officeConversionTables';
 import { isDataExchangeFormat } from './dataExchangeFormats';
 import type { BookLooks } from './bookLooks';
+import { lossWarnings, ruleLosses, type RuleLosses } from './ruleLosses';
+import { shownFilter, type BookRules } from './xlsxRuleModel';
 import type JSZip from 'jszip';
 
 export { officeConversionTargets } from './officeConversionFormats';
@@ -185,7 +187,7 @@ function prepareBinaryWorkbook(book: WorkBook, xlsx: typeof import('xlsx'), styl
   }
   if (rows.length > 1) appendIndex();
   const warnings = [styled
-    ? 'XLSB giữ dữ liệu, ô gộp, kiểu ô, định dạng số và độ rộng cột. Macro VBA, ảnh, biểu đồ, bộ lọc và định dạng có điều kiện có thể bị mất.'
+    ? 'XLSB giữ dữ liệu, ô gộp, kiểu ô, định dạng số và độ rộng cột. Macro VBA, ảnh và biểu đồ có thể bị mất.'
     : 'XLSB giữ dữ liệu và ô gộp của các trang tính. Macro VBA, ảnh, biểu đồ và định dạng nâng cao có thể bị mất.'];
   if (serial) warnings.push('Trang “Công thức và ghi chú” lưu biểu thức, địa chỉ ô và ghi chú nguồn. Các ô XLSB hiển thị kết quả đã lưu hoặc biểu thức dạng chữ khi thiếu kết quả. Công thức không tự tính lại.');
   return warnings;
@@ -202,10 +204,20 @@ async function sourceLooks(zip: JSZip | null, book: WorkBook, ext: string): Prom
   return undefined;
 }
 
-async function withLooks(bytes: ArrayBuffer, target: string, looks: BookLooks): Promise<ArrayBuffer> {
+async function sourceRules(buffer: ArrayBuffer, book: WorkBook, ext: string, losses: RuleLosses): Promise<BookRules> {
+  if (ext === 'xml') return (await import('./dataExchangeConversion')).spreadsheetXmlRules(book) ?? new Map();
+  return (await import('./bookRules')).readFileRules(new Uint8Array(buffer), losses);
+}
+
+async function withLooks(bytes: ArrayBuffer, target: string, looks: BookLooks | undefined, rules: BookRules, losses: RuleLosses): Promise<ArrayBuffer> {
   const zip = await openOfficeZip(bytes);
-  if (target === 'xlsb') await (await import('./xlsbStyles')).writeXlsbLooks(zip, looks);
-  else await (await import('./bookLooks')).writeXlsxLooks(zip, looks);
+  if (target === 'xlsb') {
+    if (looks) await (await import('./xlsbStyles')).writeXlsbLooks(zip, looks);
+    if (rules.size) await (await import('./xlsbRules')).writeXlsbRules(zip, rules, losses);
+  } else {
+    if (looks) await (await import('./bookLooks')).writeXlsxLooks(zip, looks);
+    if (rules.size) await (await import('./bookRules')).writePackageRules(zip, rules);
+  }
   return zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
 }
 
@@ -256,13 +268,19 @@ async function convertSpreadsheet(buffer: ArrayBuffer, ext: string, base: string
   }
   checkWorkbook(book);
   const looks = ['xlsx', 'xlsb', 'xml'].includes(target) ? await sourceLooks(zip, book, ext) : undefined;
-  if (isDataExchangeFormat(target)) return (await import('./dataExchangeConversion')).writeDataExchangeWorkbook(book, target, base, options, XLSX, looks);
+  const losses = ruleLosses();
+  const rules: BookRules = ['xlsx', 'xlsb', 'xml'].includes(target) ? await sourceRules(buffer, book, ext, losses) : new Map();
+  for (const [name, own] of rules) {
+    const filter = shownFilter(own);
+    if (filter && book.Sheets[name]) book.Sheets[name]['!autofilter'] = { ref: filter.ref };
+  }
+  if (isDataExchangeFormat(target)) return (await import('./dataExchangeConversion')).writeDataExchangeWorkbook(book, target, base, options, XLSX, looks, rules);
   const warnings = ['Chuyển đổi giữ dữ liệu ô và công thức được hỗ trợ. Macro, biểu đồ, ảnh, xác thực dữ liệu và định dạng nâng cao có thể không đi theo; công thức không được tính lại.'];
   if (target === 'xlsx' || target === 'ods' || target === 'xlsb') {
     const outputWarnings = target === 'xlsb' ? prepareBinaryWorkbook(book, XLSX, !!looks) : warnings;
     const written = XLSX.write(book, { type: 'array', bookType: target, cellStyles: true, bookSST: true }) as ArrayBuffer;
-    const bytes = looks && target !== 'ods' ? await withLooks(written, target, looks) : written;
-    return { files: [{ name: `${base}.${target}`, blob: new Blob([bytes], { type: mimeTypes[target] }) }], warnings: outputWarnings };
+    const bytes = target !== 'ods' && (looks || rules.size) ? await withLooks(written, target, looks, rules, losses) : written;
+    return { files: [{ name: `${base}.${target}`, blob: new Blob([bytes], { type: mimeTypes[target] }) }], warnings: [...outputWarnings, ...lossWarnings(losses)] };
   }
   const sheets = book.SheetNames.map((name) => ({ name, sheet: book.Sheets[name] }));
   if (['csv', 'tsv', 'json'].includes(target)) {

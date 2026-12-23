@@ -1,9 +1,17 @@
 import type * as Y from 'yjs';
+import type { SlideTextLink } from '../slideTypes';
+import { updateTextLinks } from '../slideTextLinks';
 import { parseJson, readFlat, type FlatState } from './flatSync';
+import { isGrid, mergeGrids, sameShape } from './tableMerge';
+import { mergeStrings } from './textMerge';
 
 type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 type JsonObject = { [key: string]: Json };
-type MergeText = (key: string, base: string | undefined, local: string, remote: string) => string;
+export type MergeText = (key: string, base: string | undefined, local: string, remote: string) => string;
+
+const TEXT_FIELDS = new Set(['text', 'notes', 'title', 'desc', 'codeContent', 'chartTitle', 'question']);
+const TABLE_LAYOUT_FIELDS = ['tableRows', 'tableCols', 'tableCellStyles', 'tableRowHeights', 'tableColumnWidths', 'tableMerges'];
+const LISTS_BY_PLACE = new Set(['tableCellStyles', 'smartArtItems']);
 
 const isObject = (value: Json | undefined): value is JsonObject => typeof value === 'object' && value !== null && !Array.isArray(value);
 const same = (a: Json | undefined, b: Json | undefined) => a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -29,19 +37,44 @@ function keyedItems(value: Json | undefined) {
 function mergeEntries(base: Map<string, Json>, local: Map<string, Json>, remote: Map<string, Json>) {
   const merged = new Map<string, Json>();
   for (const key of new Set([...local.keys(), ...remote.keys()])) {
-    const value = mergeJson(base.get(key), local.get(key), remote.get(key));
+    const value = mergeJson(base.get(key), local.get(key), remote.get(key), key);
     if (value !== undefined) merged.set(key, value);
   }
   return merged;
 }
 
-export function mergeJson(base: Json | undefined, local: Json | undefined, remote: Json | undefined): Json | undefined {
+function keepLinks(merged: JsonObject, local: JsonObject, remote: JsonObject) {
+  const text = merged.text;
+  if (!Array.isArray(merged.textLinks) || typeof text !== 'string') return merged;
+  const source = same(merged.textLinks, remote.textLinks) ? remote : local;
+  if (typeof source.text !== 'string' || source.text === text) return merged;
+  return { ...merged, textLinks: updateTextLinks(source.text, text, merged.textLinks as unknown as SlideTextLink[]) as unknown as Json };
+}
+
+function keepTableLayout(merged: JsonObject, local: JsonObject, remote: JsonObject) {
+  const [data, mine, theirs] = [merged.tableData, local.tableData, remote.tableData];
+  if (!isGrid(data) || !isGrid(mine) || !isGrid(theirs) || sameShape(mine, theirs)) return merged;
+  const owner = sameShape(data, mine) ? local : remote;
+  const rest = Object.entries(merged).filter(([key]) => !TABLE_LAYOUT_FIELDS.includes(key));
+  return Object.fromEntries([...rest, ...TABLE_LAYOUT_FIELDS.flatMap((key) => (owner[key] === undefined ? [] : [[key, owner[key]] as [string, Json]]))]);
+}
+
+function mergeByPlace(base: Json[], local: Json[], remote: Json[], field: string) {
+  if (base.length !== local.length || base.length !== remote.length) return null;
+  return local.map((item, index) => mergeJson(base[index], item, remote[index], field) ?? item);
+}
+
+export function mergeJson(base: Json | undefined, local: Json | undefined, remote: Json | undefined, field = ''): Json | undefined {
   if (same(local, base)) return remote;
   if (same(remote, base) || same(local, remote)) return local;
   if (isObject(local) && isObject(remote)) {
     const origin = isObject(base) ? base : {};
-    return Object.fromEntries(mergeEntries(new Map(Object.entries(origin)), new Map(Object.entries(local)), new Map(Object.entries(remote))));
+    const merged = Object.fromEntries(mergeEntries(new Map(Object.entries(origin)), new Map(Object.entries(local)), new Map(Object.entries(remote))));
+    return keepTableLayout(keepLinks(merged, local, remote), local, remote);
   }
+  if (typeof base === 'string' && typeof local === 'string' && typeof remote === 'string' && TEXT_FIELDS.has(field)) return mergeStrings(base, local, remote);
+  if (field === 'tableData' && isGrid(base) && isGrid(local) && isGrid(remote)) return mergeGrids(base, local, remote) ?? local;
+  if (LISTS_BY_PLACE.has(field) && Array.isArray(base) && Array.isArray(local) && Array.isArray(remote)) return mergeByPlace(base, local, remote, field) ?? local;
   if (Array.isArray(local) && Array.isArray(remote)) {
     const [from, mine, theirs] = [keyedItems(base), keyedItems(local), keyedItems(remote)];
     if (from && mine && theirs) return [...mergeEntries(from, mine, theirs).values()];

@@ -1422,9 +1422,8 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   font-size: 11px;
   color: #64748b;
   background: #fef9c3;
-  border-left: 3px solid #eab308;
   padding: 4px 8px;
-  border-radius: 2px 4px 4px 2px;
+  border-radius: 4px;
   font-style: italic;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1521,6 +1520,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   width: 100%;
   overflow: hidden;
   position: relative;
+}
+
+.sheet-editor[data-typing] > .editor-top,
+.sheet-editor[data-typing] > .ribbon,
+.sheet-editor[data-typing] > .sheet-status-bar {
+  display: none;
 }
 
 .sheet-watermark-layer {
@@ -2996,7 +3001,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   align-items: flex-start;
   padding: 12px;
   border: 1px solid var(--line);
-  border-left-width: 4px;
   border-radius: 8px;
   text-align: left;
   font-size: 12px;
@@ -3004,15 +3008,15 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 }
 
 .pro-issue.error {
-  border-left-color: #dc2626;
+  border-color: #dc2626;
 }
 
 .pro-issue.warning {
-  border-left-color: #d97706;
+  border-color: #d97706;
 }
 
 .pro-issue.tip {
-  border-left-color: #2563eb;
+  border-color: #2563eb;
 }
 
 .pro-issue-title {

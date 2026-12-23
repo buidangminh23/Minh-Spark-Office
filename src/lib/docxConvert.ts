@@ -50,8 +50,9 @@ import { normalizePresentation } from '../editors/doc/equationStyle';
 import { blockLabel, type BlockKind } from '../editors/doc/mailMerge';
 import { imageToPng } from './imagePng';
 import { readStamp } from '../editors/doc/breakStamp';
-import { readArea, readShape, withHostedShapes, type BlockNode } from './docShapeBlocks';
-import { restartShapeIds, shapeRun } from './docShapeXml';
+import { readArea, shapeOf, withHostedShapes, type BlockNode } from './docShapeBlocks';
+import { placedShapeObjects, restartShapeIds, shapeRun } from './docShapeXml';
+import { diagramMembers, writtenShape } from './docShapes';
 import { docWatermarkSpec, injectDocxWatermark } from './watermarkDocx';
 
 const TWIP = 15;
@@ -283,20 +284,23 @@ async function inlineChildren(nodes: JSONContent[] = [], context: Context, base:
 }
 
 async function wordShapeRun(node: JSONContent, context: Context): Promise<ParagraphChild | null> {
-  const shape = readShape(node.attrs?.wordShape);
+  const shape = shapeOf(node.attrs);
   if (!shape) return null;
   const texts = new Map<number, (Paragraph | Table)[]>();
   const boxes = node.type === 'textBox' ? [{ member: 1, width: shape.width, content: node.content }] : (node.content ?? []).flatMap((box) => {
     const area = readArea(box.attrs?.wordShape);
     return area ? [{ member: area.member, width: area.width, content: box.content }] : [];
   });
+  const drawn = diagramMembers(shape);
+  const contents = new Map(boxes.map((box) => [box.member, (box.content ?? []) as BlockNode[]]));
   for (const box of boxes) {
+    if (drawn.has(box.member)) continue;
     const inside = { ...context, listDepth: 0, ordered: false, quote: false, inTable: false, contentWidth: Math.max(16, box.width) };
     const content = await blockNodes(box.content, inside);
     if (!content.length || content[content.length - 1] instanceof Table) content.push(new Paragraph({ children: [] }));
     texts.set(box.member, content);
   }
-  return (await shapeRun(shape, (member) => texts.get(member))) as unknown as ParagraphChild;
+  return (await shapeRun(writtenShape(shape, contents), (member) => texts.get(member))) as unknown as ParagraphChild;
 }
 
 const revisionChange = (mark: Mark) => {
@@ -762,10 +766,16 @@ export async function exportDocx(json: JSONContent, page: PageSettings, title: s
   });
   const blob = await Packer.toBlob(document);
   const watermark = docWatermarkSpec(page);
-  if (!watermark) return blob;
+  const placed = placedShapeObjects();
+  if (!watermark && !placed.length) return blob;
   const JSZip = (await import('jszip')).default;
   const zip = await JSZip.loadAsync(await blob.arrayBuffer());
-  if (!(await injectDocxWatermark(zip, watermark, contentWidth))) return blob;
+  if (placed.length) {
+    const { addShapeObjects } = await import('./docxObjects');
+    await addShapeObjects(zip, placed);
+  }
+  const marked = watermark ? await injectDocxWatermark(zip, watermark, contentWidth) : false;
+  if (!marked && !placed.length) return blob;
   return zip.generateAsync({ type: 'blob', mimeType: blob.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE' });
 }
 

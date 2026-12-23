@@ -23,6 +23,13 @@
   color: #1E293B;
 }
 
+.ppt-editor[data-typing] > .ppt-titlebar,
+.ppt-editor[data-typing] > .ppt-ribbon-container,
+.ppt-editor[data-typing] > .ppt-statusbar,
+.ppt-editor[data-typing] .ppt-notes-pane {
+  display: none;
+}
+
 /* Title Bar (Office Title Bar) */
 .ppt-titlebar {
   display: flex;

@@ -2,11 +2,13 @@ import type { JSONContent } from '@tiptap/react';
 import { titleWithoutExtension } from './autoTitle';
 import { DOMSerializer, Node as PMNode, type Schema } from '@tiptap/pm/model';
 import { exportDocx } from '../../lib/docxConvertLazy';
+import { shapesAsPictures } from '../../lib/docShapePictures';
 import { downloadBlob } from '../../lib/download';
 import { basePage, type DocContent, type FileMeta, type PageSettings } from '../../lib/storage';
 import { newId, type DocCtx } from './DocContext';
 import { jsonText } from './docTools';
 import { requestPrintOnOpen } from './docLaunch';
+import { withoutShapeData } from './shapeClipboard';
 import { collectFields, fillTokens, parseOptions, renderAll, type MergeType } from './mailMerge';
 
 const MAX_FILES = 300;
@@ -102,9 +104,10 @@ export async function finishMerge(ctx: DocCtx, mode: 'single' | 'files' | 'print
 }
 
 export function jsonToHtml(schema: Schema, json: JSONContent): string {
-  const node = PMNode.fromJSON(schema, json);
+  const node = PMNode.fromJSON(schema, shapesAsPictures(json));
   const host = document.createElement('div');
   host.appendChild(DOMSerializer.fromSchema(schema).serializeFragment(node.content));
+  withoutShapeData(host);
   host.querySelectorAll('[contenteditable]').forEach((element) => element.removeAttribute('contenteditable'));
   return `<!doctype html><html><head><meta charset="utf-8"></head><body style="font-family: Arial, sans-serif; font-size: 11pt; color: #1f2430;">${host.innerHTML}</body></html>`;
 }

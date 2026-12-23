@@ -4,7 +4,7 @@ import { decodeXmlEntities } from './miniXml';
 import { escapeXml, writeAttribute } from './xlsxRewrite';
 
 const SPREADSHEET = 'urn:schemas-microsoft-com:office:spreadsheet';
-const EXCEL = 'urn:schemas-microsoft-com:office:excel';
+export const EXCEL = 'urn:schemas-microsoft-com:office:excel';
 const DIGIT_PIXELS = 7;
 const POINTS_PER_PIXEL = 0.75;
 const LAST_COLUMN = 255;
@@ -113,8 +113,8 @@ export function withSpreadsheetMlLooks(xml: string, looks: BookLooks) {
   });
 }
 
-const elements = (parent: Element | undefined, name: string) => (parent ? Array.from(parent.childNodes).filter((node): node is Element => node.nodeType === 1 && (node as Element).localName === name) : []);
-const value = (element: Element | undefined, name: string, namespace = SPREADSHEET) => element?.getAttributeNS(namespace, name) || null;
+export const elements = (parent: Element | undefined, name: string) => (parent ? Array.from(parent.childNodes).filter((node): node is Element => node.nodeType === 1 && (node as Element).localName === name) : []);
+export const value = (element: Element | undefined, name: string, namespace = SPREADSHEET) => element?.getAttributeNS(namespace, name) || null;
 const enabled = (text: string | null) => text === '1' || text?.toLowerCase() === 'true';
 const color = (text: string | null) => (text && /^#[0-9a-f]{6}$/i.test(text) ? text.toUpperCase() : undefined);
 

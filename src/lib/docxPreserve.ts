@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import { PartCopier, mergeContentTypes, mergeNamespaces, readRelationships, relationshipsXml, relsPathOf, splitRoot, type Relationship } from './xlsxPreserve';
 import { contentSignature } from './sourceFiles';
 import { hostShapes, isShapeBox, stampable, type BlockNode } from './docShapeBlocks';
+import { drawingReference, dropUnusedObjects, partPath, withDrawingReference } from './docxObjects';
 import { symbolFromXml } from './wordSymbols';
 
 const DOCUMENT = 'word/document.xml';
@@ -10,6 +11,7 @@ const NUMBERING = 'word/numbering.xml';
 const RELATIONSHIP = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const NUMBERING_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml';
 const UNSUPPORTED = /<w:(commentReference|commentRangeStart)\b/;
+const OBJECT_REFERENCE = /<(?:c:chart|dgm:relIds)\b[^>]*>/g;
 const WEAK_JUMP = 3;
 const MAX_SKIPPED = 6;
 
@@ -150,6 +152,7 @@ export function alignBlocks(nodes: DocNode[], children: Child[]): DocGroup[] | n
 }
 
 const text = (zip: JSZip, path: string) => zip.file(path)?.async('string');
+const located = (zip: JSZip, owner: string, target: string) => partPath(owner, target, (path) => Boolean(zip.file(path)));
 
 function bodyOf(documentXml: string) {
   const body = splitRoot(documentXml, 'w:body');
@@ -275,6 +278,75 @@ class Transplant {
     return `rId${number}`;
   }
 
+  private readonly objects = new Set<string>();
+
+  reserveObjects(xml: string) {
+    for (const [, id] of xml.matchAll(/\br:(?:id|dm|lo|qs|cs)="([^"]+)"/g)) this.objects.add(id);
+  }
+
+  private async sameObject(id: string): Promise<string | undefined> {
+    const item = this.freshRelationships.get(id);
+    for (const own of this.relationships) {
+      if (!item || own.external || own.type !== item.type || this.objects.has(own.id)) continue;
+      if (await this.sameParts(located(this.source, DOCUMENT, own.target), located(this.fresh, DOCUMENT, item.target))) return own.id;
+    }
+    return undefined;
+  }
+
+  private async objectRelationship(id: string): Promise<string> {
+    const own = (await this.sameObject(id)) ?? (await this.relationship(id));
+    this.objects.add(own);
+    return own;
+  }
+
+  private async diagramData(id: string): Promise<string> {
+    const read = async (zip: JSZip, item: Relationship | undefined) => (item && (await text(zip, located(zip, DOCUMENT, item.target)))) ?? '';
+    const item = this.freshRelationships.get(id);
+    const data = await read(this.fresh, item);
+    const drawing = drawingReference(data);
+    if (!item || !drawing || !this.freshRelationships.has(drawing)) return this.objectRelationship(id);
+    for (const own of this.relationships) {
+      if (own.external || own.type !== item.type || this.objects.has(own.id)) continue;
+      const known = await read(this.source, own);
+      const shown = this.relationships.find((other) => other.id === drawingReference(known));
+      if (!shown || withDrawingReference(known, '') !== withDrawingReference(data, '')) continue;
+      if (!(await this.sameParts(located(this.source, DOCUMENT, shown.target), located(this.fresh, DOCUMENT, this.freshRelationships.get(drawing)!.target)))) continue;
+      this.objects.add(own.id);
+      return own.id;
+    }
+    const [moved, shown] = [await this.relationship(id), await this.relationship(drawing)];
+    const path = located(this.source, DOCUMENT, this.relationships.find((other) => other.id === moved)!.target);
+    this.source.file(path, withDrawingReference(data, shown));
+    this.objects.add(moved);
+    return moved;
+  }
+
+  private async adaptObjects(xml: string): Promise<string> {
+    let result = xml;
+    for (const [tag] of xml.matchAll(OBJECT_REFERENCE)) {
+      let moved = tag;
+      for (const [whole, name, id] of tag.matchAll(/\br:(id|dm|lo|qs|cs)="([^"]+)"/g)) moved = moved.replace(whole, `r:${name}="\u0000${name === 'dm' ? await this.diagramData(id) : await this.objectRelationship(id)}"`);
+      result = result.replace(tag, () => moved);
+    }
+    return result;
+  }
+
+  private async sameParts(own: string, other: string, seen = new Set<string>()): Promise<boolean> {
+    if (seen.has(own)) return true;
+    seen.add(own);
+    const [left, right] = await Promise.all([this.source.file(own)?.async('base64'), this.fresh.file(other)?.async('base64')]);
+    if (left === undefined || left !== right) return false;
+    const [mine, theirs] = await Promise.all([text(this.source, relsPathOf(own)), text(this.fresh, relsPathOf(other))]);
+    const links = readRelationships(theirs);
+    const all = readRelationships(mine);
+    if (links.length !== all.length) return false;
+    for (const item of all) {
+      const match = links.find((link) => link.id === item.id && link.type === item.type && link.external === item.external);
+      if (!match || (item.external ? match.target !== item.target : !(await this.sameParts(located(this.source, own, item.target), located(this.fresh, other, match.target), seen)))) return false;
+    }
+    return true;
+  }
+
   private async relationship(id: string) {
     const known = this.relIds.get(id);
     if (known) return known;
@@ -326,9 +398,9 @@ class Transplant {
 
   async adapt(xml: string) {
     if (UNSUPPORTED.test(xml)) throw new Error('Edited block uses comments');
-    let result = xml;
+    let result = await this.adaptObjects(xml);
     for (const kind of NOTE_KINDS) result = result.replace(new RegExp(`(<w:${kind}Reference\\b[^>]*\\bw:id=")(-?\\d+)(")`, 'g'), (_, before: string, id: string, after: string) => `${before}${this.note(kind, id)}${after}`);
-    for (const id of new Set([...xml.matchAll(/\br:(?:id|embed|link|pict)="([^"]+)"/g)].map((match) => match[1]))) {
+    for (const id of new Set([...xml.replace(OBJECT_REFERENCE, '').matchAll(/\br:(?:id|embed|link|pict)="([^"]+)"/g)].map((match) => match[1]))) {
       const renamed = await this.relationship(id);
       result = result.replace(new RegExp(`(\\br:(?:id|embed|link|pict)=")${id}(")`, 'g'), `$1\u0000${renamed}$2`);
     }
@@ -389,7 +461,10 @@ export async function mergeDocument(original: Uint8Array, generated: Uint8Array,
   const transplant = new Transplant(source, fresh, new PartCopier(fresh, source, (await text(fresh, '[Content_Types].xml')) ?? ''));
   await transplant.load();
   for (const piece of plan) {
-    if ('group' in piece) kept.children.slice(piece.group.from, piece.group.from + piece.group.count).forEach((child) => transplant.reserveNotes(child.xml));
+    if ('group' in piece) kept.children.slice(piece.group.from, piece.group.from + piece.group.count).forEach((child) => {
+      transplant.reserveNotes(child.xml);
+      transplant.reserveObjects(child.xml);
+    });
   }
   const segments: { xml: string; origin: number }[] = [];
   for (const piece of plan) {
@@ -422,6 +497,7 @@ export async function mergeDocument(original: Uint8Array, generated: Uint8Array,
   source.file(DOCUMENT, head + parts.join('') + kept.section + kept.body.tail);
   const types = await text(source, '[Content_Types].xml');
   if (types) source.file('[Content_Types].xml', mergeContentTypes(types, transplant.copier));
+  await dropUnusedObjects(source, sourceXml);
   return source.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
