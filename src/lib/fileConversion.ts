@@ -58,7 +58,7 @@ export async function convertFile(file: File, target: string, options: Conversio
         } else {
           if (isOfficeArchive(input.name) && (index > 0 || options.layoutSession)) await (await import('./openOfficeZip')).openOfficeZip(await input.arrayBuffer());
           if (['xls', 'xlt'].includes(step.target)) await checkLegacySheetSize(input);
-          blob = await session!.render(input, options, step.target);
+          blob = await session!.render(input, { ...options, onWarning: (warning) => warnings.add(warning) }, step.target);
           if (['doc', 'dot', 'ppt', 'pot', 'pps', 'xls', 'xlt'].includes(step.target)) warnings.add('Định dạng Office 97–2003 có giới hạn với các tính năng và đối tượng mới.');
         }
         result = { files: [{ name, blob }], warnings: [] };

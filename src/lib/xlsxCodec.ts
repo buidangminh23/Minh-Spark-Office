@@ -16,6 +16,8 @@ import { MAX_SHEET_COLUMN, MAX_SHEET_ROW, formulaFromExcel, formulaToExcel, join
 import { readAxis, shiftFormula } from './sheetShift';
 import { lookCellStyle, type SheetLook } from './bookLooks';
 import { readXlsbLooks } from './xlsbStyles';
+import { readFileRules } from './bookRules';
+import { attachBookRules } from './xlsxRuleXml';
 import { attachShownRules, type ShownRules } from './xlsxShownRules';
 import { writeWorkbookResources } from './xlsxResources';
 import { attachSheetJsExtras, readWithSheetJs, spreadsheetReadError } from './sheetJsReader';
@@ -513,6 +515,7 @@ async function sheetJsToWorkbook(buffer: ArrayBuffer, name: string, extension: s
     data.sheets[sheet.id] = sheet;
   }
   if (!data.sheetOrder.length) throw new Error('Bảng tính không có trang tính.');
+  if (extension !== 'ods') await attachBookRules(data, await readFileRules(new Uint8Array(buffer))).catch((error: unknown) => console.warn('Conditional formats and filters could not be shown:', error));
   if (['xls', 'xlsb', 'ods'].includes(extension)) attachSheetJsExtras(data, workbook, XLSX, ods ? (formula) => readFormula(formula.replace(MANGLED_ODS_RANGE, '$1$$$2')) : readFormula);
   return data;
 }

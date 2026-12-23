@@ -13,17 +13,17 @@ const LAST_CELL = 11;
 const FIRST_SHORT_CELL = 12;
 const LAST_SHORT_CELL = 18;
 const SEGMENT = 1024;
-const STYLES_PART = 'xl/styles.bin';
-const PATTERNS = ['none', 'solid', 'mediumGray', 'darkGray', 'lightGray', 'darkHorizontal', 'darkVertical', 'darkDown', 'darkUp', 'darkGrid', 'darkTrellis', 'lightHorizontal', 'lightVertical', 'lightDown', 'lightUp', 'lightGrid', 'lightTrellis', 'gray125', 'gray0625'];
-const LINES = ['none', 'thin', 'medium', 'dashed', 'dotted', 'thick', 'double', 'hair', 'mediumDashed', 'dashDot', 'mediumDashDot', 'dashDotDot', 'mediumDashDotDot', 'slantDashDot'];
+export const STYLES_PART = 'xl/styles.bin';
+export const PATTERNS = ['none', 'solid', 'mediumGray', 'darkGray', 'lightGray', 'darkHorizontal', 'darkVertical', 'darkDown', 'darkUp', 'darkGrid', 'darkTrellis', 'lightHorizontal', 'lightVertical', 'lightDown', 'lightUp', 'lightGrid', 'lightTrellis', 'gray125', 'gray0625'];
+export const LINES = ['none', 'thin', 'medium', 'dashed', 'dotted', 'thick', 'double', 'hair', 'mediumDashed', 'dashDot', 'mediumDashDot', 'dashDotDot', 'mediumDashDotDot', 'slantDashDot'];
 const HORIZONTAL = ['general', 'left', 'center', 'right', 'fill', 'justify', 'centerContinuous', 'distributed'];
 const VERTICAL = ['top', 'center', 'bottom', 'justify', 'distributed'];
-const UNDERLINES: Record<number, string> = { 1: 'single', 2: 'double', 33: 'singleAccounting', 34: 'doubleAccounting' };
+export const UNDERLINES: Record<number, string> = { 1: 'single', 2: 'double', 33: 'singleAccounting', 34: 'doubleAccounting' };
 const BORDER_ORDER: BorderSide[] = ['top', 'bottom', 'left', 'right', 'diagonal'];
 
-type BinaryRecord = { type: number; body: Uint8Array };
+export type BinaryRecord = { type: number; body: Uint8Array };
 
-function readRecords(bytes: Uint8Array): BinaryRecord[] {
+export function readRecords(bytes: Uint8Array): BinaryRecord[] {
   const records: BinaryRecord[] = [];
   let at = 0;
   while (at < bytes.length) {
@@ -42,7 +42,7 @@ function readRecords(bytes: Uint8Array): BinaryRecord[] {
   return records;
 }
 
-function joinRecords(records: readonly BinaryRecord[]) {
+export function joinRecords(records: readonly BinaryRecord[]) {
   const headers = records.map(({ type, body }) => {
     const header = type < 0x80 ? [type] : [(type & 0x7f) | 0x80, type >> 7];
     let size = body.length;
@@ -62,9 +62,9 @@ function joinRecords(records: readonly BinaryRecord[]) {
   return output;
 }
 
-const view = (body: Uint8Array) => new DataView(body.buffer, body.byteOffset, body.byteLength);
+export const view = (body: Uint8Array) => new DataView(body.buffer, body.byteOffset, body.byteLength);
 
-class Writer {
+export class Writer {
   private readonly bytes: number[] = [];
   u8(...values: number[]) { for (const value of values) this.bytes.push(value & 0xff); return this; }
   u16(value: number) { return this.u8(value, value >> 8); }
@@ -82,7 +82,7 @@ class Writer {
   end() { return Uint8Array.from(this.bytes); }
 }
 
-const record = (type: number, writer = new Writer()): BinaryRecord => ({ type, body: writer.end() });
+export const record = (type: number, writer = new Writer()): BinaryRecord => ({ type, body: writer.end() });
 
 const fontRecord = (font: LookFont) => record(RECORD.font, new Writer()
   .u16(Math.round(font.size * 20))
@@ -217,13 +217,13 @@ function styledSheet(bytes: Uint8Array, look: SheetLook) {
   return joinRecords([...head, ...infos, records[begin], ...table, ...records.slice(end)]);
 }
 
-const wideText = (body: Uint8Array, at: number) => {
+export const wideText = (body: Uint8Array, at: number) => {
   const length = view(body).getUint32(at, true);
   if (length === 0xffffffff) return { text: '', end: at + 4 };
   return { text: new TextDecoder('utf-16le').decode(body.subarray(at + 4, at + 4 + length * 2)), end: at + 4 + length * 2 };
 };
 
-async function binarySheets(zip: JSZip) {
+export async function binarySheets(zip: JSZip) {
   const workbook = await zip.file('xl/workbook.bin')?.async('uint8array');
   if (!workbook) return [];
   const links = new Map(readRelationships(await zip.file('xl/_rels/workbook.bin.rels')?.async('string')).map((item) => [item.id, resolveTarget('xl/workbook.bin', item.target)]));
@@ -245,7 +245,7 @@ export async function writeXlsbLooks(zip: JSZip, looks: BookLooks) {
   }
 }
 
-function readBinaryColor(body: Uint8Array, at: number, theme: readonly string[]) {
+export function readBinaryColor(body: Uint8Array, at: number, theme: readonly string[]) {
   const kind = body[at] >> 1;
   const tint = view(body).getInt16(at + 2, true) / 32767;
   if (kind === 1) return readColor({ indexed: body[at + 1], tint }, theme);

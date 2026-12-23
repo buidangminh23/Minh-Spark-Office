@@ -59,7 +59,10 @@ export function openOfficeLayoutSession() {
           if (data.type === 'progress') options.onProgress?.(data.message);
           if (data.type === 'result' || data.type === 'error') {
             finish();
-            if (data.type === 'result' && data.blob instanceof Blob && data.blob.size) resolve(data.blob);
+            if (data.type === 'result' && data.blob instanceof Blob && data.blob.size) {
+              for (const warning of Array.isArray(data.warnings) ? data.warnings : []) options.onWarning?.(String(warning));
+              resolve(data.blob);
+            }
             else reject(new Error(data.message || 'Bộ giữ bố cục không tạo được tệp.'));
           }
         };
