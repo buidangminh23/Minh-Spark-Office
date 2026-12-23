@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EXCEL_COMPAT_EXTENSIONS } from '../src/lib/excelCompatFormats';
 import { CONVERSION_PRESETS, CONVERSION_SOURCE_GROUPS, filterConversionPresets, presetAccept, presetAcceptsFile, presetInitialFidelity, presetSampleName } from '../src/lib/conversionPresets.ts';
 import { conversionGuide } from '../src/lib/conversionGuide.ts';
 import { OPEN_FORMAT_GROUP, conversionOutputGroups } from '../src/lib/conversionPresets.ts';
@@ -80,6 +81,6 @@ test('open, web and data shortcuts expose matching formats for all three Office 
   assert.deepEqual(forKind('doc'), forKind('slide'));
   for (const target of ['odt', 'ods', 'odp', 'epub', 'rtf', 'md', 'html', 'xhtml', 'txt', 'csv', 'tsv', 'json', 'xml']) assert.ok(forKind('doc').includes(target));
   assert.equal(presetInitialFidelity(group.presets.find(item => item.from === 'slide' && item.target === 'odt')), 'editable');
-  assert.deepEqual(conversionOutputGroups().flatMap(item => item.extensions).sort(), CONVERSION_ACCEPT.split(',').map(ext => ext.slice(1)).sort());
+  assert.deepEqual([...conversionOutputGroups().flatMap(item => item.extensions), ...EXCEL_COMPAT_EXTENSIONS].sort(), CONVERSION_ACCEPT.split(',').map(ext => ext.slice(1)).sort());
   assert.deepEqual(filterConversionPresets('', 'xlsx', 'ods').flatMap(item => item.presets.map(preset => preset.id)), ['format-xlsx-ods']);
 });

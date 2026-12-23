@@ -1,5 +1,6 @@
 import { conversionSourceKind } from './conversionRegistry';
 import { conversionAliases, withConversionExtension } from './conversionAliases';
+import { excelCompatExtension, excelCompatName } from './excelCompatFormats';
 import { decodeDelimitedBytes } from './delimitedTable';
 
 export type ImportFormat = 'word' | 'text' | 'spreadsheet' | 'pdf' | 'presentation' | 'image';
@@ -28,6 +29,7 @@ export const isOleContainer = (bytes: Uint8Array) =>
 const isRtf = (bytes: Uint8Array) => new TextDecoder().decode(bytes.subarray(0, 64)).trimStart().startsWith(RTF_SIGNATURE);
 
 export function importConversionOf(fileName: string, bytes: Uint8Array): ImportConversion | null {
+  if (excelCompatExtension(fileName)) return null;
   const extension = /\.([^.]+)$/.exec(fileName)?.[1].toLowerCase() ?? '';
   const source = Object.hasOwn(conversionAliases, extension) ? conversionAliases[extension] : extension;
   if (Object.hasOwn(LEGACY_FORMATS, source)) {
@@ -47,7 +49,7 @@ export function importConversionOf(fileName: string, bytes: Uint8Array): ImportC
 
 export function importReaderName(fileName: string, conversion: ImportConversion | null) {
   if (conversion) return withConversionExtension(fileName, conversion.target);
-  return /\.tab$/i.test(fileName) ? withConversionExtension(fileName, 'tsv') : fileName;
+  return /\.tab$/i.test(fileName) ? withConversionExtension(fileName, 'tsv') : excelCompatName(fileName);
 }
 
 function declaredCharset(bytes: Uint8Array): string | null {

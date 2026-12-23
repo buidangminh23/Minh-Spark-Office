@@ -10,6 +10,9 @@
 - fix(sync): the macOS app no longer grows by gigabytes when a cloud document is larger than about 126 MB; such documents now download, and one unreadable document no longer restarts the whole sync every minute
 - fix(stability): xlsx worker timeout, Sheets start failure message with retry, safer sync outbox, exit saves every open editor
 - fix(import): legacy DOC/PPT and ODT, RTF, EPUB, ODP, PPSX, POTX open by converting first; XLSB and ODS open directly
+- fix(pdf): editable OCR straightens tilted scans, ignores a scanner's hidden text layer and keeps one font size per paragraph, so recognized text no longer overlaps
+- feat(import): open XLA, XLAM, XLK, XLM, XLW, XLSHTML and XLTHTML in 23 Sheets, and show the details of IQY, ODC and XLL files without connecting or running them
+- feat(sheets): VBA projects in XLS, XLA and XLSB files are read and kept when exporting to XLSM
 - fix(sheets): CSV open types grouped numbers, percentages and dates and detects UTF-16 and Windows-1258; CSV export round-trips numbers
 - fix(pdf): the 23 PDF card creates a real blank A4 page
 - fix(docs): RTF export keeps heading alignment, table cell formatting and list start

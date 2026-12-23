@@ -1,5 +1,6 @@
 import { conversionTargets } from './conversionRegistry';
 import { conversionAliases, withConversionExtension } from './conversionAliases';
+import { excelCompatExtension } from './excelCompatFormats';
 import { conversionPlan } from './officeLayoutRoutes';
 import { changeOfficePackage } from './conversionPackages';
 import { openOfficeLayoutSession } from './officeLayoutSession';
@@ -16,6 +17,11 @@ export async function convertFile(file: File, target: string, options: Conversio
   if (!file.size) throw new Error('Tệp trống, không có dữ liệu để chuyển đổi.');
   if (file.size > MAX_CONVERSION_BYTES) throw new Error('Tệp vượt quá 100 MB. Hãy chia nhỏ tệp trước khi chuyển đổi.');
   if (!conversionTargets(file.name).some((format) => format.id === target)) throw new Error('Định dạng chuyển đổi này chưa được hỗ trợ cho tệp đã chọn.');
+  if (excelCompatExtension(file.name)) {
+    const { name, bytes, notice } = await (await import('./excelCompat')).resolveExcelCompat(file.name, new Uint8Array(await file.arrayBuffer()));
+    const result = await convertFile(new File([bytes], name, { lastModified: file.lastModified }), target, options);
+    return notice ? { ...result, warnings: [notice, ...result.warnings] } : result;
+  }
   const sourceAlias = conversionAliases[file.name.split('.').pop()!.toLowerCase()];
   const targetAlias = conversionAliases[target];
   if (sourceAlias || targetAlias) {

@@ -47,6 +47,7 @@ import { isChunkLoadError, reloadOnceForStaleChunk } from './lib/staleChunk';
 import type { FileKind } from './lib/storage';
 import { loadEditor, loadedEditors, preloadEditor, type EditorKind } from './lib/editorModules';
 import { decodeTextFile, importConversionOf, importReaderName, importTargetOf, isOleContainer } from './lib/importTarget';
+import { excelCompatExtension } from './lib/excelCompatFormats';
 import { getSettings } from './lib/appSettings';
 import { discardUnsaved, hasRealUnsavedChanges, isNewerThanSaved, keepUnsaved, readUnsaved, sameDocument } from './lib/unsavedChanges';
 import { SettingsHost } from './components/settings/SettingsHost';
@@ -762,7 +763,11 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         }
       }
 
-      const conversion = importConversionOf(file.name, bytes);
+      const compat = excelCompatExtension(file.name)
+        ? await (await import('./lib/excelCompat')).resolveExcelCompat(file.name, bytes) : null;
+      if (compat) bytes = compat.bytes;
+      const sourceName = compat?.name ?? file.name;
+      const conversion = importConversionOf(sourceName, bytes);
       if (conversion) {
         ui.showBusy(`Đang chuyển "${file.name}" sang ${conversion.target.toUpperCase()} để mở…`);
         const { convertForImport } = await import('./lib/importConversion');
@@ -813,10 +818,10 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       } else if (isXls) {
         ui.showBusy('Đang đọc dữ liệu bảng tính…');
         const { importSpreadsheet } = await import('./lib/xlsxConvert');
-        const readOriginal = () => importSpreadsheet(bytes.buffer as ArrayBuffer, importReaderName(file.name, conversion));
+        const readOriginal = () => importSpreadsheet(bytes.buffer as ArrayBuffer, importReaderName(sourceName, conversion));
         const { isLegacySpreadsheet, readLegacySpreadsheet } = await import('./lib/legacySpreadsheet');
-        const workbook = !conversion && isLegacySpreadsheet(file.name)
-          ? await readLegacySpreadsheet(file.name, bytes, importSpreadsheet, { onProgress: (message) => ui.showBusy(message) })
+        const workbook = !conversion && isLegacySpreadsheet(sourceName)
+          ? await readLegacySpreadsheet(sourceName, bytes, importSpreadsheet, { onProgress: (message) => ui.showBusy(message) })
           : await readOriginal();
         const id = newFileId('sheet');
         const meta: FileMeta = {
@@ -838,7 +843,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         await saveFile(meta, content);
         refreshFilesSoon();
         showDocument(meta, content);
-        ui.toast(`Đã nạp bảng tính "${file.name}"`);
+        ui.toast(compat?.notice ?? `Đã nạp bảng tính "${file.name}"`);
       } else if (isPdf) {
         ui.showBusy('Đang mở tệp PDF…');
         const { looksLikePdf, pdfBytesToDataUrl } = await import('./editors/pdf/pdfBytes');

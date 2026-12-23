@@ -7,7 +7,7 @@ import type { TextSegment } from './slideTextPaint';
 import { includeWidgetValues, pdfFormFields, wordPageSize, type PdfFormField } from './mediaPageLayout';
 
 export type MediaTextLine = { text: string; x: number; y: number; width: number; height: number; rotated?: boolean; confidence?: number };
-export type MediaPage = { width: number; height: number; lines: MediaTextLine[]; image?: Blob; transform?: number[]; fields?: PdfFormField[]; hasAnnotations?: boolean; scanned?: boolean; ocrLines?: MediaTextLine[] };
+export type MediaPage = { width: number; height: number; lines: MediaTextLine[]; image?: Blob; transform?: number[]; fields?: PdfFormField[]; hasAnnotations?: boolean; scanned?: boolean; ocrAngle?: number; ocrLines?: MediaTextLine[] };
 
 const MAX_PIXELS = 16_000_000;
 const MAX_PAGES = 200;
@@ -267,6 +267,28 @@ async function hasScanImage(page: Awaited<ReturnType<PDFDocumentProxy['getPage']
     }
   }
   return false;
+}
+
+export async function hasHiddenTextLayer(doc: PDFDocumentProxy, number: number): Promise<boolean> {
+  const page = await doc.getPage(number);
+  try {
+    if (!await hasScanImage(page)) return false;
+    const [ops, { OPS }] = await Promise.all([page.getOperatorList(), import('pdfjs-dist/legacy/build/pdf.mjs')]);
+    const lastImage = Math.max(ops.fnArray.lastIndexOf(OPS.paintImageXObject), ops.fnArray.lastIndexOf(OPS.paintInlineImageXObject));
+    const stack: number[] = [];
+    let mode = 0, hidden = 0, visible = 0;
+    for (const [index, op] of ops.fnArray.entries()) {
+      const args = ops.argsArray[index];
+      if (op === OPS.save || op === OPS.paintFormXObjectBegin) stack.push(mode);
+      else if (op === OPS.restore || op === OPS.paintFormXObjectEnd) mode = stack.pop() ?? 0;
+      else if (op === OPS.setTextRenderingMode) mode = args[0];
+      else if (op === OPS.showText) {
+        const count = args[0]?.length ?? 1;
+        if (mode === 3 || mode === 7 || index < lastImage) hidden += count; else visible += count;
+      }
+    }
+    return hidden > visible;
+  } finally { page.cleanup(); }
 }
 
 export async function readPdfLines(doc: PDFDocumentProxy, number: number, includeAnnotations = false, detectScan = true): Promise<MediaPage> {
@@ -559,6 +581,7 @@ export async function applyOcr(page: MediaPage, options: ConversionOptions & { f
     return overlapX > Math.min(original.width, line.width) * 0.5 && overlapY > Math.min(original.height, line.height) * 0.4;
   }));
   page.lines = [...native, ...page.ocrLines];
+  page.ocrAngle = recognized.angle;
   addOcrWarnings(recognized, warnings);
 }
 
