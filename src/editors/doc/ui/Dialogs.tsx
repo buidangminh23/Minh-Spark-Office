@@ -32,7 +32,7 @@ export function WordCountDialog({ onClose }: { onClose: () => void }) {
   const all = useMemo(() => textStats(editor.getText({ blockSeparator: '\n' })), [editor]);
   const { from, to, empty } = editor.state.selection;
   const selection = empty ? null : textStats(editor.state.doc.textBetween(from, to, '\n'));
-  const pages = Math.max(1, document.querySelectorAll('.page-sheet').length);
+  const pages = Math.max(1, document.querySelectorAll('.page-sheet').length, document.querySelectorAll('.page-boundary').length + 1);
   const rows: [string, number | string, number | string | null][] = [
     ['Trang', pages, null],
     ['Từ', all.words, selection?.words ?? null],

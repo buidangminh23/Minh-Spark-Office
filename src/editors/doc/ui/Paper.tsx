@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent } from '@tiptap/react';
-import { PAGE_SIZES, type PageSettings } from '../../../lib/storage';
-import { formatNote } from '../extensionsExtra';
+import { PAGE_SIZES } from '../../../lib/storage';
+import { noteLabel } from '../columnPaper';
 import { useDoc } from '../DocContext';
 import { getPagination, PAGE_GAP, pageGap, type PaginationResult } from '../pagination';
 import { useSetting } from '../../../lib/appSettings';
@@ -10,9 +10,9 @@ import { HorizontalRuler, VerticalRuler } from './Rulers';
 import InkLayer from './InkLayer';
 import { styleSheetCss } from '../docStyles';
 import { LineNumberGutter, WatermarkMark } from '../layoutPaper';
+import { titleWithoutExtension } from '../autoTitle';
 
 const CM = 37.8;
-const noteLabel = (page: PageSettings, number: number, indexOnPage: number) => formatNote(page.footnoteRestart === 'page' ? indexOnPage + 1 : number + (page.footnoteStart ?? 1) - 1, page.footnoteFormat ?? 'decimal');
 const cssString = (value: string) => `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\A ')}"`;
 
 export const pageDimensions = (size: keyof typeof PAGE_SIZES, orientation: 'portrait' | 'landscape') => {
@@ -35,7 +35,7 @@ ${page.pageNumbers ? `@bottom-right { ${box(`"Trang " counter(page) " / " counte
     : `@page { size: ${dims.width}px ${dims.height}px; margin: 0; }`;
   useEffect(() => {
     const previous = document.title;
-    document.title = title.replace(/\.[^/.]+$/, '');
+    document.title = titleWithoutExtension(title);
     return () => { document.title = previous; };
   }, [title]);
   return <style media="print">{css}</style>;
@@ -74,9 +74,9 @@ export function Paper({ onPages }: { onPages: (count: number, current: number) =
 
   useEffect(() => {
     const storage = getPagination(editor);
-    storage.config = paged ? { pageHeight: dims.height, marginTop: page.margins.top, marginBottom: page.margins.bottom, zoom, contentWidth, verticalAlign: page.verticalAlign } : null;
+    storage.config = paged ? { pageHeight: dims.height, marginTop: page.margins.top, marginBottom: page.margins.bottom, zoom, contentWidth, verticalAlign: page.verticalAlign, pageNumberStart: page.pageNumberStart } : null;
     storage.refresh();
-  }, [editor, paged, dims.height, page.margins.top, page.margins.bottom, zoom, contentWidth, page.verticalAlign, page.styles, page.fontFamily, page.fontSize]);
+  }, [editor, paged, dims.height, page.margins.top, page.margins.bottom, zoom, contentWidth, page.verticalAlign, page.pageNumberStart, page.styles, page.fontFamily, page.fontSize]);
 
   useEffect(() => {
     if (paged || !viewPrint || side) return;
@@ -199,13 +199,13 @@ export function Paper({ onPages }: { onPages: (count: number, current: number) =
           const notes = paged ? layout.notes[i] ?? [] : [];
           return (
             <div key={i} className="page-chrome" style={sheetBox(i)}>
-              <Region kind="header" zones={regionZones(page, 'header', i, pages, title.replace(/\.[^/.]+$/, ''))} top={headerTop} left={page.margins.left} right={page.margins.right} onEdit={editHeaderFooter} />
+              <Region kind="header" zones={regionZones(page, 'header', i, pages, titleWithoutExtension(title))} top={headerTop} left={page.margins.left} right={page.margins.right} onEdit={editHeaderFooter} />
               {notes.length > 0 && (
                 <div className="footnote-list" style={{ bottom: page.margins.bottom, left: page.margins.left, right: page.margins.right }}>
                   {notes.map((note, index) => <div key={note.number} className="footnote-item"><sup>{noteLabel(page, note.number, index)}</sup> {note.text}</div>)}
                 </div>
               )}
-              <Region kind="footer" zones={regionZones(page, 'footer', i, pages, title.replace(/\.[^/.]+$/, ''))} bottom={footerBottom} left={page.margins.left} right={page.margins.right} onEdit={editHeaderFooter} />
+              <Region kind="footer" zones={regionZones(page, 'footer', i, pages, titleWithoutExtension(title))} bottom={footerBottom} left={page.margins.left} right={page.margins.right} onEdit={editHeaderFooter} />
             </div>
           );
         })}

@@ -1,4 +1,6 @@
 import type { Editor } from '@tiptap/react';
+import type { Command } from '@tiptap/core';
+import { liftTarget } from '@tiptap/pm/transform';
 import type { DocStyleDef, PageSettings } from '../../lib/storage';
 
 export const BUILTIN_STYLE_ORDER = ['normal', 'title', 'subtitle', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'quote'] as const;
@@ -103,19 +105,38 @@ export const STYLE_SETS: { id: string; label: string; font: string; size: number
 
 export const resolveStyles = (page: PageSettings) => ({ ...BASE_STYLES, ...(page.styles ?? {}) });
 
+export const safeFontName = (value: unknown, fallback = 'Arial') => String(value ?? '').replace(/[^\p{L}\p{M}\p{N} ._+@&'-]/gu, '').trim() || fallback;
+
+export const safeCssColor = (value: unknown) => {
+  const text = String(value ?? '').trim();
+  return /^(#[0-9a-f]{3,8}|[a-z]{3,20}|rgba?\([\d\s.,%/]{1,40}\)|hsla?\([\d\s.,%/deg]{1,40}\))$/i.test(text) ? text : null;
+};
+
+export const safePointSize = (value: unknown, fallback = 12) => {
+  const size = Number(value);
+  return Number.isFinite(size) && size > 0 && size < 1000 ? size : fallback;
+};
+
+export const safeLanguage = (value: unknown, fallback = 'vi') => {
+  const text = String(value ?? '');
+  return /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/.test(text) ? text : fallback;
+};
+
+const safeStyleId = (id: string) => id.replace(/[<>\r\n]/g, '').replace(/["\\]/g, '\\$&');
+
 const declarations = (def: DocStyleDef) => {
   const out: string[] = [];
-  if (def.font) out.push(`font-family: "${def.font}", Arial, sans-serif`);
-  if (def.size) out.push(`font-size: ${def.size}pt`);
-  if (def.color) out.push(`color: ${def.color}`);
+  if (def.font) out.push(`font-family: "${safeFontName(def.font)}", Arial, sans-serif`);
+  if (def.size && Number.isFinite(Number(def.size))) out.push(`font-size: ${Number(def.size)}pt`);
+  if (def.color && safeCssColor(def.color)) out.push(`color: ${safeCssColor(def.color)}`);
   if (def.bold !== undefined) out.push(`font-weight: ${def.bold ? 700 : 400}`);
   if (def.italic !== undefined) out.push(`font-style: ${def.italic ? 'italic' : 'normal'}`);
   if (def.underline) out.push('text-decoration: underline');
   if (def.caps) out.push('text-transform: uppercase');
-  if (def.align) out.push(`text-align: ${def.align}`);
-  if (def.before !== undefined) out.push(`margin-top: ${def.before}pt`);
-  if (def.after !== undefined) out.push(`margin-bottom: ${def.after}pt`);
-  if (def.line) out.push(`line-height: ${def.line}`);
+  if (def.align && ['left', 'center', 'right', 'justify'].includes(def.align)) out.push(`text-align: ${def.align}`);
+  if (def.before !== undefined && Number.isFinite(Number(def.before))) out.push(`margin-top: ${Number(def.before)}pt`);
+  if (def.after !== undefined && Number.isFinite(Number(def.after))) out.push(`margin-bottom: ${Number(def.after)}pt`);
+  if (def.line && Number.isFinite(Number(def.line))) out.push(`line-height: ${Number(def.line)}`);
   return out.join('; ');
 };
 
@@ -124,15 +145,41 @@ const selectorFor = (id: string) => {
   if (id === 'normal') return `${root} p:not([data-style])`;
   if (id === 'quote') return `${root} blockquote p`;
   if (/^h[1-6]$/.test(id)) return `${root} ${id}:not([data-style])`;
-  return `${root} [data-style="${id}"]`;
+  return `${root} [data-style="${safeStyleId(id)}"]`;
 };
 
 export const styleSheetCss = (page: PageSettings) => Object.entries(resolveStyles(page)).map(([id, def]) => `${selectorFor(id)} { ${declarations(def)} }`).join('\n');
 
+const leaveQuotes: Command = ({ tr }) => {
+  const { from, to } = tr.selection;
+  const ends: number[] = [];
+  tr.doc.nodesBetween(from, to, (node, pos) => {
+    if (node.type.name !== 'blockquote') return !node.isTextblock;
+    let at = pos + 1;
+    let first = -1;
+    let last = -1;
+    node.forEach((child) => {
+      if (at <= to && at + child.nodeSize >= from) {
+        if (first < 0) first = at;
+        last = at + child.nodeSize;
+      }
+      at += child.nodeSize;
+    });
+    if (first >= 0) ends.push(first, last);
+    return false;
+  });
+  for (let i = ends.length - 2; i >= 0; i -= 2) {
+    const range = tr.doc.resolve(ends[i]).blockRange(tr.doc.resolve(ends[i + 1]));
+    const target = range && liftTarget(range);
+    if (range && target !== null) tr.lift(range, target);
+  }
+  return true;
+};
+
 export function applyDocStyle(editor: Editor, id: string) {
-  const chain = editor.chain().focus();
+  if (id === 'quote') return editor.chain().focus().toggleBlockquote().run();
+  const chain = editor.chain().focus().command(leaveQuotes);
   if (id === 'normal') return chain.setParagraph().updateAttributes('paragraph', { styleId: null }).run();
-  if (id === 'quote') return chain.toggleBlockquote().run();
   const level = /^h([1-6])$/.exec(id);
   if (level) return chain.setHeading({ level: Number(level[1]) as 1 | 2 | 3 | 4 | 5 | 6 }).updateAttributes('heading', { styleId: null }).run();
   return chain.setParagraph().updateAttributes('paragraph', { styleId: id }).run();

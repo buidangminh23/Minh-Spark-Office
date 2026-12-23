@@ -14,9 +14,9 @@ test('RTF headings keep their alignment and indent', async () => {
     { type: 'heading', attrs: { level: 2, textAlign: 'right', indent: 1 }, content: [text('Phai')] },
     { type: 'heading', attrs: { level: 3 }, content: [text('Trai')] },
   ]);
-  assert.ok(rtf.includes('{\\pard\\qc\\keepn\\sb240\\sa120 \\b\\fs48 {Giua}\\par}'), rtf);
-  assert.ok(rtf.includes('{\\pard\\qr\\li720\\keepn\\sb240\\sa120 \\b\\fs36 {Phai}\\par}'), rtf);
-  assert.ok(rtf.includes('{\\pard\\ql\\keepn\\sb240\\sa120 \\b\\fs30 {Trai}\\par}'), rtf);
+  assert.match(rtf, /\{\\pard\\qc(?:\\[a-z]+\d*)*\\keepn(?:\\[a-z]+\d*)*\\b\\fs48\\cf\d+ \{Giua\}\\par\}/);
+  assert.match(rtf, /\{\\pard\\qr\\li720(?:\\[a-z]+\d*)*\\keepn(?:\\[a-z]+\d*)*\\b\\fs36\\cf\d+ \{Phai\}\\par\}/);
+  assert.match(rtf, /\{\\pard\\ql(?:\\[a-z]+\d*)*\\keepn(?:\\[a-z]+\d*)*\\b\\fs30\\cf\d+ \{Trai\}\\par\}/);
 });
 
 test('RTF table cells keep bold, italic, links and alignment', async () => {
@@ -35,10 +35,10 @@ test('RTF table cells keep bold, italic, links and alignment', async () => {
       ],
     }],
   }]);
-  assert.ok(rtf.includes('\\pard\\intbl\\ql \\b {Ten}\\b0\\cell'), rtf);
-  assert.ok(rtf.includes('\\pard\\intbl\\qr {\\b dam}{\\i  nghieng}\\b0\\cell'), rtf);
+  assert.match(rtf, /\{\\pard\\intbl\\ql(?:\\[a-z]+\d*)* \{\\b Ten\}\\cell\}/);
+  assert.match(rtf, /\{\\pard\\intbl\\qr(?:\\[a-z]+\d*)* \{\\b dam\}\{\\i  nghieng\}\\cell\}/);
   assert.ok(rtf.includes('HYPERLINK "https://example.com"'), rtf);
-  assert.ok(rtf.includes('{web}}}}\\line {dong hai}\\b0\\cell'), rtf);
+  assert.match(rtf, /\{web\}\}\}\}\\par\}\s*\{\\pard\\intbl(?:\\[a-z]+\d*)* \{dong hai\}\\cell\}/);
 });
 
 test('RTF ordered lists start from the stored number', async () => {

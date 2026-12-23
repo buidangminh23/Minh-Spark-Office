@@ -1,4 +1,4 @@
-import { categoryAxis, color, fmt, GRID, niceRange, smoothPath, text, TEXT, valueAxis, type Draw } from './insertCharts';
+import { categoryAxis, chartNumber, color, fmt, GRID, niceRange, smoothPath, text, TEXT, valueAxis, type Draw } from './insertCharts';
 
 const shade = (hex: string, amount: number) => {
   const value = parseInt(hex.replace('#', ''), 16);
@@ -25,7 +25,7 @@ const xAxis = (d: Draw, range: { min: number; max: number; step: number }) => {
 export const drawColumn3d = (d: Draw) => {
   const { ctx, data } = d;
   const all = data.series.flatMap((s) => s.values);
-  const pos = valueAxis(d, niceRange(Math.min(0, ...all), Math.max(...all, 1)), false);
+  const pos = valueAxis(d, niceRange(Math.min(0, ...all), Math.max(...all, 0)), false);
   const cat = categoryAxis(d, false);
   const group = cat.size * 0.7;
   const bar = group / Math.max(1, data.series.length);
@@ -51,7 +51,7 @@ export const drawBubble = (d: Draw) => {
   const [xs, ys, sizes] = [data.series[0]?.values ?? [], data.series[1]?.values ?? [], data.series[2]?.values ?? []];
   const pos = valueAxis(d, spanRange(Math.min(...ys), Math.max(...ys)), false);
   const xpos = xAxis(d, spanRange(Math.min(...xs), Math.max(...xs)));
-  const maxSize = Math.max(...sizes.map(Math.abs), 1);
+  const maxSize = Math.max(...sizes.map(Math.abs), 0) || 1;
   const maxR = d.mini ? 10 : 34;
   data.categories.forEach((name, i) => {
     const r = Math.max(3, Math.sqrt(Math.abs(sizes[i] ?? 1) / maxSize) * maxR);
@@ -113,7 +113,7 @@ export const drawPareto = (d: Draw) => {
   const rows = d.data.categories.map((name, i) => ({ name, value: Math.max(0, d.data.series[0]?.values[i] ?? 0) })).sort((a, b) => b.value - a.value);
   const sorted = { ...d, data: { categories: rows.map((r) => r.name), series: [{ name: d.data.series[0]?.name ?? '', values: rows.map((r) => r.value) }] } };
   const total = rows.reduce((sum, r) => sum + r.value, 0) || 1;
-  const pos = valueAxis(sorted, niceRange(0, Math.max(...rows.map((r) => r.value), 1)), false);
+  const pos = valueAxis(sorted, niceRange(0, Math.max(...rows.map((r) => r.value), 0)), false);
   const cat = categoryAxis(sorted, false);
   const pct = (p: number) => box.bottom - (p / 100) * (box.bottom - box.top);
   for (let p = 0; p <= 100; p += 20) text(d, `${p}%`, box.right + 6, pct(p), 'left', 10);
@@ -140,8 +140,9 @@ const quantile = (sorted: number[], q: number) => {
 
 export const drawBox = (d: Draw) => {
   const { ctx, data } = d;
-  const groups = data.series.map((s) => [...s.values].sort((a, b) => a - b));
+  const groups = data.series.map((s) => s.values.filter((_, i) => !s.missing?.includes(i)).sort((a, b) => a - b));
   const all = groups.flat();
+  if (!all.length) return;
   const asCategories = { ...d, data: { categories: data.series.map((s) => s.name), series: data.series } };
   const pos = valueAxis(d, spanRange(Math.min(...all), Math.max(...all)), false);
   const cat = categoryAxis(asCategories, false);
@@ -244,7 +245,7 @@ export const drawSunburst = (d: Draw) => {
 export const drawGauge = (d: Draw) => {
   const { ctx, box, data } = d;
   const value = data.series[0]?.values[0] ?? 0;
-  const max = data.series[1]?.values[0] || niceRange(0, Math.max(value, 1)).max;
+  const max = data.series[1]?.values[0] || niceRange(0, Math.max(value, 0)).max;
   const ratio = Math.max(0, Math.min(1, value / max));
   const cx = (box.left + box.right) / 2;
   const radius = Math.min((box.right - box.left) / 2, box.bottom - box.top - (d.mini ? 8 : 96)) - 6;
@@ -266,7 +267,7 @@ export const drawGauge = (d: Draw) => {
   ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + (radius - thick / 2) * Math.cos(needle), cy + (radius - thick / 2) * Math.sin(needle)); ctx.stroke();
   ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fillStyle = TEXT; ctx.fill();
   text(d, fmt(value), cx, cy + 34, 'center', 28, TEXT, 700);
-  text(d, `${Math.round(ratio * 100)}% của ${fmt(max)}`, cx, cy + 62, 'center', 12);
+  text(d, `${Math.round((value / max) * 100)}% của ${fmt(max)}`, cx, cy + 62, 'center', 12);
   text(d, data.categories[0] ?? '', cx, cy + 82, 'center', 13, TEXT, 600);
   text(d, '0', cx - radius + thick / 2, cy + 14, 'center', 11);
   text(d, fmt(max), cx + radius - thick / 2, cy + 14, 'center', 11);
@@ -315,7 +316,7 @@ export const drawHeatmap = (d: Draw) => {
 export const drawPolarArea = (d: Draw) => {
   const { ctx, box, data } = d;
   const values = (data.series[0]?.values ?? []).map((v) => Math.max(0, v));
-  const max = Math.max(...values, 1);
+  const max = Math.max(...values, 0) || 1;
   const cx = (box.left + box.right) / 2;
   const cy = (box.top + box.bottom) / 2;
   const radius = Math.min(box.right - box.left, box.bottom - box.top) / 2 - (d.mini ? 4 : 20);
@@ -340,11 +341,11 @@ export const drawPolarArea = (d: Draw) => {
 
 export const drawScatterLine = (d: Draw) => {
   const { ctx, box, data } = d;
-  const xs = data.categories.map((c) => Number(c.replace(',', '.')));
+  const xs = data.categories.map(chartNumber);
   const finite = xs.filter(Number.isFinite);
   const xpos = xAxis(d, spanRange(Math.min(...finite), Math.max(...finite)));
   const all = data.series.flatMap((s) => s.values);
-  const pos = valueAxis(d, niceRange(Math.min(0, ...all), Math.max(...all, 1)), false);
+  const pos = valueAxis(d, niceRange(Math.min(0, ...all), Math.max(...all, 0)), false);
   data.series.forEach((s, k) => {
     const points = s.values.map((v, i) => [xpos(xs[i]), pos(v)] as [number, number]).filter(([x]) => Number.isFinite(x) && x >= box.left - 1).sort((a, b) => a[0] - b[0]);
     if (!points.length) return;

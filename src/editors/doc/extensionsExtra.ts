@@ -1,5 +1,5 @@
-import { Extension, InputRule, Node, mergeAttributes, type Editor } from '@tiptap/core';
-import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
+import { Extension, InputRule, Node, commands as coreCommands, mergeAttributes, type Editor } from '@tiptap/core';
+import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import katex from 'katex';
 import 'katex/contrib/mhchem';
@@ -7,7 +7,7 @@ import { equationClassName, equationInlineStyle, normalizePresentation, type Equ
 import { katexStrict } from './mathCatalog';
 import { EquationInlineEditor } from './equationInline';
 import type { CitationSource, CitationStyle } from '../../lib/storage';
-import { getPagination, pageAtPos } from './pagination';
+import { getPagination, pageLabelAtPos } from './pagination';
 import { attachWidthHandles, isObjectHandleEvent } from './resizeObjects';
 import { SUPERSCRIPT_TRIGGER, SYMBOL_TRIGGER, isInsideOpenMath, looksLikeDisplayMath, looksLikeInlineMath, superscriptFor, symbolForCommand } from './mathInput';
 
@@ -107,11 +107,11 @@ export function docListLines(editor: Editor, kind: DocListKind, attrs: Record<st
   if (kind === 'tableOfContents') {
     const levels = Number(attrs.levels) || 3;
     doc.descendants((node, pos) => {
-      if (node.type.name === 'heading' && node.attrs.level <= levels && !node.attrs.tocHide && node.textContent.trim()) lines.push({ text: node.textContent, level: node.attrs.level, page: paged && attrs.showPages !== false ? pageAtPos(editor, pos) : null, pos });
+      if (node.type.name === 'heading' && node.attrs.level <= levels && !node.attrs.tocHide && node.textContent.trim()) lines.push({ text: node.textContent, level: node.attrs.level, page: paged && attrs.showPages !== false ? pageLabelAtPos(editor, pos) : null, pos });
     });
   } else if (kind === 'figureList') {
     doc.descendants((node, pos) => {
-      if (node.attrs?.captionKind && (!attrs.captionKind || node.attrs.captionKind === attrs.captionKind)) lines.push({ text: node.textContent, level: 1, page: paged && attrs.showPages !== false ? pageAtPos(editor, pos) : null, pos });
+      if (node.attrs?.captionKind && (!attrs.captionKind || node.attrs.captionKind === attrs.captionKind)) lines.push({ text: node.textContent, level: 1, page: paged && attrs.showPages !== false ? pageLabelAtPos(editor, pos) : null, pos });
     });
   } else if (kind === 'bibliography') {
     const { sources, style } = getRefs(editor);
@@ -124,7 +124,7 @@ export function docListLines(editor: Editor, kind: DocListKind, attrs: Record<st
       if (node.type.name === 'indexEntry') {
         const term = String(node.attrs.term);
         if (!map.has(term)) map.set(term, new Set());
-        map.get(term)!.add(pageAtPos(editor, pos));
+        map.get(term)!.add(pageLabelAtPos(editor, pos));
       }
     });
     let lastMain = '';
@@ -149,7 +149,7 @@ export function docListLines(editor: Editor, kind: DocListKind, attrs: Record<st
       const entries = groups.get(category)!;
       const text = String(node.attrs.text);
       if (!entries.has(text)) entries.set(text, new Set());
-      entries.get(text)!.add(pageAtPos(editor, pos));
+      entries.get(text)!.add(pageLabelAtPos(editor, pos));
       return false;
     });
     [...groups.keys()].sort((a, b) => a.localeCompare(b, 'vi')).forEach((category) => {
@@ -223,6 +223,16 @@ export const docListTitle = (kind: DocListKind) => DOC_LIST_TITLES[kind];
 
 const COMMON_LIST_ATTRS = { showTitle: true, titleText: null, leader: 'dots', rightAlign: true, columns: 1 };
 
+export const parseDocListAttr = (raw: string | null, fallback: unknown) => {
+  if (raw === null) return fallback;
+  if (typeof fallback === 'boolean') return raw === 'true';
+  if (typeof fallback === 'number') {
+    const number = Number(raw);
+    return raw.trim() !== '' && Number.isFinite(number) ? number : fallback;
+  }
+  return raw;
+};
+
 const docListNode = (name: DocListKind, tag: string, ownAttrs: Record<string, unknown>) => { const extraAttrs: Record<string, unknown> = { ...COMMON_LIST_ATTRS, ...ownAttrs }; return Node.create({
   name,
   group: 'block',
@@ -232,12 +242,7 @@ const docListNode = (name: DocListKind, tag: string, ownAttrs: Record<string, un
   addAttributes() {
     return Object.fromEntries(Object.entries(extraAttrs).map(([key, value]) => [key, {
       default: value,
-      parseHTML: (element: HTMLElement) => {
-        const raw = element.getAttribute(`data-${key.toLowerCase()}`);
-        if (raw === null) return value;
-        if (raw === 'true' || raw === 'false') return raw === 'true';
-        return Number.isNaN(Number(raw)) ? raw : Number(raw);
-      },
+      parseHTML: (element: HTMLElement) => parseDocListAttr(element.getAttribute(`data-${key.toLowerCase()}`), value),
       renderHTML: (attributes: Record<string, unknown>) => (attributes[key] === null ? {} : { [`data-${key.toLowerCase()}`]: attributes[key] }),
     }]));
   },
@@ -369,8 +374,28 @@ export const TextStyleExtras = Extension.create({
   },
 });
 
+const skipTrailingBlank = (tr: Transaction) => {
+  const { doc, selection } = tr;
+  const last = doc.lastChild;
+  if (selection.empty || doc.childCount < 2 || !last?.isTextblock || last.content.size > 0) return;
+  const edge = doc.content.size - last.nodeSize;
+  if (selection.to <= edge || selection.from >= edge) return;
+  const start = TextSelection.near(doc.resolve(selection.from), 1);
+  const end = TextSelection.near(doc.resolve(edge), -1);
+  if (end.to >= start.from) tr.setSelection(TextSelection.create(doc, start.from, end.to));
+};
+
 export const ListStyles = Extension.create({
   name: 'listStyles',
+  addCommands() {
+    return {
+      toggleList: (...args) => (props) => {
+        skipTrailingBlank(props.tr);
+        const { tr } = props.state;
+        return coreCommands.toggleList(...args)({ ...props, tr });
+      },
+    };
+  },
   addGlobalAttributes() {
     return [{
       types: ['bulletList', 'orderedList'],
@@ -855,7 +880,7 @@ export const CrossRef = Node.create({
 export const crossRefLabel = (editor: Editor, target: string, show: string) => {
   const found = findBookmark(editor, target);
   if (!found) return '[không tìm thấy]';
-  return show === 'page' ? `trang ${pageAtPos(editor, found.pos)}` : found.parentText || target;
+  return show === 'page' ? `trang ${pageLabelAtPos(editor, found.pos)}` : found.parentText || target;
 };
 
 export const IndexEntry = Node.create({
@@ -928,7 +953,10 @@ export const AutoCorrect = Extension.create<Record<string, never>, AutoCorrectFl
       find: /(?:^|[.!?]\s)(\p{Ll})$/u,
       handler: ({ state, range, match }) => {
         if (!allowed('capitalize', state, range.from)) return null;
-        state.tr.insertText(match[0].slice(0, -1) + match[1].toLocaleUpperCase('vi'), range.from, range.to);
+        const text = match[0].slice(0, -1) + match[1].toLocaleUpperCase('vi');
+        const { tr } = state;
+        tr.insertText(text, range.from, range.to);
+        tr.setSelection(TextSelection.create(tr.doc, range.from + text.length));
         return undefined;
       },
     }));

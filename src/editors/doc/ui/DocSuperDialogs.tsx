@@ -9,8 +9,10 @@ import {
 } from 'lucide-react';
 import { useDoc } from '../DocContext';
 import { useWorkspace } from '../../../lib/storage';
-import { createSlideFromLayout } from '../../../lib/slideTemplates';
-import type { PresentationData } from '../../../lib/slideTypes';
+import { newFileId } from '../../../lib/fileIds';
+import { buildSlideContent, docSlideSections } from './docSlides';
+import { titleWithoutExtension } from '../autoTitle';
+import { useDialogKeys } from './useDialogKeys';
 
 const PX_PER_MM = 3.78;
 const toMm = (px: number) => Math.round(px / PX_PER_MM);
@@ -83,9 +85,10 @@ export function PreflightDialog({ onClose }: { onClose: () => void }) {
     print();
   };
 
+  const keys = useDialogKeys(onClose);
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <section className="dialog" role="dialog" aria-modal="true" style={{ width: 620 }}>
+      <section {...keys} className="dialog" role="dialog" aria-modal="true" style={{ outline: 'none', width: 620 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
         </button>
@@ -244,9 +247,10 @@ export function DiagramDialog({ onClose }: { onClose: () => void }) {
     onClose();
   };
 
+  const keys = useDialogKeys(onClose);
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <section className="dialog" role="dialog" aria-modal="true" style={{ width: 640 }}>
+      <section {...keys} className="dialog" role="dialog" aria-modal="true" style={{ outline: 'none', width: 640 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
         </button>
@@ -302,78 +306,22 @@ export function DiagramDialog({ onClose }: { onClose: () => void }) {
 // 3. DOC TO SLIDE EXPORTER DIALOG
 // -------------------------------------------------------------
 export function DocToSlideDialog({ onClose }: { onClose: () => void }) {
-  const { editor, meta } = useDoc();
+  const { editor, meta, ui } = useDoc();
   const storage = useWorkspace();
   const [created, setCreated] = useState(false);
   const [createdName, setCreatedName] = useState('');
 
   // Extract slides from headings
-  const extractedSections = useMemo(() => {
-    const sections: { title: string; bullets: string[] }[] = [];
-    let currentTitle = meta.name.replace(/\.[^/.]+$/, '');
-    let currentBullets: string[] = [];
-
-    editor.state.doc.descendants((node) => {
-      if (node.type.name === 'heading') {
-        if (currentBullets.length > 0 || sections.length === 0) {
-          sections.push({ title: currentTitle, bullets: currentBullets });
-        }
-        currentTitle = node.textContent.trim() || 'Slide';
-        currentBullets = [];
-      } else if (node.type.name === 'paragraph' || node.type.name === 'bulletList' || node.type.name === 'orderedList') {
-        const text = node.textContent.trim();
-        if (text && text.length < 200) {
-          currentBullets.push(text);
-        }
-      }
-    });
-
-    if (currentBullets.length > 0 || sections.length === 0) {
-      sections.push({ title: currentTitle, bullets: currentBullets });
-    }
-
-    return sections.slice(0, 15);
-  }, [editor, meta.name]);
+  const extractedSections = useMemo(() => docSlideSections(editor.state.doc, meta.name), [editor, meta.name]);
 
   const handleCreatePresentation = async () => {
     try {
-      const slides = extractedSections.map((sec, idx) => {
-        const slide = createSlideFromLayout(
-          idx === 0 ? 'title' : 'title-content',
-          idx,
-          'office-classic',
-          sec.title
-        );
-        if (idx > 0 && sec.bullets.length > 0) {
-          // Add text bullet box
-          slide.elements.push({
-            id: `el-body-${Date.now()}-${idx}`,
-            type: 'text',
-            x: 10,
-            y: 28,
-            width: 80,
-            height: 60,
-            text: sec.bullets.slice(0, 5).map((b) => `• ${b}`).join('\n\n'),
-            fontSize: 20,
-            color: '#334155',
-            textAlign: 'left',
-          });
-        }
-        return slide;
-      });
+      const content = buildSlideContent(extractedSections, meta.name);
 
-      const presData: PresentationData = {
-        slides,
-        themeId: 'office-classic',
-        aspectRatio: '16:9',
-        title: meta.name.replace(/\.[^/.]+$/, ''),
-        author: 'Office 23',
-      };
-
-      const newName = `Thuyết trình - ${meta.name.replace(/\.[^/.]+$/, '')}.pptx`;
+      const newName = `Thuyết trình - ${titleWithoutExtension(meta.name)}.pptx`;
       await storage.saveFile(
         {
-          id: `slide-${Date.now()}`,
+          id: newFileId('slide'),
           name: newName,
           kind: 'slide',
           createdAt: Date.now(),
@@ -384,19 +332,20 @@ export function DocToSlideDialog({ onClose }: { onClose: () => void }) {
           size: 1024,
           preview: '',
         },
-        { presentation: presData } as any
+        content
       );
 
       setCreatedName(newName);
       setCreated(true);
     } catch {
-      alert('Không thể tạo file slide');
+      ui.toast('Không thể tạo tệp bài thuyết trình', true);
     }
   };
 
+  const keys = useDialogKeys(onClose);
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <section className="dialog" role="dialog" aria-modal="true" style={{ width: 580 }}>
+      <section {...keys} className="dialog" role="dialog" aria-modal="true" style={{ outline: 'none', width: 580 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
         </button>

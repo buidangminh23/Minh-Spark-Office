@@ -8,7 +8,7 @@ const LEAF = '￼';
 type BaseBlock = { pos: number; node: PMNode; text: string; key: string };
 type Step = { kind: 'same'; base: BaseBlock } | { kind: 'edit'; base: BaseBlock; other: string } | { kind: 'remove'; base: BaseBlock } | { kind: 'add'; other: string };
 
-const keyOf = (text: string) => text.replace(LEAF, '').replace(/\s+/g, ' ').trim();
+const keyOf = (text: string) => text.replaceAll(LEAF, '').replace(/\s+/g, ' ').trim();
 
 const baseBlocks = (doc: PMNode) => {
   const list: BaseBlock[] = [];
@@ -86,16 +86,25 @@ export function combineAsTrackedChanges(editor: Editor, otherText: string, autho
       counts.deletions += 1;
     }
     if (step.kind === 'edit') {
-      let offset = step.base.pos + 1;
-      for (const part of diffWords(step.base.text, step.other)) {
+      const raw = step.base.text;
+      const index: number[] = [];
+      let core = '';
+      for (let i = 0; i < raw.length; i++) {
+        if (raw[i] === LEAF) continue;
+        index.push(i);
+        core += raw[i];
+      }
+      const at = (cursor: number) => step.base.pos + 1 + (cursor < index.length ? index[cursor] : raw.length);
+      let cursor = core.length - core.trimStart().length;
+      for (const part of diffWords(core.trim(), step.other)) {
         if (part.type === 'same') {
-          offset += part.text.length;
+          cursor += part.text.length;
         } else if (part.type === 'removed') {
-          edits.push({ from: offset, to: offset + part.text.length, mark: true });
-          offset += part.text.length;
+          edits.push({ from: at(cursor), to: at(cursor + part.text.length - 1) + 1, mark: true });
+          cursor += part.text.length;
           if (part.text.trim()) counts.deletions += 1;
         } else {
-          edits.push({ from: offset, to: offset, text: part.text });
+          edits.push({ from: at(cursor), to: at(cursor), text: part.text });
           if (part.text.trim()) counts.insertions += 1;
         }
       }

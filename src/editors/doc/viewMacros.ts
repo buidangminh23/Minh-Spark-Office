@@ -33,10 +33,14 @@ const merge = (steps: MacroStep[], next: MacroStep) => {
   const last = steps[steps.length - 1];
   if (last?.t === 'text' && next.t === 'text') last.text += next.text;
   else if (last?.t === 'delete' && next.t === 'delete') last.count += next.count;
-  else steps.push(next);
+  else if (last?.t === 'text' && next.t === 'delete' && next.count <= last.text.length) {
+    last.text = last.text.slice(0, -next.count);
+    if (!last.text) steps.pop();
+  }
+  else steps.push({ ...next });
 };
 
-export const stepsFromTransaction = (tr: Transaction) => {
+export const stepsFromTransaction = (tr: Transaction, selection?: { from: number; to: number } | null) => {
   const steps: MacroStep[] = [];
   tr.steps.forEach((step, index) => {
     const json = step.toJSON() as { stepType: string; from: number; to: number; slice?: { content?: { type: string; text?: string }[]; openStart?: number }; mark?: { type: string; attrs?: Record<string, unknown> }; gapFrom?: number };
@@ -44,8 +48,13 @@ export const stepsFromTransaction = (tr: Transaction) => {
     if (json.stepType === 'replace') {
       const nodes = json.slice?.content ?? [];
       const removed = json.to - json.from;
-      if (removed > 0) merge(steps, { t: 'delete', count: removed });
-      if (nodes.length && nodes.every((node) => node.type === 'text')) merge(steps, { t: 'text', text: nodes.map((node) => node.text ?? '').join('') });
+      const typed = nodes.length > 0 && nodes.every((node) => node.type === 'text');
+      const overSelection = typed && index === 0 && selection && selection.from < selection.to && selection.from === json.from && selection.to === json.to;
+      const text = typed ? nodes.map((node) => node.text ?? '').join('') : '';
+      const replaced = typed && removed > 0 ? doc.textBetween(json.from, json.to, '\n', '\ufffc') : '';
+      const kept = replaced && !overSelection && text.startsWith(replaced) && replaced.length === removed ? removed : 0;
+      if (removed > kept && !overSelection) merge(steps, { t: 'delete', count: removed });
+      if (typed) merge(steps, { t: 'text', text: text.slice(kept) });
       else if (nodes.length === 2 && Number(json.slice?.openStart) > 0) merge(steps, { t: 'split' });
     } else if (json.stepType === 'addMark' || json.stepType === 'removeMark') {
       if (json.mark) merge(steps, { t: 'mark', name: json.mark.type, attrs: json.mark.attrs ?? null, add: json.stepType === 'addMark' });
@@ -56,12 +65,17 @@ export const stepsFromTransaction = (tr: Transaction) => {
       const target = (tr.docs[index + 1] ?? tr.doc).nodeAt((json as unknown as { pos: number }).pos);
       if (target?.isBlock) merge(steps, { t: 'block', name: target.type.name, attrs: { ...target.attrs } });
     }
-    void doc;
   });
   return steps;
 };
 
 export const appendSteps = (target: MacroStep[], added: MacroStep[]) => added.forEach((step) => merge(target, step));
+
+export const continueTyping = (previous: MacroStep[], added: MacroStep[]): MacroStep[] => {
+  const joined = previous.map((step) => ({ ...step }));
+  appendSteps(joined, added);
+  return joined.length && joined.every((step) => step.t === 'text') ? joined : added;
+};
 
 export const describeStep = (step: MacroStep) => {
   switch (step.t) {
@@ -76,7 +90,7 @@ export const describeStep = (step: MacroStep) => {
 export const runSteps = (editor: Editor, steps: MacroStep[]) => {
   for (const step of steps) {
     const chain = editor.chain().focus();
-    if (step.t === 'text') chain.insertContent(step.text).run();
+    if (step.t === 'text') chain.command(({ tr }) => { tr.insertText(step.text); return true; }).run();
     else if (step.t === 'split') chain.splitBlock().run();
     else if (step.t === 'delete') {
       const { from, to, empty } = editor.state.selection;

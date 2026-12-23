@@ -166,7 +166,10 @@ const ENGLISH: Record<string, string[]> = {
 
 export const THESAURUS: Record<string, string[]> = { ...VIETNAMESE, ...ENGLISH };
 
-export const thesaurusLookup = (word: string) => THESAURUS[word.trim().toLocaleLowerCase('vi')] ?? null;
+export const thesaurusLookup = (word: string) => {
+  const key = word.trim().toLocaleLowerCase('vi');
+  return Object.hasOwn(THESAURUS, key) ? THESAURUS[key] : null;
+};
 
 export const matchCase = (source: string, replacement: string) => {
   if (source && source === source.toLocaleUpperCase('vi') && source.length > 1) return replacement.toLocaleUpperCase('vi');

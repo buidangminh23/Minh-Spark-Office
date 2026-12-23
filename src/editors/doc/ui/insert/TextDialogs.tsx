@@ -9,6 +9,7 @@ import { NUMBER_FORMATS, NUMBER_POSITIONS } from '../../insertGalleries';
 import { ESIGN_KINDS, esignLabel, fieldText, videoEmbedUrl } from '../../insertNodes';
 import { pageNumberText } from '../../pageFormat';
 import Modal from '../Modal';
+import NumberField from '../NumberField';
 
 export function VideoDialog({ onClose }: { onClose: () => void }) {
   const ctx = useDoc();
@@ -197,8 +198,8 @@ export function DropCapDialog({ onClose }: { onClose: () => void }) {
         {[{ id: 'none', label: 'Không' }, { id: 'dropped', label: 'Trong đoạn' }, { id: 'margin', label: 'Trên lề' }].map((item) => <label key={item.id}><input type="radio" name="dropcap-mode" checked={mode === item.id} onChange={() => setMode(item.id)} /> {item.label}</label>)}
       </div>
       <div className="form-grid">
-        <label className="field"><span className="field-label">Số dòng phủ</span><input className="text-field" type="number" min={2} max={6} disabled={mode === 'none'} value={lines} onChange={(e) => setLines(Math.max(2, Math.min(6, Number(e.target.value) || 3)))} /></label>
-        <label className="field"><span className="field-label">Khoảng cách với chữ (px)</span><input className="text-field" type="number" min={0} max={40} disabled={mode === 'none'} value={gap} onChange={(e) => setGap(Math.max(0, Math.min(40, Number(e.target.value) || 0)))} /></label>
+        <label className="field"><span className="field-label">Số dòng phủ</span><NumberField className="text-field" min={2} max={6} disabled={mode === 'none'} value={lines} onValue={setLines} /></label>
+        <label className="field"><span className="field-label">Khoảng cách với chữ (px)</span><NumberField className="text-field" min={0} max={40} disabled={mode === 'none'} value={gap} onValue={setGap} /></label>
       </div>
     </Modal>
   );
@@ -219,7 +220,7 @@ export function PageNumberDialog({ onClose }: { onClose: () => void }) {
       <div className="form-grid">
         <label className="field"><span className="field-label">Kiểu số</span><select className="text-field" value={format} onChange={(e) => setFormat(e.target.value as PageNumberFormat)}>{NUMBER_FORMATS.map((item) => <option key={item} value={item}>{pageNumberText(item, 3, 12)}</option>)}</select></label>
         <label className="field"><span className="field-label">Vị trí</span><select className="text-field" value={position} onChange={(e) => setPosition(e.target.value as PageNumberPosition)}>{NUMBER_POSITIONS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-        <label className="field"><span className="field-label">Bắt đầu từ</span><input className="text-field" type="number" min={0} value={start} onChange={(e) => setStart(Math.max(0, Number(e.target.value) || 0))} /></label>
+        <label className="field"><span className="field-label">Bắt đầu từ</span><NumberField className="text-field" min={0} value={start} onValue={setStart} /></label>
       </div>
       <div className="check-row"><label><input type="checkbox" checked={hideFirst} onChange={(e) => setHideFirst(e.target.checked)} /> Không hiện số ở trang đầu</label></div>
     </Modal>

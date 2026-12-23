@@ -1,15 +1,25 @@
 import JSZip from 'jszip';
+import { drawingShapes, picturePlacement, vmlShapes, type DrawingContext } from './docxDrawing';
+import { DEFAULT_CLR_MAP, DEFAULT_THEME, parseTheme } from './drawingStyle';
+import { parseXml as parseDrawingXml } from './miniXml';
+import { missingImageSrc } from '../editors/doc/safeUrl';
+import { openOfficeZip } from './openOfficeZip';
 import { ommlToLatex } from './ommlLatex';
 import { basePage, PAGE_SIZES, type PageSettings } from './storage';
 import { readDocxWatermark } from './watermarkDocx';
+import { symbolText } from './wordSymbols';
 
 const TWIP_PER_PX = 15;
 const EMU_PER_PX = 9525;
-const FOOTNOTE_SKIP = new Set(['-1', '0']);
 
 type StyleInfo = { name: string; basedOn: string | null; pPr: Element | null; rPr: Element | null };
 type Numbering = Map<string, Map<number, { format: string; text: string; start: number }>>;
-type Context = { styles: Map<string, StyleInfo>; numbering: Numbering; rels: Map<string, string>; media: Map<string, string>; footnotes: Map<string, string> };
+type Context = { styles: Map<string, StyleInfo>; numbering: Numbering; rels: Map<string, string>; media: Map<string, string>; footnotes: Map<string, string>; endnotes: Map<string, string>; counters: Map<string, Map<number, number>>; counterKeys: Map<string, string>; boxes: string[]; drawing: DrawingContext };
+const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const PAGE_BREAK = '\u0000';
+const INLINE_CONTAINERS = new Set(['moveTo', 'smartTag', 'sdt', 'sdtContent', 'fldSimple', 'customXml', 'bdo', 'dir']);
+const VISIBLE_CONTENT = /<img\b|data-latex=|data-footnote=/;
+const hasVisibleContent = (html: string) => VISIBLE_CONTENT.test(html) || html.replace(/<[^>]+>/g, '').trim() !== '';
 
 const NS_LOCAL = (el: Element | Document, name: string) => Array.from(el.getElementsByTagNameNS('*', name));
 const childrenOf = (el: Element) => Array.from(el.children);
@@ -23,6 +33,13 @@ const on = (el: Element | null) => {
 const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
 
 const HIGHLIGHT: Record<string, string> = { yellow: '#ffff00', green: '#00ff00', cyan: '#00ffff', magenta: '#ff00ff', blue: '#0000ff', red: '#ff0000', darkBlue: '#00008b', darkCyan: '#008b8b', darkGreen: '#006400', darkMagenta: '#8b008b', darkRed: '#8b0000', darkYellow: '#808000', darkGray: '#a9a9a9', lightGray: '#d3d3d3', black: '#000000' };
+
+const isHex = (value: string | null | undefined): value is string => /^[0-9a-f]{3,8}$/i.test(value ?? '');
+
+const safeFontName = (name: string | null | undefined) => {
+  const cleaned = (name ?? '').replace(/[^\p{L}\p{M}\p{N} ._+-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 100);
+  return cleaned || null;
+};
 
 const parseXml = (text: string) => new DOMParser().parseFromString(text, 'application/xml');
 
@@ -65,16 +82,16 @@ function runStyles(rPrList: (Element | null)[]) {
       }
     }
     const color = attr(child(rPr, 'color'), 'val');
-    if (color && color !== 'auto') props.color = `#${color.toLowerCase()}`;
+    if (isHex(color)) props.color = `#${color.toLowerCase()}`;
     const size = attr(child(rPr, 'sz'), 'val');
     if (size) props.size = `${Number(size) / 2}pt`;
     const fonts = child(rPr, 'rFonts');
-    const font = attr(fonts, 'ascii') ?? attr(fonts, 'hAnsi') ?? attr(fonts, 'cs');
+    const font = safeFontName(attr(fonts, 'ascii') ?? attr(fonts, 'hAnsi') ?? attr(fonts, 'cs'));
     if (font) props.font = font;
     const highlight = attr(child(rPr, 'highlight'), 'val');
     if (highlight && HIGHLIGHT[highlight]) props.highlight = HIGHLIGHT[highlight];
     const shd = attr(child(rPr, 'shd'), 'fill');
-    if (shd && shd !== 'auto') props.background = `#${shd.toLowerCase()}`;
+    if (isHex(shd)) props.background = `#${shd.toLowerCase()}`;
     const vertAlign = attr(child(rPr, 'vertAlign'), 'val');
     if (vertAlign) vert = vertAlign;
     const spacing = attr(child(rPr, 'spacing'), 'val');
@@ -105,77 +122,107 @@ function wrapRun(html: string, style: ReturnType<typeof runStyles>) {
   return out;
 }
 
+const insideTextBox = (el: Element, root: Element) => {
+  for (let node = el.parentNode as Element | null; node && node !== root; node = node.parentNode as Element | null) if (node.localName === 'txbxContent') return true;
+  return false;
+};
+
 function imageHtml(drawing: Element, ctx: Context) {
-  const blip = NS_LOCAL(drawing, 'blip')[0];
-  const embed = blip?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed') ?? blip?.getAttribute('r:embed');
+  const blip = NS_LOCAL(drawing, 'blip').find((item) => !insideTextBox(item, drawing));
+  const vml = blip ? undefined : NS_LOCAL(drawing, 'imagedata').find((item) => !insideTextBox(item, drawing));
+  const embed = blip ? (blip.getAttributeNS(REL_NS, 'embed') ?? blip.getAttribute('r:embed')) : vml ? (vml.getAttributeNS(REL_NS, 'id') ?? vml.getAttribute('r:id')) : null;
   const target = embed ? ctx.rels.get(embed) : null;
-  const src = target ? ctx.media.get(target) : null;
-  if (!src) return '';
+  if (!target) return '';
   const extent = NS_LOCAL(drawing, 'extent')[0];
-  const width = extent ? Math.round(Number(extent.getAttribute('cx')) / EMU_PER_PX) : 0;
+  const vmlWidth = /width:\s*([\d.]+)pt/.exec(NS_LOCAL(drawing, 'shape')[0]?.getAttribute('style') ?? '')?.[1];
+  const width = extent ? Math.round(Number(extent.getAttribute('cx')) / EMU_PER_PX) : vmlWidth ? Math.round(Number(vmlWidth) / 0.75) : 0;
   const doc = NS_LOCAL(drawing, 'docPr')[0];
   const alt = doc?.getAttribute('descr') ?? doc?.getAttribute('title') ?? '';
-  return `<img src="${src}" alt="${escapeHtml(alt)}"${width ? ` style="width: ${width}px"` : ''}>`;
+  const height = extent ? Math.round(Number(extent.getAttribute('cy')) / EMU_PER_PX) : 0;
+  const src = ctx.media.get(target) ?? missingImageSrc(target, alt, width, height);
+  return `<img src="${src}" alt="${escapeHtml(alt)}"${width ? ` style="width: ${width}px"` : ''}${picturePlacement(drawing, ctx.drawing)}>`;
 }
 
-function runHtml(run: Element, paragraphRuns: (Element | null)[], ctx: Context): { html: string; pageBreak: boolean } {
+const textBoxHtml = (content: Element, attributes: string, ctx: Context) =>
+  `<div data-text-box="true"${attributes}>${bodyHtml(childrenOf(content), ctx) || '<p></p>'}</div>`;
+
+function drawingHtml(node: Element, ctx: Context): string {
+  const shapes = node.localName === 'drawing' ? drawingShapes(node, ctx.drawing) : undefined;
+  if (shapes) {
+    ctx.boxes.push(...shapes.texts.map(({ content, attributes }) => textBoxHtml(content, attributes, ctx)));
+    return shapes.html;
+  }
+  const contents = NS_LOCAL(node, 'txbxContent').filter((item) => !insideTextBox(item, node));
+  ctx.boxes.push(...contents.map((content) => textBoxHtml(content, '', ctx)));
+  return imageHtml(node, ctx) + (node.localName === 'pict' ? vmlShapes(node) : '');
+}
+
+function runHtml(run: Element, paragraphRuns: (Element | null)[], ctx: Context): string {
   const rPr = child(run, 'rPr');
   const charStyle = attr(child(rPr, 'rStyle'), 'val');
   const charChain = styleChain(ctx, charStyle).map((s) => s.rPr);
   const style = runStyles([...paragraphRuns, ...charChain, rPr]);
-  let html = '';
-  let pageBreak = false;
-  for (const node of childrenOf(run)) {
+  const segments = [''];
+  const append = (html: string) => { segments[segments.length - 1] += html; };
+  const visit = (node: Element) => {
     switch (node.localName) {
-      case 't': html += escapeHtml(node.textContent ?? ''); break;
-      case 'tab': html += '    '; break;
-      case 'noBreakHyphen': html += '-'; break;
+      case 't':
+      case 'delText': append(escapeHtml(node.textContent ?? '')); break;
+      case 'tab': append('    '); break;
+      case 'noBreakHyphen': append('-'); break;
+      case 'cr': append('<br>'); break;
+      case 'sym': append(escapeHtml(symbolText(attr(node, 'font'), attr(node, 'char')))); break;
       case 'br':
-        if (attr(node, 'type') === 'page') pageBreak = true;
-        else html += '<br>';
+        if (attr(node, 'type') === 'page') segments.push('');
+        else append('<br>');
         break;
       case 'drawing':
-      case 'pict': html += imageHtml(node, ctx); break;
-      case 'footnoteReference': {
-        const text = ctx.footnotes.get(attr(node, 'id') ?? '') ?? '';
-        html += `<sup data-footnote="${escapeHtml(text)}" data-kind="foot"></sup>`;
+      case 'object':
+      case 'pict': append(drawingHtml(node, ctx)); break;
+      case 'AlternateContent': {
+        const branch = child(node, 'Choice') ?? child(node, 'Fallback');
+        if (branch) childrenOf(branch).forEach(visit);
         break;
       }
+      case 'footnoteReference':
+        append(`<sup data-footnote="${escapeHtml(ctx.footnotes.get(attr(node, 'id') ?? '') ?? '')}" data-kind="foot"></sup>`);
+        break;
+      case 'endnoteReference':
+        append(`<sup data-footnote="${escapeHtml(ctx.endnotes.get(attr(node, 'id') ?? '') ?? '')}" data-kind="end"></sup>`);
+        break;
       default: break;
     }
-  }
-  return { html: html ? wrapRun(html, style) : '', pageBreak };
+  };
+  childrenOf(run).forEach(visit);
+  return segments.map((segment) => (segment ? wrapRun(segment, style) : '')).join(PAGE_BREAK);
 }
 
 const equationHtml = (math: Element, display: boolean) => `<span data-latex="${escapeHtml(ommlToLatex(math))}" data-display="${display}"></span>`;
 
-function inlineContent(paragraph: Element, baseRuns: (Element | null)[], ctx: Context) {
+function inlineHtml(nodes: Element[], baseRuns: (Element | null)[], ctx: Context): string {
   let html = '';
-  const breaks: number[] = [];
-  const visit = (nodes: Element[]) => {
-    for (const node of nodes) {
-      if (node.localName === 'r') {
-        const out = runHtml(node, baseRuns, ctx);
-        html += out.html;
-        if (out.pageBreak) breaks.push(html.length);
-      } else if (node.localName === 'hyperlink') {
-        const id = node.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') ?? node.getAttribute('r:id');
-        const href = id ? ctx.rels.get(id) : null;
-        const anchor = attr(node, 'anchor');
-        const inner: string[] = [];
-        for (const run of childrenOf(node)) if (run.localName === 'r') inner.push(runHtml(run, baseRuns, ctx).html);
-        html += href || anchor ? `<a href="${escapeHtml(href ?? `#${anchor}`)}">${inner.join('')}</a>` : inner.join('');
-      } else if (node.localName === 'oMath') {
-        html += equationHtml(node, false);
-      } else if (node.localName === 'oMathPara') {
-        childrenOf(node).filter((math) => math.localName === 'oMath').forEach((math) => { html += equationHtml(math, true); });
-      } else if (['ins', 'smartTag', 'sdt', 'sdtContent', 'fldSimple'].includes(node.localName)) {
-        visit(childrenOf(node));
-      }
+  for (const node of nodes) {
+    if (node.localName === 'r') {
+      html += runHtml(node, baseRuns, ctx);
+    } else if (node.localName === 'hyperlink') {
+      const id = node.getAttributeNS(REL_NS, 'id') ?? node.getAttribute('r:id');
+      const href = id ? ctx.rels.get(id) : null;
+      const anchor = attr(node, 'anchor');
+      const inner = inlineHtml(childrenOf(node), baseRuns, ctx).replaceAll(PAGE_BREAK, '');
+      html += href || anchor ? `<a href="${escapeHtml(href ?? `#${anchor}`)}">${inner}</a>` : inner;
+    } else if (node.localName === 'oMath') {
+      html += equationHtml(node, false);
+    } else if (node.localName === 'oMathPara') {
+      childrenOf(node).filter((math) => math.localName === 'oMath').forEach((math) => { html += equationHtml(math, true); });
+    } else if (node.localName === 'ins' || node.localName === 'del') {
+      const stamp = Date.parse(attr(node, 'date') ?? '');
+      const open = `<${node.localName} data-author="${escapeHtml(attr(node, 'author') ?? '')}" data-date="${Number.isFinite(stamp) ? stamp : 0}">`;
+      html += inlineHtml(childrenOf(node), baseRuns, ctx).split(PAGE_BREAK).map((segment) => (segment ? `${open}${segment}</${node.localName}>` : '')).join(PAGE_BREAK);
+    } else if (INLINE_CONTAINERS.has(node.localName)) {
+      html += inlineHtml(childrenOf(node), baseRuns, ctx);
     }
-  };
-  visit(childrenOf(paragraph));
-  return { html, breaks };
+  }
+  return html;
 }
 
 function paragraphAttrs(pPrList: (Element | null)[]) {
@@ -195,7 +242,7 @@ function paragraphAttrs(pPrList: (Element | null)[]) {
   for (const pPr of pPrList) {
     if (!pPr) continue;
     const jc = attr(child(pPr, 'jc'), 'val');
-    if (jc) align = ({ both: 'justify', distribute: 'justify', start: 'left', end: 'right' } as Record<string, string>)[jc] ?? jc;
+    if (jc) align = ({ both: 'justify', distribute: 'justify', start: 'left', end: 'right', left: 'left', center: 'center', right: 'right', justify: 'justify' } as Record<string, string>)[jc] ?? align;
     const spacing = child(pPr, 'spacing');
     if (spacing) {
       const b = attr(spacing, 'before');
@@ -219,7 +266,7 @@ function paragraphAttrs(pPrList: (Element | null)[]) {
     if (on(child(pPr, 'keepNext'))) keepNext = true;
     if (on(child(pPr, 'pageBreakBefore'))) breakBefore = true;
     const fill = attr(child(pPr, 'shd'), 'fill');
-    if (fill && fill !== 'auto') shading = `#${fill.toLowerCase()}`;
+    if (isHex(fill)) shading = `#${fill.toLowerCase()}`;
     const pBdr = child(pPr, 'pBdr');
     if (pBdr) {
       const sides = childrenOf(pBdr).filter((c) => attr(c, 'val') !== 'none' && attr(c, 'val') !== 'nil');
@@ -229,7 +276,7 @@ function paragraphAttrs(pPrList: (Element | null)[]) {
         border = {
           sides: sides.map((s) => s.localName),
           style: attr(sample, 'val') === 'double' ? 'double' : attr(sample, 'val') === 'dashed' ? 'dashed' : attr(sample, 'val') === 'dotted' ? 'dotted' : 'solid',
-          color: color && color !== 'auto' ? `#${color.toLowerCase()}` : '#334155',
+          color: isHex(color) ? `#${color.toLowerCase()}` : '#334155',
           width: Math.max(1, Math.round(Number(attr(sample, 'sz') ?? 8) / 6)),
         };
       }
@@ -253,60 +300,94 @@ function paragraphAttrs(pPrList: (Element | null)[]) {
   return { attrs: `${data.length ? ` ${data.join(' ')}` : ''}${css.length ? ` style="${css.join('; ')}"` : ''}` };
 }
 
-type Block = { kind: 'html'; html: string } | { kind: 'item'; numId: string; level: number; html: string };
+type Block = { kind: 'html'; html: string } | { kind: 'item'; numId: string; level: number; number: number; html: string };
+
+function listNumber(ctx: Context, numId: string, level: number) {
+  const key = ctx.counterKeys.get(numId) ?? numId;
+  const levels = ctx.counters.get(key) ?? new Map<number, number>();
+  ctx.counters.set(key, levels);
+  const value = (levels.get(level) ?? (ctx.numbering.get(numId)?.get(level)?.start ?? 1) - 1) + 1;
+  levels.set(level, value);
+  for (const deeper of [...levels.keys()]) if (deeper > level) levels.delete(deeper);
+  return value;
+}
 
 function paragraphBlock(paragraph: Element, ctx: Context): Block[] {
   const pPr = child(paragraph, 'pPr');
   const styleId = attr(child(pPr, 'pStyle'), 'val');
   const chain = styleChain(ctx, styleId);
   const name = chain[chain.length - 1]?.name.toLowerCase() ?? '';
-  const { html, breaks } = inlineContent(paragraph, chain.map((s) => s.rPr), ctx);
+  const outerBoxes = ctx.boxes;
+  ctx.boxes = [];
+  const parts = inlineHtml(childrenOf(paragraph), chain.map((s) => s.rPr), ctx).split(PAGE_BREAK);
+  const lastPart = parts.length - 1;
+  if (child(child(pPr, 'rPr'), 'del') && parts[lastPart].endsWith('</del>')) {
+    const open = parts[lastPart].lastIndexOf('<del ');
+    if (open >= 0) parts[lastPart] = `${parts[lastPart].slice(0, open)}<del data-scope="A" ${parts[lastPart].slice(open + 5)}`;
+  }
+  const boxes: Block[] = ctx.boxes.map((html) => ({ kind: 'html', html }));
+  ctx.boxes = outerBoxes;
   const { attrs } = paragraphAttrs([...chain.map((s) => s.pPr), pPr]);
   const headingMatch = /^heading (\d)/.exec(name);
   const outline = attr(child(pPr, 'outlineLvl'), 'val');
   const heading = headingMatch ? Number(headingMatch[1]) : outline !== null && Number(outline) < 6 ? Number(outline) + 1 : 0;
   const numPr = child(pPr, 'numPr') ?? chain.map((s) => child(s.pPr, 'numPr')).reverse().find(Boolean) ?? null;
   const numId = attr(child(numPr, 'numId'), 'val');
+  const pageBreak: Block = { kind: 'html', html: '<div data-page-break="true"></div>' };
+  if (parts.length > 1 && !parts.some(hasVisibleContent)) return [...parts.slice(1).map(() => pageBreak), ...boxes];
+  const lead = (html: string): Block => {
+    if (numId && numId !== '0' && !heading) {
+      const level = Number(attr(child(numPr, 'ilvl'), 'val') ?? 0);
+      return { kind: 'item', numId, level, number: listNumber(ctx, numId, level), html: `<p${attrs}>${html}</p>` };
+    }
+    if (heading) return { kind: 'html', html: `<h${Math.min(heading, 6)}${attrs}>${html}</h${Math.min(heading, 6)}>` };
+    if (name === 'title') return { kind: 'html', html: `<p data-style="title"${attrs}>${html}</p>` };
+    if (name === 'subtitle') return { kind: 'html', html: `<p data-style="subtitle"${attrs}>${html}</p>` };
+    if (name === 'quote' || name === 'intense quote') return { kind: 'html', html: `<blockquote><p${attrs}>${html}</p></blockquote>` };
+    return { kind: 'html', html: `<p${attrs}>${html}</p>` };
+  };
+  const continued = attrs.replace(' data-break-before="true"', '');
   const blocks: Block[] = [];
-  const pageBreakHtml = '<div data-page-break="true"></div>';
-  if (breaks.length && !html.replace(/<[^>]+>/g, '').trim()) return [{ kind: 'html', html: pageBreakHtml }];
-  if (numId && numId !== '0' && !heading) {
-    blocks.push({ kind: 'item', numId, level: Number(attr(child(numPr, 'ilvl'), 'val') ?? 0), html: `<p${attrs}>${html}</p>` });
-  } else if (heading) {
-    blocks.push({ kind: 'html', html: `<h${Math.min(heading, 6)}${attrs}>${html}</h${Math.min(heading, 6)}>` });
-  } else if (name === 'title') {
-    blocks.push({ kind: 'html', html: `<p data-style="title"${attrs}>${html}</p>` });
-  } else if (name === 'subtitle') {
-    blocks.push({ kind: 'html', html: `<p data-style="subtitle"${attrs}>${html}</p>` });
-  } else if (name === 'quote' || name === 'intense quote') {
-    blocks.push({ kind: 'html', html: `<blockquote><p${attrs}>${html}</p></blockquote>` });
-  } else {
-    blocks.push({ kind: 'html', html: `<p${attrs}>${html}</p>` });
-  }
-  if (breaks.length) blocks.push({ kind: 'html', html: pageBreakHtml });
-  return blocks;
+  parts.forEach((part, index) => {
+    if (index) blocks.push(pageBreak);
+    if (index === 0 && (parts.length === 1 || hasVisibleContent(part))) blocks.push(lead(part));
+    else if (index > 0 && hasVisibleContent(part)) blocks.push({ kind: 'html', html: `<p${continued}>${part}</p>` });
+  });
+  return [...blocks, ...boxes];
 }
 
-function renderList(items: { numId: string; level: number; html: string }[], ctx: Context) {
-  const tagFor = (item: { numId: string; level: number }) => {
-    const def = ctx.numbering.get(item.numId)?.get(item.level);
-    if (!def || def.format === 'bullet') return { tag: 'ul', attrs: def?.text && !/[o·•]/.test(def.text) ? ` data-list-style="${escapeHtml(def.text)}"` : '' };
+function renderList(items: { numId: string; level: number; number: number; html: string }[], ctx: Context) {
+  const tagFor = (numId: string, level: number, number?: number) => {
+    const def = ctx.numbering.get(numId)?.get(level);
+    if (!def || def.format === 'bullet') return { tag: 'ul', attrs: def?.text && !/[o·•]/.test(def.text) ? ` data-list-style="${escapeHtml(def.text)}"` : '' };
     const style = ({ lowerLetter: 'lower-alpha', upperLetter: 'upper-alpha', lowerRoman: 'lower-roman', upperRoman: 'upper-roman', decimalZero: 'decimal-leading-zero' } as Record<string, string>)[def.format];
-    return { tag: 'ol', attrs: `${style ? ` data-list-style="${style}"` : ''}${def.start !== 1 ? ` start="${def.start}"` : ''}` };
+    const first = number ?? def.start;
+    return { tag: 'ol', attrs: `${style ? ` data-list-style="${style}"` : ''}${first !== 1 ? ` start="${first}"` : ''}` };
   };
   let html = '';
   const open: string[] = [];
+  const numbers: string[] = [];
   let current = -1;
   for (const item of items) {
     if (item.level > current) {
       for (let l = current + 1; l <= item.level; l++) {
-        const { tag, attrs } = tagFor({ numId: item.numId, level: l });
+        const { tag, attrs } = tagFor(item.numId, l, l === item.level ? item.number : undefined);
         html += `<${tag}${attrs}><li>`;
         open.push(tag);
+        numbers.push(item.numId);
       }
     } else {
-      for (let l = current; l > item.level; l--) html += `</li></${open.pop()}>`;
-      html += '</li><li>';
+      for (let l = current; l > item.level; l--) {
+        html += `</li></${open.pop()}>`;
+        numbers.pop();
+      }
+      if (numbers[numbers.length - 1] === item.numId) html += '</li><li>';
+      else {
+        const { tag, attrs } = tagFor(item.numId, item.level, item.number);
+        html += `</li></${open.pop()}><${tag}${attrs}><li>`;
+        open.push(tag);
+        numbers[numbers.length - 1] = item.numId;
+      }
     }
     current = item.level;
     html += item.html;
@@ -315,18 +396,22 @@ function renderList(items: { numId: string; level: number; html: string }[], ctx
   return html;
 }
 
+const BLOCK_CONTAINERS = new Set(['sdt', 'sdtContent', 'customXml', 'smartTag', 'ins', 'moveTo']);
+
+const unwrapped = (parent: Element, name: string): Element[] => childrenOf(parent).flatMap((node) => (node.localName === name ? [node] : BLOCK_CONTAINERS.has(node.localName) ? unwrapped(node, name) : []));
+
 function tableHtml(table: Element, ctx: Context) {
   const grid = childrenOf(child(table, 'tblGrid') ?? table).filter((c) => c.localName === 'gridCol').map((c) => Math.round(Number(attr(c, 'w') ?? 0) / TWIP_PER_PX));
-  const rows = childrenOf(table).filter((c) => c.localName === 'tr');
+  const rows = unwrapped(table, 'tr');
   const vMerge = new Map<number, { row: number; cell: number }>();
   const matrix: { html: string; colspan: number; rowspan: number; header: boolean; style: string; widths: number[] }[][] = [];
   rows.forEach((row, rowIndex) => {
     const cells: (typeof matrix)[number] = [];
     const header = on(child(child(row, 'trPr'), 'tblHeader')) === true;
     let column = 0;
-    for (const cell of childrenOf(row).filter((c) => c.localName === 'tc')) {
+    for (const cell of unwrapped(row, 'tc')) {
       const tcPr = child(cell, 'tcPr');
-      const span = Number(attr(child(tcPr, 'gridSpan'), 'val') ?? 1);
+      const span = Math.min(100, Math.max(1, Math.floor(Number(attr(child(tcPr, 'gridSpan'), 'val') ?? 1)) || 1));
       const merge = child(tcPr, 'vMerge');
       const mergeValue = merge ? attr(merge, 'val') ?? 'continue' : null;
       if (mergeValue === 'continue') {
@@ -337,7 +422,7 @@ function tableHtml(table: Element, ctx: Context) {
       }
       const fill = attr(child(tcPr, 'shd'), 'fill');
       const vAlign = attr(child(tcPr, 'vAlign'), 'val');
-      const css = [fill && fill !== 'auto' ? `background-color: #${fill.toLowerCase()}` : '', vAlign ? `vertical-align: ${vAlign === 'center' ? 'middle' : vAlign}` : ''].filter(Boolean).join('; ');
+      const css = [isHex(fill) ? `background-color: #${fill.toLowerCase()}` : '', vAlign === 'center' || vAlign === 'top' || vAlign === 'bottom' ? `vertical-align: ${vAlign === 'center' ? 'middle' : vAlign}` : ''].filter(Boolean).join('; ');
       if (mergeValue === 'restart') vMerge.set(column, { row: rowIndex, cell: cells.length });
       else vMerge.delete(column);
       cells.push({ html: bodyHtml(childrenOf(cell).filter((c) => c.localName !== 'tcPr'), ctx) || '<p></p>', colspan: span, rowspan: 1, header, style: css, widths: grid.slice(column, column + span) });
@@ -358,11 +443,11 @@ function bodyHtml(nodes: Element[], ctx: Context): string {
   const pushBlocks = (node: Element) => {
     if (node.localName === 'p') blocks.push(...paragraphBlock(node, ctx));
     else if (node.localName === 'tbl') blocks.push({ kind: 'html', html: tableHtml(node, ctx) });
-    else if (node.localName === 'sdt') childrenOf(child(node, 'sdtContent') ?? node).forEach(pushBlocks);
+    else if (BLOCK_CONTAINERS.has(node.localName)) childrenOf(node).forEach(pushBlocks);
   };
   nodes.forEach(pushBlocks);
   let html = '';
-  let items: { numId: string; level: number; html: string }[] = [];
+  let items: { numId: string; level: number; number: number; html: string }[] = [];
   const flush = () => {
     if (items.length) html += renderList(items, ctx);
     items = [];
@@ -385,11 +470,13 @@ async function readText(zip: JSZip, path: string) {
   return file ? file.async('string') : null;
 }
 
-export type RegionRunToken = { fldChar?: 'begin' | 'separate' | 'end'; instr?: string; text?: string; tab?: boolean; inPageField?: boolean };
+export type RegionRunToken = { fldChar?: 'begin' | 'separate' | 'end'; instr?: string; text?: string; tab?: boolean; inPageField?: boolean; fieldToken?: '{page}' | '{pages}' };
 
 const PAGE_FIELD = /^\s*(PAGE|NUMPAGES|SECTIONPAGES)\b/i;
 
-export function regionLineFromRuns(runs: RegionRunToken[]): string {
+const fieldTokenOf = (instruction: string): '{page}' | '{pages}' | '' => (/^\s*PAGE\b/i.test(instruction) ? '{page}' : PAGE_FIELD.test(instruction) ? '{pages}' : '');
+
+export function regionLineFromRuns(runs: RegionRunToken[], withFieldTokens = false): string {
   let line = '';
   const stack: { instr: string; result: boolean }[] = [];
   const hiddenByField = () => stack.some((field) => field.result && PAGE_FIELD.test(field.instr));
@@ -398,7 +485,11 @@ export function regionLineFromRuns(runs: RegionRunToken[]): string {
     else if (run.fldChar === 'separate') {
       const top = stack[stack.length - 1];
       if (top) top.result = true;
-    } else if (run.fldChar === 'end') stack.pop();
+    } else if (run.fldChar === 'end') {
+      const closed = stack.pop();
+      if (withFieldTokens && closed) line += fieldTokenOf(closed.instr);
+    }
+    if (withFieldTokens && run.fieldToken) line += run.fieldToken;
     if (run.instr !== undefined) {
       const top = stack[stack.length - 1];
       if (top && !top.result) top.instr += run.instr;
@@ -410,16 +501,16 @@ export function regionLineFromRuns(runs: RegionRunToken[]): string {
   return line;
 }
 
-const isPageSimpleField = (run: Element) => {
+const pageSimpleField = (run: Element) => {
   let node = run.parentElement;
   while (node && node.localName !== 'p') {
-    if (node.localName === 'fldSimple' && PAGE_FIELD.test(attr(node, 'instr') ?? '')) return true;
+    if (node.localName === 'fldSimple' && PAGE_FIELD.test(attr(node, 'instr') ?? '')) return node;
     node = node.parentElement;
   }
-  return false;
+  return null;
 };
 
-const runToken = (run: Element): RegionRunToken => {
+const runToken = (run: Element, seenFields: Set<Element>): RegionRunToken => {
   const token: RegionRunToken = {};
   const fldChar = child(run, 'fldChar');
   const type = attr(fldChar, 'fldCharType');
@@ -429,16 +520,44 @@ const runToken = (run: Element): RegionRunToken => {
   const text = child(run, 't');
   if (text) token.text = text.textContent ?? '';
   if (child(run, 'tab')) token.tab = true;
-  if (isPageSimpleField(run)) token.inPageField = true;
+  const simple = pageSimpleField(run);
+  if (simple) {
+    token.inPageField = true;
+    if (!seenFields.has(simple)) {
+      seenFields.add(simple);
+      const fieldToken = fieldTokenOf(attr(simple, 'instr') ?? '');
+      if (fieldToken) token.fieldToken = fieldToken;
+    }
+  }
   return token;
 };
 
+type RegionNumber = { align: 'left' | 'center' | 'right'; total: boolean };
+
+const paragraphAlignment = (paragraph: Element): RegionNumber['align'] => {
+  const pPr = child(paragraph, 'pPr');
+  const value = attr(child(pPr, 'framePr'), 'xAlign') ?? attr(child(pPr, 'jc'), 'val');
+  if (value === 'center') return 'center';
+  return value === 'right' || value === 'end' || value === 'outside' ? 'right' : 'left';
+};
+
 function regionText(xml: string | null) {
-  if (!xml) return { text: '', hasPage: false };
+  if (!xml) return { text: '', number: null as RegionNumber | null };
   const doc = parseXml(xml);
-  const lines = NS_LOCAL(doc, 'p').map((p) => regionLineFromRuns(NS_LOCAL(p, 'r').map(runToken)).trim()).filter(Boolean);
-  const hasPage = NS_LOCAL(doc, 'instrText').some((el) => /PAGE/.test(el.textContent ?? '')) || NS_LOCAL(doc, 'fldSimple').some((el) => /PAGE/.test(attr(el, 'instr') ?? ''));
-  return { text: lines.join(' '), hasPage };
+  const lines: string[] = [];
+  let number: RegionNumber | null = null;
+  const seenFields = new Set<Element>();
+  for (const paragraph of NS_LOCAL(doc, 'p')) {
+    const runs = NS_LOCAL(paragraph, 'r').map((run) => runToken(run, seenFields));
+    const tokenised = regionLineFromRuns(runs, true).trim();
+    if (!tokenised) continue;
+    if (tokenised.includes('{page}') && !tokenised.replace(/\{pages?\}/g, '').replace(/[\s/\-\u2013\u2014.]/g, '')) {
+      number = { align: paragraphAlignment(paragraph), total: tokenised.includes('{pages}') };
+      continue;
+    }
+    lines.push(tokenised);
+  }
+  return { text: lines.join(' '), number };
 }
 
 function closestSize(width: number, height: number) {
@@ -454,30 +573,40 @@ function closestSize(width: number, height: number) {
 }
 
 export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: string; page: PageSettings }> {
-  const zip = await JSZip.loadAsync(buffer);
+  const zip = await openOfficeZip(buffer);
   const documentXml = await readText(zip, 'word/document.xml');
   if (!documentXml) throw new Error('Tệp không phải tài liệu Word hợp lệ.');
   const doc = parseXml(documentXml);
-  const ctx: Context = { styles: new Map(), numbering: new Map(), rels: new Map(), media: new Map(), footnotes: new Map() };
+  const ctx: Context = { styles: new Map(), numbering: new Map(), rels: new Map(), media: new Map(), footnotes: new Map(), endnotes: new Map(), counters: new Map(), counterKeys: new Map(), boxes: [], drawing: { color: { theme: DEFAULT_THEME, clrMap: DEFAULT_CLR_MAP }, media: () => undefined, diagram: () => undefined, contentWidth: 600, marginLeft: 0 } };
   const page = basePage();
 
   const stylesXml = await readText(zip, 'word/styles.xml');
+  const themeXml = await readText(zip, 'word/theme/theme1.xml');
   if (stylesXml) {
     const styles = parseXml(stylesXml);
     NS_LOCAL(styles, 'style').forEach((el) => {
       const id = attr(el, 'styleId');
       if (id) ctx.styles.set(id, { name: attr(child(el, 'name'), 'val') ?? id, basedOn: attr(child(el, 'basedOn'), 'val'), pPr: child(el, 'pPr'), rPr: child(el, 'rPr') });
     });
+    const theme = themeXml ? parseXml(themeXml) : null;
+    const fontOf = (fonts: Element | null) => {
+      const direct = attr(fonts, 'ascii') ?? attr(fonts, 'hAnsi');
+      if (direct) return safeFontName(direct);
+      const themed = attr(fonts, 'asciiTheme') ?? attr(fonts, 'hAnsiTheme');
+      if (!themed || !theme) return null;
+      const scheme = NS_LOCAL(theme, /^major/i.test(themed) ? 'majorFont' : 'minorFont')[0];
+      return safeFontName(child(scheme ?? null, 'latin')?.getAttribute('typeface'));
+    };
     const defaults = NS_LOCAL(styles, 'rPrDefault')[0];
     const rPr = child(defaults, 'rPr');
     const fonts = child(rPr, 'rFonts');
-    const font = attr(fonts, 'ascii') ?? attr(fonts, 'hAnsi');
+    const font = fontOf(fonts);
     if (font) page.fontFamily = font;
     const size = attr(child(rPr, 'sz'), 'val');
     if (size) page.fontSize = Number(size) / 2;
     const normal = [...ctx.styles.values()].find((s) => s.name.toLowerCase() === 'normal');
     const normalFont = child(normal?.rPr, 'rFonts');
-    const normalName = attr(normalFont, 'ascii') ?? attr(normalFont, 'hAnsi');
+    const normalName = fontOf(normalFont);
     if (normalName) page.fontFamily = normalName;
     const normalSize = attr(child(normal?.rPr, 'sz'), 'val');
     if (normalSize) page.fontSize = Number(normalSize) / 2;
@@ -486,15 +615,29 @@ export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: strin
   const numberingXml = await readText(zip, 'word/numbering.xml');
   if (numberingXml) {
     const numbering = parseXml(numberingXml);
+    const readLevel = (lvl: Element) => ({ format: attr(child(lvl, 'numFmt'), 'val') ?? 'decimal', text: attr(child(lvl, 'lvlText'), 'val') ?? '', start: Number(attr(child(lvl, 'start'), 'val') ?? 1) });
     const abstracts = new Map<string, Map<number, { format: string; text: string; start: number }>>();
     NS_LOCAL(numbering, 'abstractNum').forEach((el) => {
       const levels = new Map<number, { format: string; text: string; start: number }>();
-      childrenOf(el).filter((c) => c.localName === 'lvl').forEach((lvl) => levels.set(Number(attr(lvl, 'ilvl')), { format: attr(child(lvl, 'numFmt'), 'val') ?? 'decimal', text: attr(child(lvl, 'lvlText'), 'val') ?? '', start: Number(attr(child(lvl, 'start'), 'val') ?? 1) }));
+      childrenOf(el).filter((c) => c.localName === 'lvl').forEach((lvl) => levels.set(Number(attr(lvl, 'ilvl')), readLevel(lvl)));
       abstracts.set(attr(el, 'abstractNumId') ?? '', levels);
     });
     NS_LOCAL(numbering, 'num').forEach((el) => {
-      const levels = abstracts.get(attr(child(el, 'abstractNumId'), 'val') ?? '');
-      if (levels) ctx.numbering.set(attr(el, 'numId') ?? '', levels);
+      const abstractId = attr(child(el, 'abstractNumId'), 'val') ?? '';
+      const levels = abstracts.get(abstractId);
+      if (!levels) return;
+      const numId = attr(el, 'numId') ?? '';
+      const overrides = childrenOf(el).filter((c) => c.localName === 'lvlOverride');
+      const own = new Map(levels);
+      overrides.forEach((override) => {
+        const level = Number(attr(override, 'ilvl'));
+        const replaced = child(override, 'lvl');
+        const base = replaced ? readLevel(replaced) : levels.get(level);
+        const start = attr(child(override, 'startOverride'), 'val');
+        if (base) own.set(level, start === null ? base : { ...base, start: Number(start) });
+      });
+      ctx.numbering.set(numId, own);
+      ctx.counterKeys.set(numId, overrides.length ? `num-${numId}` : `abstract-${abstractId}`);
     });
   }
 
@@ -512,22 +655,57 @@ export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: strin
     const path = target.startsWith('/') ? target.slice(1) : `word/${target}`;
     const file = zip.file(path);
     if (!file) continue;
+    if (/\.(emf|wmf)$/i.test(path)) continue;
     const base64 = await file.async('base64');
     const ext = path.split('.').pop()?.toLowerCase() ?? 'png';
-    const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'svg' ? 'image/svg+xml' : ext === 'webp' ? 'image/webp' : 'image/png';
+    const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'svg' ? 'image/svg+xml' : ext === 'webp' ? 'image/webp' : ext === 'bmp' ? 'image/bmp' : 'image/png';
     ctx.media.set(target, `data:${mime};base64,${base64}`);
   }
 
-  const footnotesXml = await readText(zip, 'word/footnotes.xml');
-  if (footnotesXml) {
-    NS_LOCAL(parseXml(footnotesXml), 'footnote').forEach((el) => {
+  const diagrams = new Map<string, Element>();
+  for (const [id, target] of ctx.rels) {
+    if (!/\/diagramDrawing$/.test(relTypes.get(id) ?? '')) continue;
+    const xml = await readText(zip, target.startsWith('/') ? target.slice(1) : `word/${target}`);
+    if (xml) diagrams.set(/(\d*)\.xml$/.exec(target)?.[1] ?? '', parseXml(xml).documentElement);
+  }
+  const firstSection = NS_LOCAL(doc, 'sectPr')[0];
+  const twips = (name: string, key: string, fallback: number) => Number(attr(child(firstSection, name), key) ?? fallback) / TWIP_PER_PX || 0;
+  const marginLeft = twips('pgMar', 'left', 1440);
+  ctx.drawing = {
+    color: { theme: parseTheme(themeXml ? parseDrawingXml(themeXml) : undefined), clrMap: DEFAULT_CLR_MAP },
+    media: (id) => ctx.media.get(ctx.rels.get(id) ?? ''),
+    diagram: (data) => {
+      const ids = child(data, 'relIds');
+      const target = ctx.rels.get(ids?.getAttributeNS(REL_NS, 'dm') ?? ids?.getAttribute('r:dm') ?? '');
+      return diagrams.get(/(\d*)\.xml$/.exec(target ?? '')?.[1] ?? '');
+    },
+    contentWidth: Math.max(48, twips('pgSz', 'w', 11906) - marginLeft - twips('pgMar', 'right', 1440)),
+    marginLeft,
+  };
+
+  for (const [part, notes, tag] of [['word/footnotes.xml', ctx.footnotes, 'footnote'], ['word/endnotes.xml', ctx.endnotes, 'endnote']] as const) {
+    const xml = await readText(zip, part);
+    if (!xml) continue;
+    NS_LOCAL(parseXml(xml), tag).forEach((el) => {
       const id = attr(el, 'id') ?? '';
-      if (!FOOTNOTE_SKIP.has(id)) ctx.footnotes.set(id, (el.textContent ?? '').trim());
+      const type = attr(el, 'type');
+      if (id === '-1' || (type && type !== 'normal')) return;
+      notes.set(id, NS_LOCAL(el, 'p').map((p) => NS_LOCAL(p, 't').map((t) => t.textContent ?? '').join('').trim()).filter(Boolean).join(' '));
     });
   }
 
   const body = NS_LOCAL(doc, 'body')[0];
-  const sect = childrenOf(body).find((c) => c.localName === 'sectPr') ?? NS_LOCAL(doc, 'sectPr').pop() ?? null;
+  if (!body) throw new Error('Tệp không phải tài liệu Word hợp lệ.');
+  const sections = NS_LOCAL(doc, 'sectPr').filter((el) => (el.parentNode as Element | null)?.localName !== 'sectPrChange');
+  const sect = sections[0] ?? null;
+  const sectionRefs = new Map<string, Element>();
+  for (const section of sections) {
+    for (const ref of childrenOf(section)) {
+      if (ref.localName !== 'headerReference' && ref.localName !== 'footerReference') continue;
+      const key = `${ref.localName}:${attr(ref, 'type') ?? 'default'}`;
+      if (!sectionRefs.has(key)) sectionRefs.set(key, ref);
+    }
+  }
   if (sect) {
     const size = child(sect, 'pgSz');
     if (size) {
@@ -545,8 +723,15 @@ export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: strin
       page.margins = { top: px('top', 96), right: px('right', 96), bottom: px('bottom', 96), left: px('left', 96) };
     }
     page.pageNumbers = false;
-    for (const ref of childrenOf(sect)) {
-      if (ref.localName !== 'headerReference' && ref.localName !== 'footerReference') continue;
+    page.differentFirstPage = on(child(sect, 'titlePg')) === true;
+    const settingsXml = await readText(zip, 'word/settings.xml');
+    page.differentOddEven = settingsXml ? on(NS_LOCAL(parseXml(settingsXml), 'evenAndOddHeaders')[0] ?? null) === true : false;
+    const numbering = child(sect, 'pgNumType');
+    const numberStart = Number(attr(numbering, 'start'));
+    if (Number.isInteger(numberStart) && numberStart > 1 && numberStart < 100_000) page.pageNumberStart = numberStart;
+    const romanNumbers = /Roman$/i.test(attr(numbering, 'fmt') ?? '');
+    let numberZone: 'header' | 'footer' | null = null;
+    for (const ref of sectionRefs.values()) {
       const id = ref.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id') ?? ref.getAttribute('r:id') ?? '';
       const target = ctx.rels.get(id);
       if (!target) continue;
@@ -557,83 +742,30 @@ export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: strin
           page.watermarkOptions = mark.watermarkOptions;
         }
       }
-      if ((attr(ref, 'type') ?? 'default') !== 'default') continue;
+      const kind = attr(ref, 'type') ?? 'default';
+      if (kind !== 'default' && kind !== 'first' && kind !== 'even') continue;
+      const zone = ref.localName === 'headerReference' ? 'header' : 'footer';
       const region = regionText(await readText(zip, `word/${target}`));
-      if (ref.localName === 'headerReference') page.header = region.text;
-      else page.footer = region.text;
-      if (region.hasPage) page.pageNumbers = true;
+      if (kind === 'first') {
+        if (region.text) page[zone === 'header' ? 'headerFirst' : 'footerFirst'] = region.text;
+      } else if (kind === 'even') {
+        if (region.text) page[zone === 'header' ? 'headerEven' : 'footerEven'] = region.text;
+      } else {
+        page[zone] = region.text;
+        if (region.number && (numberZone === null || zone === 'footer')) {
+          numberZone = zone;
+          page.pageNumbers = true;
+          page.pageNumberPosition = `${zone === 'header' ? 'top' : 'bottom'}-${region.number.align}`;
+          page.pageNumberFormat = romanNumbers ? 'roman' : region.number.total ? 'page-of' : 'plain';
+        }
+      }
     }
   }
   const html = bodyHtml(childrenOf(body).filter((c) => c.localName !== 'sectPr'), ctx);
   return { html: html || '<p></p>', page };
 }
 
-const inlineMd = (text: string) => escapeHtml(text)
-  .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img src="$2" alt="$1">')
-  .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2">$1</a>')
-  .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-  .replace(/__([^_]+)__/g, '<strong>$1</strong>')
-  .replace(/\*([^*]+)\*/g, '<em>$1</em>')
-  .replace(/~~([^~]+)~~/g, '<s>$1</s>')
-  .replace(/`([^`]+)`/g, '<code>$1</code>');
-
-export function markdownToHtml(source: string) {
-  const lines = source.replace(/\r\n/g, '\n').split('\n');
-  const out: string[] = [];
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (!line.trim()) { i++; continue; }
-    const fence = /^```(\w*)/.exec(line);
-    if (fence) {
-      const code: string[] = [];
-      i++;
-      while (i < lines.length && !lines[i].startsWith('```')) code.push(lines[i++]);
-      i++;
-      out.push(`<pre><code>${escapeHtml(code.join('\n'))}</code></pre>`);
-      continue;
-    }
-    const heading = /^(#{1,6})\s+(.*)/.exec(line);
-    if (heading) { out.push(`<h${heading[1].length}>${inlineMd(heading[2])}</h${heading[1].length}>`); i++; continue; }
-    if (/^(-{3,}|\*{3,})\s*$/.test(line)) { out.push('<hr>'); i++; continue; }
-    if (line.startsWith('>')) {
-      const quote: string[] = [];
-      while (i < lines.length && lines[i].startsWith('>')) quote.push(lines[i++].replace(/^>\s?/, ''));
-      out.push(`<blockquote><p>${inlineMd(quote.join(' '))}</p></blockquote>`);
-      continue;
-    }
-    if (/^\|.*\|\s*$/.test(line) && /^\|[\s:|-]+\|\s*$/.test(lines[i + 1] ?? '')) {
-      const cells = (row: string) => row.trim().replace(/^\||\|$/g, '').split('|').map((c) => inlineMd(c.trim()));
-      const head = `<tr>${cells(line).map((c) => `<th><p>${c}</p></th>`).join('')}</tr>`;
-      i += 2;
-      const rows: string[] = [];
-      while (i < lines.length && /^\|.*\|\s*$/.test(lines[i])) rows.push(`<tr>${cells(lines[i++]).map((c) => `<td><p>${c}</p></td>`).join('')}</tr>`);
-      out.push(`<table>${head}${rows.join('')}</table>`);
-      continue;
-    }
-    const task = /^\s*[-*]\s+\[( |x)\]\s+/i;
-    const bullet = /^\s*[-*+]\s+/;
-    const ordered = /^\s*\d+[.)]\s+/;
-    if (bullet.test(line) || ordered.test(line)) {
-      const isTask = task.test(line);
-      const isOrdered = ordered.test(line);
-      const items: string[] = [];
-      while (i < lines.length && (isOrdered ? ordered : bullet).test(lines[i])) {
-        const checked = /\[x\]/i.test(lines[i]);
-        const text = lines[i].replace(isTask ? task : isOrdered ? ordered : bullet, '');
-        items.push(isTask ? `<li data-type="taskItem" data-checked="${checked}"><p>${inlineMd(text)}</p></li>` : `<li><p>${inlineMd(text)}</p></li>`);
-        i++;
-      }
-      out.push(isTask ? `<ul data-type="taskList">${items.join('')}</ul>` : `<${isOrdered ? 'ol' : 'ul'}>${items.join('')}</${isOrdered ? 'ol' : 'ul'}>`);
-      continue;
-    }
-    const para: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^(#{1,6}\s|```|>|\s*[-*+]\s|\s*\d+[.)]\s)/.test(lines[i])) para.push(lines[i++]);
-    if (!para.length) para.push(lines[i++]);
-    out.push(`<p>${inlineMd(para.join(' '))}</p>`);
-  }
-  return out.join('') || '<p></p>';
-}
+export { markdownToHtml } from './markdownImport';
 
 export const textToHtml = (source: string) => source.replace(/\r\n/g, '\n').split(/\n{2,}/).map((block) => `<p>${escapeHtml(block).replace(/\n/g, '<br>')}</p>`).join('') || '<p></p>';
 

@@ -124,4 +124,4 @@ export function resetImage(ctx: DocCtx) {
   ctx.ui.toast(current.original ? 'Đã đặt lại ảnh gốc' : 'Đã bỏ kiểu ảnh. Ảnh chưa qua chỉnh sửa nào khác');
 }
 
-const formatBytes = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+const formatBytes = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).toLocaleString('vi-VN', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);

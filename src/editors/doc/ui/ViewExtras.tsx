@@ -1,6 +1,6 @@
 import { getSettings } from '../../../lib/appSettings';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { generateHTML } from '@tiptap/core';
+import { generateHTML, generateJSON, type Editor } from '@tiptap/core';
 import { Circle, CirclePlay, Command, Glasses, Pause, Play, Search, Square, Trash2, Wand2, X, ZoomIn, Columns3 } from 'lucide-react';
 import { newId, useDoc, type DialogId, type DocCtx } from '../DocContext';
 import type { FileMeta, FileContent } from '../../../lib/storage';
@@ -24,7 +24,9 @@ import { disposeMirrors } from '../viewMirror';
 function ZoomDialog({ onClose }: { onClose: () => void }) {
   const { view, setView, page } = useDoc();
   const dims = pageDimensions(page.size, page.orientation);
-  const [percent, setPercent] = useState(view.zoom);
+  const [percent, setPercentValue] = useState(view.zoom);
+  const [percentText, setPercentText] = useState(String(view.zoom));
+  const setPercent = (value: number) => { setPercentValue(value); setPercentText(String(value)); };
   const canvas = document.querySelector('.doc-canvas');
   const width = (canvas?.clientWidth ?? window.innerWidth) - 64;
   const height = (canvas?.clientHeight ?? window.innerHeight) - 80;
@@ -49,7 +51,7 @@ function ZoomDialog({ onClose }: { onClose: () => void }) {
         ))}
       </div>
       <div className="form-grid">
-        <label className="field"><span className="field-label">Phần trăm</span><input className="text-field" type="number" min={10} max={500} value={percent} onChange={(event) => setPercent(Number(event.target.value) || 100)} /></label>
+        <label className="field"><span className="field-label">Phần trăm</span><input className="text-field" type="number" min={10} max={500} value={percentText} onChange={(event) => { setPercentText(event.target.value); const typed = Number(event.target.value); if (Number.isFinite(typed) && typed > 0) setPercentValue(typed); }} /></label>
         <label className="field"><span className="field-label">Nhiều trang cạnh nhau</span>
           <select className="text-field" value={pagesAcross} onChange={(event) => { const count = Number(event.target.value); setPagesAcross(count); setPercent(clamp((width / (dims.width * count + 24 * (count - 1))) * 100)); }}>
             {[2, 3, 4].map((count) => <option key={count} value={count}>{count} trang</option>)}
@@ -438,9 +440,16 @@ export function SplitPane() {
   );
 }
 
+const storedHtml = (json: unknown, editor: Editor) => {
+  const { extensions } = editor.extensionManager;
+  const doc = typeof json === 'string' ? generateJSON(json, extensions) : json;
+  return generateHTML(doc as Parameters<typeof generateHTML>[0], extensions);
+};
+
 function SideBySidePane() {
   const ctx = useDoc();
   const { view, setView, storage, editor } = ctx;
+  const { toast } = ctx.ui;
   const scroller = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<{ name: string; html: string } | null>(null);
   useEffect(() => {
@@ -448,10 +457,10 @@ function SideBySidePane() {
     let alive = true;
     void Promise.all([storage.listFiles(), storage.loadContent(view.sideBySide)]).then(([files, content]: [FileMeta[], FileContent | undefined]) => {
       if (!alive || !content || content.kind !== 'doc') return;
-      setState({ name: files.find((file) => file.id === view.sideBySide)?.name ?? 'Tài liệu', html: generateHTML(content.json as Parameters<typeof generateHTML>[0], editor.extensionManager.extensions) });
-    }).catch(() => ctx.ui.toast('Không mở được tài liệu để xem song song', true));
+      setState({ name: files.find((file) => file.id === view.sideBySide)?.name ?? 'Tài liệu', html: storedHtml(content.json, editor) });
+    }).catch(() => toast('Không mở được tài liệu để xem song song', true));
     return () => { alive = false; };
-  }, [view.sideBySide, storage, editor, ctx.ui]);
+  }, [view.sideBySide, storage, editor, toast]);
   useEffect(() => {
     if (!view.sideBySide || !view.syncScroll) return;
     const main = document.querySelector<HTMLElement>('.doc-canvas');
@@ -487,28 +496,32 @@ function SideBySidePane() {
 
 function MacroRecorder() {
   const ctx = useDoc();
-  const { editor, view, setView, ui } = ctx;
+  const { editor, view } = ctx;
+  const ui = useRef(ctx.ui);
+  ui.current = ctx.ui;
   const steps = useRef<MacroStep[]>([]);
   useEffect(() => {
     if (!view.recording) return;
     steps.current = [];
+    let selection = { from: editor.state.selection.from, to: editor.state.selection.to };
     const listen = ({ transaction }: { transaction: import('@tiptap/pm/state').Transaction }) => {
-      if (transaction.docChanged) appendSteps(steps.current, stepsFromTransaction(transaction));
+      const before = selection;
+      selection = { from: editor.state.selection.from, to: editor.state.selection.to };
+      if (transaction.docChanged) appendSteps(steps.current, stepsFromTransaction(transaction, before));
     };
     editor.on('transaction', listen);
-    ui.toast('Đang ghi macro. Thao tác trong tài liệu, xong bấm Dừng ghi ở thanh trạng thái.');
+    ui.current.toast('Đang ghi macro. Thao tác trong tài liệu, xong bấm Dừng ghi ở thanh trạng thái.');
     return () => {
       editor.off('transaction', listen);
       const recorded = steps.current;
       if (!recorded.length) return;
-      void ui.ask({ title: 'Lưu macro', message: `Đã ghi ${recorded.length} bước.`, fields: [{ name: 'name', label: 'Tên macro', value: newMacroName() }], confirmText: 'Lưu' }).then((res) => {
+      void ui.current.ask({ title: 'Lưu macro', message: `Đã ghi ${recorded.length} bước.`, fields: [{ name: 'name', label: 'Tên macro', value: newMacroName() }], confirmText: 'Lưu' }).then((res) => {
         if (!res) return;
         saveMacros([...loadMacros(), { id: newId('m'), name: String(res.name).trim() || newMacroName(), steps: recorded, createdAt: Date.now() }]);
-        ui.toast('Đã lưu macro');
+        ui.current.toast('Đã lưu macro');
       });
     };
-  }, [editor, view.recording, ui]);
-  void setView;
+  }, [editor, view.recording]);
   return null;
 }
 

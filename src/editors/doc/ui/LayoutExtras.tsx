@@ -12,6 +12,7 @@ import { listObjects, patchObject, selectedImage, WRAP_LABELS, wrapOf, zOrder, t
 import Modal from './Modal';
 import './layout.css';
 import ComboBox from '../../../components/ComboBox';
+import NumberField from './NumberField';
 
 const WATERMARK_TEXTS = ['BẢN NHÁP', 'MẬT', 'TUYỆT MẬT', 'LƯU HÀNH NỘI BỘ', 'KHẨN', 'MẪU', 'CONFIDENTIAL', 'DRAFT'];
 const WATERMARK_SIZES = [24, 32, 40, 48, 64, 80, 96, 120, 160, 200];
@@ -87,7 +88,7 @@ function PageSetupDialog({ onClose }: { onClose: () => void }) {
               </div>
               <div className="form-grid">
                 <label className="field"><span className="field-label">Căn dọc nội dung trên trang</span><select className="text-field" value={vAlign} onChange={(e) => setVAlign(e.target.value as typeof vAlign)}>{V_ALIGNS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-                <label className="field"><span className="field-label">Số trang bắt đầu từ</span><input className="text-field" type="number" min={1} value={startAt} onChange={(e) => setStartAt(Number(e.target.value) || 1)} /></label>
+                <label className="field"><span className="field-label">Số trang bắt đầu từ</span><NumberField className="text-field" min={1} value={startAt} onValue={setStartAt} /></label>
               </div>
               <div className="panel-row">
                 <button type="button" className="btn" onClick={() => ctx.openDialog('linenumbers')}><Hash size={14} /> Số dòng…</button>
@@ -120,7 +121,7 @@ function ColumnsDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Cột" subtitle="Áp dụng cho cả tài liệu. Tài liệu chia cột in bằng hộp thoại in của trình duyệt." icon={<Columns2 size={20} />} onClose={onClose} width={460} actions={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn btn-primary" onClick={apply}>Áp dụng</button></>}>
       <div className="form-grid">
-        <label className="field"><span className="field-label">Số cột</span><input className="text-field" type="number" min={1} max={6} value={count} onChange={(e) => setCount(Number(e.target.value) || 1)} /></label>
+        <label className="field"><span className="field-label">Số cột</span><NumberField className="text-field" min={1} max={6} value={count} onValue={setCount} /></label>
         <label className="field"><span className="field-label">Khoảng cách giữa cột (cm)</span><input className="text-field" type="number" step={0.1} min={0} value={gap} onChange={(e) => setGap(e.target.value)} /></label>
       </div>
       <div className="check-row"><label><input type="checkbox" checked={line} onChange={(e) => setLine(e.target.checked)} /> Đường kẻ giữa các cột</label></div>
@@ -217,7 +218,7 @@ function PageBordersDialog({ onClose }: { onClose: () => void }) {
           <div className="form-grid">
             <label className="field"><span className="field-label">Kiểu</span><select className="text-field" value={style} onChange={(e) => setStyle(e.target.value as typeof style)}>{BORDER_STYLES.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
             <label className="field"><span className="field-label">Màu</span><input className="text-field color-field" type="color" value={color} onChange={(e) => setColor(e.target.value)} /></label>
-            <label className="field"><span className="field-label">Độ dày (px)</span><input className="text-field" type="number" min={1} max={8} value={width} onChange={(e) => setWidth(Number(e.target.value) || 1)} /></label>
+            <label className="field"><span className="field-label">Độ dày (px)</span><NumberField className="text-field" min={1} max={8} step="any" value={width} onValue={setWidth} /></label>
           </div>
         </div>
         <div className="page-preview" aria-hidden>
@@ -319,7 +320,7 @@ function LineNumbersDialog({ onClose }: { onClose: () => void }) {
       <div className="check-row"><label><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Hiện số dòng</label></div>
       <div className="form-grid">
         <label className="field"><span className="field-label">Đánh số</span><select className="text-field" value={mode} disabled={!enabled} onChange={(e) => setMode(e.target.value as typeof mode)}><option value="continuous">Liên tục</option><option value="page">Đánh lại mỗi trang</option><option value="section">Đánh lại mỗi phần</option></select></label>
-        <label className="field"><span className="field-label">Hiện mỗi (dòng)</span><input className="text-field" type="number" min={1} max={100} value={step} disabled={!enabled} onChange={(e) => setStep(Number(e.target.value) || 1)} /></label>
+        <label className="field"><span className="field-label">Hiện mỗi (dòng)</span><NumberField className="text-field" min={1} max={100} value={step} disabled={!enabled} onValue={setStep} /></label>
       </div>
     </Modal>
   );
@@ -355,11 +356,11 @@ function WrapOptionsDialog({ onClose }: { onClose: () => void }) {
       <div className="form-grid">
         <label className="field"><span className="field-label">Cách bao chữ</span><select className="text-field" value={wrap} onChange={(e) => setWrap(e.target.value as WrapKind)}>{(Object.keys(WRAP_LABELS) as WrapKind[]).map((kind) => <option key={kind} value={kind}>{WRAP_LABELS[kind]}</option>)}</select></label>
         <label className="field"><span className="field-label">Phía đặt ảnh</span><select className="text-field" value={side} disabled={wrap === 'inline' || wrap === 'behind' || wrap === 'front'} onChange={(e) => setSide(e.target.value)}><option value="left">Trái</option>{wrap === 'topBottom' && <option value="center">Giữa</option>}<option value="right">Phải</option></select></label>
-        <label className="field"><span className="field-label">Cách chữ (px, 0 là mặc định)</span><input className="text-field" type="number" min={0} max={96} value={gap} disabled={wrap === 'inline' || wrap === 'behind' || wrap === 'front'} onChange={(e) => setGap(Number(e.target.value) || 0)} /></label>
+        <label className="field"><span className="field-label">Cách chữ (px, 0 là mặc định)</span><NumberField className="text-field" min={0} max={96} value={gap} disabled={wrap === 'inline' || wrap === 'behind' || wrap === 'front'} onValue={setGap} /></label>
         <label className="field"><span className="field-label">Dịch ngang (cm)</span><input className="text-field" type="number" step={0.1} value={offsetX} disabled={wrap === 'inline'} onChange={(e) => setOffsetX(e.target.value)} /></label>
         <label className="field"><span className="field-label">Dịch dọc (cm)</span><input className="text-field" type="number" step={0.1} value={offsetY} disabled={wrap === 'inline'} onChange={(e) => setOffsetY(e.target.value)} /></label>
-        <label className="field"><span className="field-label">Góc xoay (độ)</span><input className="text-field" type="number" min={-360} max={360} value={rotate} onChange={(e) => setRotate(Number(e.target.value) || 0)} /></label>
-        <label className="field"><span className="field-label">Chiều rộng</span><span className="inline-field"><input className="text-field" type="number" min={1} value={width} onChange={(e) => setWidth(Number(e.target.value) || 1)} /><select className="text-field" value={unit} onChange={(e) => setUnit(e.target.value)}><option value="%">% khổ trang</option><option value="px">px</option></select></span></label>
+        <label className="field"><span className="field-label">Góc xoay (độ)</span><NumberField className="text-field" min={-360} max={360} step="any" value={rotate} onValue={setRotate} /></label>
+        <label className="field"><span className="field-label">Chiều rộng</span><span className="inline-field"><NumberField className="text-field" min={1} step="any" value={width} onValue={setWidth} /><select className="text-field" value={unit} onChange={(e) => setUnit(e.target.value)}><option value="%">% khổ trang</option><option value="px">px</option></select></span></label>
         <label className="field span-2"><span className="field-label">Mô tả ảnh (alt)</span><input className="text-field" value={alt} onChange={(e) => setAlt(e.target.value)} /></label>
       </div>
     </Modal>

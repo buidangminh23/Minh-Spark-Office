@@ -1,5 +1,8 @@
 import type { JSONContent } from '@tiptap/react';
+import { titleWithoutExtension } from './autoTitle';
 import { exportDocx, importDocx } from '../../lib/docxConvertLazy';
+import { decodeDelimitedBytes } from '../../lib/delimitedTable';
+import { plainTextHtml } from './insertActions';
 import { resolveImages } from '../../lib/docOtherFormats';
 import { importDocxFull } from '../../lib/docxImport';
 import { flattenForExport } from './docFlatten';
@@ -7,9 +10,9 @@ import { downloadBlob, pickFile, readAsDataUrl } from '../../lib/download';
 import { type FileMeta, type PageSettings } from '../../lib/storage';
 import { docxKeepingSource } from '../../lib/sourceExport';
 import { currentAuthor, newId, type DocCtx } from './DocContext';
-import { jsonText, sha256, splitByHeading, transformCase, type CaseMode } from './docTools';
+import { jsonText, sha256, splitByHeading, caseEdits, type CaseMode } from './docTools';
 
-const baseName = (ctx: DocCtx) => ctx.title.replace(/\.[^/.]+$/, '') || 'Tai-lieu';
+const baseName = (ctx: DocCtx) => titleWithoutExtension(ctx.title) || 'Tai-lieu';
 
 const run = async (ctx: DocCtx, busy: string, task: () => Promise<void>, failure: string) => {
   try {
@@ -140,14 +143,7 @@ export const changeCase = (ctx: DocCtx, mode: CaseMode) => {
     return;
   }
   const tr = editor.state.tr;
-  editor.state.doc.nodesBetween(from, to, (node, pos) => {
-    if (!node.isText || !node.text) return;
-    const start = Math.max(from, pos);
-    const end = Math.min(to, pos + node.text.length);
-    const slice = node.text.slice(start - pos, end - pos);
-    const next = transformCase(slice, mode);
-    if (next !== slice) tr.insertText(next, tr.mapping.map(start), tr.mapping.map(end));
-  });
+  caseEdits(tr.doc, from, to, mode).reverse().forEach((edit) => tr.replaceWith(edit.from, edit.to, editor.schema.text(edit.text, edit.marks)));
   editor.view.dispatch(tr);
 };
 
@@ -272,9 +268,9 @@ export const mergeDocument = async (ctx: DocCtx) => {
     let content: string;
     if (lower.endsWith('.docx')) content = (await importDocxFull(await file.arrayBuffer()).catch(async () => ({ html: await importDocx(await file.arrayBuffer()) }))).html;
     else if (lower.endsWith('.html') || lower.endsWith('.htm')) content = (await file.text()).replace(/^[\s\S]*<body[^>]*>|<\/body>[\s\S]*$/gi, '');
-    else content = (await file.text()).split(/\n{2,}/).map((p) => `<p>${p.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] ?? c).replace(/\n/g, '<br>')}</p>`).join('');
+    else content = plainTextHtml(decodeDelimitedBytes(await file.arrayBuffer()).text);
     const end = ctx.editor.state.doc.content.size;
-    ctx.editor.chain().focus().insertContentAt(end, [{ type: 'pageBreak' }]).insertContentAt(ctx.editor.state.doc.content.size, content).run();
+    ctx.editor.chain().focus().insertContentAt(end, [{ type: 'pageBreak' }]).command(({ tr, commands }) => commands.insertContentAt(tr.doc.content.size, content)).run();
     ctx.ui.toast(`Đã ghép “${file.name}” vào cuối tài liệu`);
   }, 'Không ghép được tệp');
 };
@@ -330,11 +326,25 @@ export const copySelection = (ctx: DocCtx, cut: boolean) => {
   if (!ok) ctx.ui.toast(cut ? 'Dùng Ctrl+X để cắt' : 'Dùng Ctrl+C để sao chép', true);
 };
 
+export const percentWidthOf = (width: unknown) => {
+  const match = /^\s*(\d+(?:\.\d+)?)\s*%\s*$/.exec(String(width ?? ''));
+  return match ? Math.round(Number(match[1])) : null;
+};
+
+export const imageLayoutUpdate = (res: Record<string, unknown>, currentPercent: number | null) => {
+  const typed = res.width === '' || res.width === undefined || res.width === null ? null : Number(res.width);
+  const next: Record<string, unknown> = { alt: String(res.alt), align: String(res.align) };
+  if (typed !== null && Number.isFinite(typed) && typed !== currentPercent) next.width = `${Math.max(5, Math.min(100, typed))}%`;
+  else if (currentPercent !== null) next.width = `${currentPercent}%`;
+  return next;
+};
+
 export const imageSettings = async (ctx: DocCtx) => {
   const attrs = ctx.editor.getAttributes('image');
-  const res = await ctx.ui.ask({ title: 'Định dạng ảnh', fields: [{ name: 'width', label: 'Chiều rộng (% khổ trang)', type: 'number', value: parseInt(String(attrs.width ?? '100'), 10) || 100, min: 5, max: 100 }, { name: 'alt', label: 'Mô tả ảnh (alt text)', value: attrs.alt ?? '' }, { name: 'align', label: 'Bố cục', type: 'select', value: attrs.align ?? 'inline', options: [{ value: 'inline', label: 'Cùng dòng với chữ' }, { value: 'center', label: 'Giữa trang' }, { value: 'left', label: 'Trái, chữ bao quanh' }, { value: 'right', label: 'Phải, chữ bao quanh' }] }], confirmText: 'Áp dụng' });
+  const percentWidth = percentWidthOf(attrs.width);
+  const res = await ctx.ui.ask({ title: 'Định dạng ảnh', fields: [{ name: 'width', label: percentWidth === null ? 'Chiều rộng (% khổ trang) — để trống nếu giữ nguyên' : 'Chiều rộng (% khổ trang)', type: 'number', value: percentWidth ?? '', min: 5, max: 100 }, { name: 'alt', label: 'Mô tả ảnh (alt text)', value: attrs.alt ?? '' }, { name: 'align', label: 'Bố cục', type: 'select', value: attrs.align ?? 'inline', options: [{ value: 'inline', label: 'Cùng dòng với chữ' }, { value: 'center', label: 'Giữa trang' }, { value: 'left', label: 'Trái, chữ bao quanh' }, { value: 'right', label: 'Phải, chữ bao quanh' }] }], confirmText: 'Áp dụng' });
   if (!res) return;
-  ctx.editor.chain().focus().setImageLayout({ width: `${Math.max(5, Math.min(100, Number(res.width) || 100))}%`, alt: String(res.alt), align: String(res.align) }).run();
+  ctx.editor.chain().focus().setImageLayout(imageLayoutUpdate(res, percentWidth)).run();
 };
 
 export const readFileAsText = async (accept: string) => {

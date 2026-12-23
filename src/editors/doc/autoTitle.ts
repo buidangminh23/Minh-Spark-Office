@@ -7,6 +7,10 @@ const DEFAULT_DOC_NAME = /^Tài liệu mới(?: \(\d+\))?\.docx$/iu;
 const FORBIDDEN_FILE_CHARS = /[\\/:*?"<>|\u0000-\u001f]/g;
 const LEADING_MARKERS = /^[#>\-–•·+\s]+/u;
 
+const KNOWN_EXTENSIONS = /\.(?:docx?|docm|dotx?|dotm|odt|ott|rtf|txt|md|markdown|html?|mht|mhtml|xml|pdf|xps|epub|tex|wps|pages|gdoc)$/i;
+
+export const titleWithoutExtension = (title: string): string => title.trim().replace(KNOWN_EXTENSIONS, '');
+
 export interface TitleBlock {
   heading: boolean;
   text: string;

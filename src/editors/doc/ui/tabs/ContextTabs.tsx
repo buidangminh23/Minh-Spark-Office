@@ -2,7 +2,7 @@ import { Blend, Eraser, FileArchive, Palette, RotateCcw, AlignCenter, AlignLeft,
 import { useEditorState } from '@tiptap/react';
 import { useDoc } from '../../DocContext';
 import type { FormatState } from '../../useFormatState';
-import { imageSettings } from '../../actions';
+import { imageSettings, percentWidthOf } from '../../actions';
 import { distributeColumns, insertTableFormula, sortTable, tableToText } from '../../actionsExtra';
 import { pickFile, readAsDataUrl } from '../../../../lib/download';
 import { Big, ColorPicker, Dropdown, Group, MenuItem, Rows, Small } from '../RibbonParts';
@@ -144,7 +144,7 @@ export function ImageTab() {
     }
   };
   const customSize = async () => {
-    const current = parseInt(String(ctx.editor.getAttributes('image').width ?? '100'), 10) || 100;
+    const current = percentWidthOf(ctx.editor.getAttributes('image').width) ?? 100;
     const res = await ctx.ui.ask({ title: 'Kích thước ảnh', fields: [{ name: 'width', label: 'Chiều rộng (% khổ trang)', type: 'number', value: current, min: 5, max: 100 }], confirmText: 'Áp dụng' });
     if (res) chain().setImageLayout({ width: `${Math.max(5, Math.min(100, Number(res.width) || 100))}%` }).run();
   };

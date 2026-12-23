@@ -1,13 +1,14 @@
 import JSZip from 'jszip';
 import { PartCopier, mergeContentTypes, mergeNamespaces, readRelationships, relationshipsXml, relsPathOf, splitRoot, type Relationship } from './xlsxPreserve';
 import { contentSignature } from './sourceFiles';
+import { symbolFromXml } from './wordSymbols';
 
 const DOCUMENT = 'word/document.xml';
 const STYLES = 'word/styles.xml';
 const NUMBERING = 'word/numbering.xml';
 const RELATIONSHIP = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const NUMBERING_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml';
-const UNSUPPORTED = /<w:(footnoteReference|endnoteReference|commentReference|commentRangeStart)\b/;
+const UNSUPPORTED = /<w:(commentReference|commentRangeStart)\b/;
 const WEAK_JUMP = 3;
 const MAX_SKIPPED = 6;
 
@@ -23,10 +24,10 @@ const decode = (value: string) => value.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0
 });
 const normalize = (value: string) => value.normalize('NFC').replace(/[\s​­﻿]/g, '');
 
-const FLOATING_TEXT = /<w:txbxContent\b[\s\S]*?<\/w:txbxContent>|<mc:Fallback\b[\s\S]*?<\/mc:Fallback>/g;
+const FLOATING_TEXT = /<w:moveFrom\b(?:[^>]*[^/>])?>[\s\S]*?<\/w:moveFrom>|<w:txbxContent\b[\s\S]*?<\/w:txbxContent>|<mc:Fallback\b[\s\S]*?<\/mc:Fallback>/g;
 
 export const xmlText = (xml: string) =>
-  normalize([...xml.replace(FLOATING_TEXT, '').matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>/g)].map((match) => decode(match[1])).join(''));
+  normalize([...xml.replace(FLOATING_TEXT, '').matchAll(/<w:(t|delText)(?:\s[^>]*)?>([^<]*)<\/w:\1>|<w:noBreakHyphen\b|(<w:sym\b[^>]*>)/g)].map((match) => (match[3] ? symbolFromXml(match[3]) : match[2] === undefined ? '-' : decode(match[2]))).join(''));
 
 export function nodeText(node: DocNode): string {
   if (typeof node.text === 'string') return node.text;
@@ -67,6 +68,31 @@ function spanNodes(nodeTexts: string[], start: number, target: string) {
     if (!target.startsWith(gathered)) return 0;
   }
   return 0;
+}
+
+const withoutBoxes = (node: DocNode): DocNode => (node.content ? { ...node, content: node.content.filter((item) => item.type !== 'textBox').map(withoutBoxes) } : node);
+
+export function alignSourceBlocks(nodes: DocNode[], children: Child[]): DocGroup[] | null {
+  const plain = nodes.flatMap((node, index) => {
+    if (node.type === 'textBox') return [];
+    const bare = withoutBoxes(node);
+    return nodes[index + 1]?.type === 'textBox' && !normalize(nodeText(bare)) ? [{ type: 'image' }] : [bare];
+  });
+  const groups = alignBlocks(plain, children);
+  if (!groups) return null;
+  let index = 0;
+  for (const group of groups) {
+    for (let left = group.nodes; left > 0; index += 1) {
+      if (nodes[index].type === 'textBox') group.nodes += 1;
+      else left -= 1;
+    }
+    const first = index;
+    while (nodes[index]?.type === 'textBox') index += 1;
+    group.nodes += index - first;
+    const boxed = nodes.slice(index - group.nodes, index).some((node) => node.type === 'textBox');
+    if (boxed && !children.slice(group.from, group.from + group.count).some((child) => child.xml.includes('<w:txbxContent'))) return null;
+  }
+  return index === nodes.length ? groups : null;
 }
 
 export function alignBlocks(nodes: DocNode[], children: Child[]): DocGroup[] | null {
@@ -112,7 +138,7 @@ function bodyOf(documentXml: string) {
 export async function stampDocBlocks(original: Uint8Array, nodes: DocNode[]): Promise<DocBlocks | undefined> {
   const documentXml = await text(await JSZip.loadAsync(original), DOCUMENT);
   if (!documentXml) return undefined;
-  const groups = alignBlocks(nodes, bodyOf(documentXml).children);
+  const groups = alignSourceBlocks(nodes, bodyOf(documentXml).children);
   return groups ? { nodes: nodes.map((node) => contentSignature(node)), groups } : undefined;
 }
 
@@ -152,6 +178,14 @@ function planBlocks(blocks: DocBlocks, matches: number[]): Piece[] {
   return pieces;
 }
 
+type NoteKind = 'footnote' | 'endnote';
+type NoteStory = { source: string; fresh: string; used: Set<string> };
+
+const NOTE_KINDS: NoteKind[] = ['footnote', 'endnote'];
+const notePath = (kind: NoteKind) => `word/${kind}s.xml`;
+const noteReferences = (xml: string, kind: NoteKind) => [...xml.matchAll(new RegExp(`<w:${kind}Reference\\b[^>]*\\bw:id="(-?\\d+)"`, 'g'))].map((match) => match[1]);
+const noteElements = (xml: string, kind: NoteKind) => [...xml.matchAll(new RegExp(`<w:${kind}\\b(?![^>]*\\bw:type=)[^>]*\\bw:id="(-?\\d+)"[^>]*>[\\s\\S]*?</w:${kind}>`, 'g'))].map((match) => ({ id: match[1], xml: match[0] }));
+
 class Transplant {
   private readonly relIds = new Map<string, string>();
   private readonly numIds = new Map<string, string>();
@@ -165,6 +199,7 @@ class Transplant {
   private freshStyles = '';
   private numbering: string | undefined;
   private freshNumbering = '';
+  private readonly notes = new Map<NoteKind, NoteStory>();
 
   constructor(source: JSZip, fresh: JSZip, copier: PartCopier) {
     this.source = source;
@@ -179,6 +214,34 @@ class Transplant {
     this.freshStyles = (await text(this.fresh, STYLES)) ?? '';
     this.numbering = await text(this.source, NUMBERING);
     this.freshNumbering = (await text(this.fresh, NUMBERING)) ?? '';
+    for (const kind of NOTE_KINDS) {
+      const [source, fresh] = [await text(this.source, notePath(kind)), await text(this.fresh, notePath(kind))];
+      if (source && fresh) this.notes.set(kind, { source, fresh, used: new Set() });
+    }
+  }
+
+  reserveNotes(xml: string) {
+    for (const [kind, story] of this.notes) noteReferences(xml, kind).forEach((id) => story.used.add(id));
+  }
+
+  private note(kind: NoteKind, id: string) {
+    const story = this.notes.get(kind);
+    const built = story && noteElements(story.fresh, kind).find((item) => item.id === id);
+    if (!story || !built || /\br:(?:id|embed|link|pict)=|<w:numId\b/.test(built.xml)) throw new Error('Edited block uses notes that cannot be moved');
+    const existing = noteElements(story.source, kind);
+    const same = existing.find((item) => !story.used.has(item.id) && normalize(xmlText(item.xml)) === normalize(xmlText(built.xml)));
+    if (same) {
+      story.used.add(same.id);
+      return same.id;
+    }
+    const next = String(existing.reduce((highest, item) => Math.max(highest, Number(item.id)), 0) + 1);
+    for (const [, style] of built.xml.matchAll(/<w:(?:pStyle|rStyle) w:val="([^"]+)"/g)) this.style(style);
+    const moved = built.xml.replace(/\bw:id="-?\d+"/, `w:id="${next}"`);
+    const [root, freshRoot] = [new RegExp(`<w:${kind}s\\b[^>]*>`).exec(story.source)![0], new RegExp(`<w:${kind}s\\b[^>]*>`).exec(story.fresh)![0]];
+    story.source = story.source.replace(root, () => mergeNamespaces(root, freshRoot)).replace(`</w:${kind}s>`, () => `${moved}</w:${kind}s>`);
+    story.used.add(next);
+    this.source.file(notePath(kind), story.source);
+    return next;
   }
 
   private nextRelId() {
@@ -238,8 +301,9 @@ class Transplant {
   }
 
   async adapt(xml: string) {
-    if (UNSUPPORTED.test(xml)) throw new Error('Edited block uses notes or comments');
+    if (UNSUPPORTED.test(xml)) throw new Error('Edited block uses comments');
     let result = xml;
+    for (const kind of NOTE_KINDS) result = result.replace(new RegExp(`(<w:${kind}Reference\\b[^>]*\\bw:id=")(-?\\d+)(")`, 'g'), (_, before: string, id: string, after: string) => `${before}${this.note(kind, id)}${after}`);
     for (const id of new Set([...xml.matchAll(/\br:(?:id|embed|link|pict)="([^"]+)"/g)].map((match) => match[1]))) {
       const renamed = await this.relationship(id);
       result = result.replace(new RegExp(`(\\br:(?:id|embed|link|pict)=")${id}(")`, 'g'), `$1\u0000${renamed}$2`);
@@ -257,6 +321,30 @@ class Transplant {
   }
 }
 
+const SECTION_BREAK = /<w:sectPr\b[^>]*\/>|<w:sectPr\b[\s\S]*<\/w:sectPr>/;
+
+const sectionOf = (children: Child[]) => {
+  for (let index = children.length - 1; index >= 0; index -= 1) {
+    if (children[index].name !== 'w:p') continue;
+    const match = SECTION_BREAK.exec(children[index].xml);
+    if (match) return match[0];
+  }
+  return null;
+};
+
+export function withSectionBreak(paragraphXml: string, section: string): string {
+  if (/^<w:p\b[^>]*\/>$/.test(paragraphXml)) return `${paragraphXml.slice(0, -2).replace(/\s+$/, '')}><w:pPr>${section}</w:pPr></w:p>`;
+  if (/<w:pPr\s*\/>/.test(paragraphXml)) return paragraphXml.replace(/<w:pPr\s*\/>/, `<w:pPr>${section}</w:pPr>`);
+  const change = paragraphXml.indexOf('<w:pPrChange');
+  const close = paragraphXml.indexOf('</w:pPr>');
+  if (close >= 0) {
+    const at = change >= 0 && change < close ? change : close;
+    return paragraphXml.slice(0, at) + section + paragraphXml.slice(at);
+  }
+  const open = /^<w:p\b[^>]*>/.exec(paragraphXml);
+  return open ? `${open[0]}<w:pPr>${section}</w:pPr>${paragraphXml.slice(open[0].length)}` : paragraphXml;
+}
+
 export async function mergeDocument(original: Uint8Array, generated: Uint8Array, blocks: DocBlocks, current: DocNode[]): Promise<Uint8Array> {
   const [source, fresh] = await Promise.all([JSZip.loadAsync(original), JSZip.loadAsync(generated)]);
   const [sourceXml, freshXml] = [await text(source, DOCUMENT), await text(fresh, DOCUMENT)];
@@ -269,15 +357,31 @@ export async function mergeDocument(original: Uint8Array, generated: Uint8Array,
   const plan = planBlocks(blocks, matchNodes(blocks.nodes, current.map((node) => contentSignature(node)), weak));
   const transplant = new Transplant(source, fresh, new PartCopier(fresh, source, (await text(fresh, '[Content_Types].xml')) ?? ''));
   await transplant.load();
-  const parts: string[] = [];
+  for (const piece of plan) {
+    if ('group' in piece) kept.children.slice(piece.group.from, piece.group.from + piece.group.count).forEach((child) => transplant.reserveNotes(child.xml));
+  }
+  const segments: { xml: string; origin: number }[] = [];
   for (const piece of plan) {
     if ('group' in piece) {
-      parts.push(...kept.children.slice(piece.group.from, piece.group.from + piece.group.count).map((child) => child.xml));
+      const origin = blocks.groups.indexOf(piece.group);
+      segments.push(...kept.children.slice(piece.group.from, piece.group.from + piece.group.count).map((child) => ({ xml: child.xml, origin })));
       continue;
     }
     const group = freshGroups[piece.node];
-    for (const child of built.children.slice(group.from, group.from + group.count)) parts.push(await transplant.adapt(child.xml));
+    for (const child of built.children.slice(group.from, group.from + group.count)) segments.push({ xml: await transplant.adapt(child.xml), origin: -1 });
   }
+  const used = new Set(segments.map((segment) => segment.origin));
+  blocks.groups.forEach((group, index) => {
+    if (used.has(index)) return;
+    const section = sectionOf(kept.children.slice(group.from, group.from + group.count));
+    if (!section) return;
+    let at = segments.findIndex((segment) => segment.origin > index);
+    if (at < 0) at = segments.length;
+    const previous = segments[at - 1];
+    if (previous && previous.origin < 0 && /^<w:p(?:[\s>/])/.test(previous.xml) && !SECTION_BREAK.test(previous.xml)) previous.xml = withSectionBreak(previous.xml, section);
+    else segments.splice(at, 0, { xml: `<w:p><w:pPr>${section}</w:pPr></w:p>`, origin: -1 });
+  });
+  const parts = segments.map((segment) => segment.xml);
   transplant.save();
   const rootEnd = sourceXml.indexOf('>', sourceXml.search(/<w:document\b/)) + 1;
   const freshRoot = /<w:document\b[^>]*>/.exec(freshXml)?.[0] ?? '';

@@ -165,6 +165,8 @@ export function primitiveMesh(kind: Primitive): Mesh {
   return (BUILDERS[kind] ?? cube)();
 }
 
+const usableMesh = (mesh: Mesh): Mesh => ({ vertices: mesh.vertices, faces: mesh.faces.filter((face) => face.every((index) => mesh.vertices[index]?.every(Number.isFinite))) });
+
 export function parseObj(text: string): Mesh {
   const vertices: Vec3[] = [];
   const faces: number[][] = [];
@@ -179,7 +181,7 @@ export function parseObj(text: string): Mesh {
       if (face.every((index) => Number.isInteger(index) && index >= 0)) faces.push(face);
     }
   }
-  return { vertices, faces };
+  return usableMesh({ vertices, faces });
 }
 
 const triangle = (mesh: Mesh, a: Vec3, b: Vec3, c: Vec3) => {
@@ -192,18 +194,18 @@ export function parseStl(buffer: ArrayBuffer): Mesh {
   const mesh: Mesh = { vertices: [], faces: [] };
   const view = new DataView(buffer);
   const count = buffer.byteLength >= 84 ? view.getUint32(80, true) : 0;
-  if (buffer.byteLength === 84 + count * 50 && count > 0) {
+  if (count > 0 && buffer.byteLength >= 84 + count * 50) {
     for (let i = 0; i < count; i++) {
       const base = 84 + i * 50 + 12;
       const read = (offset: number): Vec3 => [view.getFloat32(base + offset, true), view.getFloat32(base + offset + 4, true), view.getFloat32(base + offset + 8, true)];
       triangle(mesh, read(0), read(12), read(24));
     }
-    return mesh;
+    return usableMesh(mesh);
   }
-  const matches = new TextDecoder().decode(buffer).match(/vertex\s+[-+\d.eE]+\s+[-+\d.eE]+\s+[-+\d.eE]+/g) ?? [];
+  const matches = new TextDecoder().decode(buffer).match(/vertex\s+[-+\d.eE]+\s+[-+\d.eE]+\s+[-+\d.eE]+/gi) ?? [];
   const points = matches.map((match) => match.trim().split(/\s+/).slice(1).map(Number) as Vec3);
   for (let i = 0; i + 2 < points.length; i += 3) triangle(mesh, points[i], points[i + 1], points[i + 2]);
-  return mesh;
+  return usableMesh(mesh);
 }
 
 export function normalizeMesh(mesh: Mesh): Mesh {
@@ -211,6 +213,7 @@ export function normalizeMesh(mesh: Mesh): Mesh {
   const min: Vec3 = [Infinity, Infinity, Infinity];
   const max: Vec3 = [-Infinity, -Infinity, -Infinity];
   for (const vertex of mesh.vertices) {
+    if (!vertex.every(Number.isFinite)) continue;
     for (let axis = 0; axis < 3; axis++) {
       min[axis] = Math.min(min[axis], vertex[axis]);
       max[axis] = Math.max(max[axis], vertex[axis]);

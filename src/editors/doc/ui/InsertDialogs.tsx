@@ -5,6 +5,7 @@ import type { CitationSource, CitationStyle } from '../../../lib/storage';
 import { newId, useDoc } from '../DocContext';
 import { setRefs } from '../extensionsExtra';
 import Modal from './Modal';
+import { clampQrSize, safeQrDataUrl } from './qrImage';
 
 export { EquationDialog } from './MathTypeDialog';
 
@@ -14,17 +15,18 @@ export function QrDialog({ onClose }: { onClose: () => void }) {
   const [size, setSize] = useState(200);
   const [dark, setDark] = useState('#000000');
   const [image, setImage] = useState('');
+  const pixels = clampQrSize(size);
   useEffect(() => {
     let alive = true;
     if (!text.trim()) { setImage(''); return; }
-    void QRCodeLib.toDataURL(text, { width: size * 2, margin: 1, color: { dark, light: '#ffffff' } }).then((url) => { if (alive) setImage(url); });
+    void safeQrDataUrl(() => QRCodeLib.toDataURL(text, { width: pixels * 2, margin: 1, color: { dark, light: '#ffffff' } })).then((url) => { if (alive) setImage(url); });
     return () => { alive = false; };
-  }, [text, size, dark]);
+  }, [text, pixels, dark]);
   return (
-    <Modal title="Chèn mã QR" icon={<QrCode size={20} />} onClose={onClose} width={520} actions={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn btn-primary" disabled={!image} onClick={() => { editor.chain().focus().setImage({ src: image, alt: `Mã QR: ${text}`, width: size } as never).run(); onClose(); }}>Chèn</button></>}>
+    <Modal title="Chèn mã QR" icon={<QrCode size={20} />} onClose={onClose} width={520} actions={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn btn-primary" disabled={!image} onClick={() => { editor.chain().focus().setImage({ src: image, alt: `Mã QR: ${text}`, width: pixels } as never).run(); onClose(); }}>Chèn</button></>}>
       <label className="field"><span className="field-label">Nội dung hoặc đường dẫn</span><textarea className="text-field" rows={2} value={text} onChange={(e) => setText(e.target.value)} /></label>
       <div className="form-grid">
-        <label className="field"><span className="field-label">Kích thước (px)</span><input className="text-field" type="number" min={80} max={500} step={20} value={size} onChange={(e) => setSize(Number(e.target.value) || 200)} /></label>
+        <label className="field"><span className="field-label">Kích thước (px)</span><input className="text-field" type="number" min={80} max={500} step={20} value={size} onChange={(e) => setSize(Number(e.target.value))} /></label>
         <label className="field"><span className="field-label">Màu</span><input className="text-field color-field" type="color" value={dark} onChange={(e) => setDark(e.target.value)} /></label>
       </div>
       <div className="qr-preview">{image ? <img src={image} alt="Xem trước mã QR" /> : 'Nhập nội dung để tạo mã'}</div>

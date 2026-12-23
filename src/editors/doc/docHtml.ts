@@ -8,7 +8,7 @@ import { EQUATION_CSS, equationClassName, equationInlineStyle, normalizePresenta
 import { katexStrict } from './mathCatalog';
 import { buildMht, type MhtImage } from '../../lib/docWordFormats';
 import { PAGE_SIZES, type PageSettings } from '../../lib/storage';
-import { styleSheetCss } from './docStyles';
+import { safeFontName, safeLanguage, safePointSize, styleSheetCss } from './docStyles';
 
 const PT_PER_PX = 0.75;
 const WORD_IMAGE_ROOT = 'file:///C:/MinhDocs/';
@@ -71,18 +71,25 @@ const metaTags = (page: PageSettings) => {
   return entries.filter((entry): entry is [string, string] => Boolean(entry[1])).map(([name, content]) => `<meta name="${name}" content="${escapeHtml(content)}">`).join('');
 };
 
-const webHead = (title: string, page: PageSettings) => `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title>${metaTags(page)}<style>body{font-family:"${page.fontFamily ?? 'Arial'}",Arial,sans-serif;font-size:${page.fontSize ?? 12}pt;max-width:820px;margin:40px auto;padding:0 24px;line-height:1.6;color:#1e2430}${BASE_CSS}${relevantStyles(page)}</style>`;
+const webHead = (title: string, page: PageSettings) => `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title>${metaTags(page)}<style>body{font-family:"${safeFontName(page.fontFamily)}",Arial,sans-serif;font-size:${safePointSize(page.fontSize)}pt;max-width:820px;margin:40px auto;padding:0 24px;line-height:1.6;color:#1e2430}${BASE_CSS}${relevantStyles(page)}</style>`;
 
 export function standaloneHtmlFrom(editor: Editor, json: JSONContent, title: string, page: PageSettings) {
   const doc = bodyDocument(editor, json, 'mathml');
-  return `<!DOCTYPE html><html lang="${page.language ?? 'vi'}"><head>${webHead(title, page)}</head><body>${doc.body.innerHTML}</body></html>`;
+  return `<!DOCTYPE html><html lang="${safeLanguage(page.language)}"><head>${webHead(title, page)}</head><body>${doc.body.innerHTML}</body></html>`;
 }
 
-const dataUrlParts = (src: string) => {
+export const dataUrlParts = (src: string) => {
   const match = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(src);
   if (!match) return null;
-  const extension = match[1].split('/')[1]?.replace('jpeg', 'jpg').replace('svg+xml', 'svg') ?? 'png';
-  const base64 = match[2] ? match[3] : btoa(unescape(encodeURIComponent(decodeURIComponent(match[3]))));
+  const extension = match[1].split('/')[1]?.replace('jpeg', 'jpg').replace('svg+xml', 'svg').replace(/[^A-Za-z0-9]/g, '') || 'png';
+  let base64 = match[3];
+  if (!match[2]) {
+    try {
+      base64 = btoa(unescape(encodeURIComponent(decodeURIComponent(match[3]))));
+    } catch {
+      return null;
+    }
+  }
   return { mime: match[1], extension, base64 };
 };
 
@@ -102,14 +109,14 @@ export async function buildWebZip(editor: Editor, json: JSONContent, title: stri
   const doc = bodyDocument(editor, json, 'mathml');
   const zip = new JSZip();
   extractImages(doc, (i, extension) => `images/anh-${i}.${extension}`).forEach((image) => zip.file(image.location, image.base64, { base64: true }));
-  zip.file('index.html', `<!DOCTYPE html><html lang="${page.language ?? 'vi'}"><head>${webHead(title, page)}</head><body>${doc.body.innerHTML}</body></html>`);
+  zip.file('index.html', `<!DOCTYPE html><html lang="${safeLanguage(page.language)}"><head>${webHead(title, page)}</head><body>${doc.body.innerHTML}</body></html>`);
   return zip.generateAsync({ type: 'blob', mimeType: 'application/zip', compression: 'DEFLATE' });
 }
 
 export function buildWebMht(editor: Editor, json: JSONContent, title: string, page: PageSettings): Blob {
   const doc = bodyDocument(editor, json, 'mathml');
   const images = extractImages(doc, (i, extension) => `${WORD_IMAGE_ROOT}anh-${i}.${extension}`);
-  const html = `<!DOCTYPE html><html lang="${page.language ?? 'vi'}"><head>${webHead(title, page)}</head><body>${doc.body.innerHTML}</body></html>`;
+  const html = `<!DOCTYPE html><html lang="${safeLanguage(page.language)}"><head>${webHead(title, page)}</head><body>${doc.body.innerHTML}</body></html>`;
   return buildMht(html, images, `${WORD_IMAGE_ROOT}index.html`, 'multipart/related');
 }
 
@@ -128,6 +135,6 @@ export function buildWordDoc(editor: Editor, json: JSONContent, title: string, p
   const height = landscape ? size.width : size.height;
   const margins = page.margins;
   const pageCss = `@page WordSection1{size:${toPt(width)} ${toPt(height)};${landscape ? 'mso-page-orientation:landscape;' : ''}margin:${toPt(margins.top)} ${toPt(margins.right)} ${toPt(margins.bottom)} ${toPt(margins.left)};}div.WordSection1{page:WordSection1;}`;
-  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="ProgId" content="Word.Document"><meta name="Generator" content="23 Docs"><title>${escapeHtml(title)}</title><!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]--><style>${pageCss}body{font-family:"${page.fontFamily ?? 'Arial'}",Arial,sans-serif;font-size:${page.fontSize ?? 12}pt}${BASE_CSS}${relevantStyles(page)}</style></head><body><div class="WordSection1">${doc.body.innerHTML}</div></body></html>`;
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta http-equiv="Content-Type" content="text/html; charset=utf-8"><meta name="ProgId" content="Word.Document"><meta name="Generator" content="23 Docs"><title>${escapeHtml(title)}</title><!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View><w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]--><style>${pageCss}body{font-family:"${safeFontName(page.fontFamily)}",Arial,sans-serif;font-size:${safePointSize(page.fontSize)}pt}${BASE_CSS}${relevantStyles(page)}</style></head><body><div class="WordSection1">${doc.body.innerHTML}</div></body></html>`;
   return buildMht(html, images, `${WORD_IMAGE_ROOT}tai-lieu.htm`, 'application/msword');
 }

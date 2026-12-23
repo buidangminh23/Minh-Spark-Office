@@ -45,7 +45,7 @@ export const SMARTART_PALETTES: { id: string; label: string; colors: string[] }[
 ];
 
 const FONT = 'font-family="Arial, sans-serif"';
-const escapeXml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
+const escapeXml = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
 
 export function parseItems(text: string) {
   const root: Item = { text: '', children: [] };
@@ -288,7 +288,7 @@ const stepsLayout = (items: Item[], colors: string[]) => {
   const count = Math.max(1, items.length);
   const width = 800 / count;
   const rise = Math.min(60, 260 / count);
-  const base = 110;
+  const base = Math.max(110, ...items.map((item, i) => 60 + item.children.length * 22 - rise * i));
   const height = base + rise * (count - 1);
   const body = items.map((item, i) => {
     const h = base + rise * i;
@@ -422,7 +422,7 @@ const balanceLayout = (items: Item[], colors: string[]) => {
 const circleProcess = (items: Item[], colors: string[]) => {
   const count = Math.max(1, items.length);
   const step = 800 / count;
-  const r = Math.min(60, step / 2 - 14);
+  const r = Math.max(8, Math.min(60, step / 2 - 14));
   const body = items.map((item, i) => {
     const x = step * i + step / 2;
     const color = pick(colors, i);
@@ -438,7 +438,7 @@ const stackedLayout = (items: Item[], colors: string[]) => {
   const layerH = 54;
   const body = items.map((item, i) => {
     const y = i * (layerH - 12);
-    const inset = i * 12;
+    const inset = i * Math.min(12, 240 / count);
     return `<rect x="${inset}" y="${y}" width="${640 - inset * 2}" height="${layerH}" rx="27" fill="${pick(colors, i)}" stroke="#ffffff" stroke-width="3"/>${label(320, y + layerH / 2, item.text, 560 - inset * 2, 14)}`;
   }).reverse().join('');
   return { w: 640, h: (count - 1) * (layerH - 12) + layerH, body };

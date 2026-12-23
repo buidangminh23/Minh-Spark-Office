@@ -140,8 +140,8 @@ export function setColumnWidth(ctx: DocCtx, width: number) {
   const context = inTable(ctx);
   if (!context) return;
   const selected = rect(ctx);
-  const left = selected ? selected.left : context.colIndex;
-  const right = selected ? selected.right : context.colIndex + 1;
+  const left = selected ? selected.left : context.column;
+  const right = selected ? selected.right : context.column + 1;
   const map = TableMap.get(context.table);
   const current = measureColumns(ctx, context.pos, map.width);
   const target = Math.max(MIN_COL, Math.round(width));
@@ -167,7 +167,7 @@ export function currentColumnWidth(ctx: DocCtx): number | null {
   const context = tableContext(ctx);
   if (!context) return null;
   const map = TableMap.get(context.table);
-  return measureColumns(ctx, context.pos, map.width)[context.colIndex] ?? null;
+  return measureColumns(ctx, context.pos, map.width)[context.column] ?? null;
 }
 
 export function setTextDirection(ctx: DocCtx, direction: TextDirection) {
@@ -208,7 +208,7 @@ export function selectInTable(ctx: DocCtx, target: SelectTarget) {
   const start = context.pos + 1;
   const cellPos = (row: number, col: number) => start + map.map[row * map.width + col];
   const row = Math.min(context.rowIndex, map.height - 1);
-  const col = Math.min(context.colIndex, map.width - 1);
+  const col = Math.min(context.column, map.width - 1);
   const pick = {
     cell: [cellPos(row, col), cellPos(row, col)],
     row: [cellPos(row, 0), cellPos(row, map.width - 1)],

@@ -9,6 +9,8 @@ import { LABEL_PRESETS, MERGE_TYPES, activeRecords, buildEml, guessFieldMap, lab
 import { buildMails, envelopePage, saveNewDoc, type BuiltMail } from '../mailingsRun';
 import { requestPrintOnOpen } from '../docLaunch';
 import Modal from './Modal';
+import { titleWithoutExtension } from '../autoTitle';
+import NumberField from './NumberField';
 
 const RETURN_KEY = 'minh-envelope-return';
 const ENVELOPES: { id: PageSettings['size']; label: string }[] = [
@@ -126,9 +128,9 @@ export function LabelsDialog({ onClose }: { onClose: () => void }) {
       <div className="check-row">
         <label><input type="radio" checked={!single} onChange={() => setSingle(false)} /> Cả trang cùng một nhãn</label>
         <label><input type="radio" checked={single} onChange={() => setSingle(true)} /> Một nhãn tại</label>
-        <input className="text-field tiny" type="number" aria-label="Hàng" min={1} max={preset.rows} value={row} disabled={!single} onChange={(e) => setRow(Number(e.target.value) || 1)} />
+        <NumberField className="text-field tiny" aria-label="Hàng" min={1} max={preset.rows} value={row} disabled={!single} onValue={setRow} />
         <span>hàng,</span>
-        <input className="text-field tiny" type="number" aria-label="Cột" min={1} max={preset.cols} value={col} disabled={!single} onChange={(e) => setCol(Number(e.target.value) || 1)} />
+        <NumberField className="text-field tiny" aria-label="Cột" min={1} max={preset.cols} value={col} disabled={!single} onValue={setCol} />
         <span>cột</span>
       </div>
     </Modal>
@@ -167,7 +169,7 @@ export function EmailMergeDialog({ onClose }: { onClose: () => void }) {
   const saved = ctx.page.mergeEmail ?? {};
   const [to, setTo] = useState(saved.to ?? merge?.fieldMap?.email ?? (merge ? guessFieldMap(merge.headers).email : '') ?? '');
   const [cc, setCc] = useState(saved.cc ?? '');
-  const [subject, setSubject] = useState(saved.subject ?? ctx.title.replace(/\.[^/.]+$/, ''));
+  const [subject, setSubject] = useState(saved.subject ?? titleWithoutExtension(ctx.title));
   const [format, setFormat] = useState(saved.format ?? 'html');
   const [range, setRange] = useState<Range>('all');
   const [span, setSpan] = useState({ from: 1, to: merge ? activeRecords(merge).length : 1 });
@@ -217,13 +219,13 @@ export function EmailMergeDialog({ onClose }: { onClose: () => void }) {
     const JSZip = (await import('jszip')).default;
     const zip = new JSZip();
     mails.forEach((mail, i) => zip.file(`${String(i + 1).padStart(3, '0')} - ${mail.to.replace(/[\\/:*?"<>|]+/g, '_')}.eml`, buildEml(mail)));
-    downloadBlob(await zip.generateAsync({ type: 'blob' }), `${ctx.title.replace(/\.[^/.]+$/, '')} - thu.zip`);
+    downloadBlob(await zip.generateAsync({ type: 'blob' }), `${titleWithoutExtension(ctx.title)} - thu.zip`);
     ctx.ui.toast(`Đã tải ${mails.length} thư .eml, mở bằng ứng dụng email để gửi`);
   };
   const openMail = (index: number) => {
     if (!queue) return;
     const { mail } = queue[index];
-    window.open(mailtoUrl(mail.cc ? `${mail.to}` : mail.to, mail.subject, mail.body), '_blank');
+    window.open(mailtoUrl(mail.to, mail.subject, mail.body, mail.cc), '_blank');
     setQueue(queue.map((item, i) => (i === index ? { ...item, opened: true } : item)));
   };
   if (queue) {
@@ -257,9 +259,9 @@ export function EmailMergeDialog({ onClose }: { onClose: () => void }) {
         <label><input type="radio" checked={range === 'all'} onChange={() => setRange('all')} /> Tất cả</label>
         <label><input type="radio" checked={range === 'current'} onChange={() => setRange('current')} /> Bản ghi đang xem</label>
         <label><input type="radio" checked={range === 'span'} onChange={() => setRange('span')} /> Từ</label>
-        <input className="text-field tiny" type="number" aria-label="Từ bản ghi" min={1} value={span.from} disabled={range !== 'span'} onChange={(e) => setSpan({ ...span, from: Number(e.target.value) || 1 })} />
+        <NumberField className="text-field tiny" aria-label="Từ bản ghi" min={1} value={span.from} disabled={range !== 'span'} onValue={(next) => setSpan({ ...span, from: next })} />
         <span>đến</span>
-        <input className="text-field tiny" type="number" aria-label="Đến bản ghi" min={1} value={span.to} disabled={range !== 'span'} onChange={(e) => setSpan({ ...span, to: Number(e.target.value) || 1 })} />
+        <NumberField className="text-field tiny" aria-label="Đến bản ghi" min={1} value={span.to} disabled={range !== 'span'} onValue={(next) => setSpan({ ...span, to: next })} />
       </div>
       {outlook === null && <div className="dialog-subtitle">Đang kiểm tra Microsoft Outlook…</div>}
       {outlook && (

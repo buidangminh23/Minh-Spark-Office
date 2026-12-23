@@ -10,6 +10,7 @@ import { getPagination } from '../pagination';
 import { jumpToPage } from '../actionsExtra';
 import { diffWords, normalizeLines, type DiffPart } from '../docTools';
 import Modal from './Modal';
+import { decodeDelimitedBytes } from '../../../lib/delimitedTable';
 
 type Issue = { id: string; level: 'error' | 'warning' | 'tip'; title: string; detail: string; pos: number };
 
@@ -111,7 +112,7 @@ export function CompareDialog({ onClose }: { onClose: () => void }) {
     try {
       ui.showBusy(`Đang đọc ${file.name}…`);
       const lower = file.name.toLowerCase();
-      const other = lower.endsWith('.docx') ? htmlToText(await docxToHtml(await file.arrayBuffer()), editor) : lower.endsWith('.html') || lower.endsWith('.htm') ? htmlToText(await file.text(), editor) : await file.text();
+      const other = lower.endsWith('.docx') ? htmlToText(await docxToHtml(await file.arrayBuffer()), editor) : lower.endsWith('.html') || lower.endsWith('.htm') ? htmlToText(await file.text(), editor) : decodeDelimitedBytes(await file.arrayBuffer()).text;
       setName(file.name);
       setParts(diffWords(normalizeLines(other), normalizeLines(editor.getText({ blockSeparator: '\n' }))));
     } catch {

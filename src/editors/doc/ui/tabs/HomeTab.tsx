@@ -10,6 +10,7 @@ import { TipsRibbonButton } from '../../../../components/tips/TipsPane';
 import { DocFeatureMenu } from './DocFeatures';
 import { MULTILEVEL_LISTS, PARAGRAPH_BORDERS, TEXT_EFFECTS, UNDERLINE_STYLES, changeListLevel, selectNextObject, selectionPane, setMultilevel, setParagraphBorder, setTextEffect, setUnderline } from '../../homeExtras';
 import { Big, ColorPicker, Dropdown, Group, MenuItem, MenuSeparator, Row, Rows, Small } from '../RibbonParts';
+import { clearFormattingCommand } from '../clearFormat';
 
 const BULLET_STYLES = [{ value: 'disc', label: '●  Chấm tròn' }, { value: 'circle', label: '○  Tròn rỗng' }, { value: 'square', label: '■  Vuông' }, { value: '–', label: '–  Gạch ngang' }, { value: '+', label: '+  Dấu cộng' }, { value: '✓', label: '✓  Dấu tích' }, { value: '»', label: '»  Mũi tên' }];
 const NUMBER_STYLES = [{ value: 'decimal', label: '1. 2. 3.' }, { value: 'decimal-leading-zero', label: '01. 02. 03.' }, { value: 'lower-alpha', label: 'a. b. c.' }, { value: 'upper-alpha', label: 'A. B. C.' }, { value: 'lower-roman', label: 'i. ii. iii.' }, { value: 'upper-roman', label: 'I. II. III.' }];
@@ -82,7 +83,7 @@ export default function HomeTab({ fmt }: { fmt: FormatState }) {
                 </>
               )}
             </Dropdown>
-            <Small icon={<Eraser size={14} />} title="Xoá định dạng (Ctrl+\)" onClick={() => chain().unsetAllMarks().clearNodes().run()} />
+            <Small icon={<Eraser size={14} />} title="Xoá định dạng (Ctrl+\)" onClick={() => chain().command(clearFormattingCommand()).clearNodes().run()} />
           </Row>
           <Row>
             <Small icon={<Bold size={14} />} title="Đậm (Ctrl+B)" active={fmt.bold} onClick={() => chain().toggleBold().run()} />
@@ -94,7 +95,7 @@ export default function HomeTab({ fmt }: { fmt: FormatState }) {
             <Small icon={<Strikethrough size={14} />} title="Gạch ngang (Ctrl+Shift+X)" active={fmt.strike} onClick={() => chain().toggleStrike().run()} />
             <Small icon={<Subscript size={14} />} title="Chỉ số dưới (Ctrl+,)" active={fmt.subscript} onClick={() => chain().toggleSubscript().run()} />
             <Small icon={<Superscript size={14} />} title="Chỉ số trên (Ctrl+.)" active={fmt.superscript} onClick={() => chain().toggleSuperscript().run()} />
-            <Small icon={<Code size={14} />} title="Mã nội dòng (Ctrl+E)" active={fmt.code} onClick={() => chain().toggleCode().run()} />
+            <Small icon={<Code size={14} />} title="Mã nội dòng" active={fmt.code} onClick={() => chain().toggleCode().run()} />
             <Dropdown title="Hiệu ứng chữ" trigger={<WandSparkles size={14} />}>
               {(close) => TEXT_EFFECTS.map((item) => <MenuItem key={item.id} label={<span style={{ textShadow: item.shadow ?? undefined }}>{item.label}</span>} onClick={() => { close(); setTextEffect(ctx, item.shadow); }} />)}
             </Dropdown>
@@ -137,10 +138,10 @@ export default function HomeTab({ fmt }: { fmt: FormatState }) {
             <Dropdown title="Giãn dòng và đoạn" trigger={<span className="spacing-icon">↕</span>}>
               {(close) => (
                 <>
-                  {LINE_SPACINGS.map((value) => <MenuItem key={value} label={value.toFixed(value % 1 ? 2 : 1).replace(/0$/, '')} active={fmt.lineHeight === value} onClick={() => { close(); chain().setLineHeight(value).run(); }} />)}
+                  {LINE_SPACINGS.map((value) => <MenuItem key={value} label={value.toLocaleString('vi-VN')} active={fmt.lineHeight === value} onClick={() => { close(); chain().setLineHeight(value).run(); }} />)}
                   <MenuSeparator />
-                  <MenuItem label="Thêm khoảng trước đoạn" onClick={() => { close(); chain().setParagraphSpacing(12, null).run(); }} />
-                  <MenuItem label="Bỏ khoảng sau đoạn" onClick={() => { close(); chain().setParagraphSpacing(null, 0).run(); }} />
+                  <MenuItem label="Thêm khoảng trước đoạn" onClick={() => { close(); chain().setParagraphAttrs({ spaceBefore: 12 }).run(); }} />
+                  <MenuItem label="Bỏ khoảng sau đoạn" onClick={() => { close(); chain().setParagraphAttrs({ spaceAfter: 0 }).run(); }} />
                   <MenuItem label="Tuỳ chọn giãn dòng…" onClick={() => { close(); ctx.openDialog('paragraph'); }} />
                 </>
               )}
@@ -169,7 +170,7 @@ export default function HomeTab({ fmt }: { fmt: FormatState }) {
               <MenuItem icon={<Pencil size={14} />} label={`Sửa kiểu ${styles[fmt.styleId]?.name ?? 'đang dùng'}…`} onClick={() => { close(); editStyle(fmt.styleId); }} />
               <MenuItem icon={<RefreshCw size={14} />} label="Cập nhật kiểu theo đoạn đang chọn" onClick={() => { close(); updateStyleFromSelection(); }} />
               <MenuItem icon={<Plus size={14} />} label="Tạo kiểu mới từ đoạn đang chọn…" onClick={() => { close(); editStyle('new'); }} />
-              <MenuItem icon={<Eraser size={14} />} label="Xoá định dạng thủ công" onClick={() => { close(); chain().unsetAllMarks().run(); }} />
+              <MenuItem icon={<Eraser size={14} />} label="Xoá định dạng thủ công" onClick={() => { close(); chain().command(clearFormattingCommand()).run(); }} />
               <MenuSeparator />
               {styleIds.map((id) => <MenuItem key={id} label={<span style={styleSample(styles[id])}>{styles[id].name}</span>} active={fmt.styleId === id} onClick={() => { close(); applyDocStyle(editor, id); }} />)}
             </>

@@ -6,6 +6,8 @@ import { citationLabel, crossRefLabel, docListLines, docListTitle, type DocListK
 const LIST_KINDS: DocListKind[] = ['tableOfContents', 'figureList', 'bibliography', 'docIndex', 'endnoteList', 'authorityList'];
 const LEADERS: Record<string, string> = { dots: '........', dashes: '--------', underline: '________', none: '   ' };
 
+const TEXTBLOCKS = new Set(['paragraph', 'heading', 'codeBlock']);
+
 const textParagraph = (text: string, attrs: Record<string, unknown> = {}, bold = false): JSONContent => ({
   type: 'paragraph',
   attrs,
@@ -40,7 +42,9 @@ export function flattenForExport(editor: Editor, options: { equationAsText?: boo
       default: break;
     }
     if (!node.content) return [node];
-    return [{ ...node, content: node.content.flatMap(walk) }];
+    const content = node.content.flatMap(walk);
+    if (!content.length && node.content.length && !TEXTBLOCKS.has(String(node.type))) return [{ ...node, content: [{ type: 'paragraph' }] }];
+    return [{ ...node, content }];
   };
   return walk(editor.getJSON())[0];
 }

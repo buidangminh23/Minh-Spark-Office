@@ -76,6 +76,7 @@ function trackPointer(start: MouseEvent | TouchEvent, cursor: string, onMove: (d
     document.removeEventListener('touchmove', move);
     document.removeEventListener('mouseup', end);
     document.removeEventListener('touchend', end);
+    document.removeEventListener('touchcancel', end);
     setResizing(false);
     onEnd(moved);
   };
@@ -83,6 +84,7 @@ function trackPointer(start: MouseEvent | TouchEvent, cursor: string, onMove: (d
   document.addEventListener('touchmove', move, { passive: false });
   document.addEventListener('mouseup', end);
   document.addEventListener('touchend', end);
+  document.addEventListener('touchcancel', end);
 }
 
 const CURSORS: Record<HandleDirection, string> = {
@@ -135,9 +137,11 @@ export function enhanceImageView(view: ResizableNodeView) {
       queueMicrotask(refit);
       document.removeEventListener('mouseup', done);
       document.removeEventListener('touchend', done);
+      document.removeEventListener('touchcancel', done);
     };
     document.addEventListener('mouseup', done);
     document.addEventListener('touchend', done);
+    document.addEventListener('touchcancel', done);
   };
   container.addEventListener('mousedown', pick, true);
   container.addEventListener('touchstart', pick, true);

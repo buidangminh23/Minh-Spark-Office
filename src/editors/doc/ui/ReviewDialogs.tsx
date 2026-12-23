@@ -5,6 +5,7 @@ import { saveAccountSnapshot } from '../../../lib/accountSnapshots';
 import { useAccount } from '../../../components/Authentication';
 import { useDoc } from '../DocContext';
 import { diffWords, jsonText, proofread, textStats, type ProofIssue } from '../docTools';
+import { applyProofFixes } from './proofFix';
 import Modal from './Modal';
 
 export function ProofreadDialog({ onClose }: { onClose: () => void }) {
@@ -19,25 +20,19 @@ export function ProofreadDialog({ onClose }: { onClose: () => void }) {
   const select = (issue: ProofIssue) => editor.chain().focus().setTextSelection({ from: issue.from, to: issue.to }).scrollIntoView().run();
   const fix = (issue: ProofIssue) => {
     if (issue.suggestion === null) return;
-    const current = editor.state.doc.textBetween(issue.from, issue.to);
-    if (current !== issue.text) return recheck();
-    editor.chain().focus().insertContentAt({ from: issue.from, to: issue.to }, issue.suggestion).run();
+    const tr = editor.state.tr;
+    if (applyProofFixes(tr, [issue]) > 0) editor.view.dispatch(tr);
+    editor.commands.focus();
     recheck();
   };
   const perKind = { spelling: open.filter((i) => i.kind === 'spelling').length, grammar: open.filter((i) => i.kind === 'grammar').length, style: open.filter((i) => i.kind === 'style').length };
   const score = Math.max(0, Math.round(100 - ((perKind.spelling * 5 + perKind.grammar * 4 + perKind.style * 2) / Math.max(1, stats.words)) * 100));
   const scoreColor = score >= 85 ? '#107c41' : score >= 60 ? '#d98e04' : '#d7473c';
   const fixAll = () => {
-    const fixable = visible.filter((i) => i.suggestion !== null).sort((a, b) => b.from - a.from);
-    let last = Infinity;
     const tr = editor.state.tr;
-    for (const issue of fixable) {
-      if (issue.to > last) continue;
-      tr.insertText(issue.suggestion!, issue.from, issue.to);
-      last = issue.from;
-    }
-    editor.view.dispatch(tr);
-    ui.toast(`Đã sửa ${fixable.length} lỗi`);
+    const applied = applyProofFixes(tr, visible);
+    if (applied > 0) editor.view.dispatch(tr);
+    ui.toast(`Đã sửa ${applied} lỗi`);
     recheck();
   };
   const KIND = { spelling: 'Chính tả', grammar: 'Ngữ pháp', style: 'Trình bày' };

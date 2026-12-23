@@ -17,6 +17,8 @@ import { describeProvider, runAi } from '../ai';
 import { getPagination } from '../pagination';
 import { docxToHtml, htmlToText } from './CheckDialogs';
 import Modal from './Modal';
+import { decodeDelimitedBytes } from '../../../lib/delimitedTable';
+import NumberField from './NumberField';
 
 type DialogProps = { onClose: () => void };
 type Leader = 'dots' | 'dashes' | 'underline' | 'none';
@@ -70,7 +72,7 @@ function TocDialog({ onClose }: DialogProps) {
   return (
     <Modal title="Mục lục tuỳ chỉnh" subtitle={existing ? 'Tài liệu đã có mục lục. Bấm Áp dụng để đổi mục lục đó.' : undefined} icon={<ListTree size={20} />} onClose={onClose} width={620} actions={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn btn-primary" onClick={apply}>{existing ? 'Áp dụng' : 'Chèn'}</button></>}>
       <div className="form-grid">
-        <label className="field"><span className="field-label">Số cấp tiêu đề</span><input className="text-field" type="number" min={1} max={6} value={levels} onChange={(e) => setLevels(Math.max(1, Math.min(6, Number(e.target.value) || 3)))} /></label>
+        <label className="field"><span className="field-label">Số cấp tiêu đề</span><NumberField className="text-field" min={1} max={6} value={levels} onValue={setLevels} /></label>
         <label className="field"><span className="field-label">Tiêu đề mục lục</span><input className="text-field" value={title} disabled={!showTitle} onChange={(e) => setTitle(e.target.value)} /></label>
         <LeaderField value={leader} onChange={setLeader} disabled={!showPages || !right} />
       </div>
@@ -116,7 +118,7 @@ function FootnotesDialog({ onClose }: DialogProps) {
         <div className="form-grid">
           <label className="field"><span className="field-label">Vị trí</span><select className="text-field" value="page" onChange={(e) => e.target.value === 'document' && convert('to-end')}><option value="page">Cuối mỗi trang</option><option value="document">Chuyển hết về cuối tài liệu</option></select></label>
           <label className="field"><span className="field-label">Kiểu số</span><select className="text-field" value={foot} onChange={(e) => setFoot(e.target.value as NoteFormat)}>{NOTE_FORMATS.map((format) => <option key={format.value} value={format.value}>{format.label}</option>)}</select></label>
-          <label className="field"><span className="field-label">Bắt đầu từ</span><input className="text-field" type="number" min={1} value={start} disabled={restart === 'page'} onChange={(e) => setStart(Math.max(1, Number(e.target.value) || 1))} /></label>
+          <label className="field"><span className="field-label">Bắt đầu từ</span><NumberField className="text-field" min={1} value={start} disabled={restart === 'page'} onValue={setStart} /></label>
           <label className="field"><span className="field-label">Đánh số</span><select className="text-field" value={restart} onChange={(e) => setRestart(e.target.value as 'continuous' | 'page')}><option value="continuous">Liên tục</option><option value="page">Đánh lại mỗi trang</option></select></label>
         </div>
       ) : (
@@ -179,7 +181,7 @@ function InsertIndexDialog({ onClose }: DialogProps) {
   return (
     <Modal title="Chèn chỉ mục" subtitle={`Đã đánh dấu ${count} mục trong tài liệu.`} icon={<IndentIncrease size={20} />} onClose={onClose} width={500} actions={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn btn-primary" onClick={insert}>Chèn</button></>}>
       <div className="form-grid">
-        <label className="field"><span className="field-label">Số cột</span><input className="text-field" type="number" min={1} max={4} value={columns} onChange={(e) => setColumns(Math.max(1, Math.min(4, Number(e.target.value) || 1)))} /></label>
+        <label className="field"><span className="field-label">Số cột</span><NumberField className="text-field" min={1} max={4} value={columns} onValue={setColumns} /></label>
         <label className="field"><span className="field-label">Tiêu đề</span><input className="text-field" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <LeaderField value={leader} onChange={setLeader} disabled={!right} />
       </div>
@@ -374,7 +376,7 @@ function CombineDialog({ onClose }: DialogProps) {
     try {
       ui.showBusy(`Đang gộp ${file.name}…`);
       const lower = file.name.toLowerCase();
-      const text = lower.endsWith('.docx') ? htmlToText(await docxToHtml(await file.arrayBuffer()), editor) : lower.endsWith('.html') || lower.endsWith('.htm') ? htmlToText(await file.text(), editor) : await file.text();
+      const text = lower.endsWith('.docx') ? htmlToText(await docxToHtml(await file.arrayBuffer()), editor) : lower.endsWith('.html') || lower.endsWith('.htm') ? htmlToText(await file.text(), editor) : decodeDelimitedBytes(await file.arrayBuffer()).text;
       const counts = combineAsTrackedChanges(editor, text, author.trim() || file.name);
       setResult(counts);
       setView({ reviewPane: 'vertical', markup: 'all', markupInsDel: true });

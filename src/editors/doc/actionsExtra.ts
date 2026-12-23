@@ -1,32 +1,76 @@
 import type { Node as PMNode } from '@tiptap/pm/model';
+import { Fragment } from '@tiptap/pm/model';
+import { TextSelection } from '@tiptap/pm/state';
+import { TableMap } from '@tiptap/pm/tables';
 import { getPagination } from './pagination';
 import { strokesSize, strokesToPng } from './inkRender';
 import { currentAuthor, newId, type DocCtx } from './DocContext';
 import { type FileMeta } from '../../lib/storage';
 
-type TableContext = { table: PMNode; pos: number; rowIndex: number; colIndex: number };
+type TableContext = { table: PMNode; pos: number; rowIndex: number; colIndex: number; column: number };
 
 export function tableContext(ctx: DocCtx): TableContext | null {
   const { $from } = ctx.editor.state.selection;
   for (let depth = $from.depth; depth > 0; depth--) {
     if ($from.node(depth).type.name === 'table') {
-      return { table: $from.node(depth), pos: $from.before(depth), rowIndex: $from.index(depth), colIndex: $from.index(depth + 1) };
+      const table = $from.node(depth);
+      const colIndex = $from.index(depth + 1);
+      const column = $from.depth > depth + 1 ? TableMap.get(table).findCell($from.before(depth + 2) - $from.start(depth)).left : colIndex;
+      return { table, pos: $from.before(depth), rowIndex: $from.index(depth), colIndex, column };
     }
   }
   return null;
 }
 
-const parseNumber = (text: string) => {
-  const value = text.trim().replace(/\s/g, '');
-  if (!/^-?[\d.,]+$/.test(value)) return null;
-  const normalized = value.includes(',') ? value.replace(/\./g, '').replace(',', '.') : /^-?\d{1,3}(\.\d{3})+$/.test(value) ? value.replace(/\./g, '') : value;
+export const parseCellNumber = (text: string) => {
+  const trimmed = text.replace(/\s/g, '').replace(/^[$€₫]/, '').replace(/(?:₫|vnđ|vnd|đồng|đ|\$|€|%)$/i, '');
+  const value = /^\([\d.,]+\)$/.test(trimmed) ? `-${trimmed.slice(1, -1)}` : trimmed;
+  if (!/^-?[\d.,]*\d[\d.,]*$/.test(value)) return null;
+  const groupedByDot = /^-?\d{1,3}(\.\d{3})+$/.test(value);
+  const groupedByComma = /^-?\d{1,3}(,\d{3})+\.\d+$/.test(value) || /^-?\d{1,3}(,\d{3}){2,}$/.test(value);
+  const normalized = groupedByComma ? value.replace(/,/g, '') : value.includes(',') ? value.replace(/\./g, '').replace(',', '.') : groupedByDot ? value.replace(/\./g, '') : value;
   const number = Number(normalized);
   return Number.isFinite(number) ? number : null;
+};
+
+const parseCellDate = (text: string) => {
+  const match = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(text.trim());
+  return match && Number(match[1]) <= 31 && Number(match[2]) <= 12 ? Number(match[3]) * 10000 + Number(match[2]) * 100 + Number(match[1]) : null;
+};
+
+const collator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
+
+export const compareCells = (a: string, b: string) => {
+  const rank = (text: string) => {
+    const value = parseCellNumber(text) ?? parseCellDate(text);
+    return { group: !text.trim() ? 0 : value === null ? 2 : 1, value: value ?? 0 };
+  };
+  const [x, y] = [rank(a), rank(b)];
+  return x.group - y.group || (x.group === 1 ? x.value - y.value : collator.compare(a, b));
+};
+
+const cellTextAt = (table: PMNode, row: number, column: number) => {
+  const map = TableMap.get(table);
+  const cell = table.nodeAt(map.map[row * map.width + column]);
+  return cell ? cell.textBetween(0, cell.content.size, ' ') : '';
+};
+
+const hasRowSpan = (table: PMNode) => {
+  let found = false;
+  table.descendants((node) => {
+    if (Number(node.attrs.rowspan) > 1) found = true;
+    return node.type.spec.tableRole === 'row';
+  });
+  return found;
 };
 
 export async function sortTable(ctx: DocCtx) {
   const context = tableContext(ctx);
   if (!context) return;
+  if (hasRowSpan(context.table)) {
+    ctx.ui.toast('Không sắp xếp được bảng có ô gộp nhiều hàng. Hãy tách ô trước.', true);
+    return;
+  }
   const res = await ctx.ui.ask({
     title: 'Sắp xếp bảng',
     message: 'Sắp xếp các hàng theo cột đang đặt con trỏ. Hàng tiêu đề giữ nguyên.',
@@ -36,19 +80,25 @@ export async function sortTable(ctx: DocCtx) {
   if (!res) return;
   const rows: PMNode[] = [];
   context.table.forEach((row) => rows.push(row));
-  const hasHeader = rows[0]?.firstChild?.type.name === 'tableHeader';
-  const head = hasHeader ? rows.slice(0, 1) : [];
-  const body = hasHeader ? rows.slice(1) : rows;
-  const collator = new Intl.Collator('vi', { numeric: true, sensitivity: 'base' });
-  const cellText = (row: PMNode) => row.maybeChild(context.colIndex)?.textContent ?? '';
+  const isHeader = (row: PMNode) => {
+    let all = row.childCount > 0;
+    row.forEach((cell) => { if (cell.type.name !== 'tableHeader') all = false; });
+    return all;
+  };
+  const firstBody = rows.findIndex((row) => !isHeader(row));
+  const headCount = firstBody < 0 ? Math.min(1, rows.length) : firstBody;
+  const head = rows.slice(0, headCount);
   const direction = res.order === 'desc' ? -1 : 1;
-  const sorted = [...body].sort((a, b) => {
-    const x = parseNumber(cellText(a));
-    const y = parseNumber(cellText(b));
-    return (x !== null && y !== null ? x - y : collator.compare(cellText(a), cellText(b))) * direction;
-  });
+  const sorted = rows.slice(headCount)
+    .map((row, index) => ({ row, text: cellTextAt(context.table, headCount + index, context.column) }))
+    .sort((a, b) => compareCells(a.text, b.text) * direction)
+    .map((item) => item.row);
   const next = context.table.type.create(context.table.attrs, [...head, ...sorted]);
-  ctx.editor.view.dispatch(ctx.editor.state.tr.replaceWith(context.pos, context.pos + context.table.nodeSize, next));
+  const { tr, selection } = ctx.editor.state;
+  tr.replaceWith(context.pos, context.pos + context.table.nodeSize, next);
+  tr.setSelection(TextSelection.near(tr.doc.resolve(selection.from)));
+  ctx.editor.view.dispatch(tr);
+  ctx.editor.commands.focus();
 }
 
 export async function insertTableFormula(ctx: DocCtx) {
@@ -65,18 +115,16 @@ export async function insertTableFormula(ctx: DocCtx) {
   });
   if (!res) return;
   const values: number[] = [];
-  if (res.dir === 'above') {
-    context.table.forEach((row, _offset, index) => {
-      if (index >= context.rowIndex) return;
-      const value = parseNumber(row.maybeChild(context.colIndex)?.textContent ?? '');
-      if (value !== null) values.push(value);
-    });
-  } else {
-    context.table.child(context.rowIndex).forEach((cell, _offset, index) => {
-      if (index >= context.colIndex) return;
-      const value = parseNumber(cell.textContent);
-      if (value !== null) values.push(value);
-    });
+  const map = TableMap.get(context.table);
+  const seen = new Set<number>();
+  const count = res.dir === 'above' ? context.rowIndex : context.column;
+  for (let i = 0; i < count; i++) {
+    const [row, column] = res.dir === 'above' ? [i, context.column] : [context.rowIndex, i];
+    const offset = map.map[row * map.width + column];
+    if (seen.has(offset)) continue;
+    seen.add(offset);
+    const value = parseCellNumber(cellTextAt(context.table, row, column));
+    if (value !== null) values.push(value);
   }
   if (!values.length) {
     ctx.ui.toast('Không có ô số nào trong vùng đã chọn', true);
@@ -84,7 +132,7 @@ export async function insertTableFormula(ctx: DocCtx) {
   }
   const sum = values.reduce((total, value) => total + value, 0);
   const result = { sum, avg: sum / values.length, count: values.length, max: Math.max(...values), min: Math.min(...values) }[String(res.fn) as 'sum'];
-  ctx.editor.chain().focus().insertContent(result.toLocaleString('vi-VN', { maximumFractionDigits: 2 })).run();
+  ctx.editor.chain().focus().insertContent({ type: 'text', text: result.toLocaleString('vi-VN', { maximumFractionDigits: 2 }) }).run();
 }
 
 export function distributeColumns(ctx: DocCtx) {
@@ -103,40 +151,86 @@ export function distributeColumns(ctx: DocCtx) {
 export function tableToText(ctx: DocCtx) {
   const context = tableContext(ctx);
   if (!context) return;
-  const paragraphs: PMNode[] = [];
-  const { schema } = ctx.editor.state;
-  context.table.forEach((row) => {
-    const cells: string[] = [];
-    row.forEach((cell) => cells.push(cell.textContent));
-    const text = cells.join('\t');
-    paragraphs.push(schema.nodes.paragraph.create(null, text ? schema.text(text) : undefined));
+  const blocks = tableToBlocks(context.table);
+  ctx.editor.view.dispatch(ctx.editor.state.tr.replaceWith(context.pos, context.pos + context.table.nodeSize, blocks));
+}
+
+export function tableToBlocks(table: PMNode): PMNode[] {
+  const { schema } = table.type;
+  const blocks: PMNode[] = [];
+  table.forEach((row) => {
+    let line = Fragment.empty;
+    const extras: PMNode[] = [];
+    row.forEach((cell, _offset, index) => {
+      if (index) line = line.append(Fragment.from(schema.text('\t')));
+      let filled = false;
+      cell.descendants((node) => {
+        if (node.isTextblock) {
+          if (node.childCount) {
+            if (filled) line = line.append(Fragment.from(schema.nodes.hardBreak ? schema.nodes.hardBreak.create() : schema.text(' ')));
+            line = line.append(node.content);
+            filled = true;
+          }
+          return false;
+        }
+        if (node.isLeaf || node.type.spec.tableRole === 'table') {
+          extras.push(node);
+          return false;
+        }
+        return true;
+      });
+    });
+    blocks.push(schema.nodes.paragraph.create(null, line), ...extras);
   });
-  ctx.editor.view.dispatch(ctx.editor.state.tr.replaceWith(context.pos, context.pos + context.table.nodeSize, paragraphs));
+  return blocks;
+}
+
+const LEAF = '\ufffc';
+
+export function splitTextblock(node: PMNode, separator: string) {
+  const text = node.textBetween(0, node.content.size, undefined, LEAF);
+  const cells: Fragment[] = [];
+  let start = 0;
+  for (const part of text.split(separator)) {
+    const lead = part.length - part.trimStart().length;
+    const from = start + Math.min(lead, part.length);
+    const to = Math.max(from, start + part.trimEnd().length);
+    cells.push(node.content.cut(from, to));
+    start += part.length + separator.length;
+  }
+  return cells;
 }
 
 export function textToTable(ctx: DocCtx) {
   const { editor } = ctx;
   const { from, to, $from, $to } = editor.state.selection;
-  if (from === to) {
+  if (from === to || tableContext(ctx)) {
     ctx.ui.toast('Bôi chọn các dòng có dấu Tab hoặc dấu phẩy để chuyển thành bảng', true);
     return;
   }
-  const lines: string[] = [];
-  editor.state.doc.nodesBetween(from, to, (node) => {
-    if (node.isTextblock) lines.push(node.textContent);
-    return true;
+  const range = { from: $from.before(1), to: $to.after(1) };
+  const lines: PMNode[] = [];
+  let convertible = true;
+  editor.state.doc.nodesBetween(range.from, range.to, (node) => {
+    if (node.isTextblock) lines.push(node);
+    else if (node.isLeaf || node.type.spec.tableRole) convertible = false;
+    return !node.isTextblock;
   });
-  const separator = lines.some((line) => line.includes('\t')) ? '\t' : lines.some((line) => line.includes(';')) ? ';' : ',';
-  const rows = lines.map((line) => line.split(separator).map((cell) => cell.trim()));
+  if (!convertible || !lines.length) {
+    ctx.ui.toast('Bôi chọn các dòng có dấu Tab hoặc dấu phẩy để chuyển thành bảng', true);
+    return;
+  }
+  const separator = lines.some((line) => line.textContent.includes('\t')) ? '\t' : lines.some((line) => line.textContent.includes(';')) ? ';' : ',';
+  const rows = lines.map((line) => splitTextblock(line, separator));
   const cols = Math.max(...rows.map((row) => row.length));
   const content = rows.map((row, rowIndex) => ({
     type: 'tableRow',
     content: Array.from({ length: cols }, (_, col) => ({
       type: rowIndex === 0 ? 'tableHeader' : 'tableCell',
-      content: [{ type: 'paragraph', content: row[col] ? [{ type: 'text', text: row[col] }] : [] }],
+      content: [{ type: 'paragraph', content: row[col]?.toJSON() ?? [] }],
     })),
   }));
-  editor.chain().focus().insertContentAt({ from: $from.before(1), to: $to.after(1) }, { type: 'table', content }).run();
+  editor.chain().focus().insertContentAt(range, { type: 'table', content }).run();
 }
 
 export async function insertEndnote(ctx: DocCtx) {
@@ -229,8 +323,12 @@ export const jumpToPage = (ctx: DocCtx, target: number) => {
 export async function makeCopy(ctx: DocCtx) {
   const name = `Bản sao của ${ctx.title}`;
   const meta: FileMeta = { ...ctx.meta, id: newId('doc'), name, createdAt: Date.now(), updatedAt: Date.now(), openedAt: Date.now(), starred: false };
-  await ctx.storage.saveFile(meta, { kind: 'doc', json: ctx.editor.getJSON(), page: ctx.page, comments: ctx.comments });
-  ctx.ui.toast(`Đã tạo "${name}" trong danh sách tệp`);
+  try {
+    await ctx.storage.saveFile(meta, { kind: 'doc', json: ctx.editor.getJSON(), page: ctx.page, comments: ctx.comments });
+    ctx.ui.toast(`Đã tạo "${name}" trong danh sách tệp`);
+  } catch (error) {
+    ctx.ui.toast((error as Error).message || 'Không tạo được bản sao', true);
+  }
 }
 
 export async function bakeInkToImage(ctx: DocCtx) {

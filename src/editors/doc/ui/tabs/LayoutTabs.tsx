@@ -10,6 +10,7 @@ import { flipImage, groupImages, imagesInSelection, insertBreak, insertSideColum
 import { newId } from '../../DocContext';
 import { PAGE_SIZES, type DocStyleDef, type PageSettings } from '../../../../lib/storage';
 import { Big, Dropdown, Group, MenuHeading, MenuItem, MenuSeparator, Rows, Small, THEME_COLORS } from '../RibbonParts';
+import { removeSoftHyphens } from '../softHyphen';
 
 const CM = 37.8;
 const GALLERY_SCROLL = 240;
@@ -198,7 +199,8 @@ export function DesignTab() {
       clearDefaultPage();
       return ctx.ui.toast('Đã xoá thiết lập mặc định');
     }
-    ctx.ui.toast(saveAsDefaultPage(page) ? 'Tài liệu mới sẽ dùng thiết lập này' : 'Không lưu được trên máy này', !saveAsDefaultPage(page));
+    const saved = saveAsDefaultPage(page);
+    ctx.ui.toast(saved ? 'Tài liệu mới sẽ dùng thiết lập này' : 'Không lưu được trên máy này', !saved);
   };
   return (
     <>
@@ -249,19 +251,25 @@ export function DesignTab() {
 
 export function Spinner({ label, icon, value, step, min, max, unit, onCommit }: { label: string; icon: ReactNode; value: number; step: number; min: number; max: number; unit: string; onCommit: (value: number) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const cancelled = useRef(false);
   const text = value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
   const clamp = (next: number) => Math.max(min, Math.min(max, Math.round(next * 100) / 100));
   const commit = () => {
+    if (cancelled.current) {
+      cancelled.current = false;
+      setDraft(null);
+      return;
+    }
     if (draft === null) return;
     const parsed = parseFloat(draft.replace(',', '.'));
     setDraft(null);
-    if (Number.isFinite(parsed)) onCommit(clamp(parsed));
+    if (draft.trim() !== text && Number.isFinite(parsed)) onCommit(clamp(parsed));
   };
   return (
     <label className="layout-spinner" title={`${label} (${unit})`}>
       <span className="spinner-label">{icon}{label}</span>
       <span className="spinner-box">
-        <input aria-label={`${label} (${unit})`} value={draft ?? `${text} ${unit}`} onFocus={(e) => { setDraft(text); requestAnimationFrame(() => e.target.select()); }} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape') { setDraft(null); e.currentTarget.blur(); } if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const base = parseFloat((draft ?? text).replace(',', '.')); const next = clamp((Number.isFinite(base) ? base : value) + (e.key === 'ArrowUp' ? step : -step)); setDraft(next.toLocaleString('vi-VN', { maximumFractionDigits: 2 })); onCommit(next); } }} />
+        <input aria-label={`${label} (${unit})`} value={draft ?? `${text} ${unit}`} onFocus={(e) => { setDraft(text); requestAnimationFrame(() => e.target.select()); }} onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape') { cancelled.current = true; setDraft(null); e.currentTarget.blur(); } if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const base = parseFloat((draft ?? text).replace(',', '.')); const next = clamp((Number.isFinite(base) ? base : value) + (e.key === 'ArrowUp' ? step : -step)); setDraft(next.toLocaleString('vi-VN', { maximumFractionDigits: 2 })); onCommit(next); } }} />
         <span className="spinner-arrows">
           <button type="button" tabIndex={-1} aria-label={`Tăng ${label}`} onMouseDown={(e) => e.preventDefault()} onClick={() => onCommit(clamp(value + step))}><ChevronDown size={10} className="flip" /></button>
           <button type="button" tabIndex={-1} aria-label={`Giảm ${label}`} onMouseDown={(e) => e.preventDefault()} onClick={() => onCommit(clamp(value - step))}><ChevronDown size={10} /></button>
@@ -361,11 +369,7 @@ function HyphenationMenu() {
     const next = res.mode as 'none' | 'auto' | 'manual';
     setPage({ hyphenMode: next, hyphenate: next === 'auto' });
     if (res.clear) {
-      const tr = editor.state.tr;
-      editor.state.doc.descendants((node, pos) => {
-        if (!node.isText || !node.text?.includes('­')) return;
-        for (let i = node.text.length - 1; i >= 0; i--) if (node.text[i] === '­') tr.delete(pos + i, pos + i + 1);
-      });
+      const tr = removeSoftHyphens(editor.state.tr);
       if (tr.docChanged) editor.view.dispatch(tr);
     }
   };

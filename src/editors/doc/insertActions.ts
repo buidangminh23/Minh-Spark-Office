@@ -1,10 +1,14 @@
 import type { JSONContent } from '@tiptap/react';
 import { importDocx } from '../../lib/docxConvertLazy';
 import { importDocxFull } from '../../lib/docxImport';
+import { decodeDelimitedBytes } from '../../lib/delimitedTable';
+import { readWithSheetJs } from '../../lib/sheetJsReader';
 import { pickFile } from '../../lib/download';
 import { newId, type DocCtx } from './DocContext';
 
 export type TableOptions = { header?: boolean; style?: string; widths?: number[] };
+
+const lineContent = (text: string): JSONContent[] => text.split(/\r?\n/).flatMap((line, i) => [...(i ? [{ type: 'hardBreak' }] : []), ...(line ? [{ type: 'text', text: line }] : [])]);
 
 export const tableJson = (rows: string[][], { header = true, style = 'grid', widths }: TableOptions = {}): JSONContent => ({
   type: 'table',
@@ -14,7 +18,7 @@ export const tableJson = (rows: string[][], { header = true, style = 'grid', wid
     content: row.map((text, col) => ({
       type: header && rowIndex === 0 ? 'tableHeader' : 'tableCell',
       ...(widths ? { attrs: { colwidth: [widths[col]] } } : {}),
-      content: [{ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] }],
+      content: [{ type: 'paragraph', content: lineContent(text) }],
     })),
   })),
 });
@@ -32,8 +36,8 @@ export async function insertSpreadsheet(ctx: DocCtx) {
     const XLSX = await import('xlsx');
     const lower = file.name.toLowerCase();
     const book = lower.endsWith('.csv') || lower.endsWith('.tsv')
-      ? XLSX.read(await file.text(), { type: 'string' })
-      : XLSX.read(await file.arrayBuffer(), { type: 'array' });
+      ? XLSX.read(decodeDelimitedBytes(await file.arrayBuffer()).text, { type: 'string', dateNF: 'dd/mm/yyyy' })
+      : await readWithSheetJs(XLSX, await file.arrayBuffer(), lower.split('.').pop()!, { dateNF: 'dd/mm/yyyy' });
     const sheet = book.Sheets[book.SheetNames[0]];
     const raw = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: false, blankrows: false, defval: '' });
     const rows = raw.slice(0, MAX_IMPORT_ROWS).map((row) => row.slice(0, MAX_IMPORT_COLS).map((cell) => String(cell ?? '')));
@@ -43,7 +47,9 @@ export async function insertSpreadsheet(ctx: DocCtx) {
     }
     const cols = Math.max(...rows.map((row) => row.length));
     insertTableJson(ctx, tableJson(rows.map((row) => Array.from({ length: cols }, (_, col) => row[col] ?? ''))));
-    const clipped = raw.length > MAX_IMPORT_ROWS ? ` (lấy ${MAX_IMPORT_ROWS}/${raw.length} hàng)` : '';
+    const width = raw.reduce((max, row) => Math.max(max, row.length), 0);
+    const limits = [raw.length > MAX_IMPORT_ROWS ? `${MAX_IMPORT_ROWS}/${raw.length} hàng` : '', width > MAX_IMPORT_COLS ? `${MAX_IMPORT_COLS}/${width} cột` : ''].filter(Boolean);
+    const clipped = limits.length ? ` (lấy ${limits.join(', ')})` : '';
     ctx.ui.toast(`Đã chèn trang tính “${book.SheetNames[0]}”${clipped}`);
   } catch (error) {
     ctx.ui.toast((error as Error).message || 'Không đọc được tệp bảng tính', true);
@@ -99,6 +105,7 @@ export async function captureScreenshot(ctx: DocCtx, clip: boolean) {
     await video.play();
     await new Promise((resolve) => requestAnimationFrame(resolve));
     const canvas = document.createElement('canvas');
+    if (!video.videoWidth || !video.videoHeight) throw new Error('empty');
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
     canvas.getContext('2d')?.drawImage(video, 0, 0);
@@ -109,10 +116,14 @@ export async function captureScreenshot(ctx: DocCtx, clip: boolean) {
       editor.commands.setNodeSelection(from);
       ctx.openDialog('imageedit');
     }
+  } catch {
+    ctx.ui.toast('Không chụp được màn hình', true);
   } finally {
     stream.getTracks().forEach((track) => track.stop());
   }
 }
+
+export const plainTextHtml = (text: string) => text.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split(/\n{2,}/).map((part) => `<p>${part.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] ?? c).replace(/\n/g, '<br>')}</p>`).join('');
 
 export async function insertTextFromFile(ctx: DocCtx) {
   const file = await pickFile('.docx,.html,.htm,.txt,.md');
@@ -123,7 +134,7 @@ export async function insertTextFromFile(ctx: DocCtx) {
     let content: string;
     if (lower.endsWith('.docx')) content = (await importDocxFull(await file.arrayBuffer()).catch(async () => ({ html: await importDocx(await file.arrayBuffer()) }))).html;
     else if (lower.endsWith('.html') || lower.endsWith('.htm')) content = (await file.text()).replace(/^[\s\S]*<body[^>]*>|<\/body>[\s\S]*$/gi, '');
-    else content = (await file.text()).split(/\n{2,}/).map((part) => `<p>${part.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c] ?? c).replace(/\n/g, '<br>')}</p>`).join('');
+    else content = plainTextHtml(decodeDelimitedBytes(await file.arrayBuffer()).text);
     ctx.editor.chain().focus().insertContent(content).run();
     ctx.ui.toast(`Đã chèn nội dung “${file.name}” tại con trỏ`);
   } catch (error) {

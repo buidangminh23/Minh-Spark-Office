@@ -1,11 +1,13 @@
 import { useEffect, useRef, type RefObject } from 'react';
+import type { Editor } from '@tiptap/core';
 import type { DocCtx } from './DocContext';
 import { changeCase, insertDateTime } from './actions';
 import { insertEndnote, markIndexEntry } from './actionsExtra';
 import { applyDocStyle } from './docStyles';
 import { getPagination } from './pagination';
-import { appendSteps, runSteps, stepsFromTransaction, type MacroStep } from './viewMacros';
+import { continueTyping, runSteps, stepsFromTransaction, type MacroStep } from './viewMacros';
 import type { CaseMode } from './docTools';
+import { clearFormattingCommand } from './ui/clearFormat';
 
 const CASE_CYCLE: CaseMode[] = ['upper', 'lower', 'title'];
 
@@ -55,34 +57,57 @@ const hanging = (ctx: DocCtx, direction: 1 | -1) => {
   editor.chain().focus().setParagraphIndent({ left: Math.max(0, left), firstLine: left > 0 ? -48 : 0 }).run();
 };
 
+const PARAGRAPH_DEFAULTS = { lineHeight: null, indent: 0, indentRight: 0, firstLine: 0, spaceBefore: null, spaceAfter: null, keepNext: false, pageBreakBefore: false, shading: null, borderSides: null, borderStyle: null, borderColor: null, borderWidth: null, textAlign: null };
+
+export const resetCharacterFormat = (editor: Editor) => editor.chain().focus().command(clearFormattingCommand()).run();
+
+export const resetParagraphFormat = (editor: Editor) => editor.chain().focus().setParagraphAttrs(PARAGRAPH_DEFAULTS).run();
+
+export const isMacSystemShortcut = (event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'key'>) => event.metaKey && !event.ctrlKey && ['q', 'm'].includes(event.key.toLowerCase());
+
+export const shortcutKey = (event: Pick<KeyboardEvent, 'key' | 'altKey' | 'code'>) => {
+  const letter = /^Key([A-Z])$/.exec(event.code ?? '')?.[1];
+  return event.altKey && letter && !/^[\x20-\x7e]$/.test(event.key) ? letter.toLowerCase() : event.key.toLowerCase();
+};
+
 export function useWordShortcuts(ctxRef: RefObject<DocCtx | null>) {
   const repeat = useRef<MacroStep[]>([]);
   const lastEdit = useRef<number[]>([]);
   const caseIndex = useRef(0);
+  const replaying = useRef(false);
   const editor = ctxRef.current?.editor;
   useEffect(() => {
     if (!editor) return;
+    let selection = { from: editor.state.selection.from, to: editor.state.selection.to };
     const record = ({ transaction }: { transaction: import('@tiptap/pm/state').Transaction }) => {
-      if (!transaction.docChanged || transaction.getMeta('history$')) return;
-      const steps = stepsFromTransaction(transaction);
+      const before = selection;
+      selection = { from: editor.state.selection.from, to: editor.state.selection.to };
+      if (replaying.current || !transaction.docChanged || transaction.getMeta('history$')) return;
+      const steps = stepsFromTransaction(transaction, before);
       if (!steps.length) return;
-      const onlyTyping = steps.every((step) => step.t === 'text') && repeat.current.every((step) => step.t === 'text');
-      if (onlyTyping) appendSteps(repeat.current, steps);
-      else repeat.current = steps;
+      repeat.current = continueTyping(repeat.current, steps);
       lastEdit.current = [editor.state.selection.head, ...lastEdit.current.filter((pos) => Math.abs(pos - editor.state.selection.head) > 40)].slice(0, 4);
     };
     editor.on('transaction', record);
     return () => { editor.off('transaction', record); };
   }, [editor]);
   useEffect(() => {
+    const replay = (target: Editor) => {
+      replaying.current = true;
+      try {
+        runSteps(target, repeat.current);
+      } finally {
+        replaying.current = false;
+      }
+    };
     const handler = (e: KeyboardEvent) => {
       const c = ctxRef.current;
       if (!c) return;
-      const key = e.key.toLowerCase();
+      const key = shortcutKey(e);
       const ctrl = e.ctrlKey || e.metaKey;
       const chain = () => c.editor.chain().focus();
       const run = (): boolean => {
-        if (e.key === 'F4' && !e.shiftKey) return runSteps(c.editor, repeat.current), true;
+        if (e.key === 'F4' && !e.shiftKey) return replay(c.editor), true;
         if (e.key === 'F9') return getPagination(c.editor).runNow(), c.ui.toast('Đã cập nhật các trường, mục lục và số trang'), true;
         if (e.key === 'F3' && e.shiftKey) {
           changeCase(c, CASE_CYCLE[caseIndex.current % CASE_CYCLE.length]);
@@ -107,7 +132,7 @@ export function useWordShortcuts(ctxRef: RefObject<DocCtx | null>) {
           if (key === 'i') return c.openDialog('markcitation'), true;
           return false;
         }
-        if (!ctrl) return false;
+        if (!ctrl || isMacSystemShortcut(e)) return false;
         if (e.altKey) {
           if (key === 'd') return void insertEndnote(c), true;
           if (key === 'o') return c.setView({ viewMode: 'outline' }), true;
@@ -137,8 +162,8 @@ export function useWordShortcuts(ctxRef: RefObject<DocCtx | null>) {
         }
         if (key === 'm') return chain().increaseIndent().run(), true;
         if (key === 't') return hanging(c, 1), true;
-        if (key === 'q') return chain().setParagraphAttrs({ lineHeight: null, indent: 0, indentRight: 0, firstLine: 0, spaceBefore: null, spaceAfter: null, keepNext: false, pageBreakBefore: false, shading: null, borderSides: null, textAlign: null }).run(), true;
-        if (e.key === ' ') return chain().unsetAllMarks().run(), true;
+        if (key === 'q') return resetParagraphFormat(c.editor), true;
+        if (e.key === ' ') return resetCharacterFormat(c.editor), true;
         if (e.key === 'F2') return c.print(), true;
         return false;
       };

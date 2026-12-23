@@ -1,4 +1,5 @@
 import type { JSONContent } from '@tiptap/react';
+import { titleWithoutExtension } from './autoTitle';
 import { DOMSerializer, Node as PMNode, type Schema } from '@tiptap/pm/model';
 import { exportDocx } from '../../lib/docxConvertLazy';
 import { downloadBlob } from '../../lib/download';
@@ -47,7 +48,7 @@ export async function mergedInstances(ctx: DocCtx) {
   return instances;
 }
 
-const baseName = (ctx: DocCtx) => ctx.title.replace(/\.[^/.]+$/, '');
+const baseName = (ctx: DocCtx) => titleWithoutExtension(ctx.title);
 
 export async function saveNewDoc(ctx: DocCtx, name: string, json: JSONContent, page: PageSettings) {
   const meta: FileMeta = { id: newId('doc'), name, kind: 'doc', createdAt: Date.now(), updatedAt: Date.now(), openedAt: Date.now(), starred: false, deletedAt: null, size: JSON.stringify(json).length, preview: jsonText(json).slice(0, 160) };
@@ -108,14 +109,34 @@ export function jsonToHtml(schema: Schema, json: JSONContent): string {
   return `<!doctype html><html><head><meta charset="utf-8"></head><body style="font-family: Arial, sans-serif; font-size: 11pt; color: #1f2430;">${host.innerHTML}</body></html>`;
 }
 
+const TEXT_BLOCKS = new Set(['paragraph', 'heading', 'codeBlock']);
+const LIST_BLOCKS = new Set(['bulletList', 'orderedList', 'taskList']);
+
+const inlineText = (node: JSONContent): string => {
+  if (node.type === 'text') return node.text ?? '';
+  if (node.type === 'hardBreak') return '\n';
+  return (node.content ?? []).map(inlineText).join('');
+};
+
+const blockLines = (nodes: JSONContent[], indent: string): string[] => nodes.flatMap((node): string[] => {
+  const type = node.type ?? '';
+  if (TEXT_BLOCKS.has(type)) return inlineText(node).split('\n').map((line) => `${indent}${line}`);
+  if (LIST_BLOCKS.has(type)) {
+    const start = Number(node.attrs?.start) || 1;
+    return (node.content ?? []).flatMap((item, index) => {
+      const marker = type === 'orderedList' ? `${start + index}. ` : type === 'taskList' ? (item.attrs?.checked ? '[x] ' : '[ ] ') : '• ';
+      const inner = blockLines(item.content ?? [], indent + ' '.repeat(marker.length));
+      if (!inner.length) return [`${indent}${marker}`.trimEnd()];
+      inner[0] = `${indent}${marker}${inner[0].slice(indent.length + marker.length)}`;
+      return inner;
+    });
+  }
+  if (type === 'tableRow') return [(node.content ?? []).map((cell) => blockLines(cell.content ?? [], '').map((line) => line.trim()).filter(Boolean).join(' ')).join('\t')];
+  return blockLines(node.content ?? [], indent);
+});
+
 export function jsonToPlain(json: JSONContent): string {
-  const walk = (node: JSONContent): string => {
-    if (node.type === 'text') return node.text ?? '';
-    if (node.type === 'hardBreak') return '\n';
-    const inner = (node.content ?? []).map(walk).join(node.type === 'tableRow' ? '\t' : '');
-    return ['paragraph', 'heading', 'listItem', 'taskItem', 'blockquote', 'tableRow', 'codeBlock'].includes(node.type ?? '') ? `${inner}\n` : inner;
-  };
-  return walk(json).replace(/\n{3,}/g, '\n\n').trim();
+  return blockLines([json], '').join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
 export type BuiltMail = { record: number; to: string; cc: string; subject: string; body: string; html: boolean; attachments: { name: string; data: string; type: string }[] };
@@ -132,23 +153,29 @@ export async function buildMails(ctx: DocCtx, settings: { to: string; cc: string
   if (!instances || !ctx.merge) return null;
   const out: BuiltMail[] = [];
   const base = baseName(ctx);
-  for (const [index, item] of instances.entries()) {
-    const row = ctx.merge.rows[item.first] ?? {};
-    const to = (row[settings.to] ?? '').trim();
-    if (!to) continue;
-    ctx.ui.showBusy(`Đang soạn thư ${index + 1}/${instances.length}…`);
-    const subject = fillTokens(settings.subject, row);
-    const cc = fillTokens(settings.cc, row);
-    if (settings.format === 'attachment') {
-      const data = await blobToBase64(await exportDocx(item.json, mergedPage(ctx.page), base));
-      out.push({ record: item.first, to, cc, subject, body: `${subject}\n\nTài liệu đính kèm: ${base}.docx`, html: false, attachments: [{ name: `${base}.docx`, data, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }] });
-    } else if (settings.format === 'html') {
-      out.push({ record: item.first, to, cc, subject, body: jsonToHtml(ctx.editor.schema, item.json), html: true, attachments: [] });
-    } else {
-      out.push({ record: item.first, to, cc, subject, body: jsonToPlain(item.json), html: false, attachments: [] });
+  try {
+    for (const [index, item] of instances.entries()) {
+      const row = ctx.merge.rows[item.first] ?? {};
+      const to = (row[settings.to] ?? '').trim();
+      if (!to) continue;
+      ctx.ui.showBusy(`Đang soạn thư ${index + 1}/${instances.length}…`);
+      const subject = fillTokens(settings.subject, row);
+      const cc = fillTokens(settings.cc, row);
+      if (settings.format === 'attachment') {
+        const data = await blobToBase64(await exportDocx(item.json, mergedPage(ctx.page), base));
+        out.push({ record: item.first, to, cc, subject, body: `${subject}\n\nTài liệu đính kèm: ${base}.docx`, html: false, attachments: [{ name: `${base}.docx`, data, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }] });
+      } else if (settings.format === 'html') {
+        out.push({ record: item.first, to, cc, subject, body: jsonToHtml(ctx.editor.schema, item.json), html: true, attachments: [] });
+      } else {
+        out.push({ record: item.first, to, cc, subject, body: jsonToPlain(item.json), html: false, attachments: [] });
+      }
     }
+  } catch (error) {
+    ctx.ui.toast((error as Error).message || 'Không soạn được thư', true);
+    return null;
+  } finally {
+    ctx.ui.showBusy(null);
   }
-  ctx.ui.showBusy(null);
   return out;
 }
 

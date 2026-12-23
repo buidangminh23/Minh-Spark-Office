@@ -3,6 +3,7 @@ import './pdfEditor.css';
 import { saveAccountSnapshot } from '../../lib/accountSnapshots';
 import { useAccount } from '../../components/Authentication';
 import { useWorkspace } from '../../lib/storage';
+import { useExternalRename } from '../../lib/externalRename';
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import {
   ArrowLeft,
@@ -170,6 +171,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
   const { listVersions, deleteVersion } = sourceStorage;
   const [activeTab, setActiveTab] = useState<PdfRibbonTab>('minh_pdf');
   const [title, setTitle] = useState(meta.name);
+  useExternalRename(setTitle);
   const [savedStatus, setSavedStatus] = useState<'saved' | 'saving'>('saved');
   const [revision, setRevision] = useState(0);
   const changeRevision = useRef(0);
@@ -598,7 +600,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
       await applyPdfBytes(merged.bytes);
       setMergeFiles([]);
       setShowMergeModal(false);
-      ui.toast(`Đã ghép ${mergeFiles.length} tệp. Tài liệu hiện có ${merged.pageCount} trang.`);
+      ui.toast(`Đã ghép ${sources.length} tệp. Tài liệu hiện có ${merged.pageCount} trang.`);
     });
   };
 

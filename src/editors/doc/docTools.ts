@@ -1,4 +1,4 @@
-import type { Node as PMNode } from '@tiptap/pm/model';
+import type { Mark, Node as PMNode } from '@tiptap/pm/model';
 import type { JSONContent } from '@tiptap/react';
 
 export type ProofIssue = { id: string; from: number; to: number; text: string; message: string; suggestion: string | null; kind: 'spelling' | 'grammar' | 'style' };
@@ -53,9 +53,19 @@ const segments = (doc: PMNode): TextSegment[] => {
   return list;
 };
 
-const RULES: Array<{ pattern: RegExp; message: string; fix: (match: RegExpMatchArray) => string | null; kind: ProofIssue['kind'] }> = [
+const VIETNAMESE_LETTER = /[ăâêôơưđàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]/i;
+const FUNCTION_WORDS = new Set('của và là các những một có không được cho với trong này đó để đã sẽ đang rất khi thì mà bởi vì nên nhưng hoặc cũng như theo về tại ở đến ra vào lên xuống mỗi mọi tôi bạn chúng ta họ nó'.split(' '));
+
+const isDuplicateTypo = (match: RegExpMatchArray, text: string) => !VIETNAMESE_LETTER.test(text) || FUNCTION_WORDS.has(match[1].toLowerCase());
+
+const foldCase = (text: string) => Array.from(text, (ch) => {
+  const lower = ch.toLowerCase();
+  return lower.length === ch.length ? lower : ch;
+}).join('');
+
+const RULES: Array<{ pattern: RegExp; message: string; fix: (match: RegExpMatchArray) => string | null; kind: ProofIssue['kind']; accept?: (match: RegExpMatchArray, text: string) => boolean }> = [
   { pattern: / {2,}/g, message: 'Thừa khoảng trắng', fix: () => ' ', kind: 'style' },
-  { pattern: /(?<![\p{L}\p{N}])([\p{L}]+)\s+\1(?![\p{L}\p{N}])/giu, message: 'Từ bị lặp liên tiếp', fix: (m) => m[1], kind: 'grammar' },
+  { pattern: /(?<![\p{L}\p{N}])([\p{L}]+)\s+\1(?![\p{L}\p{N}])/giu, message: 'Từ bị lặp liên tiếp', fix: (m) => m[1], kind: 'grammar', accept: isDuplicateTypo },
   { pattern: /\s+([,.;:!?])/g, message: 'Không đặt khoảng trắng trước dấu câu', fix: (m) => m[1], kind: 'style' },
   { pattern: /([,;:])(?=[\p{L}])/gu, message: 'Thiếu khoảng trắng sau dấu câu', fix: (m) => `${m[1]} `, kind: 'style' },
   { pattern: /([.!?])\s+(\p{Ll})/gu, message: 'Đầu câu nên viết hoa', fix: (m) => `${m[1]} ${m[2].toUpperCase()}`, kind: 'grammar' },
@@ -70,7 +80,7 @@ export function proofread(doc: PMNode): ProofIssue[] {
     issues.push({ id: `${from}-${to}-${message}`, from, to, text: seg.text.slice(start, start + length), message, suggestion, kind });
   };
   for (const seg of segments(doc)) {
-    const lower = seg.text.toLowerCase();
+    const lower = foldCase(seg.text);
     for (const [wrong, right] of Object.entries(COMMON_MISSPELLINGS)) {
       const re = new RegExp(`(?<![\\p{L}])${wrong}(?![\\p{L}])`, 'gu');
       for (const match of lower.matchAll(re)) {
@@ -80,7 +90,7 @@ export function proofread(doc: PMNode): ProofIssue[] {
       }
     }
     for (const rule of RULES) {
-      for (const match of seg.text.matchAll(rule.pattern)) add(seg, match.index ?? 0, match[0].length, rule.message, rule.fix(match), rule.kind);
+      for (const match of seg.text.matchAll(rule.pattern)) if (!rule.accept || rule.accept(match, seg.text)) add(seg, match.index ?? 0, match[0].length, rule.message, rule.fix(match), rule.kind);
     }
     const first = seg.text.trimStart()[0];
     if (first && /\p{Ll}/u.test(first)) add(seg, seg.text.indexOf(first), 1, 'Đoạn văn nên bắt đầu bằng chữ hoa', first.toUpperCase(), 'grammar');
@@ -101,7 +111,7 @@ export function proofreadText(source: string): TextProofIssue[] {
   const issues: TextProofIssue[] = [];
   const add = (start: number, length: number, message: string, suggestion: string | null, kind: ProofIssue['kind']) =>
     issues.push({ start, length, text: source.slice(start, start + length), message, suggestion, kind });
-  const lower = source.toLowerCase();
+  const lower = foldCase(source);
   for (const [wrong, right] of Object.entries(COMMON_MISSPELLINGS)) {
     const re = new RegExp(`(?<![\\p{L}])${wrong}(?![\\p{L}])`, 'gu');
     for (const match of lower.matchAll(re)) {
@@ -113,7 +123,7 @@ export function proofreadText(source: string): TextProofIssue[] {
   }
   for (const rule of RULES) {
     if (rule.message === 'Đầu câu nên viết hoa') continue;
-    for (const match of source.matchAll(rule.pattern)) add(match.index ?? 0, match[0].length, rule.message, rule.fix(match), rule.kind);
+    for (const match of source.matchAll(rule.pattern)) if (!rule.accept || rule.accept(match, source)) add(match.index ?? 0, match[0].length, rule.message, rule.fix(match), rule.kind);
   }
   return issues.sort((a, b) => a.start - b.start);
 }
@@ -156,9 +166,47 @@ export function transformCase(text: string, mode: CaseMode) {
   }
 }
 
+export type CaseEdit = { from: number; to: number; text: string; marks: readonly Mark[] };
+
+export function caseEdits(doc: PMNode, from: number, to: number, mode: CaseMode): CaseEdit[] {
+  const edits: CaseEdit[] = [];
+  doc.nodesBetween(from, to, (block, blockPos) => {
+    if (!block.isTextblock) return true;
+    const segments: { start: number; text: string | null; length: number; marks: readonly Mark[] }[] = [];
+    block.forEach((child, offset) => {
+      const childStart = blockPos + 1 + offset;
+      if (child.isText && child.text) {
+        const start = Math.max(from, childStart);
+        const end = Math.min(to, childStart + child.text.length);
+        if (end > start) segments.push({ start, text: child.text.slice(start - childStart, end - childStart), length: end - start, marks: child.marks });
+      } else if (childStart >= from && childStart + child.nodeSize <= to) {
+        segments.push({ start: childStart, text: null, length: child.nodeSize, marks: child.marks });
+      }
+    });
+    const joined = segments.map((segment) => segment.text ?? '\uFFFC').join('');
+    const whole = transformCase(joined, mode);
+    const aligned = whole.length === joined.length;
+    let cursor = 0;
+    for (const segment of segments) {
+      if (segment.text === null) {
+        cursor += 1;
+        continue;
+      }
+      const next = aligned ? whole.slice(cursor, cursor + segment.text.length) : transformCase(segment.text, mode);
+      cursor += segment.text.length;
+      if (next !== segment.text) edits.push({ from: segment.start, to: segment.start + segment.length, text: next, marks: segment.marks });
+    }
+    return false;
+  });
+  return edits;
+}
+
 export type DiffPart = { type: 'same' | 'added' | 'removed'; text: string };
 
 const DIFF_TOKEN_LIMIT = 4000;
+
+const HORIZONTAL_SPACE = /^[^\S\n]+$/;
+const sameToken = (a: string, b: string) => a === b || (HORIZONTAL_SPACE.test(a) && HORIZONTAL_SPACE.test(b));
 
 export const normalizeLines = (text: string) => text.split(/\r?\n/).map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
 
@@ -166,9 +214,9 @@ export function diffWords(before: string, after: string): DiffPart[] {
   const allBefore = before.split(/(\s+)/);
   const allAfter = after.split(/(\s+)/);
   let head = 0;
-  while (head < allBefore.length && head < allAfter.length && allBefore[head] === allAfter[head]) head++;
+  while (head < allBefore.length && head < allAfter.length && sameToken(allBefore[head], allAfter[head])) head++;
   let tail = 0;
-  while (tail < allBefore.length - head && tail < allAfter.length - head && allBefore[allBefore.length - 1 - tail] === allAfter[allAfter.length - 1 - tail]) tail++;
+  while (tail < allBefore.length - head && tail < allAfter.length - head && sameToken(allBefore[allBefore.length - 1 - tail], allAfter[allAfter.length - 1 - tail])) tail++;
   const a = allBefore.slice(head, allBefore.length - tail);
   const b = allAfter.slice(head, allAfter.length - tail);
   const parts: DiffPart[] = [];
@@ -184,11 +232,11 @@ export function diffWords(before: string, after: string): DiffPart[] {
     push('added', b.join(''));
   } else {
     const dp: number[][] = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
-    for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) dp[i][j] = sameToken(a[i], b[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
     let i = 0;
     let j = 0;
     while (i < a.length && j < b.length) {
-      if (a[i] === b[j]) { push('same', a[i]); i++; j++; }
+      if (sameToken(a[i], b[j])) { push('same', a[i]); i++; j++; }
       else if (dp[i + 1][j] >= dp[i][j + 1]) push('removed', a[i++]);
       else push('added', b[j++]);
     }

@@ -1,4 +1,4 @@
-import { PDFDocument, PDFName, PDFObjectCopier, PDFPage, PDFPageLeaf, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFObject, PDFObjectCopier, PDFPage, PDFPageLeaf, PDFRef, StandardFonts, degrees, rgb } from 'pdf-lib';
 import JSZip from 'jszip';
 
 export class PdfToolError extends Error {
@@ -77,9 +77,12 @@ export function parsePageRanges(input: string, pageCount: number): PageRange[] {
 
 const portablePdfKeys = new Set(['Type', 'Pages', 'Info', 'Lang', 'Version', 'Metadata', 'ViewerPreferences', 'PageMode', 'PageLayout', 'OutputIntents']);
 
+const pageBoundKeys = new Set(['StructTreeRoot', 'MarkInfo', 'Outlines']);
+
 function checkPdfStructure(doc: PDFDocument, merging: boolean) {
   for (const key of doc.catalog.keys()) {
     const name = key.decodeText();
+    if (pageBoundKeys.has(name)) continue;
     if (!portablePdfKeys.has(name) || (merging && ['OutputIntents', 'Version'].includes(name))) {
       throw new PdfToolError(`Chưa thể giữ nguyên thành phần PDF /${name} khi gộp hoặc tách.`);
     }
@@ -97,6 +100,44 @@ function appendPdfPages(source: PDFDocument, target: PDFDocument, indices: numbe
   }
 }
 
+function pointsToDroppedPage(doc: PDFDocument, root: PDFObject, kept: Set<PDFRef>) {
+  const seen = new Set<PDFObject | PDFRef>();
+  const pending: PDFObject[] = [root];
+  while (pending.length) {
+    const current = pending.pop()!;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    const object = current instanceof PDFRef ? doc.context.lookup(current) : current;
+    if (current instanceof PDFRef && object instanceof PDFPageLeaf) {
+      if (!kept.has(current)) return true;
+      continue;
+    }
+    if (object instanceof PDFArray) pending.push(...object.asArray());
+    else if (object instanceof PDFDict) {
+      if (object.get(PDFName.of('Type')) === PDFName.of('Pages')) return true;
+      pending.push(...object.values());
+    }
+  }
+  return false;
+}
+
+function hideLinksToDroppedPages(source: PDFDocument, pageIndexes: number[]) {
+  const kept = new Set(pageIndexes.map((index) => source.getPage(index).ref));
+  const restore: (() => void)[] = [];
+  for (const index of new Set(pageIndexes)) {
+    const node = source.getPage(index).node;
+    const annots = node.Annots();
+    if (!annots) continue;
+    const entries = annots.asArray();
+    const valid = entries.filter((entry) => !pointsToDroppedPage(source, entry, kept));
+    if (valid.length === entries.length) continue;
+    const original = node.get(PDFName.of('Annots'));
+    node.set(PDFName.of('Annots'), source.context.obj(valid));
+    restore.push(() => { if (original) node.set(PDFName.of('Annots'), original); });
+  }
+  return () => restore.forEach((undo) => undo());
+}
+
 export async function splitPdf(bytes: Uint8Array, ranges: PageRange[], options: PdfToolOptions = {}): Promise<Uint8Array[]> {
   const source = await loadPdf(bytes, options);
   const outputs: Uint8Array[] = [];
@@ -109,10 +150,15 @@ export async function splitPdf(bytes: Uint8Array, ranges: PageRange[], options: 
     const target = await PDFDocument.create({ updateMetadata: false });
     const copier = PDFObjectCopier.for(source.context, target.context);
     for (const [key, value] of source.catalog.entries()) {
-      if (key !== PDFName.of('Type') && key !== PDFName.of('Pages')) target.catalog.set(key, copier.copy(value));
+      if (key !== PDFName.of('Type') && key !== PDFName.of('Pages') && !pageBoundKeys.has(key.decodeText())) target.catalog.set(key, copier.copy(value));
     }
     if (options.keepAttributes && source.context.trailerInfo.Info) target.context.trailerInfo.Info = copier.copy(source.context.trailerInfo.Info);
-    appendPdfPages(source, target, range.pages);
+    const restoreAnnotations = hideLinksToDroppedPages(source, range.pages);
+    try {
+      appendPdfPages(source, target, range.pages);
+    } finally {
+      restoreAnnotations();
+    }
     const retained = new Set(target.getPages().map(page => page.ref));
     if (target.context.enumerateIndirectObjects().some(([ref, object]) => object instanceof PDFPageLeaf && !retained.has(ref))) {
       throw new PdfToolError('Trang PDF có liên kết đến trang bị bỏ. Hãy tách các trang liên quan vào cùng một tệp.');
@@ -261,7 +307,16 @@ export async function imagesToPdf(pages: RasterPage[], source: Uint8Array | null
 
 export async function zipFiles(files: { name: string; bytes: Uint8Array | string }[]): Promise<Uint8Array> {
   const zip = new JSZip();
-  for (const file of files) zip.file(file.name, file.bytes);
+  const used = new Set<string>();
+  for (const file of files) {
+    const dot = file.name.lastIndexOf('.');
+    const stem = dot > 0 ? file.name.slice(0, dot) : file.name;
+    const extension = dot > 0 ? file.name.slice(dot) : '';
+    let name = file.name;
+    for (let copy = 2; used.has(name.toLowerCase()); copy += 1) name = `${stem} (${copy})${extension}`;
+    used.add(name.toLowerCase());
+    zip.file(name, file.bytes);
+  }
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
@@ -385,7 +440,7 @@ export async function writeProperties(bytes: Uint8Array, properties: PdfProperti
   doc.setTitle(properties.title.trim());
   doc.setAuthor(properties.author.trim());
   doc.setSubject(properties.subject.trim());
-  doc.setKeywords(properties.keywords.split(/[,;\s]+/).filter(Boolean));
+  if (properties.keywords.trim() !== (doc.getKeywords() ?? '').trim()) doc.context.lookup(doc.context.trailerInfo.Info, PDFDict).set(PDFName.of('Keywords'), PDFHexString.fromText(properties.keywords.trim()));
   doc.setModificationDate(new Date());
   return doc.save();
 }

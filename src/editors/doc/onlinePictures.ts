@@ -27,8 +27,9 @@ const stripTags = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&amp;/
 const withoutQuery = (url: string) => url.split('?')[0];
 
 export const sizedUrl = (thumb: string, original: string, width: number) => {
-  if (width <= INSERT_MAX) return withoutQuery(original);
-  return withoutQuery(thumb).replace(/\/\d+px-([^/]+)$/, `/${INSERT_MAX}px-$1`);
+  const source = withoutQuery(original);
+  if (width <= INSERT_MAX) return /\.(tiff?|xcf|djvu?)$/i.test(source) ? withoutQuery(thumb) : source;
+  return withoutQuery(thumb).replace(/([/-])\d+px-([^/]+)$/, `$1${INSERT_MAX}px-$2`);
 };
 
 type ApiPage = { title?: string; index?: number; imageinfo?: { thumburl?: string; url?: string; width?: number; height?: number; descriptionurl?: string; extmetadata?: Record<string, { value?: string }> }[] };

@@ -3,12 +3,13 @@ import type { JSONContent } from '@tiptap/react';
 import { PAGE_SIZES, type PageSettings } from './storage';
 import { currentAuthorName } from './currentAuthor';
 import { conversionNodeText } from './officeConversionDocument';
+import { conversionTableGrid } from './officeConversionTables';
+import { placeTable } from './docExports';
+import { imageToPng } from './imagePng';
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
 
 const nodeText = (node?: JSONContent): string => (node?.text ?? '') + (node?.content ?? []).map(nodeText).join('');
-const CANVAS_SCALE = 2;
-const DEFAULT_SHAPE_SIZE = 300;
 
 const blobToDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
   const reader = new FileReader();
@@ -17,34 +18,21 @@ const blobToDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
   reader.readAsDataURL(blob);
 });
 
-const svgToPng = (src: string, width: number, height: number) => new Promise<string>((resolve, reject) => {
-  const image = new Image();
-  image.onload = () => {
-    const w = width || image.naturalWidth || DEFAULT_SHAPE_SIZE;
-    const h = height || image.naturalHeight || Math.round((w * (image.naturalHeight || 1)) / (image.naturalWidth || 1));
-    const canvas = document.createElement('canvas');
-    canvas.width = w * CANVAS_SCALE;
-    canvas.height = h * CANVAS_SCALE;
-    const context = canvas.getContext('2d');
-    if (!context) return reject(new Error('Không tạo được vùng vẽ.'));
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    resolve(canvas.toDataURL('image/png'));
-  };
-  image.onerror = () => reject(new Error('Không đọc được hình vector.'));
-  image.src = src;
-});
+const pixelSize = (value: unknown) => (/^\d+(\.\d+)?(px)?$/.test(String(value ?? '')) ? Math.round(Number.parseFloat(String(value))) : 0);
 
 export async function resolveImages(json: JSONContent): Promise<JSONContent> {
   if (json.type === 'image') {
     const src = String(json.attrs?.src ?? '');
-    const width = typeof json.attrs?.width === 'number' ? json.attrs.width : 0;
-    const height = typeof json.attrs?.height === 'number' ? json.attrs.height : 0;
+    const width = pixelSize(json.attrs?.width);
+    const height = pixelSize(json.attrs?.height);
     try {
-      if (src.startsWith('data:image/svg')) return { ...json, attrs: { ...json.attrs, src: await svgToPng(src, width, height) } };
+      let data = src;
       if (/^https?:/i.test(src)) {
         const response = await fetch(src);
-        if (response.ok) return { ...json, attrs: { ...json.attrs, src: await blobToDataUrl(await response.blob()) } };
+        if (response.ok) data = await blobToDataUrl(await response.blob());
       }
+      if (/^data:image\/(?:svg|webp|avif)/i.test(data)) data = await imageToPng(data, width, height).catch(() => data);
+      if (data !== src) return { ...json, attrs: { ...json.attrs, src: data } };
     } catch {
       return json;
     }
@@ -70,15 +58,19 @@ export function jsonToText(json: JSONContent): string {
       notes.push(String(node.attrs?.text ?? ''));
       return `[${notes.length}]`;
     }
+    if (node.type === 'equation') return String(node.attrs?.latex ?? '');
+    if (node.type === 'mergeField') return `«${String(node.attrs?.name ?? '')}»`;
     return node.text ?? inline(node.content);
   }).join('');
   const block = (node: JSONContent, indent = ''): string[] => {
     switch (node.type) {
       case 'bulletList': return (node.content ?? []).flatMap((item) => listItem(item, `${indent}• `, `${indent}  `));
-      case 'orderedList': return (node.content ?? []).flatMap((item, i) => listItem(item, `${indent}${i + 1}. `, `${indent}   `));
+      case 'orderedList': return (node.content ?? []).flatMap((item, i) => listItem(item, `${indent}${(Math.floor(Number(node.attrs?.start ?? 1)) || 0) + i}. `, `${indent}   `));
       case 'taskList': return (node.content ?? []).flatMap((item) => listItem(item, `${indent}${item.attrs?.checked ? '[x]' : '[ ]'} `, `${indent}    `));
-      case 'table': return (node.content ?? []).map((row) => (row.content ?? []).map((cell) => conversionNodeText(cell).trim()).join('\t'));
-      case 'codeBlock': return [nodeText(node)];
+      case 'table': return (node.content ?? []).map((row) => (row.content ?? []).map((cell) => (cell.content ?? []).map((child) => block(child).join('\n')).join('\n').trim()).join('\t'));
+      case 'codeBlock': return nodeText(node).split('\n').map((line) => `${indent}${line}`);
+      case 'image':
+      case 'equation': return [`${indent}${inline([node])}`];
       case 'horizontalRule': return ['----------'];
       case 'pageBreak': return ['\f'];
       case 'paragraph':
@@ -88,22 +80,25 @@ export function jsonToText(json: JSONContent): string {
   };
   const listItem = (item: JSONContent, first: string, rest: string) => (item.content ?? []).flatMap((child, i) => {
     const lines = block(child, rest);
-    return i === 0 && lines.length ? [`${first}${lines[0].slice(rest.length)}`, ...lines.slice(1)] : lines;
+    return i === 0 && lines.length ? [`${first}${lines[0].startsWith(rest) ? lines[0].slice(rest.length) : lines[0]}`, ...lines.slice(1)] : lines;
   });
   const body = (json.content ?? []).flatMap((node) => block(node)).join('\n');
   return notes.length ? `${body}\n\n----------\n${notes.map((text, i) => `[${i + 1}] ${text}`).join('\n')}\n` : `${body}\n`;
 }
 
-const tableRows = (table: JSONContent) => (table.content ?? []).map((row) => (row.content ?? []).flatMap((cell) => [conversionNodeText(cell).trim(), ...Array.from({ length: Math.max(0, Number(cell.attrs?.colspan ?? 1) - 1) }, () => '')]));
+const tableRows = (table: JSONContent) => conversionTableGrid(table, undefined, (cell) => conversionNodeText(cell).trim()).rows;
 
 export const tablesOf = (json: JSONContent) => collect(json, 'table').map(tableRows);
 
 const csvCell = (value: string) => (/[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
 export const tableToCsv = (rows: string[][]) => new Blob([`\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
 
-const numericCell = (value: string): string | number => {
-  const normalized = value.replace(/\s/g, '');
-  return /^-?\d+(\.\d+)?$/.test(normalized) ? Number(normalized) : value;
+export const numericCell = (value: string): string | number => {
+  const text = value.trim();
+  if (!/^-?\d+(\.\d+)?$/.test(text) && !/^-?\d{1,3}(\s\d{3})+(\.\d+)?$/.test(text)) return value;
+  const normalized = text.replace(/\s/g, '');
+  if (/^-?0\d/.test(normalized) || normalized.replace(/\D/g, '').replace(/^0+/, '').length > 15) return value;
+  return Number(normalized);
 };
 
 export async function tablesToXlsx(tables: string[][][]): Promise<Blob> {
@@ -119,13 +114,16 @@ export async function tablesToXlsx(tables: string[][][]): Promise<Blob> {
   return new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 
-const TEX_SPECIAL: Record<string, string> = { '\\': '\\textbackslash{}', '{': '\\{', '}': '\\}', $: '\\$', '&': '\\&', '#': '\\#', _: '\\_', '%': '\\%', '~': '\\textasciitilde{}', '^': '\\textasciicircum{}' };
-const texEscape = (text: string) => text.replace(/[\\{}$&#_%~^]/g, (c) => TEX_SPECIAL[c] ?? c);
+const TEX_SPECIAL: Record<string, string> = { '\\': '\\textbackslash{}', '{': '\\{', '}': '\\}', $: '\\$', '&': '\\&', '#': '\\#', _: '\\_', '%': '\\%', '~': '\\textasciitilde{}', '^': '\\textasciicircum{}', '[': '{[}', ']': '{]}' };
+const texUrl = (url: string) => url.replace(/[\\{}^\s]/g, (c) => encodeURIComponent(c)).replace(/[%#&_]/g, '\\$&');
+const texEscape = (text: string) => text.replace(/[\\{}$&#_%~^[\]]/g, (c) => TEX_SPECIAL[c] ?? c);
 const SECTIONS = ['section', 'subsection', 'subsubsection', 'paragraph', 'subparagraph', 'subparagraph'];
 const PX_PER_CM = 96 / 2.54;
 
 export async function exportLatex(json: JSONContent, page: PageSettings, title: string): Promise<{ blob: Blob; extension: 'tex' | 'zip' }> {
   const images: { path: string; base64: string }[] = [];
+  let cellDepth = 0;
+  let enumDepth = 0;
   const wrap = (mark: Mark, text: string) => {
     switch (mark.type) {
       case 'bold': return `\\textbf{${text}}`;
@@ -135,12 +133,12 @@ export async function exportLatex(json: JSONContent, page: PageSettings, title: 
       case 'superscript': return `\\textsuperscript{${text}}`;
       case 'subscript': return `\\textsubscript{${text}}`;
       case 'code': return `\\texttt{${text}}`;
-      case 'link': return `\\href{${texEscape(String(mark.attrs?.href ?? ''))}}{${text}}`;
+      case 'link': return `\\href{${texUrl(String(mark.attrs?.href ?? ''))}}{${text}}`;
       default: return text;
     }
   };
   const inline = (nodes: JSONContent[] = []): string => nodes.map((node) => {
-    if (node.type === 'hardBreak') return '\\\\\n';
+    if (node.type === 'hardBreak') return cellDepth ? '\\newline\n' : '\\\\\n';
     if (node.type === 'footnote') return `\\footnote{${texEscape(String(node.attrs?.text ?? ''))}}`;
     if (node.type === 'equation') return node.attrs?.display ? `\\[${node.attrs?.latex ?? ''}\\]` : `$${node.attrs?.latex ?? ''}$`;
     if (node.type === 'image') {
@@ -151,6 +149,7 @@ export async function exportLatex(json: JSONContent, page: PageSettings, title: 
       const width = typeof node.attrs?.width === 'number' ? `width=${(node.attrs.width / PX_PER_CM).toFixed(2)}cm` : 'width=\\linewidth';
       return `\\includegraphics[${width}]{${path}}`;
     }
+    if (node.type === 'mergeField') return texEscape(`«${String(node.attrs?.name ?? '')}»`);
     if (node.type !== 'text') return inline(node.content);
     return ((node.marks ?? []) as Mark[]).reduce((text, mark) => wrap(mark, text), texEscape(node.text ?? ''));
   }).join('');
@@ -167,17 +166,40 @@ export async function exportLatex(json: JSONContent, page: PageSettings, title: 
         return `${text}\n\n`;
       }
       case 'bulletList': return environment('itemize', (node.content ?? []).map((item) => `\\item ${(item.content ?? []).map(block).join('').trim()}\n`).join(''));
-      case 'orderedList': return environment('enumerate', (node.content ?? []).map((item) => `\\item ${(item.content ?? []).map(block).join('').trim()}\n`).join(''));
+      case 'orderedList': {
+        const start = Math.floor(Number(node.attrs?.start ?? 1)) || 0;
+        const counter = ['enumi', 'enumii', 'enumiii', 'enumiv'][Math.min(3, enumDepth)];
+        enumDepth += 1;
+        const items = (node.content ?? []).map((item) => `\\item ${(item.content ?? []).map(block).join('').trim()}\n`).join('');
+        enumDepth -= 1;
+        return environment('enumerate', `${start !== 1 ? `\\setcounter{${counter}}{${start - 1}}\n` : ''}${items}`);
+      }
       case 'taskList': return environment('itemize', (node.content ?? []).map((item) => `\\item[${item.attrs?.checked ? '$\\boxtimes$' : '$\\square$'}] ${(item.content ?? []).map(block).join('').trim()}\n`).join(''));
       case 'blockquote': return environment('quote', (node.content ?? []).map(block).join(''));
-      case 'codeBlock': return environment('verbatim', `${nodeText(node)}\n`);
+      case 'image':
+      case 'equation': return `${inline([node])}\n\n`;
+      case 'codeBlock':
+        if (cellDepth) return `${nodeText(node).split('\n').map((line) => `\\texttt{${texEscape(line)}}`).join('\\newline\n')}\n\n`;
+        return environment('verbatim', `${nodeText(node)}\n`);
       case 'horizontalRule': return '\\noindent\\rule{\\linewidth}{0.4pt}\n\n';
       case 'pageBreak': return '\\newpage\n\n';
       case 'table': {
-        const rows = node.content ?? [];
-        const count = Math.max(1, ...rows.map((row) => row.content?.length ?? 0));
-        const body = rows.map((row) => `${(row.content ?? []).map((cell) => (cell.content ?? []).map(block).join('').trim()).join(' & ')} \\\\ \\hline\n`).join('');
-        return `\\begin{center}\n\\begin{tabularx}{\\linewidth}{|${'X|'.repeat(count)}}\n\\hline\n${body}\\end{tabularx}\n\\end{center}\n\n`;
+        const grid = placeTable(node);
+        cellDepth += 1;
+        const body = Array.from({ length: grid.rowCount }, (_, r) => {
+          const entries: string[] = [];
+          for (let c = 0; c < grid.columns; c += 1) {
+            const hit = grid.at(r, c);
+            if (hit && !hit.left) continue;
+            const text = hit?.top ? (hit.placed.node.content ?? []).map(block).join('').trim() : '';
+            entries.push(hit && hit.placed.width > 1 ? `\\multicolumn{${hit.placed.width}}{|X|}{${text}}` : text);
+          }
+          return `${entries.join(' & ')} \\\\ \\hline\n`;
+        }).join('');
+        cellDepth -= 1;
+        const nested = cellDepth > 0;
+        if (nested) return `{\\begin{tabularx}{\\linewidth}{|${'X|'.repeat(grid.columns)}}\n\\hline\n${body}\\end{tabularx}}\n\n`;
+        return `\\begin{center}\n\\begin{tabularx}{\\linewidth}{|${'X|'.repeat(grid.columns)}}\n\\hline\n${body}\\end{tabularx}\n\\end{center}\n\n`;
       }
       default: return (node.content ?? []).map(block).join('');
     }
@@ -234,9 +256,11 @@ const imageBlocks = (node: JSONContent): SlideBlock[] => collect(node, 'image').
   return [{ kind: 'image' as const, src, width: Number(img.attrs?.width) || 0, height: Number(img.attrs?.height) || 0 }];
 });
 
+const slideText = (node: JSONContent): string => ['paragraph', 'heading', 'codeBlock'].includes(node.type ?? '') || !node.content?.length ? conversionNodeText(node.type === 'image' ? {} : node) : node.content.map(slideText).filter(Boolean).join('\n');
+
 const listLines = (node: JSONContent, level: number): SlideLine[] => (node.content ?? []).flatMap((item) => (item.content ?? []).flatMap((child) => {
   if (child.type === 'bulletList' || child.type === 'orderedList' || child.type === 'taskList') return listLines(child, level + 1);
-  const text = nodeText(child).trim();
+  const text = slideText(child).trim();
   return text ? [{ text, level, bullet: true, bold: false }] : [];
 }));
 
@@ -247,10 +271,10 @@ const toSections = (json: JSONContent, title: string): SlideSection[] => {
     return sections[sections.length - 1];
   };
   for (const node of json.content ?? []) {
-    const text = nodeText(node).trim();
+    const text = slideText(node).trim();
     const level = Number(node.attrs?.level) || 0;
     if (node.type === 'heading' && level <= 2) {
-      if (text) sections.push({ title: text, blocks: [] });
+      if (text) sections.push({ title: text.replace(/\s*\n\s*/g, ' '), blocks: [] });
     } else if (node.type === 'heading') {
       if (text) addLines(current(), [{ text, level: 0, bullet: false, bold: true }]);
     } else if (node.type === 'bulletList' || node.type === 'orderedList' || node.type === 'taskList') {
