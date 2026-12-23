@@ -69,6 +69,10 @@ export async function convertFile(file: File, target: string, options: Conversio
         input = new File([result.files[0].blob], name, { type: result.files[0].blob.type });
       }
     }
+    if (steps.some(step => step.via !== 'copy' && step.via !== 'package')) {
+      result.files = await Promise.all(result.files.map(async part => /\.(?:doc|dot|ppt|pps|pot|xls|xlt)[xm]$/i.test(part.name)
+        ? { ...part, blob: await (await import('./ooxmlOrder')).orderOfficeFile(part.blob) } : part));
+    }
     result.warnings = [...warnings];
   } catch (error) {
     if (error instanceof Error) {

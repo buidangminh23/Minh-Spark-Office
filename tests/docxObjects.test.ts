@@ -24,7 +24,7 @@ const { shapeScene } = await import('../src/lib/docShapes.ts');
 const { mergeDocument, stampDocBlocks } = await import('../src/lib/docxPreserve.ts');
 const { shapesAsPictures } = await import('../src/lib/docShapePictures.ts');
 const { chartInfo } = await import('../src/lib/docxChart.ts');
-const { chartProblem: problemOf, chartTable, chartWorkbook, draftFromTable, writeChart: writtenChart } = await import('../src/lib/docxChartEdit.ts');
+const { chartCountsByFormula, chartProblem: problemOf, chartTable, chartWorkbook, draftFromTable, writeChart: writtenChart } = await import('../src/lib/docxChartEdit.ts');
 const { openChartBook } = await import('../src/lib/docxChartBook.ts');
 const { dateSerial, dateText, isDateFormat } = await import('../src/lib/docxChartDates.ts');
 const { chartNumber } = await import('../src/editors/doc/insertCharts.ts');
@@ -424,6 +424,41 @@ test('edits go to every place of the workbook that feeds the chart, or are refus
   assert.match(await bookFile(summed, 'xl/workbook.xml'), /<\/sheets><calcPr fullCalcOnLoad="1"\/>/);
   const loose = await load(oneChart({ chart: CHART.replace(/<c:externalData.*<\/c:externalData>/, '') }));
   assert.equal(chartInfo(await writeChart(loose.object, firstValue(loose.draft, '12')))!.draft.values[0][0], '12');
+});
+
+test('charted formulas become numbers only when the user asks for it', async () => {
+  const chained = async (book: JSZip, cells: string) => {
+    book.file('xl/calcChain.xml', `<calcChain xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${cells}</calcChain>`);
+    await replaced(book, 'xl/_rels/workbook.xml.rels', (xml) => xml.replace('</Relationships>', '<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain" Target="calcChain.xml"/></Relationships>'));
+    await replaced(book, '[Content_Types].xml', (xml) => xml.replace('</Types>', '<Override PartName="/xl/calcChain.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"/></Types>'));
+  };
+  const cases: [string, (xml: string) => string, RegExp[]][] = [
+    ['single formulas', (xml) => xml.replace('<c r="B3"><v>', '<c r="B3"><f>B2*2</f><v>').replace('<c r="B4"><v>', '<c r="B4" cm="1"><f>B3+1</f><v>'), [/<c r="B2"><v>11<\/v><\/c>/, /<c r="B3"><v>[\d.]+<\/v>/, /<c r="B4"><v>[\d.]+<\/v>/]],
+    ['an array formula', (xml) => xml.replace('<c r="B2"><v>', '<c r="B2"><f t="array" ref="B2:B4">C2:C4</f><v>'), [/<c r="B2"><v>11<\/v><\/c>/]],
+    ['shared formulas with a follower outside the chart', (xml) => xml.replace('<c r="B2"><v>', '<c r="B2"><f t="shared" ref="B2:B9" si="0">C2&amp;"&lt;"</f><v>').replace('<c r="B3"><v>', '<c r="B3"><f t="shared" si="0"/><v>').replace('</row></sheetData>', '</row><row r="9"><c r="B9"><f t="shared" si="0"/><v>1</v></c></row></sheetData>'), [/<c r="B9"><f>C9&amp;(?:"|&quot;)&lt;(?:"|&quot;)<\/f><v>1<\/v>/]],
+  ];
+  for (const [name, change, expected] of cases) {
+    const object = await chartOf(await withBook(async (book) => { await replaced(book, SHEET1, change); await chained(book, '<c r="B2" i="1"/>'); }));
+    const book = await openChartBook(chartWorkbook(object));
+    const { draft } = chartInfo(object)!;
+    const next = firstValue(draft, '11');
+    assert.equal(chartCountsByFormula(object, book), true, name);
+    assert.match(problemOf(object, next, book) ?? '', /công thức/, name);
+    assert.equal(problemOf(object, next, book, true), null, name);
+    const written = await writtenChart(object, next, book, true);
+    const xml = await bookFile(written, SHEET1);
+    for (const pattern of expected) assert.match(xml, pattern, name);
+    assert.doesNotMatch(xml.replace(/<row r="9">.*?<\/row>/s, ''), /<f\b|cm=/, name);
+    assert.deepEqual(chartInfo(written)!.draft, next, name);
+    const archive = await JSZip.loadAsync(written.parts.find((item) => item.binary)!.data, { base64: true });
+    assert.equal(archive.file('xl/calcChain.xml'), null, name);
+    for (const path of ['[Content_Types].xml', 'xl/_rels/workbook.xml.rels']) assert.doesNotMatch(await archive.file(path)!.async('string'), /calcChain/, name);
+    assert.equal(chartCountsByFormula(written, await openChartBook(chartWorkbook(written))), false, name);
+    const titled = await writtenChart(object, { ...draft, title: 'Only the title' }, book, true);
+    assert.deepEqual(titled.parts.filter((item) => item.binary), object.parts.filter((item) => item.binary), name);
+  }
+  const plain = await chartOf(await oneChart());
+  assert.equal(chartCountsByFormula(plain, await openChartBook(chartWorkbook(plain))), false);
 });
 
 test('a sheet name with an apostrophe is found', async () => {

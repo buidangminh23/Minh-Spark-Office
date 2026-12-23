@@ -352,5 +352,5 @@ export async function exportPptx(json: JSONContent, page: PageSettings, title: s
       }
     }
   }
-  return (await deck.write({ outputType: 'blob' })) as Blob;
+  return (await import('./ooxmlOrder')).orderOfficeFile((await deck.write({ outputType: 'blob' })) as Blob);
 }
