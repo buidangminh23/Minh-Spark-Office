@@ -1,3 +1,5 @@
+import { shellWindow } from '../shellWindow';
+
 export type AppLanguage = 'vi' | 'en';
 
 const STORAGE_KEY = 'minh-office-language';
@@ -16,7 +18,7 @@ export function setLanguage(language: AppLanguage) {
   } catch {
     return;
   }
-  window.location.reload();
+  shellWindow().location.reload();
 }
 
 export async function startInterfaceLanguage() {

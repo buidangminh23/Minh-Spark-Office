@@ -1,6 +1,6 @@
 import type { PresentationData } from '../slideTypes';
 import type { SlideContent } from '../storage';
-import { baseSlide, countAnimations, foldSlide, hasAnyLink, slideText } from './pptHelpers';
+import { baseSlide, bestFooterMatch, countAnimations, foldSlide, hasAnyLink, headerFooterScopes, slideText } from './pptHelpers';
 import type { MosPptProject } from './types';
 
 function buildEdtechStarter(): SlideContent {
@@ -210,11 +210,7 @@ export const MOS_PPT_ASSOCIATE_PROJECTS: MosPptProject[] = [
         hint: 'Mở hộp thoại Đầu trang & Chân trang (thẻ Chèn) hoặc Slide Master (thẻ Xem), bật Số trang chiếu và nhập “Office 23 MOS” vào ô Chân trang.',
         points: 20,
         check: (content) => {
-          const hf = content.presentation.headerFooter;
-          const sm = content.presentation.slideMaster;
-          const numOk = Boolean(hf?.showSlideNumber || (sm?.enabled && sm?.showSlideNumber));
-          const footerText = hf?.showFooter ? (hf.footerText ?? '') : sm?.enabled ? (sm.footerText ?? '') : (hf?.footerText ?? sm?.footerText ?? '');
-          const footerOk = foldSlide(footerText).includes('office 23 mos');
+          const { footerText, footerOk, numberOk: numOk } = bestFooterMatch(content.presentation, 'Office 23 MOS');
           if (numOk && footerOk) return { passed: true, detail: `Đã bật số trang và chân trang “${footerText}”.` };
           const issues: string[] = [];
           if (!numOk) issues.push('chưa bật Số trang chiếu');
@@ -525,7 +521,8 @@ export const MOS_PPT_ASSOCIATE_PROJECTS: MosPptProject[] = [
         hint: 'Mở hộp thoại Đầu trang & Chân trang (thẻ Chèn), bật Ngày giờ và bật tuỳ chọn Không hiển thị trên trang tiêu đề rồi lưu.',
         points: 20,
         check: (content) => {
-          const hf = content.presentation.headerFooter;
+          const scopes = headerFooterScopes(content.presentation);
+          const hf = scopes.find((item) => item.showDate && item.hideOnTitle) ?? scopes.find((item) => item.showDate || item.hideOnTitle);
           if (hf?.showDate && hf?.hideOnTitle) return { passed: true, detail: 'Đã bật ngày giờ và ẩn đầu/chân trang trên trang tiêu đề.' };
           const issues: string[] = [];
           if (!hf?.showDate) issues.push('chưa bật Ngày giờ');
@@ -739,10 +736,8 @@ export const MOS_PPT_ASSOCIATE_PROJECTS: MosPptProject[] = [
         hint: 'Mở Đầu trang & Chân trang, bật Chân trang và nhập “Khóa 2026” rồi bấm Áp dụng cho tất cả.',
         points: 20,
         check: (content) => {
-          const hf = content.presentation.headerFooter;
-          const sm = content.presentation.slideMaster;
-          const text = hf?.showFooter ? (hf.footerText ?? '') : sm?.enabled ? (sm.footerText ?? '') : (hf?.footerText ?? sm?.footerText ?? '');
-          return foldSlide(text).includes('khoa 2026')
+          const { footerText: text, footerOk } = bestFooterMatch(content.presentation, 'Khóa 2026', false);
+          return footerOk
             ? { passed: true, detail: `Đã thiết lập chân trang “${text}”.` }
             : { passed: false, detail: 'Chân trang hiện chưa chứa cụm từ “Khóa 2026”.' };
         },

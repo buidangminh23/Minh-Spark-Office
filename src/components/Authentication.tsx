@@ -4,6 +4,7 @@ import { authenticationError, authConfigured, initializeAuthentication, isTouchB
 import { CheckCircle2, Cloud, Loader2, Lock, MonitorSmartphone, X } from 'lucide-react';
 import { isDesktop } from '../lib/desktop';
 import { beginDesktopLogin } from '../lib/desktopLogin';
+import { saveAllOpenDocuments } from '../lib/documentTabs';
 
 type Account = {
   user: User | null;
@@ -165,6 +166,10 @@ export function Authentication({ children }: { children: (user: User | null, ses
     setPending(true);
     setError('');
     try {
+      if (!(await saveAllOpenDocuments())) {
+        setError('Chưa lưu được tài liệu đang mở nên chưa đăng xuất. Hãy lưu lại rồi thử lại.');
+        return;
+      }
       await signOut(authRef.current);
     } catch {
       setError('Chưa đăng xuất được. Vui lòng thử lại.');

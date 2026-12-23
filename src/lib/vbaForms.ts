@@ -49,6 +49,14 @@ export interface VbaFormControlDef {
   backColor?: number;
   font?: VbaFormFont;
   textAlign?: number;
+  min?: number;
+  max?: number;
+  smallChange?: number;
+  largeChange?: number;
+  maxLength?: number;
+  columnCount?: number;
+  boundColumn?: number;
+  multiSelect?: number;
   children?: VbaFormControlDef[];
 }
 
@@ -150,23 +158,18 @@ function readBlock(reader: Reader, mask: bigint, fields: Field[], base: number):
   return out;
 }
 
-function decodeString(bytes: Uint8Array, compressed: boolean, codePage: number): string {
+function decodeString(bytes: Uint8Array, compressed: boolean): string {
   if (!compressed) return new TextDecoder('utf-16le').decode(bytes);
-  const label = codePage === 65001 ? 'utf-8' : `windows-${codePage}`;
-  try {
-    return new TextDecoder(label).decode(bytes);
-  } catch {
-    return String.fromCharCode(...bytes);
-  }
+  return Array.from(bytes, (byte) => String.fromCharCode(byte)).join('');
 }
 
-function readString(reader: Reader, count: number | undefined, base: number, codePage: number): string | undefined {
+function readString(reader: Reader, count: number | undefined, base: number): string | undefined {
   if (count === undefined) return undefined;
   const length = count & 0x7fffffff;
   const bytes = reader.bytes.subarray(reader.pos, reader.pos + length);
   reader.skip(length);
   reader.align(4, base);
-  return decodeString(bytes, (count & 0x80000000) !== 0, codePage);
+  return decodeString(bytes, (count & 0x80000000) !== 0);
 }
 
 function readSize(reader: Reader, present: boolean, base: number): { width: number; height: number } | null {
@@ -181,7 +184,7 @@ function skipPicture(reader: Reader) {
   reader.skip(reader.u32());
 }
 
-function readTextProps(reader: Reader, codePage: number): { font: VbaFormFont; textAlign?: number } {
+function readTextProps(reader: Reader): { font: VbaFormFont; textAlign?: number } {
   if (reader.remaining < 4) return { font: {} };
   const start = reader.pos;
   reader.skip(2);
@@ -197,7 +200,7 @@ function readTextProps(reader: Reader, codePage: number): { font: VbaFormFont; t
     [6, 1, 'align'],
     [7, 2, 'weight'],
   ], start);
-  const name = readString(reader, block.name, start, codePage);
+  const name = readString(reader, block.name, start);
   reader.pos = end;
   const effects = block.effects ?? 0;
   return {
@@ -250,7 +253,10 @@ interface Site {
   rowSource?: string;
 }
 
+type ControlLimits = Pick<VbaFormControlDef, 'min' | 'max' | 'smallChange' | 'largeChange' | 'maxLength' | 'columnCount' | 'boundColumn' | 'multiSelect'>;
+
 interface ControlData {
+  limits?: ControlLimits;
   caption?: string;
   value?: string;
   groupName?: string;
@@ -272,32 +278,32 @@ function readControlHeader(reader: Reader, maskBytes: 4 | 8): { start: number; e
   return { start, end: start + 4 + size, mask };
 }
 
-function readCaptioned(reader: Reader, fields: Field[], codePage: number, pictureFirst: boolean): ControlData {
+function readCaptioned(reader: Reader, fields: Field[], pictureFirst: boolean): ControlData {
   const { start, end, mask } = readControlHeader(reader, 4);
   const block = readBlock(reader, mask, fields, start);
-  const caption = readString(reader, block.caption, start, codePage);
+  const caption = readString(reader, block.caption, start);
   const size = readSize(reader, hasBit(mask, 5), start);
   reader.pos = end;
   const pictureBit = fields.find((field) => field[2] === 'picture')![0];
   const iconBit = fields.find((field) => field[2] === 'mouseicon')![0];
   const pictures = pictureFirst ? [pictureBit, iconBit] : [iconBit, pictureBit];
   for (const bit of pictures) if (hasBit(mask, bit)) skipPicture(reader);
-  const text = readTextProps(reader, codePage);
+  const text = readTextProps(reader);
   return { caption, size, bits: block.bits, fore: block.fore, back: block.back, font: text.font, textAlign: text.textAlign };
 }
 
-function readMorph(reader: Reader, codePage: number): ControlData {
+function readMorph(reader: Reader): ControlData {
   const { start, end, mask } = readControlHeader(reader, 8);
   const block = readBlock(reader, mask, MORPH_FIELDS, start);
   const size = readSize(reader, hasBit(mask, 8), start);
-  const value = readString(reader, block.value, start, codePage);
-  const caption = readString(reader, block.caption, start, codePage);
-  const groupName = readString(reader, block.group, start, codePage);
+  const value = readString(reader, block.value, start);
+  const caption = readString(reader, block.caption, start);
+  const groupName = readString(reader, block.group, start);
   reader.pos = end;
   if (hasBit(mask, 27)) skipPicture(reader);
   if (hasBit(mask, 28)) skipPicture(reader);
-  const text = readTextProps(reader, codePage);
-  return { caption, value, groupName, size, bits: block.bits, display: block.display, fore: block.fore, back: block.back, password: block.password, font: text.font, textAlign: text.textAlign };
+  const text = readTextProps(reader);
+  return { caption, value, groupName, size, bits: block.bits, display: block.display, fore: block.fore, back: block.back, password: block.password, font: text.font, textAlign: text.textAlign, limits: { maxLength: block.maxlen, columnCount: block.columns === 0xffff ? undefined : block.columns, boundColumn: block.bound, multiSelect: block.multiselect } };
 }
 
 const SPIN_FIELDS: Field[] = [
@@ -317,15 +323,16 @@ function readSized(reader: Reader, fields: Field[], sizeBit: number): ControlDat
   const block = readBlock(reader, mask, fields, start);
   const size = readSize(reader, hasBit(mask, sizeBit), start);
   const value = block.position === undefined ? undefined : String(block.position | 0);
-  return { size, bits: block.bits, back: block.back, fore: block.fore, value };
+  const signed = (key: string) => (block[key] === undefined ? undefined : block[key] | 0);
+  return { size, bits: block.bits, back: block.back, fore: block.fore, value, limits: { min: signed('min'), max: signed('max'), smallChange: signed('small'), largeChange: signed('large') } };
 }
 
-function readControlData(bytes: Uint8Array, type: VbaFormControlType, codePage: number): ControlData {
+function readControlData(bytes: Uint8Array, type: VbaFormControlType): ControlData {
   const reader = new Reader(bytes);
   try {
-    if (type === 'label') return readCaptioned(reader, LABEL_FIELDS, codePage, true);
-    if (type === 'commandbutton') return readCaptioned(reader, BUTTON_FIELDS, codePage, true);
-    if (['textbox', 'combobox', 'listbox', 'checkbox', 'optionbutton', 'togglebutton'].includes(type)) return readMorph(reader, codePage);
+    if (type === 'label') return readCaptioned(reader, LABEL_FIELDS, true);
+    if (type === 'commandbutton') return readCaptioned(reader, BUTTON_FIELDS, true);
+    if (['textbox', 'combobox', 'listbox', 'checkbox', 'optionbutton', 'togglebutton'].includes(type)) return readMorph(reader);
     if (type === 'spinbutton') return readSized(reader, SPIN_FIELDS, 3);
     if (type === 'scrollbar') return readSized(reader, SCROLL_FIELDS, 3);
     if (type === 'image') return readSized(reader, IMAGE_FIELDS, 9);
@@ -342,14 +349,14 @@ interface FormHeader {
   sites: Site[];
 }
 
-function readFormControl(bytes: Uint8Array, codePage: number): FormHeader {
+function readFormControl(bytes: Uint8Array): FormHeader {
   const reader = new Reader(bytes);
   const { start, end, mask } = readControlHeader(reader, 4);
   const block = readBlock(reader, mask, FORM_FIELDS, start);
   const size = readSize(reader, hasBit(mask, 10), start);
   if (hasBit(mask, 11)) reader.skip(8);
   if (hasBit(mask, 12)) reader.skip(8);
-  const caption = readString(reader, block.caption, start, codePage);
+  const caption = readString(reader, block.caption, start);
   reader.pos = end;
   if (hasBit(mask, 15)) skipPicture(reader);
   if (hasBit(mask, 20)) {
@@ -385,19 +392,19 @@ function readFormControl(bytes: Uint8Array, codePage: number): FormHeader {
   }
   reader.align(4, depthStart);
   const sites: Site[] = [];
-  for (let index = 0; index < siteCount; index++) sites.push(readSite(reader, codePage));
+  for (let index = 0; index < siteCount; index++) sites.push(readSite(reader));
   return { caption, size, back: block.back, sites };
 }
 
-function readSite(reader: Reader, codePage: number): Site {
+function readSite(reader: Reader): Site {
   const start = reader.pos;
   reader.skip(2);
   const size = reader.u16();
   const end = start + 4 + size;
   const mask = BigInt(reader.u32());
   const block = readBlock(reader, mask, SITE_FIELDS, start);
-  const name = readString(reader, block.name, start, codePage) ?? '';
-  const tag = readString(reader, block.tag, start, codePage);
+  const name = readString(reader, block.name, start) ?? '';
+  const tag = readString(reader, block.tag, start);
   let left = 0;
   let top = 0;
   if (hasBit(mask, 8)) {
@@ -405,10 +412,10 @@ function readSite(reader: Reader, codePage: number): Site {
     left = toPoints(reader.i32());
     top = toPoints(reader.i32());
   }
-  const tip = readString(reader, block.tip, start, codePage);
-  readString(reader, block.lickey, start, codePage);
-  const controlSource = readString(reader, block.controlsource, start, codePage);
-  const rowSource = readString(reader, block.rowsource, start, codePage);
+  const tip = readString(reader, block.tip, start);
+  readString(reader, block.lickey, start);
+  const controlSource = readString(reader, block.controlsource, start);
+  const rowSource = readString(reader, block.rowsource, start);
   reader.pos = end;
   return {
     name,
@@ -443,10 +450,10 @@ const DEFAULT_SIZES: Partial<Record<VbaFormControlType, [number, number]>> = {
   tabstrip: [200, 150],
 };
 
-function readContainer(read: FormStreamReader, path: string, codePage: number): FormHeader & { controls: VbaFormControlDef[] } {
+function readContainer(read: FormStreamReader, path: string): FormHeader & { controls: VbaFormControlDef[] } {
   const fBytes = read(`${path}/f`);
   if (!fBytes) return { size: null, sites: [], controls: [] };
-  const header = readFormControl(fBytes, codePage);
+  const header = readFormControl(fBytes);
   const oBytes = read(`${path}/o`) ?? new Uint8Array();
   let offset = 0;
   const controls: VbaFormControlDef[] = [];
@@ -454,13 +461,13 @@ function readContainer(read: FormStreamReader, path: string, codePage: number): 
     let type = CLSID_TYPES[site.clsid] ?? 'unknown';
     const slice = oBytes.subarray(offset, offset + site.streamSize);
     offset += site.streamSize;
-    const data = site.streamSize ? readControlData(slice, type, codePage) : { size: null };
+    const data = site.streamSize ? readControlData(slice, type) : { size: null };
     if (data.display && DISPLAY_STYLES[data.display] && type !== 'label' && type !== 'commandbutton') type = DISPLAY_STYLES[data.display];
     let children: VbaFormControlDef[] | undefined;
     let size = data.size;
     let caption = data.caption;
     if (type === 'frame' || type === 'multipage') {
-      const child = readContainer(read, `${path}/i${String(site.id).padStart(2, '0')}`, codePage);
+      const child = readContainer(read, `${path}/i${String(site.id).padStart(2, '0')}`);
       children = child.controls;
       size = size ?? child.size;
       caption = caption ?? child.caption;
@@ -494,6 +501,7 @@ function readContainer(read: FormStreamReader, path: string, codePage: number): 
       backColor: data.back,
       font: data.font,
       textAlign: data.textAlign,
+      ...data.limits,
       children,
     });
   });
@@ -501,7 +509,13 @@ function readContainer(read: FormStreamReader, path: string, codePage: number): 
 }
 
 export function parseVbFrame(text: string): { caption?: string; width?: number; height?: number; startUpPosition?: number } {
-  const value = (key: string) => text.match(new RegExp(`^\\s*${key}\\s*=\\s*(.+?)\\s*(?:'.*)?$`, 'im'))?.[1];
+  const value = (key: string) => {
+    const rest = new RegExp(`^\\s*${key}\\s*=\\s*(.*)$`, 'im').exec(text)?.[1]?.trim();
+    if (rest === undefined || rest === '') return undefined;
+    if (!rest.startsWith('"')) return rest.replace(/\s*'.*$/, '').trim() || undefined;
+    const quoted = /^"((?:[^"]|"")*)"/.exec(rest);
+    return quoted ? `"${quoted[1]}"` : rest;
+  };
   const caption = value('Caption');
   const width = Number(value('ClientWidth'));
   const height = Number(value('ClientHeight'));
@@ -514,8 +528,8 @@ export function parseVbFrame(text: string): { caption?: string; width?: number; 
   };
 }
 
-export function readUserForm(name: string, read: FormStreamReader, codePage: number, decodeFrame: (bytes: Uint8Array) => string): VbaUserFormDef | null {
-  const container = readContainer(read, `/${name}`, codePage);
+export function readUserForm(name: string, read: FormStreamReader, decodeFrame: (bytes: Uint8Array) => string): VbaUserFormDef | null {
+  const container = readContainer(read, `/${name}`);
   const frameBytes = read(`/${name}/\u0003VBFrame`);
   const frame = frameBytes ? parseVbFrame(decodeFrame(frameBytes)) : {};
   if (!container.controls.length && !frameBytes) return null;

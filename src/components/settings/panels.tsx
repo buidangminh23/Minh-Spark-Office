@@ -10,6 +10,8 @@ import { openDraftImport, useWorkspaceSync } from '../WorkspaceStatus';
 import { SYNC_DETAIL, SYNC_SHORT } from '../HomeParts';
 import { getLanguage, setLanguage, type AppLanguage } from '../../lib/i18n/language';
 import { isDesktop } from '../../lib/desktop';
+import { saveAllOpenDocuments } from '../../lib/documentTabs';
+import { useUi } from '../ui';
 import { DEFAULT_PAGE_KEY } from '../../lib/storage';
 import { FONT_CATALOG } from '../../editors/doc/fonts';
 import { AUTOCORRECT_KEY, loadAutoCorrect, type AutoCorrectEntry } from '../../editors/doc/extView';
@@ -19,7 +21,9 @@ import {
 } from '../../lib/appSettings';
 import { QAT_LABELS } from '../../lib/appSettingsMeta';
 import { Check, Select, Toggle } from './controls';
-import { AUTO_UPDATE_KEY, HELP_URL, SettingsActionsContext, UPDATE_EVENTS } from './settingsShared';
+import { HELP_URL, SettingsActionsContext, UPDATE_EVENTS } from './settingsShared';
+import { autoUpdateEnabled, resetAllPreferences, setAutoUpdate } from '../../lib/settings/resetPreferences';
+import { shellWindow } from '../../lib/shellWindow';
 import { updateNeedsAttention, updaterLabel, useUpdaterStatus } from '../../lib/updaterStatus';
 
 const YEAR = new Date().getFullYear();
@@ -70,10 +74,19 @@ const LANGUAGES: Array<[AppLanguage, string]> = [['vi', 'Tiếng Việt'], ['en'
 
 export function LanguagePanel() {
   const language = getLanguage();
+  const ui = useUi();
+  const change = async (code: AppLanguage) => {
+    if (code === language) return;
+    if (!(await saveAllOpenDocuments())) {
+      ui.toast('Chưa lưu được tài liệu đang mở nên chưa đổi ngôn ngữ. Hãy lưu lại rồi thử lại.', true);
+      return;
+    }
+    setLanguage(code);
+  };
   return (
     <div className="st-buttons" data-no-translate>
       {LANGUAGES.map(([code, label]) => (
-        <button key={code} type="button" className={`st-btn${language === code ? ' is-primary' : ''}`} aria-pressed={language === code} onClick={() => language !== code && setLanguage(code)}>
+        <button key={code} type="button" className={`st-btn${language === code ? ' is-primary' : ''}`} aria-pressed={language === code} onClick={() => void change(code)}>
           {language === code ? <CheckIcon size={16} /> : <Languages size={16} />}{label}
         </button>
       ))}
@@ -287,7 +300,7 @@ export function ResetPanel() {
     <div className="st-buttons">
       <span className="st-row-hint">Đặt lại mọi cài đặt? Tài liệu không bị ảnh hưởng.</span>
       <button type="button" className="st-btn" onClick={() => setAsked(false)}>Huỷ</button>
-      <button type="button" className="st-btn is-danger" onClick={() => { resetSettings(); setAsked(false); }}><RotateCcw size={16} />Đặt lại</button>
+      <button type="button" className="st-btn is-danger" onClick={() => { resetAllPreferences(); setAsked(false); }}><RotateCcw size={16} />Đặt lại</button>
     </div>
   ) : (
     <button type="button" className="st-btn" onClick={() => setAsked(true)}><RotateCcw size={16} />Đặt lại cài đặt về mặc định</button>
@@ -327,7 +340,15 @@ export function HelpPanel() {
 
 export function UpdatePanel() {
   const status = useUpdaterStatus();
-  const [automatic, setAutomatic] = useState(() => localStorage.getItem(AUTO_UPDATE_KEY) !== 'false');
+  const [automatic, setAutomatic] = useState(autoUpdateEnabled);
+  useEffect(() => {
+    const shell = shellWindow();
+    const changed = (event: Event) => setAutomatic(Boolean((event as CustomEvent<boolean>).detail));
+    const release = () => shell.removeEventListener(UPDATE_EVENTS.auto, changed);
+    shell.addEventListener(UPDATE_EVENTS.auto, changed);
+    window.addEventListener('pagehide', release, { once: true });
+    return () => { window.removeEventListener('pagehide', release); release(); };
+  }, []);
   if (!isDesktop()) {
     return (
       <>
@@ -345,16 +366,12 @@ export function UpdatePanel() {
   return (
     <>
       <Row label={updaterLabel(status)} hint={status.version ? `Đang dùng phiên bản ${status.version}` : undefined}>
-        <button type="button" className={`st-btn${updateNeedsAttention(status.phase) ? ' is-primary' : ''}`} disabled={busy} onClick={() => window.dispatchEvent(new Event(UPDATE_EVENTS.check))}>
+        <button type="button" className={`st-btn${updateNeedsAttention(status.phase) ? ' is-primary' : ''}`} disabled={busy} onClick={() => shellWindow().dispatchEvent(new Event(UPDATE_EVENTS.check))}>
           <RefreshCw size={16} className={busy ? 'st-spin' : undefined} />{action}
         </button>
       </Row>
       <Row label="Tự động cập nhật" hint="Tải và cài bản mới để app luôn giống bản web.">
-        <Toggle label="Tự động cập nhật" checked={automatic} onChange={(value) => {
-          setAutomatic(value);
-          localStorage.setItem(AUTO_UPDATE_KEY, String(value));
-          window.dispatchEvent(new CustomEvent(UPDATE_EVENTS.auto, { detail: value }));
-        }} />
+        <Toggle label="Tự động cập nhật" checked={automatic} onChange={setAutoUpdate} />
       </Row>
     </>
   );

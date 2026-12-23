@@ -9,9 +9,11 @@ import { suiteFavicons, suiteLogos } from '../lib/suiteBranding';
 import { useDocumentCloser } from '../lib/documentCloser';
 import { printFrameDocument } from '../lib/print/tabPrint';
 import { getSettings } from '../lib/appSettings';
+import { EXIT_SAVE_TIMEOUT_MS, withTimeout } from '../lib/desktopClose';
 import { restoredSharedMeta } from '../lib/live/sharedTabs';
 import { announceShareFile, settleWithin } from '../lib/teamShare';
 import {
+  clearRequestedTab,
   cycleTarget,
   frameShowsTab,
   gotoTarget,
@@ -19,6 +21,9 @@ import {
   shortcutPlatform,
   tabModifierLabel,
   readTabSession,
+  requestedTabId,
+  restoredActiveTab,
+  saveTabFrames,
   tabFrameUrl,
   tabFromMeta,
   withTab,
@@ -75,18 +80,20 @@ function useTabState(uid: string | null, ready: boolean) {
   const storage = useWorkspace();
   const [state, setState] = useState<TabState>({ tabs: [], active: null });
   const [restoredFor, setRestoredFor] = useState<string | null | undefined>(undefined);
+  const [requested, setRequested] = useState(() => requestedTabId());
   useEffect(() => {
     if (!ready) return;
     let alive = true;
     const session = readTabSession(uid);
+    if (requested && !session.ids.includes(requested)) session.ids.push(requested);
     void storage.listFiles().then((files) => {
       if (!alive) return;
       const live = new Map(files.filter((file) => !file.deletedAt).map((file) => [file.id, file]));
       const tabs = session.ids.flatMap((id) => { const meta = live.get(id) ?? restoredSharedMeta(id); return meta ? [tabFromMeta(meta)] : []; });
       const known = (id: string) => live.has(id) || Boolean(restoredSharedMeta(id));
-      const active = session.active && known(session.active) && !startOnHome() ? session.active : null;
+      const active = restoredActiveTab({ requested, stored: session.active, home: startOnHome, known });
       setState((current) => ({ tabs: tabs.reduce(withTab, current.tabs), active: current.active ?? active }));
-    }).catch(() => undefined).finally(() => { if (alive) setRestoredFor(uid); });
+    }).catch(() => undefined).finally(() => { if (alive) { clearRequestedTab(); setRequested(null); setRestoredFor(uid); } });
     return () => { alive = false; };
   }, [ready, uid, storage]);
   useEffect(() => {
@@ -198,7 +205,7 @@ export function DocumentTabs({ onEditing, children }: { onEditing: (editing: boo
   };
   const close = async (id: string) => {
     const api = apis.current.get(id);
-    if (api && !(await api.save().catch(() => false))) { toast(SAVE_FAILED, true); return false; }
+    if (api && !(await withTimeout(api.save(), EXIT_SAVE_TIMEOUT_MS, false))) { toast(SAVE_FAILED, true); return false; }
     drop(id);
     closed.current = [...closed.current.filter((item) => item !== id), id].slice(-CLOSED_HISTORY);
     return true;
@@ -209,10 +216,10 @@ export function DocumentTabs({ onEditing, children }: { onEditing: (editing: boo
     const id = closed.current.pop();
     if (!id) return false;
     void storage.listFiles().then((files) => {
-      const meta = files.find((file) => file.id === id && !file.deletedAt);
+      const meta = files.find((file) => file.id === id && !file.deletedAt) ?? restoredSharedMeta(id);
       if (meta) open(meta);
       else toast(REOPEN_FAILED, true);
-    });
+    }).catch(() => toast(REOPEN_FAILED, true));
     return true;
   };
   const runCommand = (command: TabCommand) => {
@@ -239,8 +246,9 @@ export function DocumentTabs({ onEditing, children }: { onEditing: (editing: boo
   };
   const select = (id: string | null) => setState((current) => ({ ...current, active: id }));
 
-  const actions = useRef({ open, close, drop, select, toast, runCommand });
-  actions.current = { open, close, drop, select, toast, runCommand };
+  const saveAllTabs = () => saveTabFrames(latest.current.tabs.map((tab) => tab.id), (id) => apis.current.get(id));
+  const actions = useRef({ open, close, drop, select, toast, runCommand, saveAllTabs });
+  actions.current = { open, close, drop, select, toast, runCommand, saveAllTabs };
 
   useEffect(() => {
     const host: TabHost = {
@@ -253,6 +261,7 @@ export function DocumentTabs({ onEditing, children }: { onEditing: (editing: boo
       open: (meta, content) => actions.current.open(meta, content),
       showHome: () => actions.current.select(null),
       command: (command) => actions.current.runCommand(command),
+      saveAll: () => actions.current.saveAllTabs(),
       fail(id, message) { actions.current.toast(message, true); actions.current.drop(id); },
       updateMeta(meta) {
         setState((current) => (current.tabs.some((tab) => tab.id === meta.id) ? { ...current, tabs: withTab(current.tabs, tabFromMeta(meta)) } : current));
@@ -283,7 +292,7 @@ export function DocumentTabs({ onEditing, children }: { onEditing: (editing: boo
       void storage.listFiles().then((files) => {
         const meta = files.find((file) => file.id === id && !file.deletedAt);
         if (meta) actions.current.open(meta);
-      });
+      }).catch((error: unknown) => console.error('Saved document could not be opened', error));
     };
     window.addEventListener('office-open-saved', opened);
     return () => window.removeEventListener('office-open-saved', opened);
@@ -304,10 +313,7 @@ export function DocumentTabs({ onEditing, children }: { onEditing: (editing: boo
   }, [state.active]);
 
   useDocumentCloser(async (closeAll) => {
-    for (const tab of latest.current.tabs) {
-      const api = apis.current.get(tab.id);
-      if (api && !(await api.save().catch(() => false))) return false;
-    }
+    if (!(await saveAllTabs())) return false;
     if (closeAll) setState({ tabs: [], active: null });
     return true;
   });

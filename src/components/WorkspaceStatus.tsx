@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { createDraftWorkspaceStorage, useWorkspace, type FileMeta } from '../lib/storage';
+import { copySourceFile } from '../lib/sourceFiles';
 import { syncedWorkspace } from '../lib/workspaces';
 import { tabFrameId, tabHost } from '../lib/documentTabs';
 import { useAccount } from './Authentication';
@@ -40,6 +41,7 @@ export function WorkspaceStatus() {
   const storage = useWorkspace();
   const { user } = useWorkspaceSync();
   const ui = useUi();
+  const { toast } = ui;
   const [drafts, setDrafts] = useState<FileMeta[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
@@ -50,10 +52,10 @@ export function WorkspaceStatus() {
       setDrafts(files);
       setSelected(new Set());
     };
-    const handler = () => void open();
+    const handler = () => { open().catch(() => toast('Chưa đọc được danh sách tài liệu trên máy. Hãy thử lại.', true)); };
     window.addEventListener(openDraftsEvent, handler);
     return () => window.removeEventListener(openDraftsEvent, handler);
-  }, []);
+  }, [toast]);
   const importDrafts = async () => {
     setBusy(true);
     try {
@@ -65,6 +67,7 @@ export function WorkspaceStatus() {
         const id = `${file.kind}-${crypto.randomUUID()}`;
         const versions = (await source.listVersions(file.id)).map((version) => ({ ...version, fileId: id }));
         await storage.replaceFile({ ...file, id }, content, versions);
+        await copySourceFile(file.id, id);
       }
       setDrafts(null);
       ui.toast('Đã sao chép các tài liệu đã chọn vào tài khoản. Bản trên thiết bị vẫn được giữ.');

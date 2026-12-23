@@ -81,6 +81,14 @@ export function saveMosDraft(uid: string | null, draft: MosSavedDraft): boolean 
   }
 }
 
+export function persistMosDraft(uid: string | null, draft: MosSavedDraft | null): boolean {
+  if (!draft) {
+    clearMosDraft(uid);
+    return true;
+  }
+  return saveMosDraft(uid, draft);
+}
+
 export function loadMosDraft(uid: string | null): MosSavedDraft | null {
   if (typeof localStorage === 'undefined') return null;
   try {

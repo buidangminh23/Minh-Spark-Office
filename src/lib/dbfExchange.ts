@@ -3,6 +3,7 @@ import type { WorkSheet } from 'xlsx';
 type Engine = typeof import('xlsx');
 type Value = string | boolean | number | null;
 const utf8 = new TextEncoder();
+const BLANK_DATE = -31;
 const invalid = () => new Error('Cấu trúc bảng DBF không hợp lệ hoặc phiên bản chưa được hỗ trợ.');
 
 export async function readDbf(buffer: ArrayBuffer, xlsx: Engine) {
@@ -12,7 +13,8 @@ export async function readDbf(buffer: ArrayBuffer, xlsx: Engine) {
   const count = view.getUint32(4, true);
   const header = view.getUint16(8, true);
   const stride = view.getUint16(10, true);
-  if (count > 49_999 || header > bytes.length || !stride || header + count * stride > bytes.length) throw invalid();
+  if (count > 49_999) throw new Error('Bảng vượt giới hạn 50.000 hàng, 512 cột hoặc 250.000 ô. Hãy chia nhỏ tệp.');
+  if (header > bytes.length || !stride || header + count * stride > bytes.length) throw invalid();
   const chars: { start: number; width: number }[] = [];
   let column = 0, offset = 1, field = 32;
   for (; field < header && bytes[field] !== 13; field += 32) {
@@ -37,7 +39,16 @@ export async function readDbf(buffer: ArrayBuffer, xlsx: Engine) {
     } catch { codepage = 1252; }
   }
   xlsx.set_cptable(await import('xlsx/dist/cpexcel.full.mjs'));
-  return xlsx.read(buffer, { type: 'array', codepage, WTF: true, cellNF: true });
+  const book = xlsx.read(buffer, { type: 'array', codepage, WTF: true, cellNF: true });
+  for (const sheet of Object.values(book.Sheets)) for (const [address, cell] of Object.entries(sheet)) {
+    if (address.startsWith('!')) continue;
+    if (cell.t === 'e' || cell.t === 'n' && !Number.isFinite(cell.v) || cell.z === 'yyyymmdd' && cell.v === BLANK_DATE) delete sheet[address];
+    else if (cell.z === 'yyyymmdd' && cell.v < 0) {
+      const [year, month, day] = new Date(Date.UTC(1899, 11, 31) + cell.v * 86_400_000).toISOString().slice(0, 10).split('-');
+      sheet[address] = { t: 's', v: `${day}/${month}/${year}` };
+    }
+  }
+  return book;
 }
 
 export function writeDbf(sheet: WorkSheet, xlsx: Engine) {

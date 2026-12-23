@@ -45,9 +45,11 @@ import bundledTemplates from 'virtual:office-template-catalog';
 import { readContentManifest } from '../lib/contentFeed';
 import { openGalleryTemplate, parseTemplateManifest, type GalleryTemplate } from '../lib/templateGallery';
 import { relativeTime } from '../lib/download';
+import { textMatches } from '../lib/shellActions';
 import { IMAGE_ACCEPT_STRING } from '../lib/imageFormatNames';
 import { CONVERSION_ACCEPT } from '../lib/conversionRegistry';
 import { editorIntentHandlers } from '../lib/editorModules';
+import { createImportQueue } from '../lib/importQueue';
 import { onShareFile, type ShareFileRequest } from '../lib/teamShare';
 const SettingsDialog = lazy(() => import('./settings/SettingsDialog').then((module) => ({ default: module.SettingsDialog })));
 
@@ -63,7 +65,7 @@ interface HomeProps {
   onCreateSheet: (templateWorkbook?: WorkbookData) => void;
   onCreatePdf: () => void;
   onCreateSlide: (template?: PresentationData) => void;
-  onImportFile: (file: File) => void;
+  onImportFile: (file: File) => Promise<boolean>;
   onRename: (file: FileMeta) => void;
   onDuplicate: (file: FileMeta) => void;
   onToggleStar: (file: FileMeta) => void;
@@ -120,9 +122,7 @@ function matchesView(file: FileMeta, view: View) {
 }
 
 function matchesQuery(file: FileMeta, query: string) {
-  if (!query) return true;
-  const q = query.toLowerCase();
-  return file.name.toLowerCase().includes(q) || Boolean(file.preview?.toLowerCase().includes(q));
+  return textMatches(query, file.name, file.preview);
 }
 
 export default function Home(props: HomeProps) {
@@ -172,6 +172,9 @@ export default function Home(props: HomeProps) {
       setOpeningTemplate(null);
     }
   };
+  const latestImport = useRef(onImportFile);
+  useEffect(() => { latestImport.current = onImportFile; });
+  const [importFiles] = useState(() => createImportQueue((file) => latestImport.current(file)));
   const [isDragging, setIsDragging] = useState(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const imageInput = useRef<HTMLInputElement>(null);
@@ -235,14 +238,14 @@ export default function Home(props: HomeProps) {
     else if (kind === 'sheet') onCreateSheet();
     else if (kind === 'pdf') onCreatePdf();
     else if (kind === 'slide') props.onCreateSlide();
+    else if (kind === 'image') imageInput.current?.click();
   };
 
   const closeCreate = useCallback(() => setCreateOpen(false), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const handleImport = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file) onImportFile(file);
+    void importFiles(event.target.files);
     event.target.value = '';
   };
 
@@ -304,8 +307,7 @@ export default function Home(props: HomeProps) {
       onDrop={(e) => {
         e.preventDefault();
         setIsDragging(false);
-        const file = e.dataTransfer.files?.[0];
-        if (file) onImportFile(file);
+        void importFiles(e.dataTransfer.files);
       }}
     >
       {isDragging && (
@@ -406,7 +408,7 @@ export default function Home(props: HomeProps) {
                 </div>
                 <label className="ws-open-btn">
                   <Upload size={20} aria-hidden="true" />Mở tệp từ máy
-                  <input type="file" accept={CONVERSION_ACCEPT} hidden onChange={handleImport} />
+                  <input type="file" multiple accept={CONVERSION_ACCEPT} hidden onChange={handleImport} />
                 </label>
               </div>
 
@@ -416,7 +418,6 @@ export default function Home(props: HomeProps) {
                 {appSettings.homeApps.slide && <AppCard kind="slide" title="23 Slides" desc="Soạn bài thuyết trình" action="plus" onClick={() => props.onCreateSlide()} />}
                 {appSettings.homeApps.pdf && <AppCard kind="pdf" title="23 PDF" desc="Chỉnh sửa & chuyển đổi" action="arrow" onClick={onCreatePdf} />}
                 {appSettings.homeApps.image && <AppCard kind="image" title="23 Photos" desc="Xem và sửa ảnh đa định dạng" action="arrow" onClick={() => imageInput.current?.click()} />}
-                <input ref={imageInput} type="file" accept={IMAGE_ACCEPT_STRING} hidden onChange={handleImport} data-testid="photos-input" />
               </div>
 
               <div className="ws-dash-cols">
@@ -462,7 +463,7 @@ export default function Home(props: HomeProps) {
                 </div>
                 <label className="ws-open-btn">
                   <Upload size={20} aria-hidden="true" />Mở tệp từ máy
-                  <input type="file" accept={CONVERSION_ACCEPT} hidden onChange={handleImport} />
+                  <input type="file" multiple accept={CONVERSION_ACCEPT} hidden onChange={handleImport} />
                 </label>
               </div>
               <div className="ws-section-head">
@@ -475,8 +476,9 @@ export default function Home(props: HomeProps) {
         </div>
       </main>
 
+      <input ref={imageInput} type="file" multiple accept={IMAGE_ACCEPT_STRING} hidden onChange={handleImport} data-testid="photos-input" />
       {settingsOpen && <Suspense fallback={null}><SettingsDialog onClose={closeSettings} onExportBackup={onExportBackup} onImportBackup={onImportBackup} /></Suspense>}
-      {filePartsOpen && <Suspense fallback={null}><FilePartsDialog onClose={() => setFilePartsOpen(false)} onOpenFile={onImportFile} /></Suspense>}
+      {filePartsOpen && <Suspense fallback={null}><FilePartsDialog onClose={() => setFilePartsOpen(false)} onOpenFile={(file) => void importFiles([file])} /></Suspense>}
       {conversionAnchor && <ConversionMenu anchor={conversionAnchor} onPick={(preset) => { setConversionAnchor(null); setConversion(preset); }} onAll={() => { setConversionAnchor(null); setConversion('all'); }} onClose={() => setConversionAnchor(null)} />}
       {conversion !== null && <ConversionDialog key={conversion === 'all' ? 'all' : conversion.id} preset={conversion === 'all' ? undefined : conversion} onClose={() => setConversion(null)} />}
     </div>

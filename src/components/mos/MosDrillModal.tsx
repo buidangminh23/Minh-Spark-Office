@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, CheckCircle2, Clock, RotateCcw, X, XCircle } from 'lucide-react';
 import { drillsForTrack } from '../../lib/mos/drills';
 import { trackMeta, versionMeta } from '../../lib/mos/grader';
@@ -31,6 +31,7 @@ export function MosDrillModal({
   const [revealed, setRevealed] = useState(false);
   const [finished, setFinished] = useState(false);
   const [remaining, setRemaining] = useState(TIMED_DRILL_SEC);
+  const reported = useRef(false);
 
   const current = questions[index];
   const selected = current ? answers[current.id] : undefined;
@@ -50,6 +51,13 @@ export function MosDrillModal({
     return () => clearInterval(timer);
   }, [mode, finished]);
 
+  useEffect(() => {
+    if (mode !== 'timed' || remaining > 0 || !finished || reported.current) return;
+    reported.current = true;
+    const correct = questions.reduce((sum, q) => sum + (answers[q.id] === q.answerIndex ? 1 : 0), 0);
+    onComplete({ track, mode, correct, total: questions.length, completedAt: 0 });
+  }, [mode, remaining, finished, questions, answers, onComplete, track]);
+
   const pickOption = (optIndex: number) => {
     if (!current || finished) return;
     if (mode === 'practice' && revealed) return;
@@ -66,7 +74,10 @@ export function MosDrillModal({
     }
     const correct = questions.reduce((sum, q) => sum + (answers[q.id] === q.answerIndex ? 1 : 0), 0);
     setFinished(true);
-    onComplete({ track, mode, correct, total: questions.length, completedAt: 0 });
+    if (!reported.current) {
+      reported.current = true;
+      onComplete({ track, mode, correct, total: questions.length, completedAt: 0 });
+    }
   };
 
   const restart = (nextMode: MosDrillMode) => {
@@ -76,6 +87,7 @@ export function MosDrillModal({
     setRevealed(false);
     setFinished(false);
     setRemaining(TIMED_DRILL_SEC);
+    reported.current = false;
   };
 
   const correctCount = questions.reduce((sum, q) => sum + (answers[q.id] === q.answerIndex ? 1 : 0), 0);

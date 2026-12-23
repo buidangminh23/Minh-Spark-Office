@@ -50,5 +50,21 @@ export function importReaderName(fileName: string, conversion: ImportConversion 
   return /\.tab$/i.test(fileName) ? withConversionExtension(fileName, 'tsv') : fileName;
 }
 
-export const decodeTextFile = (bytes: Uint8Array) =>
-  decodeDelimitedBytes(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer).text;
+function declaredCharset(bytes: Uint8Array): string | null {
+  const head = new TextDecoder('latin1').decode(bytes.subarray(0, 4096));
+  const label = /<meta[^>]+charset\s*=\s*["']?\s*([\w:.-]+)/i.exec(head)?.[1] ?? /<\?xml[^>]*\bencoding\s*=\s*["']\s*([\w:.-]+)/i.exec(head)?.[1];
+  if (!label || /^(utf-?16|utf-?32|ucs-?[24])/i.test(label) || /^utf-?8$/i.test(label)) return null;
+  try {
+    return new TextDecoder(label).encoding;
+  } catch {
+    return null;
+  }
+}
+
+export function decodeTextFile(bytes: Uint8Array): string {
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+  const decoded = decodeDelimitedBytes(buffer);
+  if (decoded.encoding !== 'Windows-1258') return decoded.text;
+  const charset = declaredCharset(bytes);
+  return charset ? new TextDecoder(charset).decode(bytes) : decoded.text;
+}

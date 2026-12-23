@@ -1,6 +1,18 @@
+const OLE_SIGNATURE = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+
+export function isOleFile(buffer: ArrayBuffer) {
+  const header = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, OLE_SIGNATURE.length));
+  return OLE_SIGNATURE.every((byte, index) => header[index] === byte);
+}
+
 export async function openOfficeZip(buffer: ArrayBuffer) {
   const { default: JSZip } = await import('jszip');
-  const zip = await JSZip.loadAsync(buffer);
+  const zip = await JSZip.loadAsync(buffer).catch((error) => {
+    const password = isOleFile(buffer) || /encrypted/i.test(error instanceof Error ? error.message : '');
+    throw new Error(password
+      ? 'Tệp Office được đặt mật khẩu hoặc là định dạng cũ đã đổi phần mở rộng. Hãy gỡ mật khẩu hoặc lưu lại từ ứng dụng gốc.'
+      : 'Tệp Office bị hỏng, tải về chưa đủ hoặc nội dung không khớp phần mở rộng. Hãy mở và lưu lại từ ứng dụng gốc.', { cause: error });
+  });
   const files = Object.values(zip.files);
   if (files.length > 10_000) throw new Error('Tệp Office có quá nhiều thành phần.');
   let total = 0;

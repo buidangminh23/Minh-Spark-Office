@@ -94,7 +94,7 @@ export function MergePanel({ running, setRunning, onDone, onCancel }: Props) {
   }
 
   const loading = queue.some((item) => pages.get(item.file)?.reading !== false);
-  const canRun = !running && (kind === 'files' ? queue.length >= 2 : picks.length >= 1 && !loading);
+  const canRun = !running && !loading && (kind === 'files' ? queue.length >= 2 : picks.length >= 1);
   const summary = !queue.length ? 'Chọn các tệp cùng định dạng'
     : kind === 'files' ? (queue.length < 2 ? 'Cần ít nhất 2 tệp để gộp' : `Kết quả: 1 tệp · ${total} ${unitNoun} · ${formatBytes(queue.reduce((sum, item) => sum + item.file.size, 0))}`)
       : `Kết quả: 1 tệp · ${picks.length} ${unitNoun} lấy từ ${new Set(picks.map((pick) => pick.id)).size} tệp`;

@@ -21,6 +21,10 @@ import {
   Zap,
 } from 'lucide-react';
 import { drillsForTrack } from '../../lib/mos/drills';
+import { copyText } from '../../lib/shellActions';
+import { importErrorMessage } from '../../lib/importErrors';
+import { keepImportedProjects, readImportedProjects } from '../../lib/mos/importedDraft';
+import { importedSourcesFor } from '../../lib/mos/importedProjects';
 import { importMosExamPack, type ImportedExamGroup, type ImportedMosPack } from '../../lib/mos/examPackImport';
 import {
   activateMosCatalog,
@@ -41,13 +45,12 @@ import {
   versionMeta,
 } from '../../lib/mos/grader';
 import {
-  clearMosDraft,
+  persistMosDraft,
   examSetReadiness,
   loadMosDraft,
   loadMosProgress,
   recordMosAttempt,
   recordMosDrill,
-  saveMosDraft,
   saveMosProgress,
   versionTrackReadiness,
 } from '../../lib/mos/progress';
@@ -67,6 +70,7 @@ import type {
   MosTrackId,
   MosVersion,
 } from '../../lib/mos/types';
+import { newFileId } from '../../lib/fileIds';
 import { useWorkspace, type FileContent, type FileMeta } from '../../lib/storage';
 import { useAccount } from '../Authentication';
 import { SuiteLogo } from '../SuiteLogo';
@@ -84,6 +88,7 @@ export function MosHub() {
   const { user } = useAccount();
   const uid = user?.uid ?? null;
   const [readyFor, setReadyFor] = useState<string | null | undefined>(undefined);
+  const [draftProjects, setDraftProjects] = useState<MosProject[]>([]);
   useEffect(() => {
     let mounted = true;
     async function load() {
@@ -94,18 +99,20 @@ export function MosHub() {
       } else if (!draft) {
         bank = await readContentManifest('mos-v1', prepareMosCatalog) ?? bundledMosBank;
       }
+      const imported = draft ? await readImportedProjects(uid) : [];
       if (mounted) {
         activateMosCatalog(bank);
+        setDraftProjects(imported);
         setReadyFor(uid);
       }
     }
     void load();
     return () => { mounted = false; };
   }, [uid]);
-  return readyFor === uid ? <MosLibrary key={uid ?? ''} /> : <p role="status">Đang mở thư viện đề MOS…</p>;
+  return readyFor === uid ? <MosLibrary key={uid ?? ''} draftProjects={draftProjects} /> : <p role="status">Đang mở thư viện đề MOS…</p>;
 }
 
-function MosLibrary() {
+function MosLibrary({ draftProjects }: { draftProjects: MosProject[] }) {
   const { user } = useAccount();
   const storage = useWorkspace();
   const ui = useUi();
@@ -132,11 +139,12 @@ function MosLibrary() {
     data: loadMosDraft(uid),
   }));
   const savedDraft = draftStore.uid === uid ? draftStore.data : loadMosDraft(uid);
-  const updateDraft = (next: MosSavedDraft | null) => {
+  const updateDraft = async (next: MosSavedDraft | null) => {
     if (next) next = { ...next, catalog: currentMosCatalog() };
     setDraftStore({ uid, data: next });
-    if (next) saveMosDraft(uid, next);
-    else clearMosDraft(uid);
+    const stored = persistMosDraft(uid, next);
+    const kept = await keepImportedProjects(uid, next ? importedSourcesFor(next.config.projectIds, allCustomProjects) : []);
+    return stored && kept;
   };
 
   const [importedPacks, setImportedPacks] = useState<ImportedMosPack[]>([]);
@@ -162,7 +170,7 @@ function MosLibrary() {
   const [customLiveCheck, setCustomLiveCheck] = useState(false);
   const [customPassScore, setCustomPassScore] = useState<number>(MOS_PASSING_SCORE);
 
-  const allCustomProjects = useMemo(() => importedPacks.flatMap((pack) => pack.projects), [importedPacks]);
+  const allCustomProjects = useMemo(() => [...importedPacks.flatMap((pack) => pack.projects), ...draftProjects], [importedPacks, draftProjects]);
   const currentTrack = trackMeta(track);
   const currentVersion = versionMeta(version);
   const examCode = examCodeFor(track, version, level);
@@ -260,9 +268,9 @@ function MosLibrary() {
       setVersion(pack.version);
       setLevel(pack.level);
       setImportModalOpen(false);
-      ui.toast(`Đã nhập bộ đề “${pack.name}”: ${pack.projects.length} dự án (${pack.groups.length} đề).`);
+      ui.toast(`Đã nhập bộ đề “${pack.name}”: ${pack.projects.length} dự án (${pack.groups.length} đề).${pack.warnings.length ? ` Bỏ qua ${pack.warnings.length} tệp: ${pack.warnings[0]}` : ''}`, pack.warnings.length > 0);
     } catch (error) {
-      ui.toast(error instanceof Error ? error.message : 'Không thể đọc bộ đề đã chọn.', true);
+      ui.toast(importErrorMessage(error), true);
     } finally {
       setImportingPack(false);
       if (zipInputRef.current) zipInputRef.current.value = '';
@@ -273,7 +281,7 @@ function MosLibrary() {
   const launchImportedGroup = (pack: ImportedMosPack, group: ImportedExamGroup, mode: MosMode) => {
     launchSession({
       track: pack.track,
-      version,
+      version: pack.version,
       level: pack.level,
       format: mode === 'exam' ? 'certiport-exam' : 'guided-training',
       mode,
@@ -294,7 +302,7 @@ function MosLibrary() {
   const handleSaveCopyToWorkspace = (name: string, content: FileContent) => {
     const now = Date.now();
     const meta: FileMeta = {
-      id: `${content.kind}-mos-${now}`,
+      id: newFileId(`${content.kind}-mos`),
       name,
       kind: content.kind,
       createdAt: now,
@@ -470,7 +478,7 @@ function MosLibrary() {
             </div>
           </div>
           <div className="mos-draft-actions">
-            <button type="button" className="mos-btn" onClick={() => updateDraft(null)}>
+            <button type="button" className="mos-btn" onClick={() => void updateDraft(null)}>
               Xoá bản nháp
             </button>
             <button
@@ -890,10 +898,7 @@ function MosLibrary() {
                     <MosSolutionCard
                       solution={solutionForTask(task, solutionModalProject)}
                       onCopy={(val) => {
-                        if (typeof navigator !== 'undefined' && navigator.clipboard) {
-                          void navigator.clipboard.writeText(val).catch(() => undefined);
-                        }
-                        ui.toast(`Đã sao chép: ${val}`);
+                        void copyText(val).then((copied) => ui.toast(copied ? `Đã sao chép: ${val}` : 'Chưa sao chép được văn bản. Hãy chọn chữ và sao chép thủ công.', !copied));
                       }}
                     />
                   </div>
@@ -1156,7 +1161,7 @@ function MosLibrary() {
           initialDraft={activeDraft}
           customProjects={allCustomProjects}
           onSaveDraft={(draft) => updateDraft(draft)}
-          onClearDraft={() => updateDraft(null)}
+          onClearDraft={() => void updateDraft(null)}
           onCancel={() => {
             setActiveSession(null);
             setActiveDraft(null);

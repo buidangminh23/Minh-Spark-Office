@@ -120,9 +120,9 @@ export function compressContainer(source: Uint8Array): Uint8Array {
   for (let start = 0; start < source.length; start += CHUNK_SIZE) {
     const end = Math.min(source.length, start + CHUNK_SIZE);
     const data = compressChunk(source, start, end);
-    if (data.length > CHUNK_SIZE - 2 && end - start === CHUNK_SIZE) {
+    if (data.length > CHUNK_SIZE - 2) {
       out.push(0xff, 0x3f);
-      for (let i = start; i < end; i++) out.push(source[i]);
+      for (let i = start; i < start + CHUNK_SIZE; i++) out.push(source[i] ?? 0);
       continue;
     }
     const header = 0xb000 | (data.length + 2 - 3);
@@ -300,7 +300,7 @@ function parseDir(records: DirRecord[]) {
 const ATTRIBUTE_LINE = /^Attribute\s+VB_/i;
 
 function splitSource(source: string) {
-  const lines = source.replace(/\r\n?/g, '\n').split('\n');
+  const lines = source.replace(/\0+$/, '').replace(/\r\n?/g, '\n').split('\n');
   const attributes: string[] = [];
   let index = 0;
   while (index < lines.length && (ATTRIBUTE_LINE.test(lines[index]) || /^VERSION\s+\d/i.test(lines[index]) || /^(BEGIN|END)\s*$/i.test(lines[index]) || /^\s+MultiUse\s*=/i.test(lines[index]))) {
@@ -314,6 +314,8 @@ function projectStreamText(cfb: CFBModule.CFB$Container, codePage: number): stri
   const entry = CFB.find(cfb, '/PROJECT');
   return entry?.content ? decodeText(toBytes(entry.content), codePage) : '';
 }
+
+const projectNames = (text: string, key: string) => new Set([...text.matchAll(new RegExp(`^${key}=(.+)$`, 'gim'))].map((match) => match[1].trim().toLowerCase()));
 
 const toBytes = (content: CFBModule.CFB$Blob | ArrayLike<number> | undefined): Uint8Array => {
   if (!content) return new Uint8Array();
@@ -336,8 +338,8 @@ export function readVbaProject(bytes: Uint8Array): VbaProjectData {
   const records = readDirRecords(decompressContainer(toBytes(dirEntry.content)));
   const { codePage, modules } = parseDir(records);
   const projectText = projectStreamText(cfb, codePage);
-  const classNames = new Set([...projectText.matchAll(/^Class=(.+)$/gim)].map((match) => match[1].trim().toLowerCase()));
-  const formNames = new Set([...projectText.matchAll(/^BaseClass=(.+)$/gim)].map((match) => match[1].trim().toLowerCase()));
+  const classNames = projectNames(projectText, 'Class');
+  const formNames = projectNames(projectText, 'BaseClass');
   const result: VbaProjectData = { modules: [], codePage, originalCodes: {} };
   for (const module of modules) {
     const path = streamPath(cfb, module.streamName);
@@ -354,7 +356,7 @@ export function readVbaProject(bytes: Uint8Array): VbaProjectData {
     const extracted = extractProcAttributes(fromAsciiSafeVba(rawCode));
     const code = extracted.code;
     const lower = module.name.toLowerCase();
-    const kind: VbaModuleKind = module.kind === 'document' ? (formNames.has(lower) ? 'form' : 'document') : classNames.has(lower) ? 'class' : formNames.has(lower) ? 'form' : 'standard';
+    const kind: VbaModuleKind = classNames.has(lower) ? 'class' : formNames.has(lower) ? 'form' : module.kind === 'document' ? 'document' : 'standard';
     result.modules.push({ name: module.name, kind, code, attributes, procAttributes: extracted.attributes });
     result.originalCodes![module.name] = code;
   }
@@ -374,7 +376,7 @@ function readProjectForms(cfb: CFBModule.CFB$Container, modules: VbaModuleData[]
   for (const module of modules) {
     if (module.kind !== 'form') continue;
     try {
-      const form = readUserForm(module.name, read, codePage, (bytes) => decodeText(bytes, codePage));
+      const form = readUserForm(module.name, read, (bytes) => decodeText(bytes, codePage));
       if (form) forms.push(form);
     } catch (error) {
       console.warn(`UserForm ${module.name} could not be read:`, error);
@@ -596,6 +598,14 @@ export function buildVbaProject(project: VbaProjectData, options: BuildVbaOption
   return fixCfbSiblingOrder(toBytes(CFB.write(cfb, { type: 'array', fileType: 'cfb' }) as Uint8Array));
 }
 
+function removeStorage(cfb: CFBModule.CFB$Container, name: string) {
+  const prefix = `/${name.toLowerCase()}/`;
+  for (const path of [...cfb.FullPaths]) {
+    const local = path.replace(/^Root Entry\//i, '/');
+    if (local.toLowerCase().startsWith(prefix)) CFB.utils.cfb_del(cfb, local);
+  }
+}
+
 export function updateVbaProject(raw: Uint8Array, project: VbaProjectData, options: BuildVbaOptions): Uint8Array {
   const cfb = CFB.read(raw, { type: 'array' });
   const dirEntry = CFB.find(cfb, '/VBA/dir');
@@ -606,7 +616,15 @@ export function updateVbaProject(raw: Uint8Array, project: VbaProjectData, optio
   const wanted = ensureDocumentModules(project, options);
   const wantedByName = new Map(wanted.map((module) => [module.name.toLowerCase(), module]));
   const existingNames = new Set(parsed.modules.map((module) => module.name.toLowerCase()));
-  const removed = parsed.modules.filter((module) => !wantedByName.has(module.name.toLowerCase()) && module.kind === 'procedural');
+  const projectText = projectStreamText(cfb, codePage);
+  const classNames = projectNames(projectText, 'Class');
+  const formNames = projectNames(projectText, 'BaseClass');
+  const hasRenamedForm = wanted.some((module) => module.kind === 'form' && !existingNames.has(module.name.toLowerCase()));
+  const isRemovable = (module: DirModule) => {
+    const lower = module.name.toLowerCase();
+    return module.kind === 'procedural' || classNames.has(lower) || (formNames.has(lower) && !hasRenamedForm);
+  };
+  const removed = parsed.modules.filter((module) => !wantedByName.has(module.name.toLowerCase()) && isRemovable(module));
   const removedIndexes = new Set<number>();
   for (const module of removed) for (let i = module.recordStart; i <= module.recordEnd; i++) removedIndexes.add(i);
   const added = wanted.filter((module) => !existingNames.has(module.name.toLowerCase()) && module.kind !== 'form');
@@ -622,6 +640,7 @@ export function updateVbaProject(raw: Uint8Array, project: VbaProjectData, optio
     if (removed.includes(module)) {
       const path = streamPath(cfb, module.streamName);
       if (path) CFB.utils.cfb_del(cfb, path);
+      if (formNames.has(module.name.toLowerCase())) removeStorage(cfb, module.name);
       continue;
     }
     const source = wantedByName.get(module.name.toLowerCase());
@@ -645,7 +664,7 @@ export function updateVbaProject(raw: Uint8Array, project: VbaProjectData, optio
   const projectEntry = CFB.find(cfb, '/PROJECT');
   if (projectEntry?.content) {
     let text = decodeText(toBytes(projectEntry.content), codePage);
-    for (const module of removed) text = text.replace(new RegExp(`^Module=${escapeRegExp(module.name)}\\r?\\n`, 'im'), '').replace(new RegExp(`^${escapeRegExp(module.name)}=.*\\r?\\n`, 'im'), '');
+    for (const module of removed) text = text.replace(new RegExp(`^(?:Module|Class|BaseClass)=${escapeRegExp(module.name)}\\r?\\n`, 'im'), '').replace(new RegExp(`^${escapeRegExp(module.name)}=.*\\r?\\n`, 'im'), '');
     const newLines = added.map((module) => (module.kind === 'class' ? `Class=${module.name}` : module.kind === 'document' ? `Document=${module.name}/&H00000000` : `Module=${module.name}`));
     if (newLines.length) text = text.replace(/^(Name=)/m, `${newLines.join('\r\n')}\r\n$1`);
     const workspaceLines = added.map((module) => `${module.name}=0, 0, 0, 0, C`);

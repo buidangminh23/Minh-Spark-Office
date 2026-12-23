@@ -11,6 +11,7 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import { randomId } from '../teams';
+import { createServerClock, createSignalInbox, parseMeshSignal } from './meshSignals';
 
 export type LivePeer = {
   peerId: string;
@@ -108,6 +109,9 @@ export function createPeerMesh(db: Firestore, path: { teamId: string; itemId: st
   const peerListeners = new Set<(peers: LivePeer[]) => void>();
   const joinListeners = new Set<(peer: LivePeer) => void>();
   const stops: Array<() => void> = [];
+  const inbox = createSignalInbox(CONNECT_TIMEOUT_MS);
+  const clock = createServerClock();
+  const steadyClock = createServerClock(() => performance.now());
   let messageCounter = 1;
   let stopped = false;
   let heartbeat: ReturnType<typeof setInterval> | null = null;
@@ -213,33 +217,44 @@ export function createPeerMesh(db: Firestore, path: { teamId: string; itemId: st
     }
   };
 
+  const handleSignals = () => {
+    if (stopped) return;
+    for (const signal of inbox.take((remote) => known.get(remote)?.uid)) {
+      if (signal.kind === 'offer') { void answer(signal.from, signal.sdp); continue; }
+      const link = links.get(signal.from);
+      if (link?.initiator && link.pc.signalingState === 'have-local-offer') void link.pc.setRemoteDescription({ type: 'answer', sdp: signal.sdp }).catch(() => closeLink(signal.from));
+    }
+  };
+
   const start = () => {
     void writePresence();
     heartbeat = setInterval(() => { void writePresence(); maybeConnect(); emitPeers(); }, HEARTBEAT_MS);
     stops.push(onSnapshot(peersCol, (snapshot) => {
+      const own = snapshot.docs.find((entry) => entry.id === peerId)?.data().at;
+      if (own instanceof Timestamp) {
+        clock.observe(own.toMillis());
+        steadyClock.observe(own.toMillis());
+      }
       known.clear();
       for (const entry of snapshot.docs) {
         const data = entry.data();
         if (entry.id === peerId || typeof data.uid !== 'string') continue;
-        const at = data.at instanceof Timestamp ? data.at.toMillis() : Date.now();
+        const at = data.at instanceof Timestamp ? clock.toLocal(data.at.toMillis()) : Date.now();
         known.set(entry.id, { peerId: entry.id, uid: data.uid, name: String(data.name ?? ''), photoURL: String(data.photoURL ?? ''), color: String(data.color ?? '#2563eb'), role: String(data.role ?? 'viewer'), lastSeen: at, connected: false, self: false });
       }
       for (const remote of [...links.keys()]) if (!known.has(remote)) closeLink(remote);
+      handleSignals();
       maybeConnect();
       emitPeers();
     }, (error) => console.warn('live: peers listener failed', error)));
     stops.push(onSnapshot(query(signalsCol, where('to', '==', peerId)), (snapshot) => {
       for (const change of snapshot.docChanges()) {
         if (change.type !== 'added') continue;
-        const data = change.doc.data();
+        const signal = parseMeshSignal(change.doc.data());
         void deleteDoc(change.doc.ref).catch(() => undefined);
-        if (typeof data.from !== 'string' || typeof data.sdp !== 'string' || !known.has(data.from) || known.get(data.from)?.uid !== data.fromUid) continue;
-        if (data.kind === 'offer') void answer(data.from, data.sdp);
-        else if (data.kind === 'answer') {
-          const link = links.get(data.from);
-          if (link?.initiator && link.pc.signalingState === 'have-local-offer') void link.pc.setRemoteDescription({ type: 'answer', sdp: data.sdp }).catch(() => closeLink(data.from));
-        }
+        if (signal) inbox.push(signal);
       }
+      handleSignals();
     }, (error) => console.warn('live: signal listener failed', error)));
     const leave = () => { void deleteDoc(doc(peersCol, peerId)).catch(() => undefined); };
     window.addEventListener('pagehide', leave);
@@ -280,6 +295,7 @@ export function createPeerMesh(db: Firestore, path: { teamId: string; itemId: st
     send,
     peers,
     status,
+    serverNow: steadyClock.serverNow,
     onMessage: (listener: Message) => { messageListeners.add(listener); return () => { messageListeners.delete(listener); }; },
     onPeers: (listener: (peers: LivePeer[]) => void) => { peerListeners.add(listener); listener(peers()); return () => { peerListeners.delete(listener); }; },
     onJoin: (listener: (peer: LivePeer) => void) => { joinListeners.add(listener); return () => { joinListeners.delete(listener); }; },

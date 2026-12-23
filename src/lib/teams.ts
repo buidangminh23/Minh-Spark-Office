@@ -149,7 +149,7 @@ export function normalizeEmail(value: string) {
 
 export function isValidEmail(value: string) {
   const email = normalizeEmail(value);
-  return email.length >= 3 && email.length <= 254 && /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email);
+  return email.length >= 3 && email.length <= 254 && /^[a-z0-9._%+-]+@(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(email);
 }
 
 export function parseEmailList(value: string) {
@@ -205,9 +205,9 @@ export function parseInviteToken(value: string | null | undefined) {
 }
 
 export function initials(name: string, fallback = '?') {
-  const words = name.trim().split(/\s+/).filter(Boolean);
+  const words = name.normalize('NFC').trim().split(/\s+/).filter(Boolean).map((word) => Array.from(word));
   if (!words.length) return fallback;
-  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  if (words.length === 1) return words[0].slice(0, 2).join('').toUpperCase();
   return (words[0][0] + words[words.length - 1][0]).toUpperCase();
 }
 

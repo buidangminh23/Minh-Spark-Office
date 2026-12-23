@@ -69,7 +69,7 @@ function SectionCard({ section, options, settings, caption }: { section: Setting
 const visibleOptions = (section: SettingSection) => section.options.filter((option) => option.visible?.() ?? true);
 
 function searchResults(query: string) {
-  const needle = query.trim().toLocaleLowerCase('vi');
+  const needle = query.trim().normalize('NFC').toLocaleLowerCase('vi');
   return CATEGORIES.flatMap((category) => category.sections.map((section) => {
     const sectionHit = `${section.title} ${section.description} ${category.title}`.toLocaleLowerCase('vi').includes(needle);
     const options = visibleOptions(section).filter((option) => sectionHit || optionText(option).includes(needle));

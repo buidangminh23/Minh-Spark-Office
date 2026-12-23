@@ -1,5 +1,6 @@
 import { installFrameNavigationGuard, installTabShortcuts, tabFrameId } from './documentTabs';
 import { openExternalLink } from './externalLinks';
+import { installFileDropGuard } from './fileDropGuard';
 
 const SHARED_GLOBALS = ['__TAURI_INTERNALS__', '__TAURI_EVENT_PLUGIN_INTERNALS__', '__TAURI_OS_PLUGIN_INTERNALS__', '__TAURI__'] as const;
 
@@ -19,4 +20,5 @@ export function shareParentDesktopBridge(frame: Window = window) {
 
 shareParentDesktopBridge();
 installTabShortcuts();
+installFileDropGuard();
 if (tabFrameId()) installFrameNavigationGuard(openExternalLink);

@@ -13,6 +13,13 @@ export function importConversionError(fileName: string, conversion: ImportConver
   return new Error(`Không chuyển được tệp ${conversion.source.toUpperCase()} "${fileName}" sang ${conversion.target.toUpperCase()} để mở. ${detail}`, { cause: error });
 }
 
+export function encryptedFileError(error: unknown): Error {
+  const unsupported = error instanceof Error && error.message.startsWith('UNSUPPORTED_');
+  return new Error(unsupported
+    ? 'Tệp dùng kiểu mã hoá chưa được hỗ trợ. Hãy gỡ mật khẩu trong ứng dụng gốc rồi mở lại.'
+    : 'Tệp mã hoá bị hỏng hoặc tải về chưa đủ nên không giải mã được. Hãy lấy lại bản gốc rồi mở lại.', { cause: error });
+}
+
 export async function convertForImport(fileName: string, bytes: Uint8Array, conversion: ImportConversion, options: ConversionOptions = {}, convert?: ImportConverter): Promise<Uint8Array<ArrayBuffer>> {
   try {
     const run = convert ?? (await import('./fileConversion')).convertFile;

@@ -59,6 +59,16 @@ export function provinceOf(raw: unknown): { province: string; region: RegionId }
   return null;
 }
 
+const cellNumber = (raw: unknown): number => {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  if (typeof raw !== 'string') return 0;
+  const text = raw.trim().replace(/vn[dđ]|đồng|[\s₫đ]/gi, '');
+  if (/^[+-]?\d{1,3}(\.\d{3})+(,\d+)?$/.test(text)) return Number(text.replace(/\./g, '').replace(',', '.'));
+  if (/^[+-]?\d{1,3}(,\d{3})+(\.\d+)?$/.test(text)) return Number(text.replace(/,/g, ''));
+  if (/^[+-]?\d+,\d+$/.test(text)) return Number(text.replace(',', '.'));
+  return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(text) ? Number(text) : 0;
+};
+
 export type RegionSummary = {
   regions: Record<RegionId, number>;
   provinces: { province: string; region: RegionId; value: number; rows: number }[];
@@ -74,8 +84,7 @@ export function summarizeByProvince(rows: unknown[][], provinceCol: number, valu
   let matchedRows = 0;
   for (const row of rows) {
     const hit = provinceOf(row[provinceCol]);
-    const raw = valueCol === null ? 1 : Number(row[valueCol]);
-    const value = Number.isFinite(raw) ? raw : 0;
+    const value = valueCol === null ? 1 : cellNumber(row[valueCol]);
     if (!hit) {
       const text = String(row[provinceCol] ?? '').trim();
       if (text) unmatched.set(text, (unmatched.get(text) ?? 0) + 1);

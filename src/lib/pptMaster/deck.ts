@@ -123,8 +123,12 @@ export function buildDeckPrompt(request: DeckRequest) {
   ].filter((line) => line !== '').join('\n');
 }
 
-const text = (value: unknown, limit = MAX_TEXT) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, limit) : '');
+const text = (value: unknown, limit = MAX_TEXT) => (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)) ? String(value).replace(/\s+/g, ' ').trim().slice(0, limit) : '');
 const list = (value: unknown, limit = MAX_LIST) => (Array.isArray(value) ? value.map((entry) => text(entry, 240)).filter(Boolean).slice(0, limit) : []);
+const cells = (value: unknown, limit: number) => {
+  const row = (Array.isArray(value) ? value : []).slice(0, limit).map((entry) => text(entry, 120));
+  return row.some(Boolean) ? row : [];
+};
 const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
 const optional = (value: string) => value || undefined;
 
@@ -153,7 +157,7 @@ function parseChart(value: unknown): DeckChart | undefined {
   const chart = record(value);
   if (!chart) return undefined;
   const type = CHART_KINDS.includes(chart.type as ChartKind) ? (chart.type as ChartKind) : 'column';
-  const categories = list(chart.categories, MAX_CATEGORIES);
+  const categories = cells(chart.categories, MAX_CATEGORIES);
   const series = (Array.isArray(chart.series) ? chart.series : []).map(record).filter(Boolean).slice(0, MAX_SERIES).map((entry) => ({
     name: text(entry!.name, 60) || 'Dữ liệu',
     values: (Array.isArray(entry!.values) ? entry!.values : []).slice(0, categories.length).map(toNumber).map((v) => (Number.isFinite(v) ? v : 0)),
@@ -165,7 +169,7 @@ function parseChart(value: unknown): DeckChart | undefined {
 function parseTable(value: unknown): DeckTable | undefined {
   const table = record(value);
   if (!table) return undefined;
-  const header = list(table.header, MAX_TABLE_COLS);
+  const header = cells(table.header, MAX_TABLE_COLS);
   if (!header.length) return undefined;
   const rows = (Array.isArray(table.rows) ? table.rows : []).filter(Array.isArray).slice(0, MAX_TABLE_ROWS).map((row) => header.map((_, index) => text((row as unknown[])[index], 120)));
   return rows.length ? { header, rows } : undefined;
@@ -204,14 +208,28 @@ function parsePalette(value: unknown): Partial<PptMasterPalette> | undefined {
   return Object.keys(result).length ? result : undefined;
 }
 
+function balancedObject(source: string) {
+  let depth = 0;
+  let quoted = false;
+  for (let index = 0; index < source.length; index += 1) {
+    const char = source[index];
+    if (quoted) {
+      if (char === '\\') index += 1;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === '{') depth += 1;
+    else if (char === '}' && --depth === 0) return source.slice(0, index + 1);
+  }
+  return source;
+}
+
 export function extractJson(raw: string): unknown {
   const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw);
   const body = fenced ? fenced[1] : raw;
   const start = body.indexOf('{');
-  const end = body.lastIndexOf('}');
-  if (start < 0 || end <= start) throw new Error('AI chưa trả về bản kế hoạch slide hợp lệ.');
+  if (start < 0 || body.lastIndexOf('}') <= start) throw new Error('AI chưa trả về bản kế hoạch slide hợp lệ.');
   try {
-    return JSON.parse(body.slice(start, end + 1));
+    return JSON.parse(balancedObject(body.slice(start)));
   } catch {
     throw new Error('Bản kế hoạch slide AI trả về bị cắt hoặc sai định dạng. Thử lại với ít trang hơn.');
   }

@@ -50,6 +50,7 @@ function createEditor(content: ImageContent, versions: FileVersion[] = []) {
       if (name.endsWith('/storage')) return { useWorkspace: () => ({ listVersions: async () => versions, deleteVersion: async () => {} }) };
       if (name.endsWith('/ui')) return { useUi: () => ({ toast() {} }) };
       if (name.endsWith('/documentCloser')) return { useDocumentCloser: (fn: typeof close) => { close = fn; } };
+      if (name.endsWith('/externalRename')) return { useExternalRename: () => {} };
       if (name.endsWith('/accountSnapshots')) return { saveAccountSnapshot: async ({ content: value }: { content: ImageContent }) => { snapshot = value; return { version: { id: 'snapshot', content: value } }; } };
       if (name.endsWith('/imageFormats')) return { formatFileSize: () => '1 KB', formatResolution: () => '', formatAspectRatio: () => '' };
       if (name.endsWith('.css')) return {};

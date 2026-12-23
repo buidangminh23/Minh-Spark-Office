@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 
 export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (value: boolean) => void; label: string; disabled?: boolean }) {
@@ -58,6 +58,13 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
   );
 }
 
+export function clampNumberInput(raw: string, min: number, max: number): number | null {
+  if (!raw.trim()) return null;
+  const next = Number(raw);
+  if (!Number.isFinite(next)) return null;
+  return Math.min(max, Math.max(min, next));
+}
+
 export function NumberField({ value, onChange, min, max, step = 1, suffix, label }: {
   value: number;
   onChange: (value: number) => void;
@@ -67,6 +74,7 @@ export function NumberField({ value, onChange, min, max, step = 1, suffix, label
   suffix?: string;
   label: string;
 }) {
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <span className="st-number">
       <input
@@ -75,10 +83,17 @@ export function NumberField({ value, onChange, min, max, step = 1, suffix, label
         min={min}
         max={max}
         step={step}
-        value={value}
+        value={draft ?? value}
         onChange={(event) => {
-          const next = Number(event.target.value);
-          if (Number.isFinite(next)) onChange(Math.min(max, Math.max(min, next)));
+          const raw = event.target.value;
+          setDraft(raw);
+          const next = Number(raw);
+          if (raw.trim() && Number.isFinite(next) && next >= min && next <= max) onChange(next);
+        }}
+        onBlur={(event) => {
+          const next = clampNumberInput(event.target.value, min, max);
+          if (next !== null) onChange(next);
+          setDraft(null);
         }}
       />
       {suffix && <span>{suffix}</span>}

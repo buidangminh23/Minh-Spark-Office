@@ -5,17 +5,19 @@ import { Awareness } from 'y-protocols/awareness';
 import { useAccount } from '../Authentication';
 import { useUi } from '../ui';
 import { loadEditor, loadedEditors } from '../../lib/editorModules';
+import { withTimeout } from '../../lib/desktopClose';
 import { tabHost } from '../../lib/documentTabs';
 import type { FileContent, FileMeta } from '../../lib/storage';
 import { teamErrorMessage, type TeamStore } from '../../lib/teamStore';
 import { can, colorForUid, type TeamItem, type TeamRole } from '../../lib/teams';
 import { createPeerMesh, type LivePeer, type MeshStatus, type PeerMesh } from '../../lib/live/peerMesh';
 import { createLiveDocument, type LiveDocument, type OpenResult, type SaveState } from '../../lib/live/liveDoc';
+import { hasLiveContent, seedLate as seedLateContent, seedStructured } from '../../lib/live/liveSeed';
 import { parseSharedTabId, pickLeader, rememberSharedMeta, sharedMeta } from '../../lib/live/sharedTabs';
 import { caretColorsByUid, keepCaretColorUnique } from '../../lib/live/caretColors';
-import { readFlat, writeFlat } from '../../lib/live/flatSync';
-import { flattenWorkbook, SHEET_MAP, unflattenWorkbook } from '../../lib/live/sheetSync';
-import { flattenPresentation, SLIDE_MAP, unflattenPresentation } from '../../lib/live/slideSync';
+import { readFlat } from '../../lib/live/flatSync';
+import { SHEET_MAP, unflattenWorkbook } from '../../lib/live/sheetSync';
+import { SLIDE_MAP, unflattenPresentation } from '../../lib/live/slideSync';
 import { LiveBar, LivePeople } from './LiveBar';
 import { TmButton } from './TeamParts';
 import { useTeamStore } from './useTeams';
@@ -23,6 +25,8 @@ import { useTeamStore } from './useTeams';
 const SNAPSHOT_INTERVAL_MS = 120_000;
 const WAIT_PREVIEW_MS = 20_000;
 const SEED_RETRY_MS = 15_000;
+const LIVE_SAVE_LIMIT_MS = 12_000;
+const SNAPSHOT_SAVE_LIMIT_MS = 10_000;
 
 type Session = { store: TeamStore; item: TeamItem; role: TeamRole; content: FileContent; mesh: PeerMesh; live: LiveDocument; opened: OpenResult };
 type Phase = { kind: 'loading'; text: string } | { kind: 'error'; text: string } | { kind: 'ready'; session: Session };
@@ -56,25 +60,6 @@ async function openSession(store: TeamStore, teamId: string, itemId: string, onP
   mesh.start();
   if (opened === 'seed' && seedStructured(live, content)) void live.save(true);
   return { store, item, role, content, mesh, live, opened };
-}
-
-function seedStructured(live: LiveDocument, content: FileContent) {
-  if (content.kind === 'sheet') {
-    const { kind: _kind, workbook, ...extras } = content;
-    writeFlat(live.ydoc.getMap(SHEET_MAP), flattenWorkbook(workbook, extras));
-    return true;
-  }
-  if (content.kind === 'slide') {
-    writeFlat(live.ydoc.getMap(SLIDE_MAP), flattenPresentation(content));
-    return true;
-  }
-  return false;
-}
-
-function hasLiveContent(live: LiveDocument, kind: TeamItem['kind']) {
-  if (kind === 'sheet') return live.ydoc.getMap(SHEET_MAP).size > 0;
-  if (kind === 'slide') return live.ydoc.getMap(SLIDE_MAP).size > 0;
-  return live.ydoc.getXmlFragment('default').length > 0 || live.ydoc.getMap('docMeta').size > 0;
 }
 
 function liveContent(session: Session): FileContent {
@@ -204,7 +189,7 @@ export function SharedFrame({ frameId, onEditing }: { frameId: string; onEditing
     const retry = canWrite ? setInterval(() => {
       void session.live.open().then((result) => {
         if (!alive) return;
-        if (result === 'seed') setSeedLate(true);
+        if (result === 'seed' && seedLateContent(session.live, session.content)) setSeedLate(true);
         if (result !== 'wait') setWaiting(false);
       }, (failure) => console.warn('shared: reopen failed', failure));
     }, SEED_RETRY_MS) : null;
@@ -238,7 +223,10 @@ export function SharedFrame({ frameId, onEditing }: { frameId: string; onEditing
   const flushSnapshot = useCallback(async (force: boolean) => {
     if (!session || !can(session.role, 'editDocument') || !snapshot.current) return;
     if (!force && (Date.now() - lastFlush.current < SNAPSHOT_INTERVAL_MS || !isLeader())) return;
-    if (flushing.current) { await flushing.current; return; }
+    if (flushing.current) {
+      await flushing.current;
+      if (!force || !snapshot.current || (flushing as { current: Promise<void> | null }).current) return;
+    }
     const current = snapshot.current;
     const run = (async () => {
       try {
@@ -258,9 +246,9 @@ export function SharedFrame({ frameId, onEditing }: { frameId: string; onEditing
     if (!session || !host) return;
     return host.attach(frameId, {
       save: async () => {
-        await session.live.save();
-        await flushSnapshot(true);
-        return session.live.saveState() !== 'error';
+        if (!(await session.live.saveWithin(LIVE_SAVE_LIMIT_MS))) return false;
+        await withTimeout(flushSnapshot(true), SNAPSHOT_SAVE_LIMIT_MS, undefined);
+        return true;
       },
       rename: () => undefined,
     });

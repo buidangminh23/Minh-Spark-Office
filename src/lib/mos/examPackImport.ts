@@ -1,14 +1,10 @@
 import type { JSONContent } from '@tiptap/react';
 import JSZip from 'jszip';
 import { basePage, type DocContent, type FileContent, type SheetContent, type SlideContent } from '../storage';
-import { domainsForTrack } from './grader';
-import type { MosLevel, MosProject, MosTask, MosTrackId, MosVersion } from './types';
+import { buildImportedProject, type ParsedQuestionItem } from './importedProjects';
+import type { MosLevel, MosProject, MosTrackId, MosVersion } from './types';
 
-export type ParsedQuestionItem = {
-  title: string;
-  instruction: string;
-  copyTokens: string[];
-};
+export type { ParsedQuestionItem };
 
 export type ParsedQuestionDoc = {
   scenario: string;
@@ -44,10 +40,6 @@ const TEXT_EXT_RE = /\.(txt|md)$/i;
 
 function normalizePath(raw: string): string {
   return raw.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/{2,}/g, '/');
-}
-
-function foldAscii(value: string): string {
-  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().trim();
 }
 
 export function extractCopyTokens(text: string): string[] {
@@ -162,16 +154,20 @@ async function extractDocxPlainText(buffer: ArrayBuffer): Promise<string> {
   const zip = await JSZip.loadAsync(buffer);
   const xml = await zip.file('word/document.xml')?.async('string');
   if (!xml) return '';
+  return wordXmlPlainText(xml);
+}
+
+export function wordXmlPlainText(xml: string): string {
   return xml
     .replace(/<w:p[^>]*>/g, '\n')
     .replace(/<w:br[^>]*\/>/g, '\n')
     .replace(/<w:tab[^>]*\/>/g, ' ')
     .replace(/<[^>]+>/g, '')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
 }
 
 function detectVersionFromPath(paths: string[], fallback: MosVersion): MosVersion {
@@ -203,54 +199,6 @@ function detectTrackFromEntries(entries: RawPackEntry[], fallback: MosTrackId): 
   if (/\b(excel|xls)\b/.test(joined) && counts.excel > 0) return 'excel';
   const best = (Object.entries(counts) as Array<[MosTrackId, number]>).sort((a, b) => b[1] - a[1])[0];
   return best && best[1] > 0 ? best[0] : fallback;
-}
-
-function extractSearchableContent(content: FileContent): string {
-  if (content.kind === 'doc') {
-    const raw: unknown = content.json;
-    const body = typeof raw === 'string' ? raw.replace(/<[^>]+>/g, ' ') : JSON.stringify(raw);
-    return foldAscii(`${body} ${content.page.header} ${content.page.footer} ${content.page.watermark ?? ''} ${JSON.stringify(content.page.properties ?? {})}`);
-  }
-  if (content.kind === 'sheet') {
-    return foldAscii(JSON.stringify(content.workbook.sheets));
-  }
-  if (content.kind === 'slide') {
-    return foldAscii(JSON.stringify(content.presentation));
-  }
-  return '';
-}
-
-function buildImportedTaskCheck(
-  starterFingerprint: string,
-  starterSearchText: string,
-  item: ParsedQuestionItem,
-): MosTask['check'] {
-  const tokenTargets = item.copyTokens.filter((token) => {
-    const folded = foldAscii(token);
-    return folded.length >= 3 && !starterSearchText.includes(folded);
-  });
-
-  return (content: FileContent) => {
-    const currentFingerprint = JSON.stringify(content);
-    const modified = currentFingerprint !== starterFingerprint;
-    if (tokenTargets.length > 0) {
-      const text = extractSearchableContent(content);
-      const matched = tokenTargets.filter((token) => text.includes(foldAscii(token)));
-      if (matched.length === tokenTargets.length) {
-        return { passed: true, detail: `Đã phát hiện nội dung yêu cầu (${matched.join(', ')}).` };
-      }
-      if (modified && matched.length > 0) {
-        return { passed: true, detail: `Đã cập nhật tệp và khớp từ khoá “${matched[0]}”.` };
-      }
-      return {
-        passed: false,
-        detail: `Chưa tìm thấy chuỗi yêu cầu: ${tokenTargets.map((t) => `“${t}”`).join(', ')}.`,
-      };
-    }
-    return modified
-      ? { passed: true, detail: 'Đã ghi nhận thay đổi trên tệp dự án nhập ngoài (đối chiếu thủ công với đề gốc).' }
-      : { passed: false, detail: 'Tệp dự án chưa có thay đổi nào so với bản gốc.' };
-  };
 }
 
 async function convertStarterEntry(entry: RawPackEntry, track: MosTrackId): Promise<FileContent> {
@@ -386,7 +334,6 @@ export async function importMosExamPack(
     a.examLabel.localeCompare(b.examLabel, undefined, { numeric: true }) || a.projectOrder - b.projectOrder,
   );
 
-  const trackDomains = domainsForTrack(track);
   const stamp = Date.now().toString(36);
   const groupMap = new Map<string, MosProject[]>();
 
@@ -422,40 +369,18 @@ export async function importMosExamPack(
       parsedDoc = parseMosQuestionsText('', bucket.projectOrder);
     }
 
-    const starterFingerprint = JSON.stringify(starterContent);
-    const starterSearchText = extractSearchableContent(starterContent);
-    const projectId = `imported-${track}-${stamp}-${runningIndex}`;
-    const baseTitle = starterEntry.name.replace(/\.[^.]+$/, '');
-    const tasks: MosTask<FileContent>[] = parsedDoc.tasks.map((item, idx) => ({
-      id: `${projectId}-t${idx + 1}`,
-      domainId: trackDomains[idx % trackDomains.length]?.id ?? trackDomains[0].id,
-      title: item.title,
-      titleEn: item.title,
-      instruction: item.instruction,
-      instructionEn: item.instruction,
-      copyTokens: item.copyTokens,
-      ribbonPath: `Đề nhập ngoài · ${bucket.examLabel} / ${bucket.projectLabel}`,
-      hint: `Thực hiện trực tiếp yêu cầu trên tệp “${starterEntry.name}”. Đánh dấu Mark Completed khi hoàn tất.`,
-      points: 20,
-      check: buildImportedTaskCheck(starterFingerprint, starterSearchText, item),
-    }));
-
-    const project = {
-      id: projectId,
+    const project = buildImportedProject({
+      id: `imported-${track}-${stamp}-${runningIndex}`,
       track,
       level,
-      kind: starterContent.kind,
       order: bucket.projectOrder || runningIndex,
-      title: `${bucket.projectLabel} · ${baseTitle}`,
-      titleEn: `${bucket.projectLabel} · ${baseTitle}`,
+      examLabel: bucket.examLabel,
+      projectLabel: bucket.projectLabel,
       fileName: starterEntry.name,
       scenario: parsedDoc.scenario,
-      scenarioEn: parsedDoc.scenario,
-      minutes: 8,
-      difficulty: 'Trung bình' as const,
-      createStarter: () => structuredClone(starterContent),
-      tasks,
-    } as MosProject;
+      items: parsedDoc.tasks,
+      starter: starterContent,
+    });
 
     const existingGroup = groupMap.get(bucket.examLabel) ?? [];
     existingGroup.push(project);

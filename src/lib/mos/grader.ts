@@ -475,7 +475,12 @@ export function gradeSingleTask(project: MosProject, taskId: string, content: Fi
       detail: 'Không tìm thấy nhiệm vụ cần chấm.',
     };
   }
-  const result = (task.check as (c: FileContent) => { passed: boolean; detail: string })(content);
+  let result: { passed: boolean; detail: string };
+  try {
+    result = (task.check as (c: FileContent) => { passed: boolean; detail: string })(content);
+  } catch {
+    result = { passed: false, detail: 'Không chấm được nhiệm vụ này với nội dung hiện tại.' };
+  }
   return {
     taskId: task.id,
     projectId: project.id,

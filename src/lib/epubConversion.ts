@@ -19,7 +19,7 @@ function localPath(base: string, link: string): string | undefined {
 }
 
 async function readXml(zip: JSZip, path: string) {
-  const source = await zip.file(path)?.async('string');
+  const source = (await zip.file(path)?.async('string'))?.replace(/^\uFEFF/, '');
   if (!source || source.length > 8_000_000 || /<!ENTITY\s/i.test(source)) throw new Error('Thành phần EPUB bị thiếu, quá lớn hoặc có khai báo XML không được hỗ trợ.');
   const xml = new DOMParser().parseFromString(source, 'application/xml');
   if (xml.getElementsByTagNameNS('*', 'parsererror').length) throw new Error('Cấu trúc XML trong sách EPUB không hợp lệ.');

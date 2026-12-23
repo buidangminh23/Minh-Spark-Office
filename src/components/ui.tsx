@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import { workspaceLifecycle } from '../lib/workspaceLifecycle';
 
@@ -51,7 +51,10 @@ function DialogView({ request, onDone }: { request: DialogRequest; onDone: (valu
     if (pending) return;
     if (request.validate) {
       setPending(true);
-      const message = await request.validate(values);
+      const message = await Promise.resolve().then(() => request.validate?.(values) ?? null).catch((failure: unknown) => {
+        console.error('Dialog validation failed', failure);
+        return 'Chưa kiểm tra được thông tin vừa nhập. Hãy thử lại.';
+      });
       setPending(false);
       if (message) {
         setError(message);
@@ -133,8 +136,10 @@ export function UiProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setToasts((items) => items.filter((item) => item.id !== id)), error ? 6000 : 3200);
   }, []);
 
+  const api = useMemo(() => ({ ask, confirm, toast, showBusy }), [ask, confirm, toast, showBusy]);
+
   return (
-    <UiContext.Provider value={{ ask, confirm, toast, showBusy }}>
+    <UiContext.Provider value={api}>
       {children}
       {dialogs.map((dialog) => (
         <DialogView key={dialog.id} request={dialog.request} onDone={(value) => {

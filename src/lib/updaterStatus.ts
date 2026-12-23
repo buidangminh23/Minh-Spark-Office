@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import { shellSlot, shellWindow } from './shellWindow';
 
 export type UpdaterPhase = 'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'downloaded' | 'installing' | 'error';
 export type UpdaterStatus = { phase: UpdaterPhase; version: string; nextVersion: string; percent: number | null };
@@ -12,12 +13,32 @@ export function publishUpdaterStatus(next: UpdaterStatus) {
   listeners.forEach((listener) => listener());
 }
 
-const subscribe = (listener: () => void) => {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
-};
+type UpdaterSource = { get: () => UpdaterStatus; subscribe: (listener: () => void) => () => void };
 
-export const useUpdaterStatus = () => useSyncExternalStore(subscribe, () => status, () => status);
+const SOURCE_KEY = '__minhOfficeUpdater';
+const ownSource: UpdaterSource = {
+  get: () => status,
+  subscribe(listener) {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  },
+};
+if (typeof window !== 'undefined') (window as unknown as Record<string, unknown>)[SOURCE_KEY] = ownSource;
+
+export function updaterSource(win?: Window): UpdaterSource {
+  const target = win ?? (typeof window === 'undefined' ? undefined : window);
+  return target && shellWindow(target) !== target ? shellSlot<UpdaterSource>(SOURCE_KEY, target) ?? ownSource : ownSource;
+}
+
+function subscribe(listener: () => void) {
+  const release = updaterSource().subscribe(listener);
+  window.addEventListener('pagehide', release, { once: true });
+  return () => { window.removeEventListener('pagehide', release); release(); };
+}
+
+const getStatus = () => updaterSource().get();
+
+export const useUpdaterStatus = () => useSyncExternalStore(subscribe, getStatus, getStatus);
 
 export const updateNeedsAttention = (phase: UpdaterPhase) => phase === 'available' || phase === 'downloaded';
 
