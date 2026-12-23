@@ -149,9 +149,10 @@ function byteStream(input: Uint8Array): ReadableStream<BufferSource> {
   });
 }
 
-async function transform(input: Uint8Array, decompress: boolean, maximum: number) {
+async function transform(input: Uint8Array, decompress: boolean, maximum: number, expected?: number) {
   const stream = byteStream(input).pipeThrough(decompress ? new DecompressionStream('gzip') : new CompressionStream('gzip'));
   const reader = stream.getReader();
+  const output = expected === undefined ? undefined : new Uint8Array(expected);
   const parts: Uint8Array[] = [];
   let length = 0;
   for (;;) {
@@ -162,16 +163,21 @@ async function transform(input: Uint8Array, decompress: boolean, maximum: number
       await reader.cancel();
       throw new Error('cloud/payload-too-large');
     }
-    parts.push(item.value);
+    if (!output) parts.push(item.value);
+    else if (length <= output.byteLength) output.set(item.value, length - item.value.byteLength);
   }
-  const output = new Uint8Array(length);
+  if (output) {
+    if (length !== output.byteLength) fail('Payload length mismatch');
+    return output;
+  }
+  const joined = new Uint8Array(length);
   let offset = 0;
-  for (const part of parts) { output.set(part, offset); offset += part.byteLength; }
-  return output;
+  for (const part of parts) { joined.set(part, offset); offset += part.byteLength; }
+  return joined;
 }
 
-async function digest(data: Uint8Array) {
-  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', data.slice().buffer));
+async function digest(data: Uint8Array<ArrayBuffer>) {
+  const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
   return Array.from(bytes, (value) => value.toString(16).padStart(2, '0')).join('');
 }
 
@@ -197,8 +203,7 @@ export async function encodeCloudPayload(content: FileContent | undefined, versi
   return { chunks, compressedBytes: compressed.length, uncompressedBytes: input.length, sha256: await digest(compressed) };
 }
 
-export async function decodeCloudPayload(encoded: EncodedCloudPayload, meta: FileMeta): Promise<CloudPayload> {
-  validateCloudMeta(meta, meta.id);
+function joinChunks(encoded: EncodedCloudPayload) {
   if (!Number.isInteger(encoded.compressedBytes) || encoded.compressedBytes < 1 || encoded.compressedBytes > MAX_COMPRESSED_BYTES || !Number.isInteger(encoded.uncompressedBytes) || encoded.uncompressedBytes < 1 || encoded.uncompressedBytes > MAX_UNCOMPRESSED_BYTES) fail('Invalid payload size');
   if (!/^[a-f0-9]{64}$/.test(encoded.sha256) || !Array.isArray(encoded.chunks) || encoded.chunks.length < 1 || encoded.chunks.length > MAX_CHUNKS) fail('Invalid payload descriptor');
   const expectedLength = Math.ceil(encoded.compressedBytes / 3) * 4;
@@ -216,9 +221,16 @@ export async function decodeCloudPayload(encoded: EncodedCloudPayload, meta: Fil
     for (let index = 0; index < binary.length; index++) compressed[filled + index] = binary.charCodeAt(index);
     filled += binary.length;
   }
-  if (filled !== encoded.compressedBytes || await digest(compressed) !== encoded.sha256) fail('Payload checksum mismatch');
-  const input = await transform(compressed, true, Math.min(encoded.uncompressedBytes, MAX_UNCOMPRESSED_BYTES));
-  if (input.byteLength !== encoded.uncompressedBytes) fail('Payload length mismatch');
+  if (filled !== encoded.compressedBytes) fail('Payload checksum mismatch');
+  return compressed;
+}
+
+export async function decodeCloudPayload(encoded: EncodedCloudPayload, meta: FileMeta, releaseChunks = false): Promise<CloudPayload> {
+  validateCloudMeta(meta, meta.id);
+  const compressed = joinChunks(encoded);
+  if (releaseChunks) encoded.chunks.length = 0;
+  if (await digest(compressed) !== encoded.sha256) fail('Payload checksum mismatch');
+  const input = await transform(compressed, true, encoded.uncompressedBytes, encoded.uncompressedBytes);
   const payload: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(input));
   validateCloudPayload(payload, meta);
   return payload;

@@ -237,7 +237,7 @@ export function createFirestoreWorkspace(auth: Pick<Auth, 'currentUser'>, databa
     if (!snapshot) return null;
     const { data, chunks } = snapshot;
     if (data.deleted) return { id, revision: data.revision, deleted: true, meta: null, content: undefined, versions: [] };
-    const payload = await decodeCloudPayload({ ...data, chunks }, data.meta!);
+    const payload = await decodeCloudPayload({ ...data, chunks }, data.meta!, true);
     assertAccount();
     return { id, revision: data.revision, deleted: false, meta: data.meta, ...payload };
   };
