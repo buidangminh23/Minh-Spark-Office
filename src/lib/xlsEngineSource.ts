@@ -12,6 +12,9 @@ const LABEL = 0x204;
 const NUMBER = 0x203;
 const BOOL_ERROR = 0x205;
 const CONTINUE = 0x3c;
+const RULE_GROUP = 0x1b0;
+const RULE = 0x1b1;
+const UNWRITTEN_RULE = 0xffff;
 const BIFF8 = 0x600;
 const ARRAY_MEMBER = 0x01;
 
@@ -66,15 +69,7 @@ function keepArrayResults(records: Entry[]): Entry[] {
   return kept;
 }
 
-export function localizeWorkbookStream(stream: Uint8Array, display: boolean): Uint8Array {
-  const source = readRecords(stream);
-  if (source[0]?.type !== BOF || viewOf(source[0].data).getUint16(0, true) !== BIFF8 || source.some(({ type }) => type === FILE_PASS)) return stream;
-  const records = display ? keepArrayResults(source) : source;
-  const written = new Set(records.filter(({ type }) => type === FORMAT).map(({ data }) => viewOf(data).getUint16(0, true)));
-  const added = Object.entries(BUILT_IN).filter(([id]) => !written.has(Number(id))).map(([id, pattern]) => formatRecord(Number(id), pattern));
-  const styles = records.findIndex(({ type }) => type === EXTENDED_FORMAT);
-  if (styles < 0) return stream;
-  const result = [...records.slice(0, styles), ...added, ...records.slice(styles)];
+function joinRecords(result: Entry[]): Uint8Array {
   const moved = new Map<number, number>();
   let size = 0;
   for (const { at, data } of result) {
@@ -94,13 +89,55 @@ export function localizeWorkbookStream(stream: Uint8Array, display: boolean): Ui
   return output;
 }
 
-export async function localizeXls(bytes: Uint8Array, display: boolean): Promise<Uint8Array> {
+export function dropUnwrittenRules(stream: Uint8Array): Uint8Array {
+  const records = readRecords(stream);
+  if (!records.some(({ type }) => type === UNWRITTEN_RULE)) return stream;
+  const kept: Entry[] = [];
+  for (let index = 0; index < records.length; index++) {
+    const record = records[index];
+    if (record.type === UNWRITTEN_RULE) continue;
+    if (record.type !== RULE_GROUP) {
+      kept.push(record);
+      continue;
+    }
+    const rules: Entry[] = [];
+    while ([RULE, UNWRITTEN_RULE].includes(records[index + 1]?.type)) {
+      const rule = records[++index];
+      if (rule.type === RULE) rules.push(rule);
+    }
+    if (!rules.length) continue;
+    const data = Uint8Array.from(record.data);
+    viewOf(data).setUint16(0, rules.length, true);
+    kept.push({ ...record, data }, ...rules);
+  }
+  return joinRecords(kept);
+}
+
+export function localizeWorkbookStream(stream: Uint8Array, display: boolean): Uint8Array {
+  const source = readRecords(stream);
+  if (source[0]?.type !== BOF || viewOf(source[0].data).getUint16(0, true) !== BIFF8 || source.some(({ type }) => type === FILE_PASS)) return stream;
+  const records = display ? keepArrayResults(source) : source;
+  const written = new Set(records.filter(({ type }) => type === FORMAT).map(({ data }) => viewOf(data).getUint16(0, true)));
+  const added = Object.entries(BUILT_IN).filter(([id]) => !written.has(Number(id))).map(([id, pattern]) => formatRecord(Number(id), pattern));
+  const styles = records.findIndex(({ type }) => type === EXTENDED_FORMAT);
+  if (styles < 0) return stream;
+  const result = [...records.slice(0, styles), ...added, ...records.slice(styles)];
+  return joinRecords(result);
+}
+
+async function rewriteWorkbook(bytes: Uint8Array, change: (stream: Uint8Array) => Uint8Array): Promise<Uint8Array> {
   const { read, find, write } = await import('cfb');
   const file = read(bytes, { type: 'array' });
   const workbook = find(file, 'Workbook');
   if (!workbook) return bytes;
-  const stream = localizeWorkbookStream(Uint8Array.from(workbook.content as ArrayLike<number>), display);
+  const source = Uint8Array.from(workbook.content as ArrayLike<number>);
+  const stream = change(source);
+  if (stream === source) return bytes;
   workbook.content = stream as never;
   workbook.size = stream.length;
   return Uint8Array.from(write(file, { type: 'array', fileType: 'cfb' }) as ArrayLike<number>);
 }
+
+export const localizeXls = (bytes: Uint8Array, display: boolean) => rewriteWorkbook(bytes, (stream) => localizeWorkbookStream(stream, display));
+
+export const repairEngineXls = async (bytes: Uint8Array) => Uint8Array.from(await rewriteWorkbook(bytes, dropUnwrittenRules));

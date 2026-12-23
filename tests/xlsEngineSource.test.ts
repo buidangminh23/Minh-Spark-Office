@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { localizeWorkbookStream } from '../src/lib/xlsEngineSource.ts';
+import { dropUnwrittenRules, localizeWorkbookStream } from '../src/lib/xlsEngineSource.ts';
 
 const record = (type: number, data: number[]) => [type & 255, type >> 8, data.length & 255, data.length >> 8, ...data];
 const word = (value: number) => [value & 255, value >> 8];
@@ -42,4 +42,20 @@ test('array formulas keep the results saved in the file when only shown', () => 
 test('protected or older workbooks are left alone', () => {
   const locked = Uint8Array.from([...bof, ...record(0x2f, [0, 0]), ...record(0xe0, [0, 0, 14, 0])]);
   assert.equal(localizeWorkbookStream(locked, true), locked);
+});
+
+test('rules the xls format cannot hold leave no broken records behind', () => {
+  const group = (count: number) => record(0x1b0, [...word(count), 1, 0]);
+  const broken = record(0xffff, []);
+  const first = [...bof, ...group(1), ...broken, ...group(2), ...record(0x1b1, [7]), ...broken, ...record(0x0a, [])];
+  const heads = (second: number) => [...bof, ...record(0x85, [...word(second), 0, 0, 0, 0]), ...record(0x0a, [])];
+  const start = heads(0).length + first.length;
+  const result = read(dropUnwrittenRules(Uint8Array.from([...heads(start), ...first, ...bof, ...record(0x0a, [])])));
+  assert.equal(result.some(({ type }) => type === 0xffff), false);
+  assert.deepEqual(result.filter(({ type }) => type === 0x1b0).map(({ data }) => data[0]), [1]);
+  assert.equal(result.filter(({ type }) => type === 0x1b1).length, 1);
+  const sheet = result.find(({ type }) => type === 0x85)!;
+  assert.equal(sheet.data[0] | (sheet.data[1] << 8), result.filter(({ type }) => type === 0x809)[2].at);
+  const clean = Uint8Array.from([...bof, ...record(0x0a, [])]);
+  assert.equal(dropUnwrittenRules(clean), clean);
 });
