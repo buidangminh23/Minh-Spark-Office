@@ -164,6 +164,7 @@
   align-items: center;
   justify-content: center;
   cursor: default;
+  touch-action: none;
 }
 
 .image-stage-container.panning {

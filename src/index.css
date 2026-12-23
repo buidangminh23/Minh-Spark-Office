@@ -1671,6 +1671,20 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   height: 16px;
 }
 
+.tm-tabs::-webkit-scrollbar,
+.doc-editor .styles-gallery-container::-webkit-scrollbar,
+.image-ribbon-tabs::-webkit-scrollbar,
+.image-top-actions::-webkit-scrollbar,
+.ppt-ribbon-tabs::-webkit-scrollbar,
+.ppt-statusbar::-webkit-scrollbar,
+.ppt-status-left::-webkit-scrollbar,
+.ppt-status-right::-webkit-scrollbar,
+.ppt-title-quick::-webkit-scrollbar,
+.ribbon-tabs-bar::-webkit-scrollbar,
+.editor-top .topbar-right::-webkit-scrollbar {
+  display: none;
+}
+
 *::-webkit-scrollbar-track,
 *::-webkit-scrollbar-corner {
   background: #ececf1;
@@ -1762,6 +1776,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 
 .sheet-hscroll-grip {
   cursor: ew-resize;
+  touch-action: none;
   background-image: radial-gradient(circle, #5f5f5f 1.1px, transparent 1.4px);
   background-size: 4px 4px;
   background-position: center;
@@ -1791,6 +1806,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
+  touch-action: none;
 }
 
 .sheet-hscroll-thumb {

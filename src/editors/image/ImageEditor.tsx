@@ -582,6 +582,15 @@ export default function ImageEditor({
     }
   };
 
+  const handlePointerCancel = () => {
+    setIsPanning(false);
+    if (!isDrawingMarkup.current) return;
+    isDrawingMarkup.current = false;
+    const canvas = markupCanvasRef.current;
+    const snapshot = markupHistory.current.pop();
+    if (canvas && snapshot) canvas.getContext('2d')?.putImageData(snapshot, 0, 0);
+  };
+
   const handleUndoMarkup = () => {
     const canvas = markupCanvasRef.current;
     if (!canvas) return;
@@ -1491,9 +1500,10 @@ export default function ImageEditor({
             : ''
         }`}
         onWheel={handleWheel}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
+        onPointerDown={handleMouseDown}
+        onPointerMove={handleMouseMove}
+        onPointerUp={handleMouseUp}
+        onPointerCancel={handlePointerCancel}
       >
         <div
           className="image-info-pill"

@@ -3,10 +3,10 @@ import type { Node as PMNode } from '@tiptap/pm/model';
 import { NodeSelection, Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import { FLATTEN_EXTRA } from './docFlattenExtra';
+import { trackPointer } from './resizeObjects';
 
 const objectKey = new PluginKey<DecorationSet>('objectLayout');
 const DEFAULT_GAP: Record<string, number> = { square: 12, tight: 4, through: 0, topBottom: 8 };
-const DRAG_THRESHOLD = 3;
 const NO_PAGE_BREAK_KINDS = new Set(['continuous', 'wrap']);
 
 const numberAttr = (name: string) => ({
@@ -90,21 +90,16 @@ const imagePosFrom = (view: EditorView, host: HTMLElement) => {
   return null;
 };
 
-function startDrag(view: EditorView, host: HTMLElement, pos: number, event: MouseEvent) {
+function startDrag(view: EditorView, host: HTMLElement, pos: number, event: MouseEvent | TouchEvent) {
   const zoomHost = host.closest<HTMLElement>('.paper-zoom');
   const zoom = parseFloat(zoomHost?.style.zoom ?? '') || 1;
   let dx = 0;
   let dy = 0;
-  let moved = false;
-  const onMove = (move: MouseEvent) => {
-    dx = (move.clientX - event.clientX) / zoom;
-    dy = (move.clientY - event.clientY) / zoom;
-    moved = moved || Math.abs(dx) > DRAG_THRESHOLD || Math.abs(dy) > DRAG_THRESHOLD;
-    if (moved) host.style.translate = `${dx}px ${dy}px`;
-  };
-  const onUp = () => {
-    document.removeEventListener('mousemove', onMove);
-    document.removeEventListener('mouseup', onUp);
+  trackPointer(event, 'move', (moveX, moveY) => {
+    dx = moveX / zoom;
+    dy = moveY / zoom;
+    host.style.translate = `${dx}px ${dy}px`;
+  }, (moved) => {
     host.style.translate = '';
     if (!moved) return;
     const node = view.state.doc.nodeAt(pos);
@@ -112,9 +107,7 @@ function startDrag(view: EditorView, host: HTMLElement, pos: number, event: Mous
     const tr = view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, offsetX: Math.round((Number(node.attrs.offsetX) || 0) + dx), offsetY: Math.round((Number(node.attrs.offsetY) || 0) + dy) });
     tr.setSelection(NodeSelection.create(tr.doc, pos));
     view.dispatch(tr);
-  };
-  document.addEventListener('mousemove', onMove);
-  document.addEventListener('mouseup', onUp);
+  });
 }
 
 export const ObjectLayout = Extension.create({
@@ -178,6 +171,17 @@ export const ObjectLayout = Extension.create({
           return objectKey.getState(state) ?? null;
         },
         handleDOMEvents: {
+          touchstart(view, event) {
+            if (event.touches.length !== 1 || !view.editable) return false;
+            const target = event.target as HTMLElement;
+            if (target.closest('[data-resize-handle]')) return false;
+            const host = target.closest<HTMLElement>('[data-object-wrap]');
+            const pos = host ? imagePosFrom(view, host) : null;
+            const { selection } = view.state;
+            if (!host || pos === null || !(selection instanceof NodeSelection) || selection.from !== pos) return false;
+            startDrag(view, host, pos, event);
+            return false;
+          },
           mousedown(view, event) {
             if (event.button !== 0 || !view.editable) return false;
             const target = event.target as HTMLElement;

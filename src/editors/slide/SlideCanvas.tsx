@@ -630,7 +630,7 @@ export function SlideCanvas({
     <div
       ref={containerRef}
       className={`ppt-slide-canvas ${aspectRatio === '4:3' ? 'ratio-4-3' : ''}`}
-      style={{ ...backgroundStyle, width: slideBaseWidth(aspectRatio), cursor: canvasCursor }}
+      style={{ ...backgroundStyle, width: slideBaseWidth(aspectRatio), cursor: canvasCursor, touchAction: readOnly || drawMode === 'select' ? undefined : 'none' }}
       onPointerDown={handleCanvasPointerDown}
       onClick={() => {
         if (suppressClickRef.current) {
@@ -812,6 +812,7 @@ export function SlideCanvas({
                 .join(', ')
             : undefined,
           pointerEvents: isHidden ? 'none' : undefined,
+          touchAction: readOnly || editingTextId === el.id ? undefined : 'none',
           zIndex: el.zIndex ?? (isSelected ? 20 : 10),
           boxShadow: el.shapeShadow
             ? `0 ${el.shadowOffsetY ?? 6}px ${el.shadowBlur ?? 12}px ${el.shadowColor || 'rgba(0,0,0,0.25)'}`
