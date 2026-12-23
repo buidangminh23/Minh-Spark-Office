@@ -15,6 +15,7 @@ import { SlidePlot } from './SlidePlot';
 import { ToneDot } from './slideIcons';
 import { isDialogOpen, isEditableKeyTarget, isInsideDialog } from './slideKeyTarget';
 import { chartNeedsPlot } from './slidePaneLogic';
+import { mergeStrings } from '../../lib/live/textMerge';
 import { clearSlideDraftText, setSlideDraftText } from './slideDraftText';
 import { getSettings } from '../../lib/appSettings';
 import { gridStepPercent, slideBaseWidth, snapPosition, snapResize } from '../../lib/settings/slideOptions';
@@ -90,6 +91,24 @@ function focusEditableAtEnd(node: HTMLDivElement | null) {
   range.collapse(false);
   selection.removeAllRanges();
   selection.addRange(range);
+}
+
+function EditableText({ elementId, text, style, onCommit }: { elementId: string; text: string; style: React.CSSProperties; onCommit: (text: string) => void }) {
+  const [initial] = useState(text);
+  return (
+    <div
+      contentEditable
+      suppressContentEditableWarning
+      spellCheck={getSettings().slideSpellcheck}
+      className="ppt-text-box is-editing"
+      style={style}
+      ref={focusEditableAtEnd}
+      onInput={(e) => setSlideDraftText(elementId, e.currentTarget.innerText)}
+      onBlur={(e) => onCommit(text === initial ? e.currentTarget.innerText : mergeStrings(initial, e.currentTarget.innerText, text))}
+    >
+      {initial}
+    </div>
+  );
 }
 
 export function SlideCanvas({
@@ -1039,18 +1058,7 @@ function renderElementContent(
 
     if (isEditing) {
       return (
-        <div
-          contentEditable
-          suppressContentEditableWarning
-          spellCheck={getSettings().slideSpellcheck}
-          className="ppt-text-box is-editing"
-          style={textStyle}
-          ref={focusEditableAtEnd}
-          onInput={(e) => setSlideDraftText(el.id, e.currentTarget.innerText)}
-          onBlur={(e) => onTextChange(e.currentTarget.innerText)}
-        >
-          {el.text}
-        </div>
+        <EditableText elementId={el.id} text={el.text ?? ''} style={textStyle} onCommit={onTextChange} />
       );
     }
 

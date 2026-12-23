@@ -4,6 +4,7 @@ import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
 import type { CommentItem } from '../../lib/storage';
 import type { PresentationData } from '../../lib/slideTypes';
+import { keepConcurrentWrites } from '../../lib/live/concurrentWrites';
 import { diffFlat, type FlatState } from '../../lib/live/flatSync';
 import { flattenPresentation, readSlides, sharedBase, SLIDE_COMMENT_MAP, SLIDE_MAP, unflattenPresentation, writeSlides } from '../../lib/live/slideSync';
 import { useLocalPresence, useLocalUser, useRemotePresence, type LiveUser } from '../../lib/live/presence';
@@ -82,8 +83,9 @@ export function useSlideLive(
       synced.current = { ydoc, state: flatten() };
       show();
     }
+    const releases = maps.map((map) => keepConcurrentWrites(map));
     maps.forEach((map) => map.observe(pull));
-    return () => maps.forEach((map) => map.unobserve(pull));
+    return () => { maps.forEach((map) => map.unobserve(pull)); releases.forEach((release) => release()); };
   }, [ydoc, readOnly, flush]);
 
   useLocalUser(awareness ?? null, live?.user ?? null);

@@ -5,6 +5,7 @@ import { ACCESSIBILITY_RULE_LABELS, checkAccessibility } from '../../lib/slideAc
 import { applyPatch, arrangeZOrder, stackOrder } from '../../lib/slideArrange';
 import { masterForSlide } from '../../lib/slideHeaderFooter';
 import { toggleSelection } from './slidePaneLogic';
+import { mergeStrings } from '../../lib/live/textMerge';
 import { slideBaseWidth } from '../../lib/settings/slideOptions';
 import { SlideCanvas } from './SlideCanvas';
 import { useSlideExtras } from './slideExtrasContext';
@@ -121,6 +122,9 @@ const OUTLINE_COMMIT_DELAY_MS = 600;
 export function OutlineField({ value, className, rows, onCommit }: { value: string; className: string; rows?: number; onCommit: (text: string) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
   const pending = useRef<string | null>(null);
+  const seen = useRef(value);
+  const latest = useRef(value);
+  latest.current = value;
   const commitRef = useRef(onCommit);
   commitRef.current = onCommit;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -128,7 +132,9 @@ export function OutlineField({ value, className, rows, onCommit }: { value: stri
     if (timer.current) clearTimeout(timer.current);
     timer.current = null;
     if (pending.current === null) return;
-    commitRef.current(pending.current);
+    const next = mergeStrings(seen.current, pending.current, latest.current);
+    seen.current = pending.current;
+    commitRef.current(next);
     pending.current = null;
   };
   useEffect(() => flush, []);
@@ -138,6 +144,7 @@ export function OutlineField({ value, className, rows, onCommit }: { value: stri
       className={className}
       rows={rows ?? Math.max(1, text.split('\n').length)}
       value={text}
+      onFocus={() => { seen.current = value; }}
       onChange={(event) => {
         setDraft(event.target.value);
         pending.current = event.target.value;

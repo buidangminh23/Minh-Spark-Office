@@ -1,25 +1,30 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Columns3, Rows3, TableCellsMerge, TableCellsSplit } from 'lucide-react';
 import { clampInt } from './slideDialogMath';
 import { Dialog, DialogButtons, Field } from './ribbonParts';
+import { useSharedText } from './useSharedText';
 import type { SlideTableTools } from './useSlideTableTools';
 
 const MAX_SPLIT = 20;
 
+export function SharedTextarea({ value, onChange, ...rest }: { value: string; onChange: (value: string) => void; className: string; placeholder?: string; 'aria-label'?: string }) {
+  const { ref, field } = useSharedText<HTMLTextAreaElement>(value, onChange);
+  return <textarea ref={ref} {...rest} {...field} />;
+}
+
 export function TableCellEditor({ value, onChange, onDone, onTab }: { value: string; onChange: (value: string) => void; onDone: () => void; onTab: (backwards: boolean) => void }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
+  const { ref, field } = useSharedText<HTMLTextAreaElement>(value, onChange);
   useEffect(() => {
-    const field = ref.current;
-    field?.focus({ preventScroll: true });
-    field?.setSelectionRange(field.value.length, field.value.length);
-  }, []);
+    const input = ref.current;
+    input?.focus({ preventScroll: true });
+    input?.setSelectionRange(input.value.length, input.value.length);
+  }, [ref]);
   return (
     <textarea
       ref={ref}
       className="ppt-table-editor"
       aria-label="Nội dung ô"
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
+      {...field}
       onBlur={onDone}
       onPointerDown={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}

@@ -101,7 +101,7 @@ import { useSlideExtrasController } from './useSlideExtrasController';
 import { SlideDialogHost, useShowSession } from './SlideExtrasHost';
 import { CommentsPane } from './SlideCommentsPane';
 import { SlideCommentMarkers } from './SlideCommentMarkers';
-import { SplitCellsDialog } from './SlideTableTools';
+import { SharedTextarea, SplitCellsDialog } from './SlideTableTools';
 import { useSlideTableTools } from './useSlideTableTools';
 import { duplicateComments } from '../../lib/slideComments';
 import { AccessibilityPane, NotesPageView, OutlinePanel, SelectionPane } from './SlideExtraPanes';
@@ -1856,11 +1856,12 @@ export default function SlideEditor({
                   <div className="ppt-notes-header">
                     <span>Ghi chú của Diễn giả (Trang chiếu {activeSlideIndex + 1})</span>
                   </div>
-                  <textarea
+                  <SharedTextarea
+                    key={currentSlide?.id}
                     className="ppt-notes-textarea"
                     placeholder="Bấm vào đây để thêm ghi chú cho người thuyết trình..."
                     value={currentSlide?.notes || ''}
-                    onChange={(e) => handleNotesChange(e.target.value)}
+                    onChange={handleNotesChange}
                   />
                 </div>
               )}

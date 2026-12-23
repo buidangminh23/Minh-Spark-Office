@@ -6,6 +6,7 @@ import type { createUniver } from '@univerjs/presets';
 import type { CellStyle, CellValue, WorkbookData } from '../../lib/sheetTypes';
 import type { SheetContent } from '../../lib/storage';
 import { parseJson, readFlat, type FlatState } from '../../lib/live/flatSync';
+import { keepConcurrentWrites } from '../../lib/live/concurrentWrites';
 import { writeLocalChanges } from '../../lib/live/localChanges';
 import { cellKey, flattenWorkbook, isStyleKey, mergeSheetText, onlyCellChanges, SHEET_MAP, staleCells, styleKeyOfCell, unflattenWorkbook, type CellChange } from '../../lib/live/sheetSync';
 import { readRemotePresence, useLocalUser, type LiveUser } from '../../lib/live/presence';
@@ -203,8 +204,9 @@ export function useSheetLive(options: {
         else reload();
       }
     } else if (!readOnly && !timer.current) timer.current = setTimeout(flush, WRITE_DELAY_MS);
+    const release = keepConcurrentWrites(map, mergeSheetText);
     map.observe(pull);
-    return () => { map.unobserve(pull); if (retry) clearTimeout(retry); };
+    return () => { map.unobserve(pull); release(); if (retry) clearTimeout(retry); };
   }, [ydoc, apiRef, epoch, editingRef, readOnly, flush, currentState]);
 
   useEffect(() => {
