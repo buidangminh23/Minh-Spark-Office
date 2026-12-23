@@ -54,7 +54,8 @@ export async function prepareEditablePdfPage(page: MediaPage, pageIndex: number,
 }
 
 export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, source: ArrayBuffer, options: ConversionOptions & { pageNumbers?: number[]; forceOcr?: boolean } = {}): Promise<{ bytes: Uint8Array; pages: number; warnings: string[] }> {
-  const { readPdfLines, renderPdfPage, applyOcr, shouldOcrPdfPage } = await import('./mediaConversion');
+  const { readPdfLines, renderPdfPage, applyOcr, hasHiddenTextLayer, shouldOcrPdfPage } = await import('./mediaConversion');
+  const { findUprightAngle, signedAngle, turnPage } = await import('./ocr/uprightPage');
   const { buildEditablePdf, readEditablePdfPages } = await import('./pdfOcrDocument');
   checkConversionAbort(options);
   const existing = new Set((await readEditablePdfPages(source)).map((page) => page.pageIndex));
@@ -71,10 +72,16 @@ export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, sourc
     onProgress('Đang dựng ảnh trang để nhận dạng chữ…');
     const page = await readPdfLines(doc, number);
     page.image = await renderPdfPage(doc, number, 'png', pageOptions);
-    if (options.forceOcr || shouldOcrPdfPage(page)) {
+    const isHiddenText = page.lines.length > 0 && await hasHiddenTextLayer(doc, number);
+    if (options.forceOcr || isHiddenText || shouldOcrPdfPage(page)) {
       const messages: string[] = [];
       try {
-        await applyOcr(page, pageOptions, messages);
+        const angle = await findUprightAngle(page.image);
+        await turnPage(page, angle);
+        await applyOcr(page, { ...pageOptions, forceOcr: options.forceOcr || isHiddenText || angle !== 0 }, messages);
+        const turn = signedAngle(Math.round((page.ocrAngle ?? 0) / 90) * 90);
+        if (page.ocrLines?.length) await turnPage(page, turn);
+        if (angle) messages.push(`Trang ${number} bị nghiêng hoặc xoay đã được chỉnh thẳng để chữ khớp vị trí.`);
       } catch (error) {
         checkConversionAbort(options);
         if (error instanceof Error && error.name === 'AbortError') throw error;
@@ -87,6 +94,7 @@ export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, sourc
         continue;
       }
     }
+    page.lines = page.lines.filter((line) => !line.rotated);
     if (!page.lines.length) {
       warnings.add(`Trang ${number}: không nhận dạng được chữ. Trang gốc được giữ nguyên.`);
       continue;
