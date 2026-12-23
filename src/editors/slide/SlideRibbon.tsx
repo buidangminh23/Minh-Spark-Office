@@ -135,7 +135,7 @@ import type {
 } from '../../lib/slideTypes';
 import { SLIDE_THEMES } from '../../lib/slideThemes';
 import { playTransitionSound } from '../../lib/slideAudio';
-import { ANIMATION_DEFS, TRANSITION_DEFS } from '../../lib/slideEffects';
+import { ANIMATION_DEFS, TRANSITION_DEFS, elementAnimations } from '../../lib/slideEffects';
 import { useSetting } from '../../lib/appSettings';
 import { SLIDE_FONT_SIZES, SLIDE_FONTS, visibleRibbonTabs } from '../../lib/settings/slideOptions';
 import { nextFontSize } from '../../lib/fontSizeStep';
@@ -494,6 +494,8 @@ interface SlideRibbonProps {
 const FONTS = SLIDE_FONTS;
 const FONT_SIZES = SLIDE_FONT_SIZES;
 
+const SPELLING_ALERT_LIMIT = 15;
+
 export function SlideRibbon(props: SlideRibbonProps) {
   const {
     fileName,
@@ -616,6 +618,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
   const [showFullTransGallery, setShowFullTransGallery] = useState(false);
   const [showFullAnimGallery, setShowFullAnimGallery] = useState(false);
   const [showTriggerDropdown, setShowTriggerDropdown] = useState(false);
+  const currentTriggerElementId = selectedElement?.animations?.find((anim) => anim.triggerElementId)?.triggerElementId;
   const [transGalleryScrollPos, setTransGalleryScrollPos] = useState(0);
   const [animGalleryScrollPos, setAnimGalleryScrollPos] = useState(0);
 
@@ -634,6 +637,18 @@ export function SlideRibbon(props: SlideRibbonProps) {
 
   const ribbonTabs = useSetting('slideTabs');
   const extras = useSlideExtras();
+  const selectedAnimations = selectedElement ? elementAnimations(selectedElement) : [];
+  const currentAnimation = selectedAnimations[selectedAnimations.length - 1];
+  const runSpellCheck = async () => {
+    const { checkSlideSpelling } = await import('../../lib/slideEditOps');
+    const findings = checkSlideSpelling(extras.presentation.slides);
+    if (findings.length === 0) {
+      extras.toast('Kiểm tra chính tả hoàn tất: không thấy lỗi nào.');
+      return;
+    }
+    const shown = findings.slice(0, SPELLING_ALERT_LIMIT).map(({ slideNumber, text, suggestion, message }) => `Trang ${slideNumber}: “${text}” → ${suggestion ? `“${suggestion}”` : message}`);
+    alert([`Tìm thấy ${findings.length} chỗ cần xem lại:`, ...shown, ...(findings.length > shown.length ? ['…'] : [])].join('\n'));
+  };
   const isShapeSelected = selectedElement?.type === 'shape';
   const isImageSelected = selectedElement?.type === 'image';
   const isTableSelected = selectedElement?.type === 'table';
@@ -1685,8 +1700,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                   <div className="ppt-ribbon-gallery-cards">
                     {ANIMATIONS_CATALOGUE.slice(animGalleryScrollPos, animGalleryScrollPos + 5).map((a) => {
                       const isCurrent =
-                        selectedElement?.animation?.type === a.type ||
-                        selectedElement?.animations?.some((anim) => anim.type === a.type);
+                        selectedAnimations.some((anim) => anim.type === a.type);
                       return (
                         <button
                           key={a.type}
@@ -1853,14 +1867,14 @@ export function SlideRibbon(props: SlideRibbonProps) {
                         <button
                           key={dir.id}
                           className={`ppt-anim-drop-item ${
-                            selectedElement?.animation?.direction === dir.id ? 'is-active' : ''
+                            currentAnimation?.direction === dir.id ? 'is-active' : ''
                           }`}
                           onClick={() => {
                             onUpdateAnimationTiming?.({ direction: dir.id });
                             setShowAnimOptionsDropdown(false);
                           }}
                         >
-                          <span className="ppt-menu-check">{selectedElement?.animation?.direction === dir.id ? <Check size={14} /> : null}</span>
+                          <span className="ppt-menu-check">{currentAnimation?.direction === dir.id ? <Check size={14} /> : null}</span>
                           <span>{dir.label}</span>
                         </button>
                       ))}
@@ -1876,16 +1890,17 @@ export function SlideRibbon(props: SlideRibbonProps) {
                               key={seq.id}
                               className="ppt-anim-drop-item"
                               onClick={() => {
-                                onUpdateSelectedElement({
-                                  animation: {
-                                    ...(selectedElement.animation || { type: 'fade-in', duration: 0.5, delay: 0 }),
-                                    direction: selectedElement.animation?.direction || 'bottom',
-                                  },
-                                });
+                                if (selectedAnimations.length > 0) {
+                                  onUpdateSelectedElement({
+                                    animations: selectedAnimations.map((anim) => ({ ...anim, animateText: seq.id })),
+                                  });
+                                }
                                 setShowAnimOptionsDropdown(false);
                               }}
                             >
-                              <span>•</span>
+                              <span className="ppt-menu-check">
+                                {(selectedAnimations[0]?.animateText ?? 'all') === seq.id ? <Check size={14} /> : null}
+                              </span>
                               <span>{seq.label}</span>
                             </button>
                           ))}
@@ -2020,13 +2035,13 @@ export function SlideRibbon(props: SlideRibbonProps) {
                         ĐIỀU KIỆN KÍCH HOẠT
                       </div>
                       <button
-                        className="ppt-anim-drop-item is-active"
+                        className={`ppt-anim-drop-item ${currentTriggerElementId ? '' : 'is-active'}`}
                         onClick={() => {
                           onSetTriggerElementId?.('');
                           setShowTriggerDropdown(false);
                         }}
                       >
-                        <span className="ppt-menu-check"><Check size={14} /></span> <span>Khi bấm chuột (Chuẩn)</span>
+                        <span className="ppt-menu-check">{currentTriggerElementId ? null : <Check size={14} />}</span> <span>Khi bấm chuột (Chuẩn)</span>
                       </button>
                       {slideElements && slideElements.length > 0 && (
                         <>
@@ -2045,13 +2060,13 @@ export function SlideRibbon(props: SlideRibbonProps) {
                             return (
                               <button
                                 key={el.id}
-                                className="ppt-anim-drop-item"
+                                className={`ppt-anim-drop-item ${currentTriggerElementId === el.id ? 'is-active' : ''}`}
                                 onClick={() => {
                                   onSetTriggerElementId?.(el.id);
                                   setShowTriggerDropdown(false);
                                 }}
                               >
-                                <span>•</span> <span>{name}</span>
+                                <span className="ppt-menu-check">{currentTriggerElementId === el.id ? <Check size={14} /> : <span>•</span>}</span> <span>{name}</span>
                               </button>
                             );
                           })}
@@ -2086,7 +2101,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                     </span>
                     <select
                       className="ppt-select-control"
-                      value={selectedElement?.animation?.trigger || 'on-click'}
+                      value={currentAnimation?.trigger || 'on-click'}
                       onChange={(e) => onUpdateAnimationTiming?.({ trigger: e.target.value as AnimationTrigger })}
                       title="Thời điểm bắt đầu hoạt hình"
                     >
@@ -2106,7 +2121,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                         className="ppt-stepper-btn"
                         onClick={() =>
                           onUpdateAnimationTiming?.({
-                            duration: Math.max(0.1, Number(((selectedElement?.animation?.duration || 0.5) - 0.25).toFixed(2))),
+                            duration: Math.max(0.1, Number(((currentAnimation?.duration || 0.5) - 0.25).toFixed(2))),
                           })
                         }
                         title="Giảm thời lượng"
@@ -2114,13 +2129,13 @@ export function SlideRibbon(props: SlideRibbonProps) {
                         -
                       </button>
                       <span className="ppt-stepper-value">
-                        {(selectedElement?.animation?.duration || 0.5).toFixed(2)}s
+                        {(currentAnimation?.duration || 0.5).toFixed(2)}s
                       </span>
                       <button
                         className="ppt-stepper-btn"
                         onClick={() =>
                           onUpdateAnimationTiming?.({
-                            duration: Math.min(10.0, Number(((selectedElement?.animation?.duration || 0.5) + 0.25).toFixed(2))),
+                            duration: Math.min(10.0, Number(((currentAnimation?.duration || 0.5) + 0.25).toFixed(2))),
                           })
                         }
                         title="Tăng thời lượng"
@@ -2140,7 +2155,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                         className="ppt-stepper-btn"
                         onClick={() =>
                           onUpdateAnimationTiming?.({
-                            delay: Math.max(0, Number(((selectedElement?.animation?.delay || 0) - 0.25).toFixed(2))),
+                            delay: Math.max(0, Number(((currentAnimation?.delay || 0) - 0.25).toFixed(2))),
                           })
                         }
                         title="Giảm độ trễ"
@@ -2148,13 +2163,13 @@ export function SlideRibbon(props: SlideRibbonProps) {
                         -
                       </button>
                       <span className="ppt-stepper-value">
-                        {(selectedElement?.animation?.delay || 0).toFixed(2)}s
+                        {(currentAnimation?.delay || 0).toFixed(2)}s
                       </span>
                       <button
                         className="ppt-stepper-btn"
                         onClick={() =>
                           onUpdateAnimationTiming?.({
-                            delay: Math.min(10.0, Number(((selectedElement?.animation?.delay || 0) + 0.25).toFixed(2))),
+                            delay: Math.min(10.0, Number(((currentAnimation?.delay || 0) + 0.25).toFixed(2))),
                           })
                         }
                         title="Tăng độ trễ"
@@ -2290,7 +2305,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                 </button>
                 <button
                   className="ppt-tool-btn-large"
-                  onClick={() => alert('Đã kiểm tra chính tả toàn bộ các trang chiếu. Không phát hiện lỗi.')}
+                  onClick={() => void runSpellCheck()}
                   title="Kiểm tra chính tả tiếng Việt và tiếng Anh"
                 >
                   <FileText size={20} color="#0078D4" />
@@ -2495,7 +2510,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                 </button>
                 <SlideShapeGallery onPick={onAddShape} />
                 <SlideShapeGallery
-                  onPick={(shape) => onUpdateSelectedElement({ shapeType: shape, customPath: undefined })}
+                  onPick={(shape) => onUpdateSelectedElement({ shapeType: shape, customPath: undefined, geometry: undefined })}
                   title="Đổi hình đang chọn sang hình khác"
                 />
               </div>
@@ -2651,13 +2666,13 @@ export function SlideRibbon(props: SlideRibbonProps) {
                     style={{ width: '22px', height: '22px', padding: 0, border: 'none', cursor: 'pointer' }}
                   />
                 </label>
-                <button className="ppt-tool-btn" onClick={() => onAlignElement('left')} title="Căn trái">
+                <button className="ppt-tool-btn" onClick={() => onUpdateSelectedElement({ textAlign: 'left' })} title="Căn trái">
                   <AlignLeft size={14} />
                 </button>
-                <button className="ppt-tool-btn" onClick={() => onAlignElement('center')} title="Căn giữa">
+                <button className="ppt-tool-btn" onClick={() => onUpdateSelectedElement({ textAlign: 'center' })} title="Căn giữa">
                   <AlignCenter size={14} />
                 </button>
-                <button className="ppt-tool-btn" onClick={() => onAlignElement('right')} title="Căn phải">
+                <button className="ppt-tool-btn" onClick={() => onUpdateSelectedElement({ textAlign: 'right' })} title="Căn phải">
                   <AlignRight size={14} />
                 </button>
               </div>
@@ -2759,7 +2774,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                 </select>
                 <button
                   className="ppt-tool-btn"
-                  onClick={() => onUpdateSelectedElement({ borderRadius: 0, shapeShadow: false, opacity: 1, objectFit: 'contain' })}
+                  onClick={() => onUpdateSelectedElement({ borderRadius: 0, shapeShadow: false, opacity: 1, objectFit: 'contain', stroke: undefined, strokeWidth: undefined, reflection: false, imageMask: 'none', imageAdjust: undefined })}
                   title="Đặt lại toàn bộ định dạng ảnh về mặc định"
                 >
                   Đặt lại ảnh

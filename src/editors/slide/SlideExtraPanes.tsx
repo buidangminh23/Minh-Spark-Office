@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Check, Eye, EyeOff, MessageSquare, Reply, Trash2, X, AlertCircle, AlertTriangle, Lightbulb } from 'lucide-react';
 import type { SlideComment, SlideElement } from '../../lib/slideTypes';
 import { ACCESSIBILITY_RULE_LABELS, checkAccessibility } from '../../lib/slideAccessibility';
+import { applyPatch, arrangeZOrder, stackOrder } from '../../lib/slideArrange';
+import { masterForSlide } from '../../lib/slideHeaderFooter';
+import { toggleSelection } from './slidePaneLogic';
 import { slideBaseWidth } from '../../lib/settings/slideOptions';
 import { SlideCanvas } from './SlideCanvas';
 import { useSlideExtras } from './slideExtrasContext';
@@ -30,16 +33,16 @@ function PaneShell({ title, onClose, children }: { title: string; onClose: () =>
 export function SelectionPane({ onClose }: { onClose: () => void }) {
   const x = useSlideExtras();
   const [editing, setEditing] = useState<string | null>(null);
-  const ordered = [...x.currentSlide.elements].sort((a, b) => (b.zIndex ?? 10) - (a.zIndex ?? 10));
+  const ordered = stackOrder(x.currentSlide.elements);
+  const rename = (el: SlideElement, value: string) => {
+    setEditing(null);
+    const name = value.trim();
+    if (name !== elementLabel(el)) x.updateElement(el.id, { name: name || undefined });
+  };
   const move = (el: SlideElement, dir: 1 | -1) => {
-    const list = [...ordered];
-    const index = list.findIndex((e) => e.id === el.id);
-    const swap = list[index - dir];
-    if (!swap) return;
-    const z = el.zIndex ?? 10;
-    const zSwap = swap.zIndex ?? 10;
-    x.updateElement(el.id, { zIndex: zSwap === z ? z + dir : zSwap });
-    x.updateElement(swap.id, { zIndex: z });
+    if (ordered[dir === 1 ? 0 : ordered.length - 1]?.id === el.id) return;
+    const mode = dir === 1 ? 'forward' : 'backward';
+    x.commit((p) => ({ ...p, slides: p.slides.map((s, i) => (i === x.activeSlideIndex ? { ...s, elements: applyPatch(s.elements, arrangeZOrder(s.elements, [el.id], mode)) } : s)) }));
   };
   return (
     <PaneShell title="Ngăn chọn" onClose={onClose}>
@@ -54,9 +57,9 @@ export function SelectionPane({ onClose }: { onClose: () => void }) {
           return (
             <li key={el.id} className={`ppx-sel-item ${selected ? 'is-active' : ''} ${el.hidden ? 'is-hidden' : ''}`}>
               {editing === el.id ? (
-                <input className="ppt-input" autoFocus defaultValue={elementLabel(el)} onBlur={(e) => { x.updateElement(el.id, { name: e.target.value.trim() || undefined }); setEditing(null); }} onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()} />
+                <input className="ppt-input" autoFocus defaultValue={elementLabel(el)} onBlur={(e) => rename(el, e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') e.currentTarget.value = elementLabel(el); if (e.key === 'Enter' || e.key === 'Escape') { e.stopPropagation(); e.currentTarget.blur(); } }} />
               ) : (
-                <button type="button" className="ppx-sel-name" onClick={(e) => x.selectElements(e.ctrlKey || e.metaKey ? [...x.selectedElements.map((s) => s.id), el.id] : [el.id], el.id)} onDoubleClick={() => setEditing(el.id)} title="Bấm để chọn, bấm đúp để đổi tên">
+                <button type="button" className="ppx-sel-name" onClick={(e) => { const ids = e.ctrlKey || e.metaKey ? toggleSelection(x.selectedElements.map((s) => s.id), el.id) : [el.id]; x.selectElements(ids, ids.includes(el.id) ? el.id : ids[ids.length - 1] ?? null); }} onDoubleClick={() => setEditing(el.id)} title="Bấm để chọn, bấm đúp để đổi tên">
                   {elementLabel(el)}
                 </button>
               )}
@@ -96,7 +99,7 @@ export function CommentsPane({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('minh-slides:new-comment', open);
   }, []);
   useEffect(() => {
-    if (comments.some((c) => !c.read)) x.commit((p) => ({ ...p, slides: p.slides.map((s, i) => (i === x.activeSlideIndex ? { ...s, comments: s.comments?.map((c) => ({ ...c, read: true })) } : s)) }));
+    if (comments.some((c) => !c.read)) x.commitQuietly((p) => ({ ...p, slides: p.slides.map((s, i) => (i === x.activeSlideIndex ? { ...s, comments: s.comments?.map((c) => ({ ...c, read: true })) } : s)) }));
   }, [x.activeSlideIndex]);
   const setComments = (fn: (list: SlideComment[]) => SlideComment[]) => x.commit((p) => ({ ...p, slides: p.slides.map((s, i) => (i === x.activeSlideIndex ? { ...s, comments: fn(s.comments ?? []) } : s)) }));
   const add = () => {
@@ -144,7 +147,7 @@ export function CommentsPane({ onClose }: { onClose: () => void }) {
             </div>
           ) : (
             <div className="ppx-comment-actions">
-              <button type="button" className="ppt-tool-btn" onClick={() => setReplyTo(c.id)} title="Trả lời"><Reply size={13} /></button>
+              <button type="button" className="ppt-tool-btn" onClick={() => { setReplyText(''); setReplyTo(c.id); }} title="Trả lời"><Reply size={13} /></button>
               <button type="button" className="ppt-tool-btn" onClick={() => setComments((list) => list.map((item) => (item.id === c.id ? { ...item, resolved: !item.resolved } : item)))} title={c.resolved ? 'Mở lại' : 'Giải quyết'}><Check size={13} /></button>
               <button type="button" className="ppt-tool-btn" onClick={() => setComments((list) => list.filter((item) => item.id !== c.id))} title="Xóa"><Trash2 size={13} /></button>
             </div>
@@ -195,10 +198,49 @@ export function AccessibilityPane({ onClose }: { onClose: () => void }) {
   );
 }
 
+const OUTLINE_COMMIT_DELAY_MS = 600;
+
+export function OutlineField({ value, className, rows, onCommit }: { value: string; className: string; rows?: number; onCommit: (text: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const pending = useRef<string | null>(null);
+  const commitRef = useRef(onCommit);
+  commitRef.current = onCommit;
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flush = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    if (pending.current === null) return;
+    commitRef.current(pending.current);
+    pending.current = null;
+  };
+  useEffect(() => flush, []);
+  const text = draft ?? value;
+  return (
+    <textarea
+      className={className}
+      rows={rows ?? Math.max(1, text.split('\n').length)}
+      value={text}
+      onChange={(event) => {
+        setDraft(event.target.value);
+        pending.current = event.target.value;
+        if (timer.current) clearTimeout(timer.current);
+        timer.current = setTimeout(flush, OUTLINE_COMMIT_DELAY_MS);
+      }}
+      onKeyDown={(event) => {
+        if (event.ctrlKey || event.metaKey) flush();
+      }}
+      onBlur={() => {
+        flush();
+        setDraft(null);
+      }}
+    />
+  );
+}
+
 export function OutlinePanel() {
   const x = useSlideExtras();
   const setText = (slideIndex: number, elementId: string, text: string) =>
-    x.commit((p) => ({ ...p, slides: p.slides.map((s, i) => (i === slideIndex ? { ...s, elements: s.elements.map((e) => (e.id === elementId ? { ...e, text } : e)) } : s)) }));
+    x.commit((p) => ({ ...p, slides: p.slides.map((s, i) => (i === slideIndex ? { ...s, elements: applyPatch(s.elements, { [elementId]: { text, field: undefined } }) } : s)) }));
   return (
     <div className="ppx-outline" aria-label="Dàn ý">
       {x.presentation.slides.map((slide, index) => {
@@ -209,12 +251,12 @@ export function OutlinePanel() {
             <span className="ppx-outline-num">{index + 1}</span>
             <div className="ppx-outline-body">
               {title ? (
-                <textarea className="ppx-outline-title" rows={1} value={title.text ?? ''} onChange={(e) => setText(index, title.id, e.target.value)} />
+                <OutlineField className="ppx-outline-title" rows={1} value={title.text ?? ''} onCommit={(text) => setText(index, title.id, text)} />
               ) : (
                 <div className="ppx-outline-title ppx-muted">(Không có tiêu đề)</div>
               )}
               {bodies.map((body) => (
-                <textarea key={body.id} className="ppx-outline-text" rows={Math.max(1, (body.text ?? '').split('\n').length)} value={body.text ?? ''} onChange={(e) => setText(index, body.id, e.target.value)} />
+                <OutlineField key={body.id} className="ppx-outline-text" value={body.text ?? ''} onCommit={(text) => setText(index, body.id, text)} />
               ))}
             </div>
           </div>
@@ -236,7 +278,7 @@ export function NotesPageView({ onNotesChange }: { onNotesChange: (text: string)
         {master?.showSlideImage !== false && (
           <div className="ppx-notes-slide" style={{ width, height: (540 * zoom) / 100 }}>
             <div style={{ transform: `scale(${zoom / 100})`, transformOrigin: 'top left' }}>
-              <SlideCanvas slide={x.currentSlide} aspectRatio={x.presentation.aspectRatio} zoom={100} selectedElementId={null} onSelectElement={() => {}} onUpdateElement={() => {}} readOnly slideIndex={x.activeSlideIndex} />
+              <SlideCanvas slide={x.currentSlide} aspectRatio={x.presentation.aspectRatio} zoom={100} selectedElementId={null} onSelectElement={() => {}} onUpdateElement={() => {}} readOnly showAnimBadges={false} watermark={x.presentation.watermark} slideMaster={masterForSlide(x.presentation, x.currentSlide)} slideIndex={x.activeSlideIndex} />
             </div>
           </div>
         )}

@@ -29,3 +29,21 @@ export function flattenEncoding(mimeType: string | undefined): { mime: string; q
   if (mimeType === 'image/webp') return { mime: 'image/webp', quality: 0.95 };
   return { mime: 'image/png' };
 }
+
+export type MarkupPoint = { x: number; y: number };
+type MarkupContext = Pick<CanvasRenderingContext2D, 'beginPath' | 'moveTo' | 'lineTo' | 'stroke' | 'fillText'> & { fillStyle: unknown; font: string; globalAlpha: number };
+
+export function drawMarkupText(ctx: MarkupContext, text: string, point: MarkupPoint, color: string, brushSize: number) {
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = color;
+  ctx.font = `bold ${Math.max(16, brushSize * 4)}px sans-serif`;
+  ctx.fillText(text, point.x, point.y);
+}
+
+export function strokeMarkupPath(ctx: MarkupContext, points: MarkupPoint[]) {
+  if (points.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+  ctx.stroke();
+}

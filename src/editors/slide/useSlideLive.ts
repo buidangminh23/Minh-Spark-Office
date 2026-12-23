@@ -47,7 +47,7 @@ export function useSlideLive(
   useEffect(() => {
     if (!ydoc || readOnly || timer.current) return;
     timer.current = setTimeout(flush, WRITE_DELAY_MS);
-  }, [ydoc, readOnly, presentation, flush]);
+  }, [ydoc, readOnly, presentation, comments, flush]);
 
   useEffect(() => () => flush(), [flush]);
 

@@ -1,6 +1,8 @@
 import type { DocCtx } from './DocContext';
 import { getPagination } from './pagination';
 import { pageDimensions } from './ui/Paper';
+import { buildColumnPaper } from './columnPaper';
+import { titleWithoutExtension } from './autoTitle';
 
 export type PageImage = { blob: Blob; mime: string; pixelWidth: number; pixelHeight: number; cssWidth: number; cssHeight: number };
 export type PageRect = { page: number; x: number; y: number; w: number; h: number };
@@ -27,8 +29,8 @@ const EXPORT_CSS = `
 `;
 
 export async function withPageLayout<T>(ctx: DocCtx, task: (layout: PageLayout) => Promise<T>): Promise<T> {
-  const previous = { zoom: ctx.view.zoom, viewMode: ctx.view.viewMode, inkTool: ctx.view.inkTool };
-  ctx.setView({ zoom: 100, viewMode: 'print', inkTool: null });
+  const previous = { zoom: ctx.view.zoom, viewMode: ctx.view.viewMode, inkTool: ctx.view.inkTool, pageMove: ctx.view.pageMove };
+  ctx.setView({ zoom: 100, viewMode: 'print', inkTool: null, pageMove: 'vertical' });
   try {
     let paper: HTMLElement | null = null;
     for (let i = 0; i < FRAME_LIMIT && !paper; i += 1) {
@@ -40,6 +42,15 @@ export async function withPageLayout<T>(ctx: DocCtx, task: (layout: PageLayout) 
     getPagination(ctx.editor).runNow();
     await settle(3);
     const dims = pageDimensions(ctx.page.size, ctx.page.orientation);
+    if ((ctx.page.columns ?? 1) > 1) {
+      const columnar = buildColumnPaper(paper, ctx.page, titleWithoutExtension(ctx.title), dims);
+      try {
+        await settle(2);
+        return await task({ paper: columnar.paper, pages: columnar.pages, width: dims.width, height: dims.height, gap: 0 });
+      } finally {
+        columnar.dispose();
+      }
+    }
     const gap = paper.classList.contains('paged') ? parseFloat(getComputedStyle(paper).getPropertyValue('--page-gap')) || 0 : 0;
     const pages = Math.max(1, paper.querySelectorAll('.page-sheet').length);
     return await task({ paper, pages, width: dims.width, height: dims.height, gap });
@@ -196,6 +207,11 @@ const toPageRect = (rect: DOMRect, origin: DOMRect, layout: PageLayout): PageRec
 
 const SKIPPED_TEXT = '.katex, .doc-ruler, .doc-ruler-v, .page-boundary, .doc-index-mark, .doc-bookmark, .page-sheet';
 
+const outsideClip = (element: Element | null, rect: DOMRect) => {
+  const clip = element?.closest('[data-page-clip]')?.getBoundingClientRect();
+  return Boolean(clip && (rect.left >= clip.right - 1 || rect.right <= clip.left + 1));
+};
+
 const textNodes = (root: Element) => {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
@@ -214,7 +230,8 @@ const runsOfNode = (node: Text, origin: DOMRect, layout: PageLayout) => {
   for (const match of value.matchAll(/\S+\s*/g)) {
     range.setStart(node, match.index);
     range.setEnd(node, match.index + match[0].trimEnd().length);
-    const rect = toPageRect(range.getBoundingClientRect(), origin, layout);
+    const bounds = range.getBoundingClientRect();
+    const rect = outsideClip(node.parentElement, bounds) ? null : toPageRect(bounds, origin, layout);
     if (!rect) continue;
     if (current && current.page === rect.page && Math.abs(current.y - rect.y) < rect.h / 2) {
       current.w = rect.x + rect.w - current.x;
@@ -240,7 +257,7 @@ export function collectLinks(layout: PageLayout): LinkRun[] {
     const href = anchor.getAttribute('href') ?? '';
     if (!/^(https?:|mailto:)/i.test(href)) return;
     Array.from(anchor.getClientRects()).forEach((rect) => {
-      const area = toPageRect(rect, origin, layout);
+      const area = outsideClip(anchor, rect) ? null : toPageRect(rect, origin, layout);
       if (area) links.push({ ...area, href });
     });
   });

@@ -1,5 +1,6 @@
 import { openOfficeZip, openSpreadsheetPackage } from './openOfficeZip';
-import { decodeDelimitedBytes, readDelimitedTable } from './delimitedTable';
+import { readDelimitedTable } from './delimitedTable';
+import { decodeTextFile } from './importTarget';
 import type { JSONContent } from '@tiptap/react';
 import type { WorkBook, WorkSheet } from 'xlsx';
 import type { FormButton, FormImageMap } from './formButtons';
@@ -38,7 +39,11 @@ export async function convertOfficeFile(file: File, target: string, options: Con
   checkConversionAbort(options);
   const warnings: string[] = [];
   let json: JSONContent;
-  if (kind === 'sheet') return convertSpreadsheet(buffer, ext, base, target, options);
+  if (kind === 'sheet') {
+    return convertSpreadsheet(buffer, ext, base, target, options).catch(async (error) => {
+      throw (await import('./sheetJsReader')).spreadsheetReadError(error, ext);
+    });
+  }
   if (kind === 'slide') {
     const zip = await openOfficeZip(buffer);
     if (!zip.file('ppt/presentation.xml')) throw new Error('Tệp không phải bài trình chiếu PowerPoint hợp lệ.');
@@ -64,11 +69,11 @@ export async function convertOfficeFile(file: File, target: string, options: Con
     json = await (await import('./docxConversionRegions')).includeDocxConversionRegions(zip, parsed.json);
     warnings.push(...parsed.warnings, 'Giữ nội dung, bảng, danh sách và ảnh được hỗ trợ; kiểu trang, đầu/chân trang, chú thích, công thức và đối tượng Word nâng cao có thể thay đổi.');
   } else {
-    const { text } = decodeDelimitedBytes(buffer);
+    const text = decodeTextFile(new Uint8Array(buffer));
     if (text.length > MAX_TEXT) throw new Error('Văn bản vượt giới hạn 2 triệu ký tự.');
     if (ext === 'txt') json = textConversionDocument(text);
     else {
-      const html = ext === 'md' ? (await import('../addins/markdown')).renderMarkdown(text, 0) : text;
+      const html = ext === 'md' ? (await import('./markdownImport')).markdownToHtml(text) : text;
       const parsed = htmlConversionDocument(html);
       json = parsed.json;
       warnings.push(...parsed.warnings);
@@ -197,7 +202,7 @@ async function convertSpreadsheet(buffer: ArrayBuffer, ext: string, base: string
   }
   const book = isDataExchangeFormat(ext) ? await (await import('./dataExchangeConversion')).readDataExchangeWorkbook(buffer, ext, XLSX)
     : ext === 'json' ? (await import('./jsonWorkbook')).readJsonWorkbook(buffer, XLSX)
-    : delimited ? delimitedBook(XLSX, delimited.rows) : XLSX.read(buffer, { type: 'array', cellStyles: true, cellNF: true, cellFormula: true });
+    : delimited ? delimitedBook(XLSX, delimited.rows) : await (await import('./sheetJsReader')).readWithSheetJs(XLSX, buffer, ext, { cellStyles: true, cellNF: true, cellFormula: true });
   checkWorkbook(book);
   checkConversionAbort(options);
   if (isDataExchangeFormat(ext) && target === ext) return { files: [{ name: `${base}.${ext}`, blob: new Blob([buffer]) }], warnings: [] };
@@ -303,7 +308,7 @@ export async function exportConversionDocument(json: JSONContent, base: string, 
   if (target === 'docx') return one(await (await import('./docxConvert')).exportDocx(json, page, base));
   if (target === 'md') return one(textBlob((await import('./docxConvert')).jsonToMarkdown(json), 'text/markdown'));
   if (target === 'txt') return one(textBlob((await import('./docOtherFormats')).jsonToText(json), 'text/plain'));
-  if (target === 'rtf') return one((await import('./docExports')).exportRtf(json, page));
+  if (target === 'rtf') return one((await import('./docExports')).exportRtf(json, page, base));
   if (target === 'odt') return one(await (await import('./docExports')).exportOdt(json, page, base));
   if (target === 'epub') return one(await (await import('./docExports')).exportEpub(json, page, base));
   if (target === 'pptx') return one(await (await import('./docOtherFormats')).exportPptx(json, page, base));

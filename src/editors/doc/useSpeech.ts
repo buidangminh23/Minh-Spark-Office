@@ -4,12 +4,16 @@ import type { Editor } from '@tiptap/react';
 type Recognition = { lang: string; continuous: boolean; interimResults: boolean; start: () => void; stop: () => void; onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null; onerror: ((e: { error: string }) => void) | null; onend: (() => void) | null };
 
 const COMMANDS: [RegExp, string][] = [
+  [/\s*dấu chấm than\s*/gi, '! '],
+  [/\s*dấu chấm hỏi\s*/gi, '? '],
+  [/\s*dấu chấm phẩy\s*/gi, '; '],
   [/\s*(dấu chấm|chấm câu)\s*/gi, '. '],
   [/\s*dấu phẩy\s*/gi, ', '],
   [/\s*dấu hỏi\s*/gi, '? '],
-  [/\s*dấu chấm than\s*/gi, '! '],
   [/\s*dấu hai chấm\s*/gi, ': '],
 ];
+
+export const applyDictationCommands = (text: string) => COMMANDS.reduce((result, [pattern, replacement]) => result.replace(pattern, replacement), text.trim()).trim();
 
 export function useDictation(editor: Editor | null, notify: (text: string, error?: boolean) => void) {
   const [listening, setListening] = useState(false);
@@ -36,11 +40,11 @@ export function useDictation(editor: Editor | null, notify: (text: string, error
       if (/xuống dòng/i.test(text)) {
         text.split(/xuống dòng/i).forEach((part, i) => {
           if (i) editor.chain().focus().splitBlock().run();
-          if (part.trim()) editor.chain().focus().insertContent(COMMANDS.reduce((s, [re, rep]) => s.replace(re, rep), part.trim()) + ' ').run();
+          if (part.trim()) editor.chain().focus().insertContent(applyDictationCommands(part) + ' ').run();
         });
         return;
       }
-      if (text.trim()) editor.chain().focus().insertContent(COMMANDS.reduce((s, [re, rep]) => s.replace(re, rep), text.trim()) + ' ').run();
+      if (text.trim()) editor.chain().focus().insertContent(applyDictationCommands(text) + ' ').run();
     };
     rec.onerror = (event) => {
       if (event.error === 'not-allowed') notify('Chưa cấp quyền micro cho trang này', true);
@@ -76,7 +80,7 @@ export function useReadAloud(editor: Editor | null, notify: (text: string, error
     if (!text.trim()) return notify('Không có nội dung để đọc', true);
     const voices = window.speechSynthesis.getVoices();
     const voice = voices.find((v) => v.lang.toLowerCase().startsWith('vi')) ?? null;
-    if (!voice) notify('Máy chưa cài giọng tiếng Việt — đang dùng giọng mặc định');
+    if (!voice && voices.length) notify('Máy chưa cài giọng tiếng Việt — đang dùng giọng mặc định');
     const chunks = text.match(/[^.!?\n]+[.!?\n]*/g) ?? [text];
     window.speechSynthesis.cancel();
     chunks.forEach((chunk, i) => {

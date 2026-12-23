@@ -1,3 +1,4 @@
+import { tableMerges } from './slideTableMerge';
 import type { SlideElement, SlideTableCellStyle } from './slideTypes';
 
 export function tableFractions(sizes: number[] | undefined, count: number): number[] | undefined {
@@ -40,6 +41,7 @@ export function resizeTable(table: SlideElement, data: string[][]): Partial<Slid
   const size = (values: number[] | undefined, count: number) => values?.length ? Array.from({ length: count }, (_, index) => values[Math.min(index, values.length - 1)]) : undefined;
   return {
     tableData: data, tableRows: rows, tableCols: cols,
+    ...(table.tableMerges ? { tableMerges: tableMerges({ tableData: data, tableMerges: table.tableMerges }) } : {}),
     ...(styles?.length ? { tableCellStyles: data.map((row, index) => {
       const bodyStart = table.tableHeaderRow ? 1 : 0;
       const template = styles[index] ?? (styles.length > bodyStart + 1 ? styles[styles.length - 2 + (index - styles.length) % 2] : styles[bodyStart]);

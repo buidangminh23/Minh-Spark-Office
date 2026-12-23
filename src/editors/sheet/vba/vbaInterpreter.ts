@@ -9,7 +9,9 @@ import {
   VbaDictionary,
   VbaErrObject,
   VbaError,
+  VbaErrorValue,
   VbaObject,
+  VbaSuspend,
   binaryOp,
   compareValues,
   isMissing,
@@ -17,6 +19,8 @@ import {
   scalar,
   toBool,
   toInteger,
+  toWholeNumber,
+  bankersRound,
   toNumber,
   toStr,
   typeNameOf,
@@ -38,7 +42,7 @@ export interface VbaHost {
   endAll?(): void;
 }
 
-export type VbaWait = Promise<unknown>;
+export type VbaWait = Promise<unknown> | VbaSuspend;
 type Gen<T = void> = Generator<VbaWait, T, void>;
 
 export interface VbaModuleSource {
@@ -87,7 +91,19 @@ class ResumeSignal {
   }
 }
 
-const isSignal = (error: unknown) => error instanceof ExitSignal || error instanceof EndSignal || error instanceof GotoSignal || error instanceof ResumeSignal;
+const isSignal = (error: unknown) => error instanceof ExitSignal || error instanceof EndSignal || error instanceof GotoSignal || error instanceof ResumeSignal || error instanceof VbaSuspend;
+
+const waitOf = (wait: VbaWait): Promise<unknown> => (wait instanceof VbaSuspend ? wait.wait : wait);
+
+class FormSuspend extends VbaSuspend {}
+
+type ProcArgs = Array<{ value: VbaValue; box?: Box; name?: string }>;
+
+class Progress {
+  values: Map<object, VbaValue> | null = null;
+  calls: Map<object, Gen<VbaValue>> | null = null;
+  failure: { error: unknown } | null = null;
+}
 
 interface ModuleRuntime {
   name: string;
@@ -106,12 +122,12 @@ interface Frame {
   onError: { mode: 'none' | 'resume' | 'label'; label?: string };
   inHandler: boolean;
   topBody: Stmt[];
-  topIndex: number;
-  resumeAt: number;
 }
 
 const NUMERIC_TYPES = new Set(['integer', 'long', 'longlong', 'longptr', 'byte']);
 const FLOAT_TYPES = new Set(['double', 'single', 'currency', 'decimal']);
+
+const isPrimitiveType = (typeName: string) => NUMERIC_TYPES.has(typeName) || FLOAT_TYPES.has(typeName) || typeName === 'string' || typeName === 'boolean' || typeName === 'date';
 
 function defaultFor(typeName: string): VbaValue {
   if (NUMERIC_TYPES.has(typeName) || FLOAT_TYPES.has(typeName)) return 0;
@@ -124,14 +140,15 @@ function defaultFor(typeName: string): VbaValue {
 
 function coerce(value: VbaValue, typeName: string): VbaValue {
   if (typeName === 'variant' || typeName === 'object') return value;
-  if (value instanceof VbaObject || value === NOTHING || value instanceof VbaArray) return value;
+  if (value instanceof VbaArray) return value;
+  if (!isPrimitiveType(typeName)) return value;
+  if (value instanceof VbaObject || value === NOTHING) return coerce(scalar(value), typeName);
   if (NUMERIC_TYPES.has(typeName)) {
-    const result = toInteger(value);
-    if (typeName === 'integer' && (result < -32768 || result > 32767)) throw new VbaError(6, `Tràn số: ${result} vượt giới hạn Integer`);
-    if (typeName === 'byte' && (result < 0 || result > 255)) throw new VbaError(6, `Tràn số: ${result} vượt giới hạn Byte`);
-    return result;
+    return toWholeNumber(value);
   }
+  if (typeName === 'currency') return Math.abs(toNumber(value)) < 1e11 ? bankersRound(toNumber(value), 4) : toNumber(value);
   if (FLOAT_TYPES.has(typeName)) return toNumber(value);
+  if (value instanceof VbaErrorValue) throw new VbaError(13, `Kiểu không khớp: giá trị lỗi ${value.code}`);
   if (typeName === 'string') return toStr(value);
   if (typeName === 'boolean') return toBool(value);
   if (typeName === 'date') {
@@ -158,15 +175,19 @@ export class VbaInterpreter {
   private depth = 0;
   readonly maxSteps: number;
   readonly maxMilliseconds: number;
+  readonly maxCalculationMilliseconds: number;
   private randomState = 0x2f6b9a51;
   private waitRequest: VbaWait | null = null;
+  private progress: Progress | null = null;
+  private calculationMilliseconds = 0;
   private activeRuns = 0;
   private sliceDepth = 0;
 
-  constructor(sources: VbaModuleSource[], host: VbaHost, options: { maxSteps?: number; maxMilliseconds?: number } = {}) {
+  constructor(sources: VbaModuleSource[], host: VbaHost, options: { maxSteps?: number; maxMilliseconds?: number; maxCalculationMilliseconds?: number } = {}) {
     this.host = host;
     this.maxSteps = options.maxSteps ?? 20_000_000;
     this.maxMilliseconds = options.maxMilliseconds ?? 60_000;
+    this.maxCalculationMilliseconds = options.maxCalculationMilliseconds ?? 600_000;
     for (const source of sources) {
       let parsed: ParsedModule;
       try {
@@ -210,7 +231,7 @@ export class VbaInterpreter {
   private ensureModule(module: ModuleRuntime) {
     if (module.initialized) return;
     module.initialized = true;
-    const frame = this.newFrame(module, { kind: 'sub', name: '(module)', params: [], body: [], isPrivate: true, line: 0 }, module.vars);
+    const frame = this.newFrame(module, { kind: 'sub', name: '(module)', params: [], body: [], isPrivate: true, line: 0, returnType: 'variant' }, module.vars);
     for (const statement of module.parsed.declarations) {
       const pending = this.execStmt(statement, frame);
       if (pending) drain(pending);
@@ -240,11 +261,11 @@ export class VbaInterpreter {
   }
 
   requestWait(wait: VbaWait) {
-    this.waitRequest = wait;
+    this.waitRequest = this.waitRequest ? Promise.all([waitOf(this.waitRequest), waitOf(wait)]) : wait;
   }
 
   private newFrame(module: ModuleRuntime, proc: Proc, vars = new Map<string, Box>()): Frame {
-    return { module, proc, vars, withStack: [], onError: { mode: 'none' }, inHandler: false, topBody: proc.body, topIndex: 0, resumeAt: 0 };
+    return { module, proc, vars, withStack: [], onError: { mode: 'none' }, inHandler: false, topBody: proc.body };
   }
 
   run(name: string, args: Array<VbaValue | Box> = []): VbaValue {
@@ -257,38 +278,68 @@ export class VbaInterpreter {
     }
   }
 
-  async runAsync(name: string, args: Array<VbaValue | Box> = []): Promise<VbaValue> {
-    const gen = this.runGen(name, args);
-    let step: IteratorResult<VbaWait, VbaValue>;
+  runAsync(name: string, args: Array<VbaValue | Box> = []): Promise<VbaValue> {
+    return this.drive(this.runGen(name, args));
+  }
+
+  private async drive(gen: Gen<VbaValue>, onSuspend?: (wait: VbaWait) => void): Promise<VbaValue> {
+    const outer = this.progress;
+    this.progress = null;
     this.enterSlice();
+    let isOpen = true;
     try {
-      step = gen.next();
-    } finally {
-      this.leaveSlice();
-    }
-    while (!step.done) {
-      await step.value;
-      this.steps = 0;
-      this.startedAt = Date.now();
-      this.enterSlice();
+      let step: IteratorResult<VbaWait, VbaValue>;
       try {
         step = gen.next();
       } finally {
-        this.leaveSlice();
+        this.progress = outer;
       }
+      if (!step.done) onSuspend?.(step.value);
+      while (!step.done) {
+        const wait = step.value;
+        const isCalculation = wait instanceof VbaSuspend;
+        if (!isCalculation) {
+          isOpen = false;
+          this.leaveSlice();
+        }
+        const waitedFrom = Date.now();
+        let failure: { error: unknown } | null = null;
+        try {
+          await waitOf(wait);
+        } catch (error) {
+          failure = { error };
+        }
+        if (isCalculation) {
+          const waited = Date.now() - waitedFrom;
+          this.startedAt += waited;
+          this.calculationMilliseconds += waited;
+          if (this.calculationMilliseconds > this.maxCalculationMilliseconds) {
+            failure = { error: new VbaRunLimitError(1004, `Macro dừng: đã chờ tính lại công thức quá ${Math.round(this.maxCalculationMilliseconds / 60_000)} phút`) };
+          }
+        } else {
+          this.steps = 0;
+          this.startedAt = Date.now();
+          this.calculationMilliseconds = 0;
+          this.enterSlice();
+          isOpen = true;
+        }
+        step = failure ? gen.throw(failure.error) : gen.next();
+      }
+      return step.value;
+    } finally {
+      if (isOpen) this.leaveSlice();
     }
-    return step.value;
   }
 
   runEvent(name: string, args: Array<VbaValue | Box> = []): Promise<VbaValue> {
-    if (this.sliceDepth > 0) {
-      try {
-        return Promise.resolve(this.run(name, args));
-      } catch (error) {
-        return Promise.reject(error);
-      }
+    if (!this.sliceDepth) return this.runAsync(name, args);
+    let nested: VbaWait | null = null;
+    const running = this.drive(this.runGen(name, args), (wait) => (nested = wait));
+    if (nested) {
+      const finished = running.catch(() => undefined);
+      this.requestWait((nested as VbaWait) instanceof VbaSuspend ? new VbaSuspend(finished) : finished);
     }
-    return this.runAsync(name, args);
+    return running;
   }
 
   private enterSlice() {
@@ -308,6 +359,7 @@ export class VbaInterpreter {
     }
     this.steps = 0;
     this.startedAt = Date.now();
+    if (this.activeRuns === 0) this.calculationMilliseconds = 0;
     for (const module of this.modules) this.ensureModule(module);
     const target = this.findProc(name);
     if (!target) throw new VbaError(1004, `Không tìm thấy macro "${name}"`);
@@ -335,11 +387,58 @@ export class VbaInterpreter {
     }
   }
 
-  private callProc(module: ModuleRuntime, proc: Proc, args: Array<{ value: VbaValue; box?: Box; name?: string }>, caller: Frame | null): VbaValue {
-    return drain(this.callProcGen(module, proc, args, caller));
+  private callProc(module: ModuleRuntime, proc: Proc, args: ProcArgs | (() => ProcArgs), caller: Frame | null, site: object = proc): VbaValue {
+    const progress = this.progress;
+    const started = progress?.calls?.get(site);
+    const gen = started ?? this.callProcGen(module, proc, typeof args === 'function' ? args() : args, caller);
+    if (!progress) return drain(gen);
+    const failure = progress.failure;
+    progress.failure = null;
+    progress.calls?.delete(site);
+    const step = started && failure ? gen.throw(failure.error) : gen.next();
+    if (step.done) {
+      (progress.values ??= new Map()).set(site, step.value);
+      return step.value;
+    }
+    progress.calls ??= new Map();
+    progress.calls.set(site, gen);
+    throw step.value instanceof VbaSuspend ? step.value : new FormSuspend(step.value);
   }
 
-  private *callProcGen(module: ModuleRuntime, proc: Proc, args: Array<{ value: VbaValue; box?: Box; name?: string }>, _caller: Frame | null): Gen<VbaValue> {
+  private attempt<T>(progress: Progress, action: () => T): T {
+    const outer = this.progress;
+    this.progress = progress;
+    try {
+      return action();
+    } finally {
+      this.progress = outer;
+    }
+  }
+
+  private *pause(suspend: VbaSuspend, progress: Progress): Gen {
+    try {
+      yield suspend instanceof FormSuspend ? suspend.wait : suspend;
+    } catch (error) {
+      if (!progress.calls?.size) throw error;
+      progress.failure = { error };
+    }
+  }
+
+  private *settled<T>(action: () => T): Gen<T> {
+    const progress = new Progress();
+    while (true) {
+      let suspend: VbaSuspend;
+      try {
+        return this.attempt(progress, action);
+      } catch (error) {
+        if (!(error instanceof VbaSuspend)) throw error;
+        suspend = error;
+      }
+      yield* this.pause(suspend, progress);
+    }
+  }
+
+  private *callProcGen(module: ModuleRuntime, proc: Proc, args: ProcArgs, _caller: Frame | null): Gen<VbaValue> {
     this.depth += 1;
     if (this.depth > 400) throw new VbaError(28, 'Hết bộ nhớ ngăn xếp: gọi đệ quy quá sâu');
     try {
@@ -355,16 +454,19 @@ export class VbaInterpreter {
         const supplied = named ?? positional[index];
         if (!supplied || supplied.value === MISSING) {
           if (!param.optional) throw new VbaError(450, `Thiếu đối số "${param.name}" khi gọi ${proc.name}`);
-          frame.vars.set(key, new Box(param.defaultExpr ? this.evalValue(param.defaultExpr, frame) : MISSING));
+          if (param.defaultExpr) frame.vars.set(key, new Box(coerce(this.evalValue(param.defaultExpr, frame), param.typeName), param.typeName));
+          else frame.vars.set(key, param.typeName === 'variant' || param.isArray ? new Box(MISSING) : new Box(defaultFor(param.typeName), param.typeName));
           return;
         }
         if (supplied.box && !param.byVal) frame.vars.set(key, supplied.box);
-        else frame.vars.set(key, new Box(supplied.value));
+        else if (supplied.value instanceof VbaArray) frame.vars.set(key, new Box(param.byVal ? supplied.value.clone() : supplied.value, param.typeName));
+        else frame.vars.set(key, new Box(coerce(supplied.value, param.typeName), param.typeName));
       });
-      if (proc.kind === 'function' || proc.kind === 'get') frame.vars.set(proc.name.toLowerCase(), new Box(undefined));
+      if (proc.kind === 'function' || proc.kind === 'get') frame.vars.set(proc.name.toLowerCase(), new Box(defaultFor(proc.returnType), proc.returnType));
       try {
         yield* this.execBlock(proc.body, frame);
       } catch (error) {
+        if (error instanceof GotoSignal) throw new VbaError(1004, `Không có nhãn "${error.label}" trong ${proc.name}`);
         if (!(error instanceof ExitSignal) || !['sub', 'function', 'property'].includes(error.what)) throw error;
       }
       if (proc.kind === 'function' || proc.kind === 'get') return frame.vars.get(proc.name.toLowerCase())?.v;
@@ -374,7 +476,14 @@ export class VbaInterpreter {
     }
   }
 
-  private *execBlock(body: Stmt[], frame: Frame): Gen {
+  private *runHandler(frame: Frame): Gen {
+    const start = frame.topBody.findIndex((statement) => statement.k === 'label' && statement.name === frame.onError.label);
+    if (start < 0) throw new GotoSignal(frame.onError.label!);
+    yield* this.execBlock(frame.topBody, frame, start + 1);
+    throw new ExitSignal('sub');
+  }
+
+  private *execBlock(body: Stmt[], frame: Frame, handlerStart = 0): Gen {
     const isTop = body === frame.topBody;
     let labels: Map<string, number> | null = null;
     const labelIndex = (name: string) => {
@@ -386,12 +495,24 @@ export class VbaInterpreter {
       }
       return labels.get(name);
     };
-    let index = 0;
+    let index = handlerStart;
+    let failedAt = -1;
     while (index < body.length) {
       const statement = body[index];
-      if (isTop) frame.topIndex = index;
       try {
-        const pending = this.execStmt(statement, frame);
+        const progress = new Progress();
+        let pending: Gen<unknown> | void;
+        while (true) {
+          let suspend: VbaSuspend;
+          try {
+            pending = this.attempt(progress, () => this.execStmt(statement, frame));
+            break;
+          } catch (error) {
+            if (!(error instanceof VbaSuspend)) throw error;
+            suspend = error;
+          }
+          yield* this.pause(suspend, progress);
+        }
         if (pending) yield* pending;
         if (this.waitRequest) {
           const wait = this.waitRequest;
@@ -399,42 +520,67 @@ export class VbaInterpreter {
           yield wait;
         }
         index += 1;
-      } catch (error) {
-        if (error instanceof GotoSignal) {
-          const target = labelIndex(error.label);
-          if (target === undefined) throw error;
-          index = target + 1;
-          continue;
-        }
-        if (error instanceof ResumeSignal && isTop) {
-          frame.inHandler = false;
-          if (error.mode === 'label') {
-            const target = labelIndex(error.label!);
-            if (target === undefined) throw new VbaError(1004, `Không có nhãn "${error.label}"`);
-            index = target + 1;
-          } else index = error.mode === 'next' ? frame.resumeAt + 1 : frame.resumeAt;
-          continue;
-        }
-        if (isSignal(error)) throw error;
-        const vbaError = this.toVbaError(error, statement.line, frame);
-        if (frame.onError.mode === 'resume') {
-          this.err.capture(vbaError);
-          index += 1;
-          continue;
-        }
-        if (frame.onError.mode === 'label' && !frame.inHandler) {
+      } catch (thrown) {
+        let error: unknown = thrown;
+        if (!isSignal(error)) {
+          const vbaError = this.toVbaError(error, statement.line, frame);
+          if (vbaError instanceof VbaRunLimitError) throw vbaError;
+          if (frame.onError.mode === 'resume') {
+            this.err.capture(vbaError);
+            index += 1;
+            continue;
+          }
+          if (frame.onError.mode !== 'label' || frame.inHandler) throw vbaError;
           this.err.capture(vbaError);
           frame.inHandler = true;
-          frame.resumeAt = frame.topIndex;
+          failedAt = index;
           const handler = labelIndex(frame.onError.label!);
           if (handler !== undefined) {
             index = handler + 1;
             continue;
           }
-          throw new GotoSignal(frame.onError.label!);
+          try {
+            yield* this.runHandler(frame);
+          } catch (signal) {
+            if (!isSignal(signal)) throw signal;
+            error = signal;
+          }
         }
-        throw vbaError;
+        if (error instanceof ResumeSignal) {
+          if (failedAt < 0) {
+            if (isTop && !handlerStart) throw new VbaError(20, 'Resume khi không có lỗi nào đang xử lý');
+            throw error;
+          }
+          const resumedAt = failedAt;
+          failedAt = -1;
+          frame.inHandler = false;
+          this.err.clear();
+          if (error.mode !== 'label') {
+            index = error.mode === 'next' ? resumedAt + 1 : resumedAt;
+            continue;
+          }
+          error = new GotoSignal(error.label!);
+        }
+        if (error instanceof GotoSignal) {
+          const target = labelIndex(error.label);
+          if (target === undefined || target + 1 < handlerStart) throw error;
+          index = target + 1;
+          continue;
+        }
+        throw error;
       }
+    }
+  }
+
+  private isBranchTaken(condition: Expr, frame: Frame, line: number): boolean {
+    try {
+      return toBool(this.evalValue(condition, frame) ?? false);
+    } catch (error) {
+      if (isSignal(error)) throw error;
+      const vbaError = this.toVbaError(error, line, frame);
+      if (frame.onError.mode !== 'resume' || vbaError instanceof VbaRunLimitError) throw vbaError;
+      this.err.capture(vbaError);
+      return true;
     }
   }
 
@@ -442,7 +588,7 @@ export class VbaInterpreter {
     if (error instanceof VbaError) {
       if (!error.line) {
         error.line = line;
-        error.source = `${frame.module.name}.${frame.proc.name}`;
+        error.source ||= `${frame.module.name}.${frame.proc.name}`;
       }
       return error;
     }
@@ -477,7 +623,7 @@ export class VbaInterpreter {
         return this.evalCallStatement(statement.expr, frame);
       case 'if': {
         for (const branch of statement.branches) {
-          if (toBool(this.evalValue(branch.cond, frame) ?? false)) return this.execBlock(branch.body, frame);
+          if (this.isBranchTaken(branch.cond, frame, statement.line)) return this.execBlock(branch.body, frame);
         }
         return statement.elseBody ? this.execBlock(statement.elseBody, frame) : undefined;
       }
@@ -496,14 +642,13 @@ export class VbaInterpreter {
       case 'end':
         throw new EndSignal();
       case 'onerror':
-        frame.onError = statement.mode === 'goto0' ? { mode: 'none' } : statement.mode === 'resume' ? { mode: 'resume' } : { mode: 'label', label: statement.label };
+        if (statement.mode !== 'reset') frame.onError = statement.mode === 'goto0' ? { mode: 'none' } : statement.mode === 'resume' ? { mode: 'resume' } : { mode: 'label', label: statement.label };
         if (statement.mode !== 'label') this.err.clear();
         frame.inHandler = false;
         return;
       case 'goto':
         throw new GotoSignal(statement.label);
       case 'resume':
-        this.err.clear();
         throw new ResumeSignal(statement.mode, statement.label);
       case 'print':
         this.host.print(statement.args.map((expr) => toStr(this.evalValue(expr, frame))).join(' '));
@@ -515,7 +660,7 @@ export class VbaInterpreter {
   }
 
   private *execWith(statement: Extract<Stmt, { k: 'with' }>, frame: Frame): Gen {
-    frame.withStack.push(this.evalExpr(statement.obj, frame));
+    frame.withStack.push(yield* this.settled(() => this.evalExpr(statement.obj, frame)));
     try {
       yield* this.execBlock(statement.body, frame);
     } finally {
@@ -602,9 +747,12 @@ export class VbaInterpreter {
       box = new Box(undefined);
       frame.vars.set(key, box);
     }
-    const start = toNumber(this.evalValue(statement.from, frame));
-    const end = toNumber(this.evalValue(statement.to, frame));
-    const step = statement.step ? toNumber(this.evalValue(statement.step, frame)) : 1;
+    const bound = (value: VbaValue) => toNumber(isPrimitiveType(box.typeName) ? coerce(value, box.typeName) : value);
+    const [start, end, step] = yield* this.settled(() => [
+      toNumber(this.evalValue(statement.from, frame)),
+      bound(this.evalValue(statement.to, frame)),
+      statement.step ? bound(this.evalValue(statement.step, frame)) : 1,
+    ]);
     box.v = coerce(start, box.typeName);
     while (step >= 0 ? toNumber(box.v) <= end : toNumber(box.v) >= end) {
       try {
@@ -625,9 +773,9 @@ export class VbaInterpreter {
       box = new Box(undefined);
       frame.vars.set(key, box);
     }
-    const source = this.evalExpr(statement.coll, frame);
+    const source = yield* this.settled(() => this.evalExpr(statement.coll, frame));
     let items: VbaValue[];
-    if (source instanceof VbaArray) items = source.data.slice();
+    if (source instanceof VbaArray) items = source.columnFirst();
     else if (source instanceof VbaObject) items = source.items();
     else throw new VbaError(92, 'For Each cần một mảng, Collection hoặc vùng ô');
     for (const item of items) {
@@ -647,35 +795,34 @@ export class VbaInterpreter {
       return condition.until ? !value : value;
     };
     while (true) {
-      if (statement.pre && !holds(statement.pre)) return;
+      if (statement.pre && !(yield* this.settled(() => holds(statement.pre!)))) return;
       try {
         yield* this.execBlock(statement.body, frame);
       } catch (error) {
         if (error instanceof ExitSignal && error.what === 'do') return;
         throw error;
       }
-      if (statement.post && !holds(statement.post)) return;
+      if (statement.post && !(yield* this.settled(() => holds(statement.post!)))) return;
       this.tick(statement.line);
     }
   }
 
   private *execSelect(statement: Extract<Stmt, { k: 'select' }>, frame: Frame): Gen {
-    const subject = this.evalValue(statement.expr, frame);
     const textCompare = frame.module.parsed.optionCompareText;
-    for (const item of statement.cases) {
-      const matched = item.tests.some((test) => {
-        if (test.kind === 'value') return compareValues(subject, this.evalValue(test.e, frame), textCompare) === 0;
-        if (test.kind === 'range') {
-          return compareValues(subject, this.evalValue(test.from, frame), textCompare) >= 0 && compareValues(subject, this.evalValue(test.to, frame), textCompare) <= 0;
-        }
-        return toBool(binaryOp(test.op, subject, this.evalValue(test.e, frame), textCompare) ?? false);
-      });
-      if (matched) {
-        yield* this.execBlock(item.body, frame);
-        return;
-      }
-    }
-    if (statement.elseBody) yield* this.execBlock(statement.elseBody, frame);
+    const body = yield* this.settled(() => {
+      const subject = this.evalValue(statement.expr, frame);
+      const matched = statement.cases.find((item) =>
+        item.tests.some((test) => {
+          if (test.kind === 'value') return compareValues(subject, this.evalValue(test.e, frame), textCompare) === 0;
+          if (test.kind === 'range') {
+            return compareValues(subject, this.evalValue(test.from, frame), textCompare) >= 0 && compareValues(subject, this.evalValue(test.to, frame), textCompare) <= 0;
+          }
+          return toBool(binaryOp(test.op, subject, this.evalValue(test.e, frame), textCompare) ?? false);
+        }),
+      );
+      return matched ? matched.body : statement.elseBody;
+    });
+    if (body) yield* this.execBlock(body, frame);
   }
 
   private evalArgs(args: Arg[], frame: Frame): VbaArgs {
@@ -714,23 +861,31 @@ export class VbaInterpreter {
   }
 
   private evalExpr(expr: Expr, frame: Frame): VbaValue {
+    const progress = this.progress;
+    if (progress?.values?.has(expr)) return progress.values.get(expr);
+    const value = this.computeExpr(expr, frame);
+    if (progress && (expr.t === 'call' || expr.t === 'member')) (progress.values ??= new Map()).set(expr, value);
+    return value;
+  }
+
+  private computeExpr(expr: Expr, frame: Frame): VbaValue {
     switch (expr.t) {
       case 'num':
         return expr.v;
       case 'str':
         return expr.v;
       case 'date': {
-        const serial = parseDateText(expr.v);
+        const serial = parseDateText(expr.v, 'mdy');
         if (serial === null) throw new VbaError(13, `Ngày "#${expr.v}#" không hợp lệ`);
         return new VbaDate(serial);
       }
       case 'bracket':
         return this.host.evaluateBracket(expr.text);
       case 'id':
-        return this.resolveName(expr.name, frame);
+        return this.resolveName(expr.name, frame, undefined, expr);
       case 'member': {
         const owner = expr.obj ? this.evalExpr(expr.obj, frame) : this.withTarget(frame);
-        return this.memberGet(owner, expr.name, { values: [], names: [] }, frame);
+        return this.memberGet(owner, expr.name, { values: [], names: [] }, expr);
       }
       case 'bang': {
         const owner = this.objectOf(this.evalExpr(expr.obj, frame), expr.name);
@@ -755,16 +910,23 @@ export class VbaInterpreter {
     }
   }
 
-  runByName(args: VbaArgs): VbaValue {
+  private macroCall(args: VbaArgs): { module: ModuleRuntime; proc: Proc; args: ProcArgs } {
     const name = toStr(args.values[0]);
     const target = this.findProc(name.replace(/^.*!/, '').replace(/^'|'$/g, ''));
     if (!target) throw new VbaError(1004, `Không tìm thấy macro "${name}"`);
-    return this.callProc(target.module, target.proc, args.values.slice(1).map((value) => ({ value })), null);
+    return { ...target, args: args.values.slice(1).map((value) => ({ value })) };
   }
 
   documentOf(module: ModuleRuntime): VbaObject | null {
     if (!module.document) return null;
-    return this.host.documentObject?.(module.document) ?? null;
+    const requested = this.waitRequest;
+    const document = this.host.documentObject?.(module.document) ?? null;
+    if (this.progress && !requested && this.waitRequest instanceof VbaSuspend) {
+      const initializing = this.waitRequest;
+      this.waitRequest = null;
+      throw initializing;
+    }
+    return document;
   }
 
   private moduleValue(module: ModuleRuntime): VbaValue {
@@ -773,18 +935,22 @@ export class VbaInterpreter {
     return new ModuleObject(this, module, document);
   }
 
-  invokeModule(module: ModuleRuntime, name: string, args: VbaArgs): VbaValue {
+  invokeModule(module: ModuleRuntime, name: string, args: VbaArgs, site?: object): VbaValue {
     const proc = module.procs.get(name);
     if (!proc) {
       const box = module.vars.get(name);
       if (box) return box.v;
       throw new VbaError(438, `Module ${module.name} không có "${name}"`);
     }
-    return this.callProc(module, proc, args.values.map((value, index) => ({ value, name: args.names[index] })), null);
+    return this.callProc(module, proc, args.values.map((value, index) => ({ value, name: args.names[index] })), null, site);
   }
 
-  private memberGet(owner: VbaValue, name: string, args: VbaArgs, _frame: Frame): VbaValue {
-    if (owner === this.host.application && name === 'run') return this.runByName(args);
+  private memberGet(owner: VbaValue, name: string, args: VbaArgs, site: object): VbaValue {
+    if (owner === this.host.application && name === 'run') {
+      const call = this.macroCall(args);
+      return this.callProc(call.module, call.proc, call.args, null, site);
+    }
+    if (owner instanceof ModuleObject) return owner.get(name, args, site);
     if (owner instanceof VbaArray) throw new VbaError(424, `Mảng không có thành phần ".${name}"`);
     return this.objectOf(owner, name).get(name, args);
   }
@@ -794,6 +960,7 @@ export class VbaInterpreter {
       msgBox: (prompt, buttons, title) => this.host.msgBox(prompt, buttons, title),
       inputBox: (prompt, title, defaultValue) => this.host.inputBox(prompt, title, defaultValue),
       textCompare: frame.module.parsed.optionCompareText,
+      optionBase: frame.module.parsed.optionBase,
       random: () => {
         this.randomState = (this.randomState * 1103515245 + 12345) & 0x7fffffff;
         return Math.random();
@@ -801,7 +968,7 @@ export class VbaInterpreter {
     };
   }
 
-  private resolveName(name: string, frame: Frame, args?: Arg[]): VbaValue {
+  private resolveName(name: string, frame: Frame, args?: Arg[], site?: object): VbaValue {
     const box = this.lookupBox(name, frame);
     const isSelfCall = !!args && frame.proc.name.toLowerCase() === name && (frame.proc.kind === 'function' || frame.proc.kind === 'get') && frame.vars.get(name) === box;
     if (box && !isSelfCall) {
@@ -811,7 +978,7 @@ export class VbaInterpreter {
     if (name === 'err') return args ? this.err.get('number', this.evalArgs(args, frame)) : this.err;
     if (name === 'me' && !args) return this.moduleValue(frame.module);
     const target = this.findProc(name, frame.module);
-    if (target) return this.callProc(target.module, target.proc, this.procArgs(args ?? [], frame), frame);
+    if (target) return this.callProc(target.module, target.proc, () => this.procArgs(args ?? [], frame), frame, site);
     const moduleRuntime = this.modules.find((item) => item.name.toLowerCase() === name);
     if (moduleRuntime && !args) return this.moduleValue(moduleRuntime);
     if ((name === 'unload' || name === 'load') && args?.length) {
@@ -830,9 +997,9 @@ export class VbaInterpreter {
       return this.createNew(progId, frame);
     }
     if (name === 'debug') return new DebugObject(this.host);
-    const builtin = BUILTINS[name];
+    const builtin = Object.hasOwn(BUILTINS, name) ? BUILTINS[name] : null;
     if (builtin) return builtin(this.evalArgs(args ?? [], frame), this.builtinContext(frame));
-    if (name in CONSTANTS) {
+    if (Object.hasOwn(CONSTANTS, name)) {
       if (args) throw new VbaError(13, `"${name}" là hằng số, không gọi được`);
       return CONSTANTS[name];
     }
@@ -853,12 +1020,11 @@ export class VbaInterpreter {
 
   private evalCall(expr: Extract<Expr, { t: 'call' }>, frame: Frame): VbaValue {
     const callee = expr.callee;
-    if (callee.t === 'id') return this.resolveName(callee.name, frame, expr.args);
+    if (callee.t === 'id') return this.resolveName(callee.name, frame, expr.args, expr);
     if (callee.t === 'member') {
       const owner = callee.obj ? this.evalExpr(callee.obj, frame) : this.withTarget(frame);
-      if (owner instanceof ModuleObject && owner.hasProc(callee.name)) return this.callProc(owner.module, owner.procFor(callee.name), this.procArgs(expr.args, frame), frame);
-      if (owner === this.host.application && callee.name === 'run') return this.runByName(this.evalArgs(expr.args, frame));
-      return this.memberGet(owner, callee.name, this.evalArgs(expr.args, frame), frame);
+      if (owner instanceof ModuleObject && owner.hasProc(callee.name)) return this.callProc(owner.module, owner.procFor(callee.name), () => this.procArgs(expr.args, frame), frame, expr);
+      return this.memberGet(owner, callee.name, this.evalArgs(expr.args, frame), expr);
     }
     const value = this.evalExpr(callee, frame);
     return this.applyArgs(value, this.evalArgs(expr.args, frame), 'biểu thức');
@@ -878,13 +1044,30 @@ export class VbaInterpreter {
       const owner = member.obj ? this.evalExpr(member.obj, frame) : this.withTarget(frame);
       if (owner instanceof ModuleObject && owner.module.procs.has(member.name)) return this.callProcGen(owner.module, owner.procFor(member.name), this.procArgs(member.args, frame), frame);
       if (owner === this.host.application && member.name === 'run') {
-        this.runByName(this.evalArgs(member.args, frame));
-        return;
+        const call = this.macroCall(this.evalArgs(member.args, frame));
+        return this.callProcGen(call.module, call.proc, call.args, null);
       }
-      this.memberGet(owner, member.name, this.evalArgs(member.args, frame), frame);
+      this.memberGet(owner, member.name, this.evalArgs(member.args, frame), expr);
       return;
     }
     this.evalExpr(expr, frame);
+  }
+
+  assignProperty(name: string, module: ModuleRuntime, args: VbaValue[], value: VbaValue, isSet: boolean, isQualified = false, site?: object): boolean {
+    const key = `${name}#${isSet ? 'set' : 'let'}`;
+    const proc = module.procs.get(key);
+    const target = proc ? { module, proc } : isQualified ? null : this.findProc(key);
+    if (!target) return false;
+    const supplied: VbaValue[] = [...args, value];
+    this.callProc(target.module, target.proc, supplied.map((item) => ({ value: item })), null, site);
+    return true;
+  }
+
+  assignModuleVar(name: string, module: ModuleRuntime, value: VbaValue): boolean {
+    const box = module.vars.get(name);
+    if (!box) return false;
+    box.v = value instanceof VbaArray ? value.clone() : coerce(value, box.typeName);
+    return true;
   }
 
   private assign(target: Expr, valueExpr: Expr, isSet: boolean, frame: Frame) {
@@ -899,9 +1082,10 @@ export class VbaInterpreter {
             box.v.defaultSet({ values: [], names: [] }, value);
             return;
           }
-          box.v = coerce(value, box.typeName);
+          box.v = !isSet && value instanceof VbaArray ? value.clone() : coerce(value, box.typeName);
           return;
         }
+        if (this.assignProperty(target.name, frame.module, [], value, isSet, false, target)) return;
         if (this.host.application.hasGlobal(target.name)) {
           this.host.application.set(target.name, { values: [], names: [] }, value);
           return;
@@ -931,12 +1115,24 @@ export class VbaInterpreter {
         this.objectOf(this.host.evaluateBracket(target.text), target.text).defaultSet({ values: [], names: [] }, value);
         return;
       case 'call': {
-        const args = this.evalArgs(target.args, frame);
         const callee = target.callee;
+        if (callee.t === 'id' && /^mid\$?$/i.test(callee.name) && !this.lookupBox(callee.name, frame) && target.args.length >= 2 && target.args[0].expr) {
+          const subject = target.args[0].expr;
+          const text = toStr(this.evalValue(subject, frame));
+          const start = toInteger(this.evalValue(target.args[1].expr as Expr, frame));
+          if (start < 1) throw new VbaError(5, 'Mid: vị trí bắt đầu phải >= 1');
+          const replacement = toStr(value);
+          const lengthExpr = target.args[2]?.expr;
+          const limit = lengthExpr ? Math.max(0, toInteger(this.evalValue(lengthExpr, frame))) : replacement.length;
+          const count = Math.min(limit, replacement.length, Math.max(0, text.length - (start - 1)));
+          this.assign(subject, { t: 'str', v: text.slice(0, start - 1) + replacement.slice(0, count) + text.slice(start - 1 + count) } as Expr, false, frame);
+          return;
+        }
+        const args = this.evalArgs(target.args, frame);
         if (callee.t === 'id') {
           const box = this.lookupBox(callee.name, frame);
           if (box?.v instanceof VbaArray) {
-            box.v.set(args.values.map((item) => toInteger(item)), value);
+            box.v.set(args.values.map((item) => toInteger(item)), value instanceof VbaArray ? value.clone() : coerce(value, box.typeName));
             return;
           }
           if (box?.v instanceof VbaObject) {
@@ -944,6 +1140,7 @@ export class VbaInterpreter {
             return;
           }
           if (box) throw new VbaError(13, `"${callee.name}" không phải mảng`);
+          if (this.assignProperty(callee.name, frame.module, args.values, value, isSet, false, target)) return;
           if (this.host.application.hasGlobal(callee.name)) {
             const result = this.host.application.get(callee.name, args);
             this.objectOf(result, callee.name).defaultSet({ values: [], names: [] }, value);
@@ -986,11 +1183,14 @@ class ModuleObject extends VbaObject {
   hasProc(name: string): boolean {
     return this.module.procs.has(name) || !this.document;
   }
-  get(name: string, args: VbaArgs): VbaValue {
+  get(name: string, args: VbaArgs, site?: object): VbaValue {
     if (this.document && !this.module.procs.has(name) && !this.module.vars.has(name)) return this.document.get(name, args);
-    return this.interpreter.invokeModule(this.module, name, args);
+    return this.interpreter.invokeModule(this.module, name, args, site);
   }
   set(name: string, args: VbaArgs, value: VbaValue): boolean {
+    const isSet = value instanceof VbaObject || value === NOTHING;
+    if (this.interpreter.assignProperty(name, this.module, args.values, value, isSet, true)) return true;
+    if (!args.values.length && this.interpreter.assignModuleVar(name, this.module, value)) return true;
     return this.document ? this.document.set(name, args, value) : super.set(name, args, value);
   }
   defaultGet(args: VbaArgs): VbaValue {
@@ -1005,7 +1205,7 @@ class ModuleObject extends VbaObject {
 
 function drain<T>(gen: Gen<T>): T {
   let step = gen.next();
-  while (!step.done) step = gen.next();
+  while (!step.done) step = step.value instanceof VbaSuspend ? gen.throw(new VbaError(1004, 'Không đọc được kết quả công thức ngay tại đây vì bảng tính chưa tính xong')) : gen.next();
   return step.value;
 }
 

@@ -3,6 +3,15 @@ import { SYMBOLS } from './ommlLatex';
 
 type MathPart = MathRun | MathFraction | MathRadical | MathSum | MathIntegral | MathSuperScript | MathSubScript | MathSubSuperScript;
 
+const DOUBLE_STRUCK_EXCEPTIONS: Record<string, string> = { C: 'ℂ', H: 'ℍ', N: 'ℕ', P: 'ℙ', Q: 'ℚ', R: 'ℝ', Z: 'ℤ' };
+const doubleStruck = (text: string) => Array.from(text, (char) => {
+  if (DOUBLE_STRUCK_EXCEPTIONS[char]) return DOUBLE_STRUCK_EXCEPTIONS[char];
+  if (/[A-Z]/.test(char)) return String.fromCodePoint(0x1d538 + char.charCodeAt(0) - 65);
+  if (/[a-z]/.test(char)) return String.fromCodePoint(0x1d552 + char.charCodeAt(0) - 97);
+  if (/[0-9]/.test(char)) return String.fromCodePoint(0x1d7d8 + char.charCodeAt(0) - 48);
+  return char;
+}).join('');
+
 const SPACES = new Set([',', ';', ':', '!', ' ', 'quad', 'qquad']);
 
 class Reader {
@@ -183,7 +192,9 @@ export function latexToMath(source: string): MathPart[] {
         parts.push(...environment(reader));
       } else if (name === 'left' || name === 'right') {
         continue;
-      } else if (name === 'text' || name === 'mathrm' || name === 'mathbf') {
+      } else if (name === 'mathbb') {
+        text += doubleStruck(reader.group());
+      } else if (['text', 'mathrm', 'mathbf', 'mathit', 'mathsf', 'mathtt', 'operatorname'].includes(name)) {
         text += reader.group();
       } else if (SPACES.has(name)) {
         text += ' ';

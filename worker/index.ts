@@ -98,8 +98,8 @@ async function serveLargeFile(request: Request, url: URL, env: Env) {
   if (!object.body) return new Response(null, { status: 304, headers });
   const range = object.range;
   if (range && request.headers.has('range')) {
-    const start = range.offset ?? (range.suffix !== undefined ? object.size - range.suffix : 0);
-    const length = range.length ?? object.size - start;
+    const start = Math.min(object.size, Math.max(0, range.offset ?? (range.suffix !== undefined ? object.size - range.suffix : 0)));
+    const length = Math.min(range.length ?? object.size - start, object.size - start);
     headers.set('Content-Range', `bytes ${start}-${start + length - 1}/${object.size}`);
     headers.set('Content-Length', String(length));
     return new Response(object.body, { status: 206, headers });

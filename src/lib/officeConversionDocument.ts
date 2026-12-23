@@ -19,6 +19,8 @@ export function textConversionDocument(text: string): JSONContent {
 
 export function conversionNodeText(node: JSONContent): string {
   if (node.type === 'hardBreak') return '\n';
+  if (node.type === 'equation') return String(node.attrs?.latex ?? '');
+  if (node.type === 'mergeField') return `«${String(node.attrs?.name ?? '')}»`;
   const separator = node.type === 'tableRow' ? '\t' : ['doc', 'table', 'tableCell', 'tableHeader', 'listItem', 'blockquote'].includes(node.type ?? '') ? '\n' : '';
   return node.text ?? (node.content ?? []).filter(child => child.type !== 'image').map(conversionNodeText).join(separator);
 }
@@ -30,13 +32,16 @@ export function htmlConversionDocument(html: string): { json: JSONContent; warni
 }
 
 export function conversionHtmlFragment(parsed: DocumentFragment): { json: JSONContent; warnings: string[] } {
-  parsed.querySelectorAll('script,style,iframe,object,embed,link,meta,button,svg,math').forEach((element) => element.remove());
+  parsed.querySelectorAll('title,script,style,noscript,template,iframe,object,embed,link,meta,button,svg,math').forEach((element) => element.remove());
   const warnings = new Set<string>();
   let visited = 0;
   const parse = (node: Node, marks: NonNullable<JSONContent['marks']> = [], depth = 0): JSONContent[] => {
     visited += 1;
     if (visited > 100_000 || depth > 100) throw new Error('Tài liệu quá phức tạp để chuyển đổi trong trình duyệt.');
-    if (node.nodeType === 3) return node.textContent ? [{ type: 'text', text: node.textContent, ...(marks.length ? { marks } : {}) }] : [];
+    if (node.nodeType === 3) {
+      const collapsed = (node.textContent ?? '').replace(/[ \t\r\n\f]+/g, ' ');
+      return collapsed ? [{ type: 'text', text: collapsed, ...(marks.length ? { marks } : {}) }] : [];
+    }
     if (node.nodeType !== 1) return [];
     const element = node as HTMLElement;
     const tag = element.tagName.toLowerCase();
@@ -74,14 +79,25 @@ export function conversionHtmlFragment(parsed: DocumentFragment): { json: JSONCo
       return [{ type: 'image', attrs: { src, alt: element.getAttribute('alt') ?? '', ...(width > 0 && width <= 16384 ? { width } : {}), ...(height > 0 && height <= 16384 ? { height } : {}) } }];
     }
     if (tag === 'br') return [{ type: 'hardBreak' }];
+    if ((tag === 'div' || tag === 'hr') && element.hasAttribute('data-page-break')) return [{ type: 'pageBreak' }];
     if (tag === 'hr') return [{ type: 'horizontalRule' }];
+    if (tag === 'span' && element.getAttribute('data-latex')) return [{ type: 'equation', attrs: { latex: element.getAttribute('data-latex')!, display: element.getAttribute('data-display') === 'true' } }];
+    if (tag === 'sup' && element.hasAttribute('data-footnote')) return [{ type: 'footnote', attrs: { text: element.getAttribute('data-footnote') ?? '', kind: element.getAttribute('data-kind') === 'end' ? 'end' : 'foot' } }];
     const content = Array.from(element.childNodes).flatMap((child) => parse(child, nextMarks, depth + 1));
-    if (/^h[1-6]$/.test(tag)) return [{ type: 'heading', attrs: { level: Number(tag[1]) }, content }];
-    if (tag === 'p') return [{ type: 'paragraph', content }];
+    const alignment = /(?:^|;)\s*text-align\s*:\s*(left|center|right|justify)\b/i.exec(element.getAttribute('style') ?? '')?.[1] ?? /^(?:left|center|right|justify)$/i.exec(element.getAttribute('align') ?? '')?.[0];
+    const align = alignment ? { textAlign: alignment.toLowerCase() } : {};
+    if (/^h[1-6]$/.test(tag)) return [{ type: 'heading', attrs: { level: Number(tag[1]), ...align }, content: trimInline(content) }];
+    if (tag === 'p') return [{ type: 'paragraph', ...(alignment ? { attrs: align } : {}), content: trimInline(content) }];
     if (tag === 'pre') return [{ type: 'codeBlock', content: [{ type: 'text', text: element.textContent ?? '' }] }];
     if (tag === 'blockquote') return [{ type: 'blockquote', content: blockify(content) }];
-    if (tag === 'ul' || tag === 'ol') return [{ type: tag === 'ul' ? 'bulletList' : 'orderedList', content }];
-    if (tag === 'li') return [{ type: 'listItem', content: blockify(content) }];
+    if (tag === 'ul' || tag === 'ol') {
+      const items = listItems(content);
+      if (!items.length) return [];
+      const start = parseInt(element.getAttribute('start') ?? '', 10);
+      if (tag === 'ul' && items.every((item) => item.type === 'taskItem')) return [{ type: 'taskList', content: items }];
+      return [{ type: tag === 'ul' ? 'bulletList' : 'orderedList', ...(tag === 'ol' && start >= 0 && start !== 1 ? { attrs: { start } } : {}), content: items.map((item) => (item.type === 'taskItem' ? { type: 'listItem', content: item.content } : item)) }];
+    }
+    if (tag === 'li') return [{ ...(element.getAttribute('data-type') === 'taskItem' ? { type: 'taskItem', attrs: { checked: element.getAttribute('data-checked') === 'true' } } : { type: 'listItem' }), content: blockify(content) }];
     if (tag === 'table') return [{ type: 'table', content: content.filter((item) => item.type === 'tableRow') }];
     if (tag === 'tr') return [{ type: 'tableRow', content: content.filter((item) => item.type === 'tableCell' || item.type === 'tableHeader') }];
     if (tag === 'td' || tag === 'th') return [{ type: tag === 'td' ? 'tableCell' : 'tableHeader', attrs: { colspan: Math.min(100, Math.max(1, Number(element.getAttribute('colspan')) || 1)), rowspan: Math.min(1000, Math.max(1, Number(element.getAttribute('rowspan')) || 1)) }, content: blockify(content) }];
@@ -91,15 +107,34 @@ export function conversionHtmlFragment(parsed: DocumentFragment): { json: JSONCo
   return { json: { type: 'doc', content: blockify(Array.from(parsed.childNodes).flatMap((node) => parse(node))) }, warnings: [...warnings] };
 }
 
+function listItems(content: JSONContent[]): JSONContent[] {
+  const items: JSONContent[] = [];
+  for (const node of blockify(content)) {
+    if (node.type === 'listItem' || node.type === 'taskItem') items.push(node);
+    else if (items.length) items[items.length - 1] = { ...items[items.length - 1], content: [...(items[items.length - 1].content ?? []), node] };
+    else items.push({ type: 'listItem', content: [node] });
+  }
+  return items;
+}
+
+function trimInline(nodes: JSONContent[]): JSONContent[] {
+  const result = nodes.map((node) => ({ ...node }));
+  const first = result[0];
+  if (first?.type === 'text') first.text = (first.text ?? '').replace(/^ +/, '');
+  const last = result[result.length - 1];
+  if (last?.type === 'text') last.text = (last.text ?? '').replace(/ +$/, '');
+  return result.filter((node) => node.type !== 'text' || node.text);
+}
+
 function blockify(content: JSONContent[]): JSONContent[] {
   const result: JSONContent[] = [];
   let inline: JSONContent[] = [];
   const flush = () => {
-    if (inline.some((node) => node.type !== 'text' || node.text?.trim())) result.push({ type: 'paragraph', content: inline });
+    if (inline.some((node) => node.type !== 'text' || node.text?.trim())) result.push({ type: 'paragraph', content: trimInline(inline) });
     inline = [];
   };
   for (const node of content) {
-    if (['text', 'hardBreak'].includes(node.type ?? '')) inline.push(node);
+    if (['text', 'hardBreak', 'equation', 'footnote', 'mergeField'].includes(node.type ?? '')) inline.push(node);
     else { flush(); result.push(node); }
   }
   flush();
@@ -107,6 +142,7 @@ function blockify(content: JSONContent[]): JSONContent[] {
 }
 
 export function conversionDocumentHtml(json: JSONContent, title: string): string {
+  const notes: string[] = [];
   const render = (node: JSONContent): string => {
     const content = () => (node.content ?? []).map(render).join('');
     if (node.type === 'text') {
@@ -132,8 +168,14 @@ export function conversionDocumentHtml(json: JSONContent, title: string): string
       return `<img src="${escapeConversionHtml(String(node.attrs?.src ?? ''))}" alt="${escapeConversionHtml(String(node.attrs?.alt ?? ''))}"${width > 0 && Number.isFinite(width) ? ` width="${Math.round(width)}"` : ''}${height > 0 && Number.isFinite(height) ? ` height="${Math.round(height)}"` : ''}>`;
     }
     if (node.type === 'hardBreak') return '<br>';
+    if (node.type === 'equation' || node.type === 'mergeField') return escapeConversionHtml(conversionNodeText(node));
+    if (node.type === 'footnote') {
+      notes.push(String(node.attrs?.text ?? ''));
+      return `<sup id="ref-${notes.length}"><a href="#note-${notes.length}">${notes.length}</a></sup>`;
+    }
+    const alignment = ['left', 'center', 'right', 'justify'].includes(String(node.attrs?.textAlign)) ? ` style="text-align:${node.attrs!.textAlign}"` : '';
     if (node.type === 'horizontalRule' || node.type === 'pageBreak') return '<hr>';
-    if (node.type === 'heading') { const level = Math.min(6, Math.max(1, Number(node.attrs?.level) || 1)); return `<h${level}>${content()}</h${level}>`; }
+    if (node.type === 'heading') { const level = Math.min(6, Math.max(1, Number(node.attrs?.level) || 1)); return `<h${level}${alignment}>${content()}</h${level}>`; }
     if (node.type === 'tableCell' || node.type === 'tableHeader') {
       const tag = node.type === 'tableCell' ? 'td' : 'th';
       const widths = node.attrs?.colwidth as number[] | undefined;
@@ -142,10 +184,18 @@ export function conversionDocumentHtml(json: JSONContent, title: string): string
       const style = [width && Number.isFinite(width) && `width:${Math.round(width)}px`, color && `background-color:${color}`].filter(Boolean).join(';');
       return `<${tag} colspan="${Number(node.attrs?.colspan) || 1}" rowspan="${Number(node.attrs?.rowspan) || 1}"${style ? ` style="${style}"` : ''}>${content()}</${tag}>`;
     }
-    if (node.type === 'paragraph' && ['left', 'center', 'right', 'justify'].includes(node.attrs?.textAlign)) return `<p style="text-align:${node.attrs!.textAlign}">${content()}</p>`;
-    const tags: Record<string, string> = { paragraph: 'p', bulletList: 'ul', orderedList: 'ol', listItem: 'li', table: 'table', tableRow: 'tr', codeBlock: 'pre', blockquote: 'blockquote' };
+    if (node.type === 'paragraph') return `<p${alignment}>${content()}</p>`;
+    if (node.type === 'orderedList') {
+      const start = Math.floor(Number(node.attrs?.start ?? 1));
+      return `<ol${Number.isFinite(start) && start !== 1 ? ` start="${start}"` : ''}>${content()}</ol>`;
+    }
+    if (node.type === 'taskList') return `<ul style="list-style:none;padding-left:0">${content()}</ul>`;
+    if (node.type === 'taskItem') return `<li><input type="checkbox" disabled${node.attrs?.checked ? ' checked' : ''}> ${content()}</li>`;
+    const tags: Record<string, string> = { bulletList: 'ul', listItem: 'li', table: 'table', tableRow: 'tr', codeBlock: 'pre', blockquote: 'blockquote' };
     const tag = tags[node.type ?? ''];
     return tag ? `<${tag}>${content()}</${tag}>` : content();
   };
-  return `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeConversionHtml(title)}</title><style>body{font:16px/1.6 Arial,sans-serif;max-width:1000px;margin:40px auto;padding:0 24px;color:#172033}img{max-width:100%;height:auto}table{border-collapse:collapse;max-width:100%}td,th{border:1px solid #ccd2dc;padding:6px;vertical-align:top}pre{white-space:pre-wrap;overflow-wrap:anywhere}@media print{body{margin:0}}</style></head><body>${render(json)}</body></html>`;
+  const body = render(json);
+  const noteList = notes.length ? `<hr><ol>${notes.map((text, index) => `<li id="note-${index + 1}">${escapeConversionHtml(text)} <a href="#ref-${index + 1}">↩</a></li>`).join('')}</ol>` : '';
+  return `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeConversionHtml(title)}</title><style>body{font:16px/1.6 Arial,sans-serif;max-width:1000px;margin:40px auto;padding:0 24px;color:#172033}img{max-width:100%;height:auto}table{border-collapse:collapse;max-width:100%}td,th{border:1px solid #ccd2dc;padding:6px;vertical-align:top}pre{white-space:pre-wrap;overflow-wrap:anywhere}@media print{body{margin:0}}</style></head><body>${body}${noteList}</body></html>`;
 }

@@ -9,6 +9,7 @@ import { shapeDataUrl } from '../../insertShapes';
 import { Big, Dropdown, Group, MenuHeading, MenuItem, MenuSeparator, Rows, Small } from '../RibbonParts';
 import { CoverGallery, EquationGallery, ShapeGallery, SymbolGallery, TableGrid } from '../insert/InsertGalleries';
 import { currentAuthorName } from '../../../../lib/currentAuthor';
+import { titleWithoutExtension } from '../../autoTitle';
 
 const PROPERTY_FIELDS: { kind: FieldKind; label: string }[] = [
   { kind: 'author', label: 'Tác giả' }, { kind: 'title', label: 'Tiêu đề' }, { kind: 'subject', label: 'Chủ đề' }, { kind: 'keywords', label: 'Từ khoá' }, { kind: 'company', label: 'Đơn vị' },
@@ -35,11 +36,11 @@ export default function InsertTab() {
 
   const insertCustomTable = async () => {
     const res = await ctx.ui.ask({ title: 'Chèn bảng', fields: [{ name: 'cols', label: 'Số cột', type: 'number', value: 4, min: 1, max: 30 }, { name: 'rows', label: 'Số dòng', type: 'number', value: 3, min: 1, max: 200 }, { name: 'header', label: 'Dòng đầu là tiêu đề', type: 'checkbox', value: true }], confirmText: 'Chèn' });
-    if (res) chain().insertTable({ rows: Math.max(1, Number(res.rows) || 3), cols: Math.max(1, Number(res.cols) || 3), withHeaderRow: Boolean(res.header) }).run();
+    if (res) chain().insertTable({ rows: Math.min(200, Math.max(1, Math.round(Number(res.rows)) || 3)), cols: Math.min(30, Math.max(1, Math.round(Number(res.cols)) || 3)), withHeaderRow: Boolean(res.header) }).run();
   };
 
   const placeCover = (id: string) => {
-    insertCover(editor, id, { title: ctx.title.replace(/\.[^/.]+$/, ''), author: page.properties?.author || currentAuthorName(), date: formatDate('long') });
+    insertCover(editor, id, { title: titleWithoutExtension(ctx.title), author: page.properties?.author || currentAuthorName(), date: formatDate('long') });
     ctx.ui.toast('Đã chèn trang bìa ở đầu tài liệu');
   };
 

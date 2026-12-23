@@ -6,6 +6,9 @@ export interface Token {
   value?: number | string;
   line: number;
   colon?: boolean;
+  endsLine?: boolean;
+  isSpaced?: boolean;
+  suffix?: string;
 }
 
 export class VbaSyntaxError extends Error {
@@ -20,6 +23,13 @@ const TWO_CHAR_OPS = ['<=', '>=', '<>', ':='];
 const ONE_CHAR_OPS = '=<>+-*/\\^&(),.!;#';
 const TYPE_SUFFIX = /[$%&!#@]$/;
 
+export function signedRadixValue(digits: string, radix: number): number {
+  const value = parseInt(digits, radix);
+  if (value > 0x7fff && value <= 0xffff) return value - 0x10000;
+  if (value > 0x7fffffff && value <= 0xffffffff) return value - 0x100000000;
+  return value;
+}
+
 const isIdStart = (char: string) => /[\p{L}_]/u.test(char);
 const isIdPart = (char: string) => /[\p{L}\p{N}_]/u.test(char);
 
@@ -32,10 +42,22 @@ export function tokenize(source: string): Token[] {
   const lastKind = () => tokens[tokens.length - 1]?.kind;
   const atStatementStart = () => !tokens.length || lastKind() === 'nl';
 
+  const skipComment = () => {
+    while (index < text.length) {
+      const end = text.indexOf('\n', index);
+      const stop = end < 0 ? text.length : end;
+      const isContinued = end >= 0 && /[ \t]_[ \t]*$/.test(text.slice(index, stop));
+      index = isContinued ? stop + 1 : stop;
+      if (!isContinued) return;
+      line += 1;
+    }
+  };
+
   while (index < text.length) {
     const char = text[index];
     if (char === '\n') {
       if (lastKind() !== 'nl' && tokens.length) push({ kind: 'nl', text: '\n' });
+      else if (tokens.length) tokens[tokens.length - 1].endsLine = true;
       line += 1;
       index += 1;
       continue;
@@ -50,7 +72,7 @@ export function tokenize(source: string): Token[] {
       continue;
     }
     if (char === "'") {
-      while (index < text.length && text[index] !== '\n') index += 1;
+      skipComment();
       continue;
     }
     if (char === ':' && text[index + 1] !== '=') {
@@ -88,7 +110,7 @@ export function tokenize(source: string): Token[] {
     if (char === '#' && (lastKind() === 'op' || lastKind() === 'nl' || !tokens.length || lastKind() === 'id')) {
       const close = text.indexOf('#', index + 1);
       const inner = close > 0 ? text.slice(index + 1, close) : '';
-      if (close > 0 && !inner.includes('\n') && /\d/.test(inner) && /[/:-]/.test(inner)) {
+      if (close > 0 && !inner.includes('\n') && /\d/.test(inner) && (/[/:-]/.test(inner) || /^\s*[a-z]{3,9}\s+\d{1,2},?\s+\d{4}\s*$/i.test(inner))) {
         push({ kind: 'date', text: inner, value: inner });
         index = close + 1;
         continue;
@@ -97,8 +119,9 @@ export function tokenize(source: string): Token[] {
     if (char === '&' && /^&[hHoO][0-9a-fA-F]/.test(text.slice(index))) {
       const match = /^&([hHoO])([0-9a-fA-F]+)&?/.exec(text.slice(index))!;
       const radix = match[1].toLowerCase() === 'h' ? 16 : 8;
-      let value = parseInt(match[2], radix);
-      if (radix === 16 && match[2].length <= 4 && value > 0x7fff && !match[0].endsWith('&')) value -= 0x10000;
+      const isLong = match[0].length > 2 && match[0].endsWith('&');
+      const parsed = parseInt(match[2], radix);
+      const value = isLong && parsed <= 0x7fffffff ? parsed : signedRadixValue(match[2], radix);
       push({ kind: 'num', text: match[0], value });
       index += match[0].length;
       continue;
@@ -115,10 +138,11 @@ export function tokenize(source: string): Token[] {
       if (end < text.length && /[$%&!#@]/.test(text[end]) && !isIdStart(text[end + 1] ?? '') && text[end + 1] !== '.' && text[end] !== '!') end += 1;
       const word = text.slice(index, end).replace(TYPE_SUFFIX, '');
       if (word.toLowerCase() === 'rem' && atStatementStart()) {
-        while (index < text.length && text[index] !== '\n') index += 1;
+        skipComment();
         continue;
       }
-      push({ kind: 'id', text: word });
+      const suffix = end - index > word.length ? text[end - 1] : undefined;
+      push({ kind: 'id', text: word, suffix });
       index = end;
       continue;
     }
@@ -129,7 +153,8 @@ export function tokenize(source: string): Token[] {
       continue;
     }
     if (ONE_CHAR_OPS.includes(char)) {
-      push({ kind: 'op', text: char });
+      const isSpaced = /[ \t]/.test(text[index - 1] ?? '') && tokens[tokens.length - 1]?.line === line;
+      push(isSpaced ? { kind: 'op', text: char, isSpaced } : { kind: 'op', text: char });
       index += 1;
       continue;
     }

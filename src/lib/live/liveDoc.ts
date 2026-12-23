@@ -4,8 +4,10 @@ import * as encoding from 'lib0/encoding';
 import * as syncProtocol from 'y-protocols/sync';
 import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness';
 import { doc, getDoc, onSnapshot, runTransaction, serverTimestamp, Timestamp, writeBatch, type Firestore } from 'firebase/firestore';
+import { lockExpired } from './meshSignals';
 import type { LivePeer, PeerMesh } from './peerMesh';
 import { MAX_CHUNKS } from '../cloudCodec';
+import { withTimeout } from '../desktopClose';
 import { createLiveRecovery, type LiveRecovery } from './liveRecovery';
 
 export const CHANNEL_SYNC = 0;
@@ -16,6 +18,8 @@ const CHUNK_CHARS = 600_000;
 const CHUNK_BATCH = 8;
 const DELETE_BATCH = 400;
 const LOCK_STALE_MS = 60_000;
+const SLOW_SAVE_MS = 5_000;
+const DESTROY_SAVE_MS = 10_000;
 const ORIGIN_REMOTE = 'live-remote';
 const ORIGIN_PERSIST = 'live-persist';
 const ORIGIN_RECOVERY = 'live-recovery';
@@ -56,6 +60,8 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
   const stops: Array<() => void> = [];
   const recovery = options.recovery ?? createLiveRecovery(path.teamId, path.itemId);
   let recoveryKept = false;
+  let recoveryStale = false;
+  let savingSince = 0;
   let baseRevision: string | null = null;
   let localDirty = false;
   let anyDirty = false;
@@ -132,9 +138,14 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
   };
 
   const keepRecovery = async () => {
-    if (!options.canWrite) return;
+    if (!options.canWrite || destroyed) return;
+    recoveryStale = false;
     await recovery.write(Y.encodeStateAsUpdate(ydoc));
     recoveryKept = true;
+  };
+
+  const keepSlowSave = () => {
+    if (saving && recoveryStale && Date.now() - savingSince >= SLOW_SAVE_MS) void keepRecovery();
   };
 
   const dropRecovery = async () => {
@@ -201,6 +212,7 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
     if (!anyDirty && !force) return;
     const run = (async () => {
       setState('saving');
+      savingSince = Date.now();
       const before = { localDirty, anyDirty };
       localDirty = false;
       anyDirty = false;
@@ -215,7 +227,7 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
         }
         savedAt = Date.now();
         setState(localDirty || anyDirty ? 'pending' : 'saved');
-        if (!localDirty) await dropRecovery();
+        if (!localDirty) { recoveryStale = false; await dropRecovery(); }
       } catch (error) {
         console.warn('live: save failed', error);
         localDirty = localDirty || before.localDirty;
@@ -228,6 +240,13 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
     try { await run; } finally { if (saving === run) saving = null; }
   };
 
+  const saveWithin = async (ms: number): Promise<boolean> => {
+    const finished = await withTimeout(save().then(() => true), ms, false);
+    if (finished) return state !== 'error';
+    if (recoveryStale) await keepRecovery();
+    return false;
+  };
+
   const claimSeed = async () => {
     try {
       return await runTransaction(db, async (transaction) => {
@@ -235,7 +254,7 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
         if (head.exists()) return false;
         const lock = await transaction.get(lockRef);
         const at = lock.data()?.at;
-        if (lock.exists() && at instanceof Timestamp && Date.now() - at.toMillis() < LOCK_STALE_MS) return false;
+        if (lock.exists() && at instanceof Timestamp && !lockExpired(at.toMillis(), mesh.serverNow(), LOCK_STALE_MS)) return false;
         transaction.set(lockRef, { peerId: mesh.peerId, uid: options.uid, at: serverTimestamp() });
         return true;
       });
@@ -281,6 +300,7 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
       anyDirty = true;
       if (origin !== ORIGIN_REMOTE) {
         localDirty = true;
+        recoveryStale = true;
         const encoder = encoding.createEncoder();
         syncProtocol.writeUpdate(encoder, update);
         mesh.send(CHANNEL_SYNC, encoding.toUint8Array(encoder));
@@ -304,6 +324,7 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
       void adoptRemoteSave({ revision: data.revision, chunkCount: Number(data.chunkCount) || 0 }).catch((error) => console.warn('live: head refresh failed', error));
     }, (error) => console.warn('live: head listener failed', error)));
     const tick = setInterval(() => {
+      keepSlowSave();
       const interval = mesh.status() === 'online' ? 30_000 : 10_000;
       if (localDirty && Date.now() - dirtySince >= interval) void save();
       else if (anyDirty && Date.now() - dirtySince >= 90_000) void save();
@@ -317,8 +338,9 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
 
   const destroy = async () => {
     if (destroyed) return;
-    if (localDirty) await save().catch(() => undefined);
+    if (localDirty || saving) await saveWithin(DESTROY_SAVE_MS).catch(() => false);
     if (localDirty) await keepRecovery();
+    if (destroyed) return;
     destroyed = true;
     stops.forEach((stop) => stop());
     awareness.setLocalState(null);
@@ -332,6 +354,7 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
     open,
     start,
     save,
+    saveWithin,
     destroy,
     hasUnsaved: () => localDirty || anyDirty,
     saveState: () => state,

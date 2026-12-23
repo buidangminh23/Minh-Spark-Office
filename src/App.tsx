@@ -10,6 +10,11 @@ import { DocumentTabs, useDocumentTabs } from './components/DocumentTabs';
 import { addToTabSession, createTabBootGuard, readTabSession, tabFrameId, tabHost } from './lib/documentTabs';
 import { saveActiveDocumentForExit } from './lib/documentCloser';
 import { createDesktopFileQueue } from './lib/desktopFileQueue';
+import { newFileId } from './lib/fileIds';
+import { copySourceFile, removeSourceFile, saveSourceFile } from './lib/sourceFiles';
+import { guarded, isNewName, localDateStamp, renamePatch, withExtension } from './lib/shellActions';
+import { importErrorMessage } from './lib/importErrors';
+import { announceExternalRename, createRenameKeeper } from './lib/externalRename';
 import { workspaceLifecycle } from './lib/workspaceLifecycle';
 import { DesktopSignIn, isDesktopSignInRequest } from './components/DesktopSignIn';
 import { isDesktop } from './lib/desktop';
@@ -113,6 +118,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   const activeDocument = useRef(activeMeta);
   activeDocument.current = activeMeta;
   const hasDocument = Boolean(activeMeta);
+  const [renames] = useState(createRenameKeeper);
 
   const showDocument = (meta: FileMeta, content: FileContent) => {
     if (!frameId) { tabs?.open(meta, content); return; }
@@ -140,7 +146,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     if (frameId) return;
     let mounted = true;
     const stop = syncedWorkspace(storage)?.subscribe(() => {
-      void storage.listFiles().then((list) => { if (mounted) setFiles(list); });
+      void storage.listFiles().then((list) => { if (mounted) setFiles(list); }).catch(() => undefined);
     });
     return () => { mounted = false; stop?.(); };
   }, [frameId, storage]);
@@ -206,9 +212,15 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     if (!frameId || !host || !hasDocument) return;
     return host.attach(frameId, {
       save: () => saveActiveDocumentForExit(),
-      rename: (name) => setActiveMeta((current) => (current ? { ...current, name } : current)),
+      rename: (name) => {
+        const current = activeDocument.current;
+        if (!current) return;
+        if (announceExternalRename(name)) renames.clear();
+        else renames.renamed(current.name, name);
+        setActiveMeta({ ...current, name });
+      },
     });
-  }, [frameId, host, hasDocument]);
+  }, [frameId, host, hasDocument, renames]);
 
   useEffect(() => {
     if (!frameId || !host) return;
@@ -245,7 +257,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       const list = await listFiles();
       if (list.length === 0 && !user) {
         // Seed initial Word doc
-        const docId = `doc-${Date.now()}`;
+        const docId = newFileId('doc');
         const docMeta: FileMeta = {
           id: docId,
           name: 'Kế hoạch hoạt động quý IV.docx',
@@ -334,8 +346,14 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       if (est) setStorageInfo(est);
     };
 
-    void init();
+    init().catch((error: unknown) => {
+      console.error('Workspace could not be read', error);
+      if (initialized.current === storage) toast('Chưa đọc được danh sách tài liệu trên máy. Hãy thử lại.', true);
+    });
   }, [frameId, listFiles, saveFile, storage, user]);
+
+  const createFailed = () => ui.toast('Chưa tạo được tài liệu mới. Bộ nhớ trên máy có thể đã đầy, hãy giải phóng dung lượng rồi thử lại.', true);
+  const actionFailed = () => ui.toast('Chưa thực hiện được thao tác với tệp. Hãy thử lại.', true);
 
   // Open Document
   const handleOpenDoc = async (meta: FileMeta) => {
@@ -346,7 +364,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       const content = await loadContent(meta.id);
       if (content && content.kind === 'doc') {
         showDocument(meta, content);
-        await updateMeta(meta.id, { openedAt: Date.now() });
+        await updateMeta(meta.id, { openedAt: Date.now() }).catch(() => undefined);
       } else {
         ui.toast('Không tìm thấy nội dung tài liệu', true);
       }
@@ -366,7 +384,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       const content = await loadContent(meta.id);
       if (content && content.kind === 'sheet') {
         showDocument(meta, content);
-        await updateMeta(meta.id, { openedAt: Date.now() });
+        await updateMeta(meta.id, { openedAt: Date.now() }).catch(() => undefined);
       } else {
         ui.toast('Không tìm thấy nội dung bảng tính', true);
       }
@@ -378,9 +396,9 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   };
 
   // Create new Word Doc
-  const handleCreateDoc = async (templateHtml?: string) => {
+  const handleCreateDoc = guarded(async (templateHtml?: string) => {
     preloadEditor('doc');
-    const id = `doc-${Date.now()}`;
+    const id = newFileId('doc');
     const name = templateHtml ? 'Báo cáo mẫu.docx' : 'Tài liệu mới.docx';
     const meta: FileMeta = {
       id,
@@ -403,12 +421,12 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     refreshFilesSoon();
     showDocument(meta, content);
     ui.toast('Đã tạo văn bản Word mới');
-  };
+  }, createFailed);
 
   // Create new Excel Sheet
-  const handleCreateSheet = async (templateWorkbook?: SheetContent['workbook']) => {
+  const handleCreateSheet = guarded(async (templateWorkbook?: SheetContent['workbook']) => {
     preloadEditor('sheet');
-    const id = `sheet-${Date.now()}`;
+    const id = newFileId('sheet');
     const baseName = templateWorkbook?.name
       ? templateWorkbook.name.replace(/\.(xlsx|xlsm|xls|csv|tsv)$/i, '')
       : 'Bảng tính mới';
@@ -433,7 +451,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     refreshFilesSoon();
     showDocument(meta, content);
     ui.toast('Đã tạo bảng tính 23 Sheets mới');
-  };
+  }, createFailed);
 
   // Open PDF Document
   const handleOpenPdf = async (meta: FileMeta) => {
@@ -444,7 +462,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       const content = await loadContent(meta.id);
       if (content && content.kind === 'pdf') {
         showDocument(meta, content);
-        await updateMeta(meta.id, { openedAt: Date.now() });
+        await updateMeta(meta.id, { openedAt: Date.now() }).catch(() => undefined);
       } else {
         ui.toast('Không tìm thấy nội dung tài liệu PDF', true);
       }
@@ -456,11 +474,11 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   };
 
   // Create new PDF Document
-  const handleCreatePdf = async () => {
+  const handleCreatePdf = guarded(async () => {
     preloadEditor('pdf');
     const [{ createBlankPdf }, { pdfBytesToDataUrl }] = await Promise.all([import('./editors/pdf/pdfTools'), import('./editors/pdf/pdfBytes')]);
     const blank = await createBlankPdf();
-    const id = `pdf-${Date.now()}`;
+    const id = newFileId('pdf');
     const name = 'Tài liệu mới.pdf';
     const meta: FileMeta = {
       id,
@@ -483,7 +501,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     refreshFilesSoon();
     showDocument(meta, content);
     ui.toast('Đã tạo tài liệu 23 PDF mới');
-  };
+  }, createFailed);
 
   // Open Slide Presentation
   const handleOpenSlide = async (meta: FileMeta) => {
@@ -494,7 +512,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       const content = await loadContent(meta.id);
       if (content && content.kind === 'slide') {
         showDocument(meta, content);
-        await updateMeta(meta.id, { openedAt: Date.now() });
+        await updateMeta(meta.id, { openedAt: Date.now() }).catch(() => undefined);
       } else {
         ui.toast('Không tìm thấy nội dung bài thuyết trình', true);
       }
@@ -506,10 +524,10 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   };
 
   // Create new Slide Presentation
-  const handleCreateSlide = async (templatePres?: PresentationData) => {
+  const handleCreateSlide = guarded(async (templatePres?: PresentationData) => {
     preloadEditor('slide');
-    const id = `slide-${Date.now()}`;
-    const name = templatePres?.title || 'Bài thuyết trình mới.pptx';
+    const id = newFileId('slide');
+    const name = withExtension(templatePres?.title || 'Bài thuyết trình mới', '.pptx');
     const meta: FileMeta = {
       id,
       name,
@@ -530,7 +548,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     refreshFilesSoon();
     showDocument(meta, content);
     ui.toast('Đã tạo bài thuyết trình 23 Slides mới');
-  };
+  }, createFailed);
 
 
   // Open Image Document
@@ -542,7 +560,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       const content = await loadContent(meta.id);
       if (content && content.kind === 'image') {
         showDocument(meta, content);
-        await updateMeta(meta.id, { openedAt: Date.now() });
+        await updateMeta(meta.id, { openedAt: Date.now() }).catch(() => undefined);
       } else {
         ui.toast('Không tìm thấy nội dung hình ảnh', true);
       }
@@ -553,9 +571,9 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     }
   };
 
-  const handleCreateDocWithImage = async (imageDataUrl: string, imageName: string) => {
+  const handleCreateDocWithImage = guarded(async (imageDataUrl: string, imageName: string) => {
     preloadEditor('doc');
-    const id = `doc-${Date.now()}`;
+    const id = newFileId('doc');
     const name = `Tài liệu có ảnh ${imageName.replace(/\.[^/.]+$/, '')}.docx`;
     const html = `<p><img src="${imageDataUrl}" alt="${imageName}" style="max-width:100%" /></p><p></p>`;
     const meta: FileMeta = {
@@ -579,11 +597,11 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     refreshFilesSoon();
     showDocument(meta, content);
     ui.toast('Đã tạo tài liệu 23 Docs từ hình ảnh');
-  };
+  }, createFailed);
 
-  const handleCreateSlideWithImage = async (imageDataUrl: string, imageName: string) => {
+  const handleCreateSlideWithImage = guarded(async (imageDataUrl: string, imageName: string) => {
     preloadEditor('slide');
-    const id = `slide-${Date.now()}`;
+    const id = newFileId('slide');
     const name = `Trình chiếu ${imageName.replace(/\.[^/.]+$/, '')}.pptx`;
     const slide = createSlideFromLayout('blank', 0);
     slide.elements = [
@@ -634,13 +652,23 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     refreshFilesSoon();
     showDocument(meta, content);
     ui.toast('Đã tạo bài thuyết trình 23 Slides từ hình ảnh');
-  };
+  }, createFailed);
 
-  const handleCreateSheetWithImage = async (_imageDataUrl: string, imageName: string) => {
+  const handleCreateSheetWithImage = guarded(async (imageDataUrl: string, imageName: string) => {
     preloadEditor('sheet');
-    const id = `sheet-${Date.now()}`;
+    const id = newFileId('sheet');
     const name = `Bảng tính ${imageName.replace(/\.[^/.]+$/, '')}.xlsx`;
-    const wb = emptyWorkbook(imageName.slice(0, 20));
+    let wb;
+    try {
+      const { rasterizeToPng, buildImageWorkbookBlob } = await import('./lib/sheetFromImage');
+      const picture = await rasterizeToPng(imageDataUrl);
+      const blob = await buildImageWorkbookBlob(picture.url, picture.width, picture.height, imageName.replace(/\.[^/.]+$/, ''));
+      const { importSpreadsheet } = await import('./lib/xlsxConvert');
+      wb = await importSpreadsheet(await blob.arrayBuffer(), name);
+    } catch {
+      ui.toast('Chưa chèn được hình ảnh vào bảng tính. Hãy thử lại với ảnh khác.', true);
+      return;
+    }
     const meta: FileMeta = {
       id,
       name,
@@ -661,7 +689,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     refreshFilesSoon();
     showDocument(meta, content);
     ui.toast('Đã tạo bảng tính 23 Sheets từ hình ảnh');
-  };
+  }, createFailed);
 
   // Import file (.docx, .xlsx, .csv) with password decryption support
   const handleImportFile = async (file: File): Promise<boolean> => {
@@ -672,6 +700,15 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       preloadEditor(target.editor);
       const buffer = await file.arrayBuffer();
       let bytes: Uint8Array<any> = new Uint8Array(buffer);
+      if (/\.xml$/i.test(file.name)) {
+        const { detectWordXml, flatOpcToDocx, WORD_2003_MESSAGE } = await import('./lib/wordXml');
+        const wordXml = detectWordXml(bytes);
+        if (wordXml === 'word-2003') throw new Error(WORD_2003_MESSAGE);
+        if (wordXml === 'flat-opc') {
+          const docx = await flatOpcToDocx(bytes);
+          return await handleImportFile(new File([docx as BlobPart], file.name.replace(/\.xml$/i, '.docx')));
+        }
+      }
       const isDoc = target?.format === 'word';
       const isText = target?.format === 'text';
       const isXls = target?.format === 'spreadsheet';
@@ -682,7 +719,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       // Check if file is encrypted with MS Office agile encryption
       const officeCrypto = isOleContainer(bytes) ? await import('./lib/officeCrypto') : null;
       if (officeCrypto?.isEncryptedOffice(bytes)) {
-        const { decryptOfficeFile, DEFAULT_EXCEL_PASSWORD } = officeCrypto;
+        const { decryptOfficeFile, DEFAULT_EXCEL_PASSWORD, WrongPasswordError } = officeCrypto;
         ui.showBusy('Đang thử mở khoá tệp bảo vệ…');
         let unlocked = false;
         let plainBytes: Uint8Array | null = null;
@@ -691,8 +728,8 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         try {
           plainBytes = await decryptOfficeFile(bytes, DEFAULT_EXCEL_PASSWORD);
           unlocked = true;
-        } catch {
-          // VelvetSweatshop failed, prompt user for password
+        } catch (error) {
+          if (!(error instanceof WrongPasswordError)) throw (await import('./lib/importConversion')).encryptedFileError(error);
         }
 
         while (!unlocked) {
@@ -714,7 +751,8 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
           try {
             plainBytes = await decryptOfficeFile(bytes, String(res.password));
             unlocked = true;
-          } catch {
+          } catch (error) {
+            if (!(error instanceof WrongPasswordError)) throw (await import('./lib/importConversion')).encryptedFileError(error);
             ui.toast('Mật khẩu không chính xác, vui lòng thử lại', true);
           }
         }
@@ -739,7 +777,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
           const { importDocx } = await import('./lib/docxConvert');
           return { html: await importDocx(bytes.buffer as ArrayBuffer), page: defaultPage() };
         });
-        const id = `doc-${Date.now()}`;
+        const id = newFileId('doc');
         const meta: FileMeta = {
           id,
           name: file.name,
@@ -758,7 +796,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
           page: imported.page,
         };
         await saveFile(meta, content);
-        if (/\.docx$/i.test(file.name)) await (await import('./lib/sourceFiles')).saveSourceFile(id, { name: file.name, bytes: new Uint8Array(bytes) });
+        if (/\.docx$/i.test(file.name)) await saveSourceFile(id, { name: file.name, bytes: new Uint8Array(bytes) });
         refreshFilesSoon();
         showDocument(meta, content);
         ui.toast(`Đã nạp tệp Word "${file.name}"`);
@@ -766,7 +804,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         const source = decodeTextFile(bytes);
         const { extractHtmlBody, markdownToHtml, textToHtml } = await import('./lib/docxImport');
         const html = /\.(md|markdown)$/i.test(file.name) ? markdownToHtml(source) : /\.txt$/i.test(file.name) ? textToHtml(source) : extractHtmlBody(source);
-        const meta: FileMeta = { id: `doc-${Date.now()}`, name: file.name, kind: 'doc', createdAt: Date.now(), updatedAt: Date.now(), openedAt: Date.now(), starred: false, deletedAt: null, size: file.size, preview: '' };
+        const meta: FileMeta = { id: newFileId('doc'), name: file.name, kind: 'doc', createdAt: Date.now(), updatedAt: Date.now(), openedAt: Date.now(), starred: false, deletedAt: null, size: file.size, preview: '' };
         const content: DocContent = { kind: 'doc', json: html as any, page: defaultPage() };
         await saveFile(meta, content);
         refreshFilesSoon();
@@ -775,8 +813,12 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       } else if (isXls) {
         ui.showBusy('Đang đọc dữ liệu bảng tính…');
         const { importSpreadsheet } = await import('./lib/xlsxConvert');
-        const workbook = await importSpreadsheet(bytes.buffer as ArrayBuffer, importReaderName(file.name, conversion));
-        const id = `sheet-${Date.now()}`;
+        const readOriginal = () => importSpreadsheet(bytes.buffer as ArrayBuffer, importReaderName(file.name, conversion));
+        const { isLegacySpreadsheet, readLegacySpreadsheet } = await import('./lib/legacySpreadsheet');
+        const workbook = !conversion && isLegacySpreadsheet(file.name)
+          ? await readLegacySpreadsheet(file.name, bytes, importSpreadsheet, { onProgress: (message) => ui.showBusy(message) })
+          : await readOriginal();
+        const id = newFileId('sheet');
         const meta: FileMeta = {
           id,
           name: file.name,
@@ -801,7 +843,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         ui.showBusy('Đang mở tệp PDF…');
         const { looksLikePdf, pdfBytesToDataUrl } = await import('./editors/pdf/pdfBytes');
         if (!looksLikePdf(bytes)) throw new Error('Nội dung tệp không phải PDF hợp lệ hoặc đã bị hỏng.');
-        const id = `pdf-${Date.now()}`;
+        const id = newFileId('pdf');
         const meta: FileMeta = {
           id,
           name: file.name,
@@ -826,7 +868,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         ui.showBusy('Đang đọc bài thuyết trình…');
         const { importPptxDetailed } = await import('./lib/pptxImport');
         const { presentation, report: pptxReport } = await importPptxDetailed(bytes.buffer as ArrayBuffer, file.name);
-        const id = `slide-${Date.now()}`;
+        const id = newFileId('slide');
         const meta: FileMeta = {
           id,
           name: file.name,
@@ -844,7 +886,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
           presentation,
         };
         await saveFile(meta, content);
-        if (/\.pptx$/i.test(file.name)) await (await import('./lib/sourceFiles')).saveSourceFile(id, { name: file.name, bytes: new Uint8Array(bytes) });
+        if (/\.pptx$/i.test(file.name)) await saveSourceFile(id, { name: file.name, bytes: new Uint8Array(bytes) });
         refreshFilesSoon();
         showDocument(meta, content);
         ui.toast(
@@ -856,7 +898,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         ui.showBusy(`Đang nạp hình ảnh ${file.name}…`);
         const { readImageFile } = await import('./lib/imageFormats');
         const parsed = await readImageFile(file);
-        const id = `image-${Date.now()}`;
+        const id = newFileId('image');
         const meta: FileMeta = {
           id,
           name: file.name,
@@ -887,7 +929,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       if (/\.(docm|dotm|pptm|potm|ppsm)$/i.test(file.name)) ui.toast('Định dạng đích không giữ macro VBA. Hãy giữ tệp gốc để tiếp tục sử dụng macro.', true);
       return true;
     } catch (err) {
-      ui.toast((err as Error).message || 'Không thể mở tệp này', true);
+      ui.toast(`“${file.name}”: ${importErrorMessage(err)}`, true);
       return false;
     } finally {
       ui.showBusy(null);
@@ -965,10 +1007,19 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   }, [ready, files]);
 
   // Save current active document or sheet
-  const handleSaveActive = async (meta: FileMeta, content: FileContent, explicit = false, force = false) => {
+  const handleSaveActive = async (edited: FileMeta, content: FileContent, explicit = false, force = false) => {
+    const meta = renames.apply(edited, force);
     const scope = user?.uid ?? null;
     if (!explicit && !force && !getSettings().autoSave) {
       try {
+        const shown = activeDocument.current;
+        if (shown?.id === meta.id && isNewName(meta.name, shown.name)) {
+          await updateMeta(meta.id, renamePatch(meta.name));
+          const renamed = { ...shown, name: meta.name };
+          activeDocument.current = renamed;
+          setActiveMeta(renamed);
+          host?.updateMeta(renamed);
+        }
         const stored = await loadContent(meta.id).catch(() => undefined);
         if (sameDocument(content, stored)) {
           await discardUnsaved(scope, meta.id).catch(() => undefined);
@@ -990,6 +1041,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         const id = `${meta.kind}-${crypto.randomUUID()}`;
         const versions = (await storage.listVersions(meta.id)).map((version) => ({ ...version, fileId: id }));
         await target.replaceFile({ ...meta, id }, content, versions);
+        await copySourceFile(meta.id, id);
         addToTabSession(account.uid, id);
         const shell = frameId ? window.parent : window;
         shell.dispatchEvent(new (shell as Window & typeof globalThis).CustomEvent('office-open-saved', { detail: { uid: account.uid, id } }));
@@ -1011,7 +1063,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   };
 
   // Rename file
-  const handleRename = async (file: FileMeta) => {
+  const handleRename = guarded(async (file: FileMeta) => {
     const res = await ui.ask({
       title: 'Đổi tên tệp',
       fields: [{ name: 'name', label: 'Tên tệp mới', value: file.name }],
@@ -1020,26 +1072,26 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     if (!res || !res.name) return;
     const newName = String(res.name).trim();
     if (newName && newName !== file.name) {
-      await updateMeta(file.id, { name: newName, updatedAt: Date.now() });
+      await updateMeta(file.id, renamePatch(newName));
       await refreshFiles();
       tabs?.rename(file.id, newName);
       ui.toast('Đã đổi tên tệp');
     }
-  };
+  }, actionFailed);
 
   // Duplicate file
-  const handleCreateFromContent = async (name: string, content: FileContent) => {
+  const handleCreateFromContent = guarded(async (name: string, content: FileContent) => {
     if (content.kind !== 'doc' && content.kind !== 'sheet' && content.kind !== 'slide' && content.kind !== 'pdf') return;
     preloadEditor(content.kind);
     const extension = content.kind === 'doc' ? '.docx' : content.kind === 'sheet' ? '.xlsx' : content.kind === 'pdf' ? '.pdf' : '.pptx';
     const base = name.replace(/\.(docx?|xlsx|xlsm|xls|pptx?|pdf)$/i, '').trim() || 'Tài liệu từ mẫu';
     const now = Date.now();
-    const meta: FileMeta = { id: `${content.kind}-${now}`, name: `${base}${extension}`, kind: content.kind, createdAt: now, updatedAt: now, openedAt: now, starred: false, deletedAt: null, size: JSON.stringify(content).length, preview: '' };
+    const meta: FileMeta = { id: newFileId(content.kind), name: `${base}${extension}`, kind: content.kind, createdAt: now, updatedAt: now, openedAt: now, starred: false, deletedAt: null, size: JSON.stringify(content).length, preview: '' };
     await saveFile(meta, structuredClone(content));
     refreshFilesSoon();
     showDocument(meta, content);
     ui.toast(`Đã tải mẫu về máy: “${meta.name}”. Đây là bản riêng của bạn, người khác không thấy thay đổi.`);
-  };
+  }, createFailed);
 
   const handleOpenShared: SharedOpen = (item) => {
     preloadEditor(item.kind);
@@ -1052,16 +1104,19 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     try {
       const content = await loadContent(file.id);
       if (!content) return;
-      const newId = `${file.kind}-${Date.now()}`;
+      const newId = newFileId(file.kind);
       const newMeta: FileMeta = {
         ...file,
         id: newId,
         name: `Bản sao của ${file.name}`,
+        starred: false,
+        deletedAt: null,
         createdAt: Date.now(),
         updatedAt: Date.now(),
         openedAt: Date.now(),
       };
       await saveFile(newMeta, content);
+      await copySourceFile(file.id, newId);
       await refreshFiles();
       ui.toast(`Đã nhân bản "${file.name}"`);
     } catch {
@@ -1070,30 +1125,30 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   };
 
   // Toggle star
-  const handleToggleStar = async (file: FileMeta) => {
+  const handleToggleStar = guarded(async (file: FileMeta) => {
     const updated = !file.starred;
     await updateMeta(file.id, { starred: updated });
     await refreshFiles();
     ui.toast(updated ? 'Đã gắn sao' : 'Đã bỏ gắn sao');
-  };
+  }, actionFailed);
 
   // Move to trash
-  const handleTrash = async (file: FileMeta) => {
+  const handleTrash = guarded(async (file: FileMeta) => {
     if (tabs?.isOpen(file.id) && !(await tabs.close(file.id))) return;
     await updateMeta(file.id, { deletedAt: Date.now() });
     await refreshFiles();
     ui.toast('Đã chuyển tệp vào thùng rác');
-  };
+  }, actionFailed);
 
   // Restore from trash
-  const handleRestore = async (file: FileMeta) => {
+  const handleRestore = guarded(async (file: FileMeta) => {
     await updateMeta(file.id, { deletedAt: null });
     await refreshFiles();
     ui.toast('Đã khôi phục tệp');
-  };
+  }, actionFailed);
 
   // Delete permanent
-  const handleDeletePermanent = async (file: FileMeta) => {
+  const handleDeletePermanent = guarded(async (file: FileMeta) => {
     const ok = await ui.confirm(
       'Xoá vĩnh viễn tệp',
       `Bạn có chắc chắn muốn xoá vĩnh viễn "${file.name}"? Hành động này không thể hoàn tác.`,
@@ -1102,9 +1157,11 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     if (!ok) return;
     if (tabs?.isOpen(file.id) && !(await tabs.close(file.id))) return;
     await removeFile(file.id);
+    await removeSourceFile(file.id);
+    await discardUnsaved(user?.uid ?? null, file.id).catch(() => undefined);
     await refreshFiles();
     ui.toast('Đã xoá tệp vĩnh viễn');
-  };
+  }, actionFailed);
 
   // Export full workspace backup
   const handleExportBackup = async () => {
@@ -1112,7 +1169,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       ui.showBusy('Đang tạo tệp sao lưu…');
       const backup = await exportBackup();
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
-      downloadBlob(blob, `Office23-Backup-${new Date().toISOString().slice(0, 10)}.json`);
+      downloadBlob(blob, `Office23-Backup-${localDateStamp()}.json`);
       ui.toast('Đã tải xuống bản sao lưu toàn bộ');
     } catch {
       ui.toast('Lỗi khi tạo bản sao lưu', true);
@@ -1129,7 +1186,8 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       const data = JSON.parse(text);
       const count = await importBackup(data);
       await refreshFiles();
-      ui.toast(`Đã khôi phục thành công ${count} tệp!`);
+      if (count) ui.toast(`Đã khôi phục thành công ${count} tệp!`);
+      else ui.toast('Mọi tệp trong bản sao lưu đều đang có trên máy hoặc trong thùng rác nên không có tệp nào được thêm.');
     } catch {
       ui.toast('Tệp sao lưu không hợp lệ', true);
     } finally {

@@ -9,7 +9,8 @@ const ARROWS: Record<string, string> = {
 const ARROW_TOKEN = /^(<=>|<->|->|<-)((?:\[[^\]]*\])*)$/;
 const CHARGE = /^[0-9]*[+-]$/;
 
-const label = (text: string) => (/\\/.test(text) ? text : speciesToLatex(text));
+const LABEL_SPACE = '\u00a0';
+const label = (text: string) => text.split(LABEL_SPACE).map((part) => (/\\/.test(part) ? part : speciesToLatex(part))).join('\\ ');
 
 function arrowToLatex(arrow: string, labels: string): string {
   const parts = [...labels.matchAll(/\[([^\]]*)\]/g)].map((match) => match[1]);
@@ -36,8 +37,10 @@ function speciesToLatex(token: string): string {
     rest = rest.slice(0, -1);
   }
   let letters = '';
+  let raised = false;
   const flush = () => {
-    if (letters) out += `\\mathrm{${letters}}`;
+    if (letters) out += raised ? `{\\mathrm{${letters}}}` : `\\mathrm{${letters}}`;
+    if (letters) raised = false;
     letters = '';
   };
   for (let index = 0; index < rest.length; index++) {
@@ -52,6 +55,7 @@ function speciesToLatex(token: string): string {
     } else {
       flush();
       out += char;
+      raised = char === '^' || char === '_';
     }
   }
   flush();
@@ -62,7 +66,9 @@ function speciesToLatex(token: string): string {
 export function ceToLatex(content: string): string {
   return content
     .trim()
-    .split(/\s+/)
+    .replace(/(<=>|<->|->|<-)((?:\[[^\]]*\])*)/g, (_, arrow: string, labels: string) => ` ${arrow}${labels.replace(/\s+/g, LABEL_SPACE)} `)
+    .trim()
+    .split(/[ \t\r\n]+/)
     .map((token) => {
       const arrow = ARROW_TOKEN.exec(token);
       if (arrow) return arrowToLatex(arrow[1], arrow[2]);

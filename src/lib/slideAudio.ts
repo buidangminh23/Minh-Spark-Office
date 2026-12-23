@@ -16,7 +16,36 @@ function getAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
-export function playTransitionSound(sound: TransitionSound): void {
+const LOOP_PERIOD_MS: Partial<Record<TransitionSound, number>> = {
+  click: 120,
+  chime: 900,
+  camera: 200,
+  coin: 450,
+  drum: 350,
+  laser: 300,
+  bomb: 600,
+  typewriter: 120,
+  voltage: 300,
+};
+const DEFAULT_LOOP_PERIOD_MS = 600;
+
+let loopingSoundId: ReturnType<typeof setInterval> | null = null;
+
+export function stopLoopingTransitionSound(): void {
+  if (loopingSoundId !== null) {
+    clearInterval(loopingSoundId);
+    loopingSoundId = null;
+  }
+}
+
+export function playTransitionSound(sound: TransitionSound, loop?: boolean): void {
+  if (loop !== undefined) stopLoopingTransitionSound();
+  if (sound === 'none') return;
+  renderTransitionSound(sound);
+  if (loop) loopingSoundId = setInterval(() => renderTransitionSound(sound), LOOP_PERIOD_MS[sound] ?? DEFAULT_LOOP_PERIOD_MS);
+}
+
+function renderTransitionSound(sound: TransitionSound): void {
   if (sound === 'none') return;
   const ctx = getAudioContext();
   if (!ctx) return;
@@ -298,6 +327,9 @@ export function startPresentationBgm(): boolean {
         osc.start(now);
         osc.stop(now + 5.6);
         bgmOscillators.push(osc);
+        osc.onended = () => {
+          bgmOscillators = bgmOscillators.filter((item) => item !== osc);
+        };
       });
     };
 

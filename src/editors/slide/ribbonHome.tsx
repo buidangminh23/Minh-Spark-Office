@@ -12,6 +12,7 @@ import {
 } from '../../lib/slideTextOps';
 import { createSlideFromLayout } from '../../lib/slideTemplates';
 import { remapSlideTheme, baseTheme } from '../../lib/slideThemeOps';
+import { resetSlideElements } from '../../lib/slideEditOps';
 import { DropButton, MenuItem, MenuSeparator, MenuTitle, SwatchGrid } from './ribbonParts';
 import { newElementId, useSlideExtras } from './slideExtrasContext';
 import { TipsRibbonButton } from '../../components/tips/TipsPane';
@@ -80,13 +81,7 @@ export function SlideGroupExtras() {
       ...p,
       slides: p.slides.map((s, i) => {
         if (i !== x.activeSlideIndex) return s;
-        const placeholders = themed.elements;
-        const elements = s.elements.map((el, index) => {
-          const ref = placeholders.find((ph) => ph.isTitle === el.isTitle && ph.type === el.type) ?? placeholders[index];
-          if (!ref || el.type !== 'text') return el;
-          return { ...el, x: ref.x, y: ref.y, width: ref.width, height: ref.height, fontFamily: ref.fontFamily, fontSize: ref.fontSize, color: ref.color, fontWeight: ref.fontWeight, textAlign: ref.textAlign };
-        });
-        return { ...s, elements, background: themed.background };
+        return { ...s, elements: resetSlideElements(s.elements, themed.elements), background: themed.background };
       }),
     }));
     x.toast('Đã đặt lại vị trí, kích cỡ và định dạng của các ô chữ theo bố cục');

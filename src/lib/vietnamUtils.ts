@@ -49,10 +49,14 @@ function readGroupOfThree(group: number, showZeroHundred: boolean): string {
 
 export function parseVietnameseAmount(amount: number | string): number {
   if (typeof amount === 'number') return amount;
-  const clean = amount.trim().replace(/\s|đ|₫|vnd/gi, '');
-  const decimalComma = /,\d{1,2}$/.test(clean) && !/,\d{3}/.test(clean.slice(0, -3));
-  const integerPart = decimalComma ? clean.slice(0, clean.lastIndexOf(',')) : clean;
-  return Number(integerPart.replace(/[.,]/g, ''));
+  const clean = amount.trim().replace(/vn[dđ]|đồng|\s|đ|₫/gi, '');
+  const last = Math.max(clean.lastIndexOf(','), clean.lastIndexOf('.'));
+  const separator = clean[last];
+  const isRepeated = last >= 0 && clean.indexOf(separator) !== last;
+  const isMixed = last >= 0 && clean.includes(separator === ',' ? '.' : ',');
+  const isGrouped = /^[+-]?\d{1,3}[.,]\d{3}$/.test(clean);
+  const isDecimal = last >= 0 && !isRepeated && (isMixed || !isGrouped);
+  return Number((isDecimal ? clean.slice(0, last) : clean).replace(/[.,]/g, ''));
 }
 
 export function docSoTien(amount: number | string, currency = 'đồng', suffix = 'chẵn'): string {
@@ -60,6 +64,7 @@ export function docSoTien(amount: number | string, currency = 'đồng', suffix 
   const tail = `${currency}${suffix ? ` ${suffix}` : ''}`;
   if (!Number.isFinite(value)) return '';
   const num = Math.floor(Math.abs(value));
+  if (num > Number.MAX_SAFE_INTEGER) return '';
   if (num === 0) return `Không ${tail}`;
   const groups: number[] = [];
   for (let temp = num; temp > 0; temp = Math.floor(temp / 1000)) groups.push(temp % 1000);
@@ -295,7 +300,7 @@ function compareCells(a: SqlCell | undefined, b: SqlCell | undefined): number {
 }
 
 function likeToRegExp(pattern: string): RegExp {
-  const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*').replace(/_/g, '.');
+  const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '[\\s\\S]*').replace(/_/g, '[\\s\\S]');
   return new RegExp(`^${escaped}$`, 'i');
 }
 
@@ -389,7 +394,9 @@ export function runSheetSql(headers: string[], rows: SqlCell[][], query: string)
       const buckets = new Map<string, SqlCell[][]>();
       for (const row of filtered) {
         const key = JSON.stringify(groupCols.map((c) => row[c] ?? null));
-        buckets.set(key, [...(buckets.get(key) ?? []), row]);
+        const bucket = buckets.get(key);
+        if (bucket) bucket.push(row);
+        else buckets.set(key, [row]);
       }
       if (!groupCols.length && !buckets.size) buckets.set('[]', []);
       records = [...buckets.values()].map((bucket) => ({ out: items.map((it) => (it.aggregate ? aggregate(bucket, it) : bucket[0][it.column as number] ?? null)), src: null }));

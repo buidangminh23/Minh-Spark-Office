@@ -10,7 +10,8 @@ export function createSlideFromLayout(
   customTitle?: string
 ): SlideData {
   const theme = SLIDE_THEMES[themeId] || SLIDE_THEMES['office-classic'];
-  const slideId = `slide-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+  const slideId = `slide-${stamp}`;
   const elements: SlideElement[] = [];
 
   const titleFont = theme.titleFont;
@@ -21,7 +22,7 @@ export function createSlideFromLayout(
 
   if (layout === 'title') {
     elements.push({
-      id: `el-title-${Date.now()}-1`,
+      id: `el-title-${stamp}-1`,
       type: 'text',
       x: 10,
       y: 30,
@@ -37,7 +38,7 @@ export function createSlideFromLayout(
       placeholder: 'Bấm để thêm tiêu đề',
     });
     elements.push({
-      id: `el-sub-${Date.now()}-2`,
+      id: `el-sub-${stamp}-2`,
       type: 'text',
       x: 15,
       y: 58,
@@ -52,7 +53,7 @@ export function createSlideFromLayout(
     });
   } else if (layout === 'title-content') {
     elements.push({
-      id: `el-title-${Date.now()}-1`,
+      id: `el-title-${stamp}-1`,
       type: 'text',
       x: 8,
       y: 8,
@@ -68,7 +69,7 @@ export function createSlideFromLayout(
       placeholder: 'Bấm để thêm tiêu đề',
     });
     elements.push({
-      id: `el-content-${Date.now()}-2`,
+      id: `el-content-${stamp}-2`,
       type: 'text',
       x: 8,
       y: 26,
@@ -84,7 +85,7 @@ export function createSlideFromLayout(
     });
   } else if (layout === 'section') {
     elements.push({
-      id: `el-sec-${Date.now()}-1`,
+      id: `el-sec-${stamp}-1`,
       type: 'text',
       x: 12,
       y: 36,
@@ -99,7 +100,7 @@ export function createSlideFromLayout(
       isTitle: true,
     });
     elements.push({
-      id: `el-desc-${Date.now()}-2`,
+      id: `el-desc-${stamp}-2`,
       type: 'text',
       x: 18,
       y: 58,
@@ -113,7 +114,7 @@ export function createSlideFromLayout(
     });
   } else if (layout === 'two-content') {
     elements.push({
-      id: `el-title-${Date.now()}-1`,
+      id: `el-title-${stamp}-1`,
       type: 'text',
       x: 8,
       y: 8,
@@ -128,7 +129,7 @@ export function createSlideFromLayout(
       isTitle: true,
     });
     elements.push({
-      id: `el-col1-${Date.now()}-2`,
+      id: `el-col1-${stamp}-2`,
       type: 'text',
       x: 8,
       y: 26,
@@ -141,7 +142,7 @@ export function createSlideFromLayout(
       lineHeight: 1.6,
     });
     elements.push({
-      id: `el-col2-${Date.now()}-3`,
+      id: `el-col2-${stamp}-3`,
       type: 'text',
       x: 52,
       y: 26,
@@ -155,7 +156,7 @@ export function createSlideFromLayout(
     });
   } else if (layout === 'comparison') {
     elements.push({
-      id: `el-title-${Date.now()}-1`,
+      id: `el-title-${stamp}-1`,
       type: 'text',
       x: 8,
       y: 8,
@@ -171,7 +172,7 @@ export function createSlideFromLayout(
     });
     // Header 1
     elements.push({
-      id: `el-h1-${Date.now()}-2`,
+      id: `el-h1-${stamp}-2`,
       type: 'text',
       x: 8,
       y: 24,
@@ -186,7 +187,7 @@ export function createSlideFromLayout(
     });
     // Box 1
     elements.push({
-      id: `el-c1-${Date.now()}-3`,
+      id: `el-c1-${stamp}-3`,
       type: 'text',
       x: 8,
       y: 36,
@@ -200,7 +201,7 @@ export function createSlideFromLayout(
     });
     // Header 2
     elements.push({
-      id: `el-h2-${Date.now()}-4`,
+      id: `el-h2-${stamp}-4`,
       type: 'text',
       x: 52,
       y: 24,
@@ -215,7 +216,7 @@ export function createSlideFromLayout(
     });
     // Box 2
     elements.push({
-      id: `el-c2-${Date.now()}-5`,
+      id: `el-c2-${stamp}-5`,
       type: 'text',
       x: 52,
       y: 36,
@@ -229,7 +230,7 @@ export function createSlideFromLayout(
     });
   } else if (layout === 'title-only') {
     elements.push({
-      id: `el-title-${Date.now()}-1`,
+      id: `el-title-${stamp}-1`,
       type: 'text',
       x: 8,
       y: 8,
@@ -245,7 +246,7 @@ export function createSlideFromLayout(
     });
   } else if (layout === 'content-caption') {
     elements.push({
-      id: `el-title-${Date.now()}-1`,
+      id: `el-title-${stamp}-1`,
       type: 'text',
       x: 8,
       y: 8,
@@ -260,7 +261,7 @@ export function createSlideFromLayout(
       isTitle: true,
     });
     elements.push({
-      id: `el-box-${Date.now()}-2`,
+      id: `el-box-${stamp}-2`,
       type: 'shape',
       shapeType: 'rounded-rectangle',
       x: 8,
@@ -273,7 +274,7 @@ export function createSlideFromLayout(
       borderRadius: 12,
     });
     elements.push({
-      id: `el-cap-${Date.now()}-3`,
+      id: `el-cap-${stamp}-3`,
       type: 'text',
       x: 66,
       y: 28,
@@ -287,7 +288,7 @@ export function createSlideFromLayout(
     });
   } else if (layout === 'picture-caption') {
     elements.push({
-      id: `el-title-${Date.now()}-1`,
+      id: `el-title-${stamp}-1`,
       type: 'text',
       x: 8,
       y: 8,
@@ -302,7 +303,7 @@ export function createSlideFromLayout(
       isTitle: true,
     });
     elements.push({
-      id: `el-img-holder-${Date.now()}-2`,
+      id: `el-img-holder-${stamp}-2`,
       type: 'shape',
       shapeType: 'rounded-rectangle',
       x: 8,
@@ -317,7 +318,7 @@ export function createSlideFromLayout(
       borderRadius: 8,
     });
     elements.push({
-      id: `el-caption-${Date.now()}-3`,
+      id: `el-caption-${stamp}-3`,
       type: 'text',
       x: 70,
       y: 28,

@@ -1,38 +1,38 @@
 import { useState } from 'react';
 import { GitCompare, X, Check, Eye, Layout } from 'lucide-react';
-import type { SlideData } from '../../lib/slideTypes';
+import type { SlideAspect, SlideData } from '../../lib/slideTypes';
 import { ToneDot } from './slideIcons';
+import { diffSlide } from './slidePaneLogic';
+import { slideBaseWidth } from '../../lib/settings/slideOptions';
 
 interface SlideDiffModalProps {
   isOpen: boolean;
   onClose: () => void;
   slides: SlideData[];
   currentSlideIndex: number;
+  previousSlides?: SlideData[];
+  aspectRatio?: SlideAspect;
 }
 
-export function SlideDiffModal({
-  isOpen,
+export function SlideDiffModal(props: SlideDiffModalProps) {
+  return props.isOpen ? <SlideDiffView {...props} /> : null;
+}
+
+function SlideDiffView({
   onClose,
   slides,
   currentSlideIndex,
+  previousSlides,
+  aspectRatio = '16:9',
 }: SlideDiffModalProps) {
   const [diffMode, setDiffMode] = useState<'side-by-side' | 'overlay'>('side-by-side');
   const [activeSlide, setActiveSlide] = useState(currentSlideIndex);
 
-  if (!isOpen) return null;
-
   const current = slides[activeSlide] || slides[0];
 
-  // Synthesize a previous draft version for comparison demonstration
-  const previousElements = current.elements.map((el, i) => {
-    if (i === 0 && el.text) {
-      return { ...el, text: `${el.text} (Bản thảo v1)` };
-    }
-    if (i === 1) {
-      return { ...el, x: Math.max(5, el.x - 4), y: Math.max(5, el.y - 4) };
-    }
-    return el;
-  });
+  const diff = diffSlide(current, previousSlides);
+  const previousElements = diff.previous?.elements ?? [];
+  const slideRatio = `${slideBaseWidth(aspectRatio)} / 540`;
 
   return (
     <div className="ppt-modal-backdrop" onClick={onClose}>
@@ -93,10 +93,10 @@ export function SlideDiffModal({
               {/* Previous Version */}
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: '#94A3B8', fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>
-                  <span>⏪ Bản sao lưu trước (Draft v1)</span>
-                  <span style={{ color: '#EF4444' }}>- 1 phần tử vị trí cũ</span>
+                  <span>⏪ Bản sao lưu trước</span>
+                  <span style={{ color: '#EF4444' }}>{diff.previous ? `- ${diff.changedIds.length + diff.removed} phần tử khác` : 'Chưa có bản trước để so sánh'}</span>
                 </div>
-                <div style={{ aspectRatio: '16/9', background: current.background?.value || '#FFFFFF', borderRadius: '6px', position: 'relative', overflow: 'hidden', border: '2px solid #EF4444' }}>
+                <div style={{ aspectRatio: slideRatio, background: (diff.previous ?? current).background?.value || '#FFFFFF', borderRadius: '6px', position: 'relative', overflow: 'hidden', border: '2px solid #EF4444' }}>
                   {previousElements.map((el) => (
                     <div
                       key={el.id}
@@ -124,9 +124,9 @@ export function SlideDiffModal({
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', color: '#94A3B8', fontSize: '12px', fontWeight: 600, marginBottom: '6px' }}>
                   <span>⏩ Bản hiện tại (Current Head)</span>
-                  <span style={{ color: '#22C55E' }}>+ Đã chuẩn hóa nội dung & vị trí</span>
+                  <span style={{ color: '#22C55E' }}>{diff.previous ? `+ ${diff.changedIds.length} phần tử thay đổi` : ''}</span>
                 </div>
-                <div style={{ aspectRatio: '16/9', background: current.background?.value || '#FFFFFF', borderRadius: '6px', position: 'relative', overflow: 'hidden', border: '2px solid #22C55E' }}>
+                <div style={{ aspectRatio: slideRatio, background: current.background?.value || '#FFFFFF', borderRadius: '6px', position: 'relative', overflow: 'hidden', border: '2px solid #22C55E' }}>
                   {current.elements.map((el) => (
                     <div
                       key={el.id}
@@ -154,9 +154,9 @@ export function SlideDiffModal({
             /* Overlay Diff */
             <div>
               <div style={{ color: '#94A3B8', fontSize: '12px', fontWeight: 600, marginBottom: '6px', textAlign: 'center' }}>
-                <ToneDot tone="exit" /> Vùng đỏ: Bản cũ • <ToneDot tone="entrance" /> Vùng xanh lá: Bản mới đã tối ưu
+                <ToneDot tone="exit" /> Vùng đỏ: Bản cũ • <ToneDot tone="entrance" /> Vùng xanh lá: Bản hiện tại
               </div>
-              <div style={{ maxWidth: '640px', margin: '0 auto', aspectRatio: '16/9', background: '#FFFFFF', borderRadius: '6px', position: 'relative', overflow: 'hidden', border: '1px solid #334155' }}>
+              <div style={{ maxWidth: '640px', margin: '0 auto', aspectRatio: slideRatio, background: '#FFFFFF', borderRadius: '6px', position: 'relative', overflow: 'hidden', border: '1px solid #334155' }}>
                 {previousElements.map((el) => (
                   <div
                     key={`prev_${el.id}`}

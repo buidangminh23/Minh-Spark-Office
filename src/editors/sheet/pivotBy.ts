@@ -40,9 +40,9 @@ export function aggregate(aggregator: PivotAggregator, cells: PivotCell[]): Pivo
     case 'AVERAGE':
       return numbers.length ? numbers.reduce((total, value) => total + value, 0) / numbers.length : null;
     case 'MIN':
-      return numbers.length ? Math.min(...numbers) : 0;
+      return numbers.length ? numbers.reduce((best, value) => (value < best ? value : best)) : 0;
     case 'MAX':
-      return numbers.length ? Math.max(...numbers) : 0;
+      return numbers.length ? numbers.reduce((best, value) => (value > best ? value : best)) : 0;
     case 'MEDIAN': {
       if (!numbers.length) return null;
       const sorted = [...numbers].sort((a, b) => a - b);
@@ -120,12 +120,20 @@ export function pivotBy(options: PivotByOptions): PivotCell[][] | null {
     output.push(header);
   }
 
+  const columnOf = new Map<number, number>();
+  colGroups.forEach((group, column) => group.rows.forEach((row) => columnOf.set(row, column)));
   const body: PivotCell[][] = rowGroups.map((rowGroup) => {
-    const members = new Set(rowGroup.rows);
+    const shared = new Map<number, number[]>();
+    for (const row of rowGroup.rows) {
+      const column = columnOf.get(row)!;
+      const members = shared.get(column);
+      if (members) members.push(row);
+      else shared.set(column, [row]);
+    }
     const line: PivotCell[] = rowGroup.key.map(blank);
-    for (const colGroup of colGroups) {
-      const shared = colGroup.rows.filter((row) => members.has(row));
-      line.push(shared.length ? blank(aggregate(aggregator, valuesAt(shared))) : '');
+    for (let column = 0; column < colGroups.length; column++) {
+      const members = shared.get(column);
+      line.push(members ? blank(aggregate(aggregator, valuesAt(members))) : '');
     }
     if (withColTotal) line.push(blank(aggregate(aggregator, valuesAt(rowGroup.rows))));
     return line;
@@ -136,7 +144,7 @@ export function pivotBy(options: PivotByOptions): PivotCell[][] | null {
   if (withColTotal) totalLine.push(blank(aggregate(aggregator, valuesAt(indexes))));
 
   if (withRowTotal && rowTotal < 0) output.push(totalLine);
-  output.push(...body);
+  for (const line of body) output.push(line);
   if (withRowTotal && rowTotal > 0) output.push(totalLine);
   return output;
 }

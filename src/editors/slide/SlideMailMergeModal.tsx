@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Users, FileSpreadsheet, X, Check, Sparkles, Lightbulb } from 'lucide-react';
-import type { SlideData, SlideElement } from '../../lib/slideTypes';
+import type { SlideData } from '../../lib/slideTypes';
+import { buildMergedSlides, mergeTagsOf, parseMergeTable } from '../../lib/slideMailMerge';
+import { useCloseDelay } from './useCloseDelay';
 
 interface SlideMailMergeModalProps {
   isOpen: boolean;
@@ -23,67 +25,20 @@ export function SlideMailMergeModal({
   onBatchGenerate,
 }: SlideMailMergeModalProps) {
   const [csvText, setCsvText] = useState(DEFAULT_SAMPLE_CSV);
-  const [isSuccess, setIsSuccess] = useState(false);
+  const [isSuccess, closeSoon] = useCloseDelay(isOpen, onClose, 1200);
   const [generatedCount, setGeneratedCount] = useState(0);
 
   if (!isOpen) return null;
 
-  // Extract available tags in the current slide template (e.g. {{ho_ten}})
-  const detectedTags: string[] = [];
-  currentSlide.elements.forEach((el) => {
-    if (el.text) {
-      const matches = el.text.match(/\{\{([^}]+)\}\}/g);
-      if (matches) {
-        matches.forEach((m) => {
-          const tag = m.replace(/\{\{|\}\}/g, '').trim();
-          if (!detectedTags.includes(tag)) detectedTags.push(tag);
-        });
-      }
-    }
-  });
+  const detectedTags = mergeTagsOf(currentSlide);
+  const table = parseMergeTable(csvText);
 
   const handleGenerate = () => {
-    const lines = csvText.trim().split('\n').filter(Boolean);
-    if (lines.length < 2) return;
-
-    const headers = lines[0].split(',').map((h) => h.trim());
-    const dataRows = lines.slice(1).map((row) => row.split(',').map((c) => c.trim()));
-
-    const generatedSlides: SlideData[] = dataRows.map((row, idx) => {
-      const rowData: Record<string, string> = {};
-      headers.forEach((h, hIdx) => {
-        rowData[h] = row[hIdx] || '';
-      });
-
-      // Clone elements with replaced tokens
-      const newElements: SlideElement[] = currentSlide.elements.map((el) => {
-        if (!el.text) return { ...el, id: `merge_el_${idx}_${el.id}` };
-        let newText = el.text;
-        Object.entries(rowData).forEach(([key, val]) => {
-          newText = newText.replace(new RegExp(`\\{\\{${key}\\}\\}`, 'g'), val);
-        });
-        return {
-          ...el,
-          id: `merge_el_${idx}_${el.id}`,
-          text: newText,
-        };
-      });
-
-      return {
-        ...currentSlide,
-        id: `slide_merge_${Date.now()}_${idx}`,
-        elements: newElements,
-        notes: `Tạo tự động từ Trộn Thư (Mail Merge) cho: ${rowData['ho_ten'] || rowData[headers[0]] || `Mục #${idx + 1}`}`,
-      };
-    });
-
+    if (isSuccess || table.records.length === 0) return;
+    const generatedSlides = buildMergedSlides(currentSlide, table, Date.now().toString(36));
     onBatchGenerate(generatedSlides);
     setGeneratedCount(generatedSlides.length);
-    setIsSuccess(true);
-    setTimeout(() => {
-      setIsSuccess(false);
-      onClose();
-    }, 1200);
+    closeSoon();
   };
 
   return (
@@ -161,7 +116,7 @@ export function SlideMailMergeModal({
           <button className="ppt-secondary-action-btn" onClick={onClose}>
             Đóng
           </button>
-          <button className="ppt-primary-action-btn" onClick={handleGenerate}>
+          <button className="ppt-primary-action-btn" disabled={isSuccess || table.records.length === 0} onClick={handleGenerate}>
             <Sparkles size={16} /> Bắt đầu tạo hàng loạt slide
           </button>
         </div>

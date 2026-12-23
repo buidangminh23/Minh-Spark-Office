@@ -1,4 +1,6 @@
 import type { FileContent, FileKind, FileMeta } from './storage';
+import { EXIT_SAVE_TIMEOUT_MS, withTimeout } from './desktopClose';
+import { saveActiveDocumentForExit } from './documentCloser';
 import type { NativePrintRequest, PrintResult } from './print/printRun';
 
 export const TAB_PARAM = 'officeTab';
@@ -48,11 +50,42 @@ export type TabHost = {
   command(command: TabCommand): boolean;
   fail(id: string, message: string): void;
   updateMeta(meta: FileMeta): void;
+  saveAll(): Promise<boolean>;
   openIds(): string[];
   subscribe(id: string, listener: (ids: string[]) => void): () => void;
   print(request: NativePrintRequest, frame: Window): Promise<PrintResult>;
   workspace(): unknown;
 };
+
+export async function saveTabFrames(ids: readonly string[], apiFor: (id: string) => TabFrameApi | undefined): Promise<boolean> {
+  for (const id of ids) {
+    const api = apiFor(id);
+    if (api && !(await api.save().catch(() => false))) return false;
+  }
+  return true;
+}
+
+export async function saveAllOpenDocuments(win: Window = window, timeoutMs = EXIT_SAVE_TIMEOUT_MS): Promise<boolean> {
+  const host = tabHost(win);
+  return withTimeout(host ? host.saveAll() : saveActiveDocumentForExit(), timeoutMs, false);
+}
+
+export function requestedTabId(win: Window = window): string | null {
+  return win.parent === win ? new URLSearchParams(win.location.search).get(TAB_PARAM) || null : null;
+}
+
+export function clearRequestedTab(win: Window = window) {
+  if (!requestedTabId(win)) return;
+  const url = new URL(win.location.href);
+  url.searchParams.delete(TAB_PARAM);
+  win.history.replaceState(win.history.state, '', url.toString());
+}
+
+export function restoredActiveTab(options: { requested: string | null; stored: string | null; home: () => boolean; known: (id: string) => boolean }): string | null {
+  const { requested, stored, home, known } = options;
+  if (requested && known(requested)) return requested;
+  return stored && known(stored) && !home() ? stored : null;
+}
 
 export function tabFrameId(win: Window = window): string | null {
   if (win.parent === win) return null;

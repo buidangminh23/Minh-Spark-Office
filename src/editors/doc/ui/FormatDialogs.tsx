@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Baseline, PanelTop, Pilcrow, Palette } from 'lucide-react';
 import type { DocStyleDef, PageNumberFormat, PageNumberPosition } from '../../../lib/storage';
 import { newId, useDoc } from '../DocContext';
@@ -6,7 +6,9 @@ import { FONT_SIZES } from '../extensions';
 import { resolveStyles } from '../docStyles';
 import { pageNumberText } from '../pageFormat';
 import Modal from './Modal';
+import { rememberTouched } from './dialogDiff';
 import ComboBox from '../../../components/ComboBox';
+import NumberField from './NumberField';
 
 const LINE_HEIGHTS = ['1', '1.15', '1.3', '1.5', '2', '2.5', '3'];
 
@@ -34,6 +36,10 @@ export function FontDialog({ onClose }: { onClose: () => void }) {
   const [smallCaps, setSmallCaps] = useState(initial.fontVariant === 'small-caps');
   const [spacing, setSpacing] = useState(parseFloat(String(initial.letterSpacing ?? 0)) || 0);
   const [shadow, setShadow] = useState(Boolean(initial.textShadow));
+  const snapshot = { font, size, color, bold, italic, strike, underline, underlineColor, caps, smallCaps, spacing, shadow };
+  const startRef = useRef(snapshot);
+  const touchedRef = useRef(new Set<keyof typeof snapshot>());
+  const changed = rememberTouched(touchedRef.current, startRef.current, snapshot);
   const previewStyle: React.CSSProperties = {
     fontFamily: font, fontSize: `${size}pt`, color, fontWeight: bold ? 700 : 400, fontStyle: italic ? 'italic' : 'normal',
     textDecoration: [underline ? `underline ${underline} ${underlineColor}` : '', strike ? 'line-through' : ''].filter(Boolean).join(' ') || 'none',
@@ -41,19 +47,25 @@ export function FontDialog({ onClose }: { onClose: () => void }) {
     textShadow: shadow ? '1px 1px 2px rgba(0,0,0,0.35)' : undefined,
   };
   const apply = () => {
-    let chain = editor.chain().focus().setFontFamily(font).setFontSize(`${size}pt`).setColor(color);
-    chain = bold ? chain.setBold() : chain.unsetBold();
-    chain = italic ? chain.setItalic() : chain.unsetItalic();
-    chain = strike ? chain.setStrike() : chain.unsetStrike();
-    chain = underline === 'solid' ? chain.setUnderline() : chain.unsetUnderline();
-    chain.setMark('textStyle', {
-      underlineStyle: underline && underline !== 'solid' ? underline : null,
-      underlineColor: underline && underline !== 'solid' ? underlineColor : null,
-      textTransform: caps || null,
-      fontVariant: smallCaps ? 'small-caps' : null,
-      letterSpacing: spacing ? `${spacing}px` : null,
-      textShadow: shadow ? '1px 1px 2px rgba(0,0,0,0.35)' : null,
-    }).run();
+    let chain = editor.chain().focus();
+    if (changed.has('font') && font.trim()) chain = chain.setFontFamily(font.trim());
+    if (changed.has('size') && size) chain = chain.setFontSize(`${size}pt`);
+    if (changed.has('color')) chain = chain.setColor(color);
+    if (changed.has('bold')) chain = bold ? chain.setBold() : chain.unsetBold();
+    if (changed.has('italic')) chain = italic ? chain.setItalic() : chain.unsetItalic();
+    if (changed.has('strike')) chain = strike ? chain.setStrike() : chain.unsetStrike();
+    if (changed.has('underline')) chain = underline === 'solid' ? chain.setUnderline() : chain.unsetUnderline();
+    const extras: Record<string, unknown> = {};
+    if (changed.has('underline') || changed.has('underlineColor')) {
+      extras.underlineStyle = underline && underline !== 'solid' ? underline : null;
+      extras.underlineColor = underline && underline !== 'solid' ? underlineColor : null;
+    }
+    if (changed.has('caps')) extras.textTransform = caps || null;
+    if (changed.has('smallCaps')) extras.fontVariant = smallCaps ? 'small-caps' : null;
+    if (changed.has('spacing')) extras.letterSpacing = spacing ? `${spacing}px` : null;
+    if (changed.has('shadow')) extras.textShadow = shadow ? '1px 1px 2px rgba(0,0,0,0.35)' : null;
+    if (Object.keys(extras).length) chain = chain.setMark('textStyle', extras);
+    chain.run();
     onClose();
   };
   return (
@@ -100,13 +112,29 @@ export function ParagraphDialog({ onClose }: { onClose: () => void }) {
   const [borderColor, setBorderColor] = useState(String(attrs.borderColor ?? '#334155'));
   const [borderWidth, setBorderWidth] = useState(Number(attrs.borderWidth ?? 1));
   const [shading, setShading] = useState(String(attrs.shading ?? ''));
+  const snapshot = { align, left, right, special, specialBy, before, after, line, keepNext, breakBefore, dropCap, sides, borderStyle, borderColor, borderWidth, shading };
+  const startRef = useRef(snapshot);
+  const touchedRef = useRef(new Set<keyof typeof snapshot>());
+  const changed = rememberTouched(touchedRef.current, startRef.current, snapshot);
   const apply = () => {
-    const firstLine = special === 'first' ? specialBy * CM : special === 'hanging' ? -specialBy * CM : 0;
-    editor.chain().focus().setTextAlign(align)
-      .setParagraphIndent({ left: left * CM, right: right * CM, firstLine: Math.round(firstLine) })
-      .setParagraphSpacing(before, after).setLineHeight(parseFloat(line) || null)
-      .setParagraphAttrs({ keepNext, pageBreakBefore: breakBefore, dropCap, borderSides: sides || null, borderStyle: sides ? borderStyle : null, borderColor: sides ? borderColor : null, borderWidth: sides ? borderWidth : null, shading: shading || null })
-      .run();
+    let chain = editor.chain().focus();
+    if (changed.has('align')) chain = chain.setTextAlign(align);
+    const indent: { left?: number; right?: number; firstLine?: number } = {};
+    if (changed.has('left')) indent.left = left * CM;
+    if (changed.has('right')) indent.right = right * CM;
+    if (changed.has('special') || changed.has('specialBy')) indent.firstLine = Math.round(special === 'first' ? specialBy * CM : special === 'hanging' ? -specialBy * CM : 0);
+    if (Object.keys(indent).length) chain = chain.setParagraphIndent(indent);
+    if (changed.has('line')) chain = chain.setLineHeight(parseFloat(line) || null);
+    const patch: Record<string, unknown> = {};
+    if (changed.has('before')) patch.spaceBefore = before;
+    if (changed.has('after')) patch.spaceAfter = after;
+    if (changed.has('keepNext')) patch.keepNext = keepNext;
+    if (changed.has('breakBefore')) patch.pageBreakBefore = breakBefore;
+    if (changed.has('dropCap')) patch.dropCap = dropCap;
+    if (changed.has('sides') || changed.has('borderStyle') || changed.has('borderColor') || changed.has('borderWidth')) Object.assign(patch, { borderSides: sides || null, borderStyle: sides ? borderStyle : null, borderColor: sides ? borderColor : null, borderWidth: sides ? borderWidth : null });
+    if (changed.has('shading')) patch.shading = shading || null;
+    if (Object.keys(patch).length) chain = chain.setParagraphAttrs(patch);
+    chain.run();
     onClose();
   };
   return (
@@ -129,7 +157,7 @@ export function ParagraphDialog({ onClose }: { onClose: () => void }) {
       <div className="form-grid">
         <label className="field"><span className="field-label">Viền</span><select className="text-field" value={sides} onChange={(e) => setSides(e.target.value)}><option value="">Không viền</option><option value="box">Hộp</option><option value="top">Trên</option><option value="bottom">Dưới</option><option value="left">Trái</option><option value="top,bottom">Trên và dưới</option></select></label>
         <label className="field"><span className="field-label">Kiểu nét</span><select className="text-field" value={borderStyle} disabled={!sides} onChange={(e) => setBorderStyle(e.target.value)}><option value="solid">Liền</option><option value="double">Đôi</option><option value="dashed">Gạch</option><option value="dotted">Chấm</option></select></label>
-        <label className="field"><span className="field-label">Độ dày (px)</span><input className="text-field" type="number" min={1} max={6} value={borderWidth} disabled={!sides} onChange={(e) => setBorderWidth(Number(e.target.value))} /></label>
+        <label className="field"><span className="field-label">Độ dày (px)</span><NumberField className="text-field" min={1} max={6} step="any" value={borderWidth} disabled={!sides} onValue={setBorderWidth} /></label>
         <label className="field"><span className="field-label">Màu viền</span><input className="text-field color-field" type="color" value={borderColor} disabled={!sides} onChange={(e) => setBorderColor(e.target.value)} /></label>
         <label className="field"><span className="field-label">Màu nền</span><span className="color-inline"><input className="text-field color-field" type="color" value={shading || '#ffffff'} onChange={(e) => setShading(e.target.value)} /><button type="button" className="btn" onClick={() => setShading('')}>Bỏ</button></span></label>
       </div>
@@ -179,7 +207,7 @@ export function HeaderFooterDialog({ onClose }: { onClose: () => void }) {
   const [start, setStart] = useState(page.pageNumberStart ?? 1);
   const put = (key: keyof typeof draft) => (value: string) => setDraft((d) => ({ ...d, [key]: value }));
   const apply = () => {
-    setPage({ ...draft, differentFirstPage, differentOddEven, pageNumbers, pageNumberPosition: position, pageNumberFormat: format, pageNumberStart: start });
+    setPage({ ...draft, differentFirstPage, differentOddEven, pageNumbers, pageNumberPosition: position, pageNumberFormat: format, pageNumberStart: Math.round(start) });
     onClose();
   };
   return (
@@ -197,7 +225,7 @@ export function HeaderFooterDialog({ onClose }: { onClose: () => void }) {
       <div className="form-grid">
         <label className="field"><span className="field-label">Vị trí</span><select className="text-field" value={position} disabled={!pageNumbers} onChange={(e) => setPosition(e.target.value as PageNumberPosition)}>{POSITIONS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}</select></label>
         <label className="field"><span className="field-label">Định dạng</span><select className="text-field" value={format} disabled={!pageNumbers} onChange={(e) => setFormat(e.target.value as PageNumberFormat)}>{FORMATS.map((f) => <option key={f} value={f}>{pageNumberText(f, 3, 12)}</option>)}</select></label>
-        <label className="field"><span className="field-label">Bắt đầu từ</span><input className="text-field" type="number" min={1} value={start} disabled={!pageNumbers} onChange={(e) => setStart(Number(e.target.value) || 1)} /></label>
+        <label className="field"><span className="field-label">Bắt đầu từ</span><NumberField className="text-field" min={1} value={start} disabled={!pageNumbers} onValue={setStart} /></label>
       </div>
     </Modal>
   );

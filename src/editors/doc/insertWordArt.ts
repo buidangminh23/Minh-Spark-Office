@@ -22,7 +22,7 @@ export const WORDART_TRANSFORMS: { id: WordArtTransform; label: string }[] = [
   { id: 'none', label: 'Thẳng' }, { id: 'arc-up', label: 'Vòm lên' }, { id: 'arc-down', label: 'Vòm xuống' }, { id: 'wave', label: 'Gợn sóng' }, { id: 'slant', label: 'Nghiêng' },
 ];
 
-const escapeXml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
+const escapeXml = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
 
 const measure = (text: string, font: string, size: number, bold: boolean) => {
   const context = document.createElement('canvas').getContext('2d');

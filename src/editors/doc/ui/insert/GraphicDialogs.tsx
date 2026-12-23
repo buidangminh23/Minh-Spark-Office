@@ -8,6 +8,7 @@ import { normalizeMesh, parseObj, parseStl, primitiveMesh, PRIMITIVE_GROUPS, PRI
 import { parseItems, SMARTART_LAYOUTS, SMARTART_PALETTES, smartArtDataUrl, type SmartArtLayout } from '../../insertSmartArt';
 import { WORDART_FONTS, WORDART_PRESETS, WORDART_TRANSFORMS, wordArtDataUrl, type WordArtTransform } from '../../insertWordArt';
 import Modal from '../Modal';
+import NumberField from '../NumberField';
 
 export function SmartArtDialog({ onClose }: { onClose: () => void }) {
   const ctx = useDoc();
@@ -68,7 +69,7 @@ export function WordArtDialog({ onClose }: { onClose: () => void }) {
       <label className="field"><span className="field-label">Nội dung</span><input className="text-field" value={text} onChange={(e) => setText(e.target.value)} /></label>
       <div className="form-grid">
         <label className="field"><span className="field-label">Phông</span><select className="text-field" value={font} onChange={(e) => setFont(e.target.value)}>{WORDART_FONTS.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
-        <label className="field"><span className="field-label">Cỡ (px)</span><input className="text-field" type="number" min={16} max={160} value={size} onChange={(e) => setSize(Math.max(16, Math.min(160, Number(e.target.value) || 48)))} /></label>
+        <label className="field"><span className="field-label">Cỡ (px)</span><NumberField className="text-field" min={16} max={160} value={size} onValue={setSize} /></label>
         <label className="field"><span className="field-label">Biến dạng</span><select className="text-field" value={transform} onChange={(e) => setTransform(e.target.value as WordArtTransform)}>{WORDART_TRANSFORMS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
       </div>
       <div className="insert-graphic-preview wordart"><img src={preview} alt="Xem trước chữ nghệ thuật" /></div>

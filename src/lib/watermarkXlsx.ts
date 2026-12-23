@@ -1,4 +1,5 @@
 import type JSZip from 'jszip';
+import { insertSheetChild, joinRoot, splitRoot } from './xlsxPreserve';
 import { clampOpacity, decodeDataUrl, watermarkColorHex, WATERMARK_ANGLE, type WatermarkSpec } from './watermark';
 
 const MEDIA_PATH = 'xl/media/minh-watermark.png';
@@ -6,30 +7,37 @@ const VML_PATH = 'xl/drawings/vmlDrawingMinhWatermark.vml';
 const SHEET_REL_ID = 'rIdMinhWatermarkHF';
 const VML_REL_ID = 'rIdMinhWatermarkImg';
 const PX_TO_PT = 0.75;
-const HEADER_AFTER = ['rowBreaks', 'colBreaks', 'customProperties', 'cellWatches', 'ignoredErrors', 'smartTags', 'drawing', 'legacyDrawing', 'legacyDrawingHF', 'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'];
-const LEGACY_AFTER = ['picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'];
 const CANVAS_WIDTH = 900;
 const CANVAS_HEIGHT = 1200;
 
 export type WatermarkPicture = { bytes: Uint8Array; width: number; height: number };
 
-const insertBefore = (xml: string, tags: string[], fragment: string) => {
-  let index = -1;
-  for (const tag of tags) {
-    const match = new RegExp(`<${tag}[\\s/>]`).exec(xml);
-    if (match && (index < 0 || match.index < index)) index = match.index;
-  }
-  if (index < 0) index = xml.lastIndexOf('</worksheet>');
-  return `${xml.slice(0, index)}${fragment}${xml.slice(index)}`;
+const HEADER_SECTION = /(?<!&amp;(?:&amp;&amp;)*)&amp;([LCR])/;
+
+const centerPicture = (header: string) => {
+  const sections: Record<string, string> = { L: '', C: '', R: '' };
+  const parts = header.split(HEADER_SECTION);
+  sections.C = parts[0];
+  for (let index = 1; index < parts.length; index += 2) sections[parts[index]] += parts[index + 1];
+  const center = sections.C.replaceAll('&amp;G', '');
+  return `${sections.L && `&amp;L${sections.L}`}&amp;C&amp;G${center}${sections.R && `&amp;R${sections.R}`}`;
 };
 
-const withHeader = (xml: string) => {
+const withHeader = (xml = '') => {
   if (/<headerFooter\b[^>]*\/>/.test(xml)) return xml.replace(/<headerFooter\b([^>]*)\/>/, '<headerFooter$1><oddHeader>&amp;C&amp;G</oddHeader></headerFooter>');
   if (/<headerFooter\b/.test(xml)) {
-    if (/<oddHeader>/.test(xml)) return xml.replace(/<oddHeader>([\s\S]*?)<\/oddHeader>/, (_all, inner: string) => `<oddHeader>${inner.replace(/&amp;C[^&]*/, '')}&amp;C&amp;G</oddHeader>`);
-    return xml.replace(/<headerFooter\b([^>]*)>/, '<headerFooter$1><oddHeader>&amp;C&amp;G</oddHeader>');
+    return xml.replace(/<headerFooter\b([^>]*)>([\s\S]*?)<\/headerFooter>/, (_all, attributes: string, inner: string) => {
+      const kinds = ['odd', ...(/\bdifferentOddEven="(?:1|true)"/.test(attributes) ? ['even'] : []), ...(/\bdifferentFirst="(?:1|true)"/.test(attributes) ? ['first'] : [])];
+      const parts = ['odd', 'even', 'first'].flatMap((kind) => ['Header', 'Footer'].map((side) => {
+        const tag = kind + side;
+        const existing = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)</${tag}>`).exec(inner);
+        if (side === 'Header' && kinds.includes(kind)) return `<${tag}>${centerPicture(existing?.[1] ?? '')}</${tag}>`;
+        return existing?.[0] ?? '';
+      }));
+      return `<headerFooter${attributes}>${parts.join('')}</headerFooter>`;
+    });
   }
-  return insertBefore(xml, HEADER_AFTER, '<headerFooter><oddHeader>&amp;C&amp;G</oddHeader></headerFooter>');
+  return '<headerFooter><oddHeader>&amp;C&amp;G</oddHeader></headerFooter>';
 };
 
 const ensureRelNamespace = (xml: string) =>
@@ -68,11 +76,16 @@ export async function injectXlsxWatermark(zip: JSZip, picture: WatermarkPicture)
   await ensureDefault(zip, 'png', 'image/png');
   await ensureDefault(zip, 'vml', 'application/vnd.openxmlformats-officedocument.vmlDrawing');
   for (const path of sheets) {
-    let xml = await zip.file(path)!.async('string');
+    const xml = await zip.file(path)!.async('string');
     if (xml.includes(SHEET_REL_ID)) continue;
-    xml = ensureRelNamespace(withHeader(xml.replace(/<legacyDrawingHF\b[^>]*\/>/g, '')));
-    xml = insertBefore(xml, LEGACY_AFTER, `<legacyDrawingHF r:id="${SHEET_REL_ID}"/>`);
-    zip.file(path, xml);
+    const parsed = splitRoot(xml, 'worksheet');
+    if (!parsed) continue;
+    const header = withHeader(parsed.children.find((child) => child.name === 'headerFooter')?.xml);
+    parsed.children = parsed.children.filter((child) => child.name !== 'headerFooter' && child.name !== 'legacyDrawingHF');
+    insertSheetChild(parsed, 'headerFooter', header);
+    insertSheetChild(parsed, 'legacyDrawingHF', `<legacyDrawingHF r:id="${SHEET_REL_ID}"/>`);
+    parsed.head = ensureRelNamespace(parsed.head);
+    zip.file(path, joinRoot(parsed));
     await addRel(zip, path.replace('xl/worksheets/', 'xl/worksheets/_rels/') + '.rels', SHEET_REL_ID, 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing', '../drawings/vmlDrawingMinhWatermark.vml');
   }
   return true;

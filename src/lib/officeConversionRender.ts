@@ -165,10 +165,12 @@ export async function renderConversionDocument(json: JSONContent, base: string, 
       for (const image of embeddedImages(node)) await picture(image);
       return;
     }
-    if (node.type === 'bulletList' || node.type === 'orderedList') {
+    if (node.type === 'bulletList' || node.type === 'orderedList' || node.type === 'taskList') {
+      const start = Math.floor(Number(node.attrs?.start ?? 1)) || 0;
       for (const [index, item] of (node.content ?? []).entries()) {
+        const marker = node.type === 'orderedList' ? `${start + index}.` : node.type === 'taskList' ? item.attrs?.checked ? '☑' : '☐' : '•';
         const [first, ...rest] = item.content ?? [];
-        if (first) await paragraph(`${node.type === 'orderedList' ? `${index + 1}.` : '•'} ${conversionNodeText(first)}`, 16, false, indent + 16);
+        if (first) await paragraph(`${marker} ${conversionNodeText(first)}`, 16, false, indent + 16);
         for (const image of first ? embeddedImages(first) : []) await picture(image);
         for (const child of rest) await render(child, indent + 16);
       }

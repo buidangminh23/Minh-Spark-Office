@@ -44,10 +44,13 @@ import {
 import { SuiteLogo } from '../../components/SuiteLogo';
 import { useAccount } from '../../components/Authentication';
 import { useWorkspace } from '../../lib/storage';
+import { useExternalRename } from '../../lib/externalRename';
 import { saveAccountSnapshot } from '../../lib/accountSnapshots';
 import { useDocumentCloser } from '../../lib/documentCloser';
 import { useUi } from '../../components/ui';
 import { ImagePrintDialog } from './ImagePrintDialog';
+import { cropPercentsForAspect } from './cropMath';
+import { currentAuthorName } from '../../lib/currentAuthor';
 import { downloadBlob } from '../../lib/download';
 import {
   IMAGE_ACCEPT_STRING,
@@ -63,7 +66,7 @@ import type {
   FileVersion,
   CommentItem,
 } from '../../lib/storage';
-import { flattenEncoding, isMarkupBlank, screenOffsetToImagePoint } from './markupMath';
+import { drawMarkupText, flattenEncoding, isMarkupBlank, screenOffsetToImagePoint, strokeMarkupPath, type MarkupPoint } from './markupMath';
 import { IMAGE_FILTER_PRESETS as PRESET_FILTERS, buildImageFilter, parseImageFilter } from './imageFilters';
 import { trackWorkspaceOperation } from '../../lib/workspaceLifecycle';
 import './imageEditor.css';
@@ -103,6 +106,7 @@ export default function ImageEditor({
 
   const [activeTab, setActiveTab] = useState<RibbonTab>('view');
   const [title, setTitle] = useState(meta.name);
+  useExternalRename(setTitle);
   const [printJob, setPrintJob] = useState<{ src: string; width: number; height: number } | null>(null);
   const [savedStatus, setSavedStatus] = useState<'saved' | 'saving'>('saved');
   const [currentDataUrl, setCurrentDataUrl] = useState(content.imageDataUrl);
@@ -159,6 +163,7 @@ export default function ImageEditor({
   const isDrawingMarkup = useRef(false);
   const markupHistory = useRef<ImageData[]>([]);
   const clearMarkupAfterCommit = useRef(false);
+  const strokePoints = useRef<MarkupPoint[]>([]);
 
   const clearMarkupCanvas = useCallback(() => {
     const canvas = markupCanvasRef.current;
@@ -428,6 +433,7 @@ export default function ImageEditor({
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    if (markupTool === 'text' && !textInput.trim()) return;
 
     markupHistory.current.push(
       ctx.getImageData(0, 0, canvas.width, canvas.height)
@@ -444,14 +450,16 @@ export default function ImageEditor({
     if (markupTool === 'pen') {
       ctx.strokeStyle = markupColor;
       ctx.globalAlpha = 1.0;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
+      strokePoints.current = [{ x, y }];
+      strokeMarkupPath(ctx, [{ x, y }, { x, y }]);
+      markDirty();
     } else if (markupTool === 'highlighter') {
       ctx.strokeStyle = markupColor;
       ctx.globalAlpha = 0.35;
       ctx.lineWidth = brushSize * 3;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
+      strokePoints.current = [{ x, y }];
+      strokeMarkupPath(ctx, [{ x, y }, { x, y }]);
+      markDirty();
     } else if (markupTool === 'censor') {
       ctx.fillStyle = '#0f172a';
       ctx.globalAlpha = 1.0;
@@ -464,15 +472,17 @@ export default function ImageEditor({
       panStartRef.current = { x, y };
     } else if (markupTool === 'text') {
       if (textInput.trim()) {
-        ctx.fillStyle = markupColor;
-        ctx.font = `bold ${Math.max(16, brushSize * 4)}px sans-serif`;
-        ctx.fillText(textInput.trim(), x, y);
+        drawMarkupText(ctx, textInput.trim(), { x, y }, markupColor, brushSize);
         markDirty();
       }
     }
   };
 
   const handleMouseMove = (e: React.MouseEvent) => {
+    if ((isPanning || isDrawingMarkup.current) && e.buttons === 0) {
+      handleMouseUp(e);
+      return;
+    }
     if (isPanning) {
       setPan({
         x: e.clientX - panStartRef.current.x,
@@ -490,8 +500,10 @@ export default function ImageEditor({
     const { x, y } = markupPoint(e, canvas);
 
     if (markupTool === 'pen' || markupTool === 'highlighter') {
-      ctx.lineTo(x, y);
-      ctx.stroke();
+      const snapshot = markupHistory.current[markupHistory.current.length - 1];
+      if (snapshot) ctx.putImageData(snapshot, 0, 0);
+      strokePoints.current.push({ x, y });
+      strokeMarkupPath(ctx, strokePoints.current);
       markDirty();
     }
   };
@@ -576,13 +588,9 @@ export default function ImageEditor({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const prev = markupHistory.current.pop();
-    if (prev) {
-      ctx.putImageData(prev, 0, 0);
-      markDirty();
-    } else {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      markDirty();
-    }
+    if (!prev) return;
+    ctx.putImageData(prev, 0, 0);
+    markDirty();
   };
 
   const handleClearMarkup = () => {
@@ -687,9 +695,7 @@ export default function ImageEditor({
       } else {
         const img = new Image();
         img.src = bakedUrl;
-        await new Promise((r) => {
-          img.onload = r;
-        });
+        await img.decode();
 
         const canvas = document.createElement('canvas');
         canvas.width = img.naturalWidth;
@@ -767,7 +773,9 @@ export default function ImageEditor({
   };
 
   const handleUploadAnother = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const input = e.target;
+    const file = input.files?.[0];
+    input.value = '';
     if (!file) return;
     try {
       ui.showBusy(`Đang tải ảnh ${file.name}…`);
@@ -777,6 +785,7 @@ export default function ImageEditor({
       setMimeType(parsed.mimeType);
       setDimensions({ width: parsed.width, height: parsed.height });
       handleResetZoom();
+      setCropPercents({ top: 0, right: 0, bottom: 0, left: 0 });
       handleClearMarkup();
       markDirty();
       ui.toast(`Đã nạp ảnh "${file.name}"`);
@@ -791,7 +800,7 @@ export default function ImageEditor({
     if (!newCommentText.trim()) return;
     const cmt: CommentItem = {
       id: `cmt-${Date.now()}`,
-      author: 'Sếp Bùi Đăng Minh',
+      author: currentAuthorName(),
       text: newCommentText.trim(),
       createdAt: Date.now(),
       resolved: false,
@@ -1093,7 +1102,12 @@ export default function ImageEditor({
                       className={`image-tool-btn ${
                         cropAspect === ratio ? 'active' : ''
                       }`}
-                      onClick={() => setCropAspect(ratio)}
+                      onClick={() => {
+                        setCropAspect(ratio);
+                        if (ratio !== 'free') {
+                          setCropPercents(cropPercentsForAspect(dimensions.width, dimensions.height, ratio));
+                        }
+                      }}
                     >
                       <span>{ratio === 'free' ? 'Tự do' : ratio}</span>
                     </button>
@@ -1114,12 +1128,13 @@ export default function ImageEditor({
                       min={0}
                       max={45}
                       value={cropPercents[side]}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setCropAspect('free');
                         setCropPercents({
                           ...cropPercents,
                           [side]: Number(e.target.value),
-                        })
-                      }
+                        });
+                      }}
                     />
                     <span>{cropPercents[side]}%</span>
                   </label>

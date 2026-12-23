@@ -53,8 +53,10 @@ class FakeNode {
     this.children.push(child);
     return child;
   }
-  set innerHTML(_value: string) {
+  markup = '';
+  set innerHTML(value: string) {
     this.children = [];
+    this.markup = value;
   }
 }
 
@@ -104,7 +106,6 @@ test('standalone HTML player renders visible slides and skips hidden ones', () =
   assert.equal(nodes.stage.children.length, 2);
   assert.equal(nodes.stage.children[0].textContent, HOSTILE_TEXT);
   assert.match(nodes.stage.style.background, /linear-gradient/);
-  const table = nodes.stage.children[1].children[0];
-  assert.equal(table.tagName, 'table');
-  assert.equal(table.children[1].children[1].textContent, '2');
+  const cells = [...nodes.stage.children[1].markup.matchAll(/<td\b[^>]*>([^<]*)<\/td>/g)].map((match) => match[1]);
+  assert.deepEqual(cells, ['A', 'B', '1', '2']);
 });

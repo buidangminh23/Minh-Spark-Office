@@ -4,8 +4,10 @@ import { PrintDialog } from '../../components/print/PrintDialog';
 import type { PrintItem, PrintSource } from '../../components/print/printTypes';
 import { SlideCanvas } from './SlideCanvas';
 import { slideBaseWidth } from '../../lib/settings/slideOptions';
+import { masterForSlide } from '../../lib/slideHeaderFooter';
+import { printLayoutFor, type PrintLayout } from './slidePaneLogic';
 
-type Layout = 'full' | 'notes' | 'h2' | 'h3' | 'h4' | 'h6' | 'h9';
+type Layout = PrintLayout;
 
 const SLIDE_HEIGHT = 540;
 const NOTES_PAGE_RATIO = Math.SQRT2;
@@ -36,7 +38,7 @@ function StaticSlide({ slide, presentation, index }: { slide: SlideData; present
         readOnly
         showAnimBadges={false}
         watermark={presentation.watermark}
-        slideMaster={presentation.slideMaster}
+        slideMaster={masterForSlide(presentation, slide)}
         slideIndex={index}
       />
     </div>
@@ -63,7 +65,7 @@ function NotesPage({ slide, presentation, index, width }: { slide: SlideData; pr
 type Props = { presentation: PresentationData; title: string; activeIndex: number; onClose: () => void };
 
 export function SlidePrintDialog({ presentation, title, activeIndex, onClose }: Props) {
-  const [layout, setLayout] = useState<Layout>('full');
+  const [layout, setLayout] = useState<Layout>(() => printLayoutFor(presentation.handoutMaster));
   const [includeHidden, setIncludeHidden] = useState(false);
   const width = slideBaseWidth(presentation.aspectRatio);
   const option = LAYOUTS.find((l) => l.value === layout)!;

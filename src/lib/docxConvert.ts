@@ -12,6 +12,7 @@ import {
   HorizontalPositionAlign,
   HorizontalPositionRelativeFrom,
   ImageRun,
+  type IFloating,
   InsertedTextRun,
   LevelFormat,
   Math as DocxMath,
@@ -40,7 +41,6 @@ import {
   type ParagraphChild,
 } from 'docx';
 import type { JSONContent } from '@tiptap/react';
-import { conversionTableGrid } from './officeConversionTables';
 import { PAGE_SIZES, type DocStyleDef, type PageSettings } from './storage';
 import { resolveStyles } from '../editors/doc/docStyles';
 import { latexToMath as docxLatexToMath } from 'docx/math';
@@ -48,6 +48,7 @@ import { latexToMath as fallbackLatexToMath } from './docxMath';
 import { expandChemistry } from './chemLatex';
 import { normalizePresentation } from '../editors/doc/equationStyle';
 import { blockLabel, type BlockKind } from '../editors/doc/mailMerge';
+import { imageToPng } from './imagePng';
 import { docWatermarkSpec, injectDocxWatermark } from './watermarkDocx';
 
 const TWIP = 15;
@@ -80,7 +81,7 @@ export function equationToMath(latex: string) {
 let revisionCounter = 0;
 let listFormats = new Map<string, string>();
 
-const LOWER_ROMAN: [number, string][] = [[10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']];
+const LOWER_ROMAN: [number, string][] = [[100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']];
 const toLowerRoman = (value: number) => {
   let rest = value;
   let out = '';
@@ -157,6 +158,45 @@ function runOptions(marks: Mark[] = [], base: Record<string, unknown> = {}) {
   return options;
 }
 
+const pixels = (value: unknown) => (/^\d+(\.\d+)?(px)?$/.test(String(value ?? '')) ? Math.round(Number.parseFloat(String(value))) : 0);
+
+const blobToDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result));
+  reader.onerror = () => reject(reader.error ?? new Error('Không đọc được ảnh.'));
+  reader.readAsDataURL(blob);
+});
+
+const WRAPS: Record<string, (typeof TextWrappingType)[keyof typeof TextWrappingType]> = { square: TextWrappingType.SQUARE, tight: TextWrappingType.SQUARE, through: TextWrappingType.SQUARE, topBottom: TextWrappingType.TOP_AND_BOTTOM, behind: TextWrappingType.NONE, front: TextWrappingType.NONE };
+const SIDE_GAP = 91440;
+const EMU_PER_PX = 9525;
+
+export function imagePlacement(attrs: Record<string, unknown>, room = 0): IFloating | undefined {
+  const wrap = WRAPS[String(attrs.wrap ?? '')];
+  const align = String(attrs.align ?? '');
+  const emu = (value: unknown) => Math.round((Number(value) || 0) * EMU_PER_PX);
+  const y = emu(attrs.offsetY);
+  if (wrap === undefined) {
+    if (align !== 'left' && align !== 'right') return undefined;
+    return {
+      horizontalPosition: { relative: HorizontalPositionRelativeFrom.MARGIN, align: align === 'left' ? HorizontalPositionAlign.LEFT : HorizontalPositionAlign.RIGHT },
+      verticalPosition: { relative: VerticalPositionRelativeFrom.PARAGRAPH, offset: 0 },
+      wrap: { type: TextWrappingType.SQUARE, side: TextWrappingSide.BOTH_SIDES },
+      margins: { top: 0, bottom: SIDE_GAP, left: SIDE_GAP, right: SIDE_GAP },
+    };
+  }
+  const free = wrap === TextWrappingType.NONE;
+  const share = free ? 0 : align === 'right' ? 1 : align === 'center' && wrap === TextWrappingType.TOP_AND_BOTTOM ? 0.5 : 0;
+  return {
+    horizontalPosition: { relative: HorizontalPositionRelativeFrom.COLUMN, offset: emu(room * share + (Number(attrs.offsetX) || 0)) },
+    verticalPosition: { relative: VerticalPositionRelativeFrom.PARAGRAPH, offset: y },
+    wrap: free ? { type: wrap } : { type: wrap, side: TextWrappingSide.BOTH_SIDES },
+    margins: free ? { top: 0, bottom: 0, left: 0, right: 0 } : { top: 0, bottom: SIDE_GAP, left: SIDE_GAP, right: SIDE_GAP },
+    behindDocument: attrs.wrap === 'behind',
+    zIndex: Math.max(0, Number(attrs.zIndex) || 0),
+  };
+}
+
 async function imageRun(node: JSONContent, maxWidth: number): Promise<ImageRun | null> {
   const src = String(node.attrs?.src ?? '');
   try {
@@ -169,14 +209,8 @@ async function imageRun(node: JSONContent, maxWidth: number): Promise<ImageRun |
     else if (mime.includes('gif')) type = 'gif';
     else if (mime.includes('bmp')) type = 'bmp';
     else if (!mime.includes('png')) {
-      const bitmap = await createImageBitmap(blob);
-      const canvas = document.createElement('canvas');
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
-      const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-      if (!png) return null;
-      return imageRun({ ...node, attrs: { ...node.attrs, src: URL.createObjectURL(png) } }, maxWidth);
+      const png = await imageToPng(src.startsWith('data:') ? src : await blobToDataUrl(blob), pixels(node.attrs?.width), pixels(node.attrs?.height));
+      return imageRun({ ...node, attrs: { ...node.attrs, src: png } }, maxWidth);
     }
     const percent = typeof node.attrs?.width === 'string' && node.attrs.width.endsWith('%') ? parseFloat(node.attrs.width) / 100 : 0;
     let width = percent ? 0 : parseFloat(String(node.attrs?.width ?? '')) || 0;
@@ -195,13 +229,7 @@ async function imageRun(node: JSONContent, maxWidth: number): Promise<ImageRun |
       height = Math.round(height * (maxWidth / width));
       width = maxWidth;
     }
-    const align = String(node.attrs?.align ?? '');
-    const floating = align === 'left' || align === 'right' ? {
-      horizontalPosition: { relative: HorizontalPositionRelativeFrom.MARGIN, align: align === 'left' ? HorizontalPositionAlign.LEFT : HorizontalPositionAlign.RIGHT },
-      verticalPosition: { relative: VerticalPositionRelativeFrom.PARAGRAPH, offset: 0 },
-      wrap: { type: TextWrappingType.SQUARE, side: TextWrappingSide.BOTH_SIDES },
-      margins: { top: 0, bottom: 91440, left: 91440, right: 91440 },
-    } : undefined;
+    const floating = imagePlacement(node.attrs ?? {}, Math.max(0, maxWidth - width));
     const alt = String(node.attrs?.alt ?? '');
     return new ImageRun({ type, data: bytes, transformation: { width, height, ...(node.attrs?.rotate ? { rotation: Number(node.attrs.rotate) } : {}), ...(node.attrs?.flipH || node.attrs?.flipV ? { flip: { horizontal: Boolean(node.attrs.flipH), vertical: Boolean(node.attrs.flipV) } } : {}) }, ...(floating ? { floating } : {}), ...(alt ? { altText: { title: alt, description: alt, name: alt } } : {}) });
   } catch {
@@ -218,8 +246,7 @@ async function inlineChildren(nodes: JSONContent[] = [], context: Context, base:
       const options = runOptions(marks, base);
       const revision = marks.find((mark) => mark.type === 'insertion' || mark.type === 'deletion');
       if (revision) {
-        const stamp = Number(revision.attrs?.date);
-        const change = { id: ++revisionCounter, author: String(revision.attrs?.author || 'Office 23'), date: new Date(Number.isFinite(stamp) && stamp > 0 ? stamp : Date.now()).toISOString() };
+        const change = revisionChange(revision);
         const text = node.text ?? '';
         children.push(revision.type === 'insertion' ? new InsertedTextRun({ ...options, text, ...change }) : new DeletedTextRun({ ...options, text, ...change }));
       } else if (link) {
@@ -249,9 +276,45 @@ async function inlineChildren(nodes: JSONContent[] = [], context: Context, base:
   return children;
 }
 
+const revisionChange = (mark: Mark) => {
+  const stamp = Number(mark.attrs?.date);
+  return { id: ++revisionCounter, author: String(mark.attrs?.author || 'Office 23'), date: new Date(Number.isFinite(stamp) && stamp > 0 ? stamp : Date.now()).toISOString() };
+};
+
+const revisionOf = (node: JSONContent | undefined, type: 'insertion' | 'deletion') => ((node?.marks ?? []) as Mark[]).find((mark) => mark.type === type);
+
+function paragraphMarkRevision(node: JSONContent): Record<string, unknown> {
+  const inline = node.content ?? [];
+  const last = inline[inline.length - 1];
+  const deletion = revisionOf(last, 'deletion');
+  const scope = String(deletion?.attrs?.scope ?? '');
+  if (deletion && (/a/i.test(scope) || scope.startsWith('block:'))) return { run: { deletion: revisionChange(deletion) } };
+  const insertion = revisionOf(last, 'insertion');
+  if (insertion && inline.every((child) => child.type === 'text' && revisionOf(child, 'insertion'))) return { run: { insertion: revisionChange(insertion) } };
+  return {};
+}
+
+function rowFullyDeleted(row: JSONContent) {
+  let texts = 0;
+  let clean = true;
+  const walk = (node: JSONContent) => {
+    if (node.type === 'text') {
+      if ((node.text ?? '').length) {
+        texts += 1;
+        if (!revisionOf(node, 'deletion')) clean = false;
+      }
+      return;
+    }
+    if (node.type && node.type !== 'paragraph' && !node.content && node.type !== 'hardBreak') clean = false;
+    (node.content ?? []).forEach(walk);
+  };
+  walk(row);
+  return clean && texts > 0;
+}
+
 function paragraphBase(node: JSONContent, context: Context): IParagraphOptions {
   const attrs = node.attrs ?? {};
-  const options: Record<string, unknown> = {};
+  const options: Record<string, unknown> = { ...paragraphMarkRevision(node) };
   const alignment = ALIGN[String(attrs.textAlign ?? '')];
   if (alignment) options.alignment = alignment;
   const lineHeight = Number(attrs.lineHeight);
@@ -355,9 +418,13 @@ async function blockNode(node: JSONContent, context: Context): Promise<(Paragrap
         return nested;
       }
       const instance = ordered ? ++orderedInstanceCounter : context.listInstance;
-      const reference = style ? `minh-${ordered ? 'ol' : 'ul'}-${listFormats.size}` : '';
-      const known = style ? [...listFormats.entries()].find(([, value]) => value === `${ordered ? 'ol' : 'ul'}:${style}`)?.[0] : '';
-      if (style && !known) listFormats.set(reference, `${ordered ? 'ol' : 'ul'}:${style}`);
+      const start = ordered ? Math.floor(Number(node.attrs?.start)) : 1;
+      const restart = ordered && Number.isFinite(start) && start > 1;
+      const formatName = style || (restart ? 'outline-default' : '');
+      const formatValue = formatName ? `${ordered ? 'ol' : 'ul'}:${formatName}${restart ? `:${start}:${context.listDepth}` : ''}` : '';
+      const reference = formatName ? `minh-${ordered ? 'ol' : 'ul'}-${listFormats.size}` : '';
+      const known = formatName ? [...listFormats.entries()].find(([, value]) => value === formatValue)?.[0] : '';
+      if (formatName && !known) listFormats.set(reference, formatValue);
       const out: (Paragraph | Table)[] = [];
       for (const item of node.content ?? []) {
         out.push(...(await listItem(item, { ...context, listDepth: context.listDepth + 1, ordered, listInstance: instance, listReference: known || reference })));
@@ -371,7 +438,7 @@ async function blockNode(node: JSONContent, context: Context): Promise<(Paragrap
         const [first, ...rest] = item.content ?? [];
         const children = await inlineChildren(first?.content, context);
         out.push(new Paragraph({ ...paragraphBase(first ?? {}, context), indent: { left: 360 * (context.listDepth + 1) }, children: [new TextRun({ text: checked ? '☑ ' : '☐ ' }), ...children] }));
-        out.push(...(await blockNodes(rest, { ...context, listDepth: context.listDepth + 1 })));
+        out.push(...(await blockNodes(rest.map((child) => (child.type === 'paragraph' ? listContinuation(child, (context.listDepth + 1) / 2) : child)), { ...context, listDepth: context.listDepth + 1 })));
       }
       return out;
     }
@@ -397,20 +464,23 @@ async function listItem(item: JSONContent, context: Context): Promise<(Paragraph
       out.push(new Paragraph({ ...paragraphBase(child, { ...context, quote: false }), ...numbering, children: await inlineChildren(child.content, context) }));
       first = false;
     } else {
-      out.push(...(await blockNode(child, context)));
+      out.push(...(await blockNode(child.type === 'paragraph' ? listContinuation(child, context.listDepth) : child, context)));
     }
   }
   return out;
 }
 
+const listContinuation = (node: JSONContent, depth: number): JSONContent => ({ ...node, attrs: { ...node.attrs, indent: (Number(node.attrs?.indent) || 0) + depth } });
+
 async function textBoxNode(node: JSONContent, context: Context): Promise<Table> {
   const attrs = node.attrs ?? {};
   const percent = attrs.align === 'full' ? 100 : Number(attrs.boxWidth) || 50;
-  const stroke = { style: BorderStyle.SINGLE, size: 8, color: hex(attrs.stroke) ?? '94A3B8' };
+  const stroke = attrs.stroke === 'transparent' ? NO_BORDER : { style: BorderStyle.SINGLE, size: 8, color: hex(attrs.stroke) ?? '94A3B8' };
   const children = await blockNodes(node.content, { ...context, inTable: true });
   const fill = hex(attrs.fill);
   return new Table({
     width: { size: percent, type: WidthType.PERCENTAGE },
+    columnWidths: [Math.round((context.contentWidth * TWIP * percent) / 100)],
     alignment: attrs.align === 'right' ? AlignmentType.RIGHT : attrs.align === 'center' ? AlignmentType.CENTER : AlignmentType.LEFT,
     rows: [new TableRow({ children: [new TableCell({ children: children.length ? children : [new Paragraph({ children: [] })], shading: fill ? { type: ShadingType.CLEAR, fill, color: 'auto' } : undefined, margins: { top: 120, bottom: 120, left: 160, right: 160 }, borders: { top: stroke, bottom: stroke, left: stroke, right: stroke } })] })],
   });
@@ -458,15 +528,16 @@ async function tableNode(node: JSONContent, context: Context): Promise<Table> {
     for (const cell of row.content ?? []) {
       header = header || cell.type === 'tableHeader';
       const headerText = cell.type === 'tableHeader' && headFill?.text ? { color: headFill.text } : {};
-      const children = await blockNodes(cell.content, { ...context, inTable: true, listDepth: 0 });
+      const isHeaderCell = cell.type === 'tableHeader';
+      const cellContent = isHeaderCell
+        ? (cell.content ?? []).map((paragraph) => ({ ...paragraph, content: (paragraph.content ?? []).map((text) => ({ ...text, marks: [...(text.marks ?? []), { type: 'bold' }, ...(headerText.color ? [{ type: 'textStyle', attrs: { color: `#${headerText.color}` } }] : [])] })) }))
+        : cell.content;
+      const children = await blockNodes(cellContent, { ...context, inTable: true, listDepth: 0 });
       const stripe = preset === 'striped' && rowIndex % 2 === 0 && cell.type !== 'tableHeader' ? 'F5F7FB' : undefined;
       const background = hex(cell.attrs?.backgroundColor) ?? (cell.type === 'tableHeader' ? headFill?.fill : stripe);
       const content = children.length ? children : [new Paragraph({ children: [] })];
-      const boldContent = cell.type === 'tableHeader'
-        ? await blockNodes((cell.content ?? []).map((paragraph) => ({ ...paragraph, content: (paragraph.content ?? []).map((text) => ({ ...text, marks: [...(text.marks ?? []), { type: 'bold' }, ...(headerText.color ? [{ type: 'textStyle', attrs: { color: `#${headerText.color}` } }] : [])] })) })), { ...context, inTable: true })
-        : content;
       cells.push(new TableCell({
-        children: boldContent.length ? boldContent : content,
+        children: content,
         columnSpan: Number(cell.attrs?.colspan) > 1 ? Number(cell.attrs?.colspan) : undefined,
         rowSpan: Number(cell.attrs?.rowspan) > 1 ? Number(cell.attrs?.rowspan) : undefined,
         shading: background ? { type: ShadingType.CLEAR, fill: background, color: 'auto' } : undefined,
@@ -480,6 +551,7 @@ async function tableNode(node: JSONContent, context: Context): Promise<Table> {
     rows.push(new TableRow({
       children: cells,
       tableHeader: Boolean(row.attrs?.repeatHeader) || (header && rowIndex === 0),
+      ...(rowFullyDeleted(row) ? { deletion: revisionChange(revisionOf(row.content?.[0]?.content?.[0]?.content?.[0], 'deletion') ?? { type: 'deletion' }) } : {}),
       ...(rowHeight > 0 ? { height: { value: Math.round(rowHeight * TWIP), rule: HeightRule.ATLEAST } } : {}),
     }));
     rowIndex++;
@@ -568,13 +640,14 @@ const docStyles = (page: PageSettings) => {
 
 const MULTILEVEL_FORMATS: Record<string, (level: number) => { format: (typeof LevelFormat)[keyof typeof LevelFormat]; text: string }> = {
   'multi-outline': (level) => ({ format: [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN][level % 3], text: `%${level + 1}.` }),
+  'outline-default': (level) => ({ format: [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN][level % 3], text: `%${level + 1}.` }),
   'multi-legal': (level) => ({ format: LevelFormat.DECIMAL, text: `${Array.from({ length: level + 1 }, (_, i) => `%${i + 1}`).join('.')}.` }),
 };
 
 const listLevels = () => {
   const config: { reference: string; levels: unknown[] }[] = [];
   for (const [reference, value] of listFormats) {
-    const [kind, style] = value.split(':');
+    const [kind, style, startValue, startLevel] = value.split(':');
     const levels = Array.from({ length: 9 }, (_, level) => {
       const number = NUMBER_FORMATS[style];
       const multi = MULTILEVEL_FORMATS[style]?.(level);
@@ -582,6 +655,7 @@ const listLevels = () => {
         level,
         format: multi?.format ?? (kind === 'ol' ? (number?.format ?? LevelFormat.DECIMAL) : LevelFormat.BULLET),
         text: multi?.text ?? (kind === 'ol' ? (number?.text(level + 1) ?? `%${level + 1}.`) : (BULLET_TEXT[style] ?? style)),
+        ...(startValue && Number(startLevel) === level ? { start: Number(startValue) } : {}),
         alignment: AlignmentType.START,
         style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
       };
@@ -681,69 +755,4 @@ export async function importDocx(buffer: ArrayBuffer): Promise<string> {
   return result.value;
 }
 
-export function jsonToMarkdown(node?: JSONContent): string {
-  if (!node) return '';
-  if (node.type === 'text') {
-    let text = node.text || '';
-    if (node.marks) {
-      for (const m of node.marks) {
-        if (m.type === 'bold') text = `**${text}**`;
-        if (m.type === 'italic') text = `*${text}*`;
-        if (m.type === 'strike') text = `~~${text}~~`;
-        if (m.type === 'code') text = `\`${text}\``;
-        if (m.type === 'link' && m.attrs?.href) text = `[${text}](${m.attrs.href})`;
-        if (m.type === 'underline') text = `<u>${text}</u>`;
-      }
-    }
-    return text;
-  }
-
-  const inner = () => (node.content || []).map(jsonToMarkdown).join('');
-
-  switch (node.type) {
-    case 'doc':
-      return (node.content || []).map(jsonToMarkdown).join('\n\n');
-    case 'heading': {
-      const hashes = '#'.repeat(Number(node.attrs?.level) || 1);
-      return `${hashes} ${inner()}`;
-    }
-    case 'paragraph':
-      return inner();
-    case 'hardBreak':
-      return '  \n';
-    case 'blockquote':
-      return inner().split('\n').map((line) => `> ${line}`).join('\n');
-    case 'codeBlock':
-      return `\`\`\`${node.attrs?.language || ''}\n${inner()}\n\`\`\``;
-    case 'bulletList':
-      return (node.content || []).map((item) => `- ${jsonToMarkdown(item)}`).join('\n');
-    case 'orderedList':
-      return (node.content || []).map((item, idx) => `${idx + 1}. ${jsonToMarkdown(item)}`).join('\n');
-    case 'listItem':
-      return inner();
-    case 'taskList':
-      return (node.content || []).map(jsonToMarkdown).join('\n');
-    case 'taskItem':
-      return `- [${node.attrs?.checked ? 'x' : ' '}] ${inner()}`;
-    case 'horizontalRule':
-    case 'pageBreak':
-      return '\n---\n';
-    case 'image':
-      return `![${node.attrs?.alt || 'image'}](${node.attrs?.src || ''})`;
-    case 'table': {
-      const { rows } = conversionTableGrid(node, undefined, cell =>
-        jsonToMarkdown(cell).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/ *\r?\n/g, '<br>'));
-      if (!rows[0]?.length) return '';
-      const lines = rows.map(row => '| ' + row.join(' | ') + ' |');
-      lines.splice(1, 0, '| ' + rows[0].map(() => '---').join(' | ') + ' |');
-      return lines.join('\n');
-    }
-    case 'tableRow':
-      return inner();
-    case 'tableCell':
-    case 'tableHeader':
-      return (node.content ?? []).map(jsonToMarkdown).join('\n');
-    default:
-      return inner();
-  }
-}
+export { jsonToMarkdown } from './docMarkdown';

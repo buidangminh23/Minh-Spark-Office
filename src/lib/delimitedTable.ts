@@ -5,11 +5,23 @@ const SAMPLE_LINES = 50;
 
 export const DELIMITER_NAME: Record<string, string> = { ',': 'dấu phẩy', ';': 'dấu chấm phẩy', '\t': 'tab', '|': 'dấu gạch đứng' };
 
+function unmarkedUtf16(bytes: Uint8Array): 'utf-16le' | 'utf-16be' | null {
+  const length = Math.min(bytes.length, 4096) & ~1;
+  if (length < 4 || bytes.length % 2) return null;
+  const zeros = [0, 0];
+  for (let index = 0; index < length; index += 1) if (bytes[index] === 0) zeros[index % 2] += 1;
+  const threshold = length * 0.2;
+  if (zeros[1] > threshold && !zeros[0]) return 'utf-16le';
+  return zeros[0] > threshold && !zeros[1] ? 'utf-16be' : null;
+}
+
 export function decodeDelimitedBytes(buffer: ArrayBuffer): { text: string; encoding: string } {
   const bytes = new Uint8Array(buffer);
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return { text: new TextDecoder('utf-8').decode(bytes.subarray(3)), encoding: 'UTF-8' };
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return { text: new TextDecoder('utf-16le').decode(bytes.subarray(2)), encoding: 'UTF-16' };
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return { text: new TextDecoder('utf-16be').decode(bytes.subarray(2)), encoding: 'UTF-16' };
+  const wide = unmarkedUtf16(bytes);
+  if (wide) return { text: new TextDecoder(wide).decode(bytes), encoding: 'UTF-16' };
   try {
     return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), encoding: 'UTF-8' };
   } catch {
@@ -85,6 +97,7 @@ export type DelimitedCell =
 export type DotUsage = 'thousands' | 'decimal';
 
 const MAX_SAFE_DIGITS = 15;
+const FIRST_SUPPORTED_DATE = Date.UTC(1900, 2, 1);
 const PLAIN_NUMBER = /^[-+]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 const COMMA_THOUSANDS = /^[-+]?\d{1,3}(?:,\d{3})+(?:\.(\d+))?$/;
 const DOT_THOUSANDS = /^[-+]?\d{1,3}(?:\.\d{3})+(?:,(\d+))?$/;
@@ -92,6 +105,7 @@ const LEADING_ZERO = /^-?0\d[\d.,]*$/;
 const AMBIGUOUS_DOT = /^-?[1-9]\d{0,2}\.\d{3}$/;
 const DOT_THOUSANDS_PROOF = /^-?\d{1,3}(?:(?:\.\d{3}){2,}(?:,\d+)?|(?:\.\d{3})+,\d+)$/;
 const DOT_DECIMAL_PROOF = /^-?\d*\.\d+$/;
+const COMMA_GROUP_SHAPE = /^[-+]?\d{1,3},\d{3}$/;
 const COMMA_DECIMAL = /^[-+]?\d+,(\d+)$/;
 const PERCENT = /^([-+]?\d+(?:[.,](\d+))?)\s?%$/;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
@@ -101,9 +115,9 @@ const significantDigits = (text: string) => text.replace(/[eE].*$/, '').replace(
 const decimalsFormat = (base: string, decimals?: string) => (decimals ? `${base}.${'0'.repeat(Math.min(decimals.length, 10))}` : base);
 
 function validDate(year: number, month: number, day: number, hour = 0, minute = 0, second = 0) {
-  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
+  if (year < 1900 || year > 9999 || month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) return null;
   const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
-  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date : null;
+  return date.getUTCMonth() === month - 1 && date.getUTCDate() === day && date.getTime() >= FIRST_SUPPORTED_DATE ? date : null;
 }
 
 function inferDate(text: string): DelimitedCell | null {
@@ -149,7 +163,7 @@ export function inferDelimitedCell(raw: string, delimiter: string, dots?: DotUsa
     if (dots === 'thousands') return { kind: 'number', value: Number(text.replace('.', '')), format: '#,##0' };
     if (dots !== 'decimal') return { kind: 'text', value: raw };
   }
-  if (PLAIN_NUMBER.test(text)) return { kind: 'number', value: Number(text) };
+  if (PLAIN_NUMBER.test(text)) return Number.isFinite(Number(text)) ? { kind: 'number', value: Number(text) } : { kind: 'text', value: raw };
   const percent = PERCENT.exec(text);
   if (percent) return { kind: 'number', value: Number(percent[1].replace(',', '.')) / 100, format: decimalsFormat('0', percent[2]) + '%' };
   const comma = delimiter === ';' ? null : COMMA_THOUSANDS.exec(text);
@@ -159,6 +173,9 @@ export function inferDelimitedCell(raw: string, delimiter: string, dots?: DotUsa
     if (grouped) return { kind: 'number', value: Number(text.replace(/\./g, '').replace(',', '.')), format: decimalsFormat('#,##0', grouped[1]) };
     const decimal = COMMA_DECIMAL.exec(text);
     if (decimal) return { kind: 'number', value: Number(text.replace(',', '.')), format: decimalsFormat('0', decimal[1]) };
+  } else if (delimiter !== ',') {
+    const decimal = COMMA_DECIMAL.exec(text);
+    if (decimal && !COMMA_GROUP_SHAPE.test(text)) return { kind: 'number', value: Number(text.replace(',', '.')), format: decimalsFormat('0', decimal[1]) };
   }
   return inferDate(text) ?? { kind: 'text', value: raw };
 }

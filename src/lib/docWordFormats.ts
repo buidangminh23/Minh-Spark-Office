@@ -35,11 +35,12 @@ export async function docxToFlatOpc(docx: Blob): Promise<Blob> {
   for (const path of Object.keys(zip.files).sort()) {
     const file = zip.files[path];
     if (file.dir || path === '[Content_Types].xml') continue;
+    const name = path.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
     const type = path.endsWith('.rels') ? RELS_TYPE : typeOf(path);
     if (isXmlPart(path, type)) {
-      parts.push(`<pkg:part pkg:name="/${path}" pkg:contentType="${type}"><pkg:xmlData>${stripDeclaration(await file.async('string'))}</pkg:xmlData></pkg:part>`);
+      parts.push(`<pkg:part pkg:name="/${name}" pkg:contentType="${type}"><pkg:xmlData>${stripDeclaration(await file.async('string'))}</pkg:xmlData></pkg:part>`);
     } else {
-      parts.push(`<pkg:part pkg:name="/${path}" pkg:contentType="${type}" pkg:compression="store"><pkg:binaryData>${wrapBase64(await file.async('base64'))}</pkg:binaryData></pkg:part>`);
+      parts.push(`<pkg:part pkg:name="/${name}" pkg:contentType="${type}" pkg:compression="store"><pkg:binaryData>${wrapBase64(await file.async('base64'))}</pkg:binaryData></pkg:part>`);
     }
   }
   const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<?mso-application progid="Word.Document"?>\n<pkg:package xmlns:pkg="http://schemas.microsoft.com/office/2006/xmlPackage">${parts.join('')}</pkg:package>`;

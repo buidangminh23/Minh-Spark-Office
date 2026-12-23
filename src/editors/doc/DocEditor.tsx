@@ -38,6 +38,7 @@ import { docStamp } from '../../lib/sourceExport';
 import { flattenForExport } from './docFlatten';
 import { basePage, useWorkspace, type CommentItem, type DocContent, type FileMeta, type PageSettings } from '../../lib/storage';
 import { useUi } from '../../components/ui';
+import { useExternalRename } from '../../lib/externalRename';
 import 'katex/dist/katex.min.css';
 import './docEditor.css';
 import './ui/insert.css';
@@ -83,6 +84,8 @@ import { FontDialog, HeaderFooterDialog, ParagraphDialog, StyleDialog } from './
 import { CitationDialog, CrossRefDialog, DrawingDialog, EquationDialog, ImageEditDialog, QrDialog } from './ui/InsertDialogs';
 import { AccessibilityDialog, CompareDialog, GoToDialog } from './ui/CheckDialogs';
 import { PreflightDialog, DiagramDialog, DocToSlideDialog } from './ui/DocSuperDialogs';
+import { clearFormattingCommand } from './ui/clearFormat';
+import { shortcutKey } from './viewShortcuts';
 import { DocPrintDialog } from './ui/DocPrintDialog';
 import SafeBoundary from './ui/SafeBoundary';
 import { AUTO_TITLE_SCAN_BLOCKS, deriveDocTitle, isDefaultDocName, type TitleBlock } from './autoTitle';
@@ -149,7 +152,7 @@ const captureFormat = (editor: Editor): CopiedFormat => {
 };
 
 const applyFormat = (editor: Editor, format: CopiedFormat) => {
-  let chain = editor.chain().focus().unsetAllMarks();
+  let chain = editor.chain().focus().command(clearFormattingCommand());
   for (const [name, attrs] of Object.entries(format.marks)) chain = chain.setMark(name, attrs === true ? {} : attrs);
   if (format.textAlign) chain = chain.setTextAlign(format.textAlign);
   chain.run();
@@ -164,6 +167,10 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
   const { saveVersion } = storage;
   const [title, setTitle] = useState(meta.name);
   const autoTitleRef = useRef(isDefaultDocName(meta.name));
+  useExternalRename((name) => {
+    autoTitleRef.current = false;
+    setTitle(name);
+  });
   const [page, setPageState] = useState<PageSettings>({ ...basePage(), ...content.page });
   const [comments, setCommentsState] = useState<CommentItem[]>(content.comments ?? []);
   const [view, setViewState] = useState<ViewState>(loadView);
@@ -514,6 +521,15 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
   const print = useCallback(() => setDialog('print'), []);
 
   useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const idle = !document.activeElement || document.activeElement === document.body;
+      if (editor.isDestroyed || !editor.isEditable || !idle || !document.hasFocus() || !window.matchMedia('(pointer: fine)').matches) return;
+      editor.commands.focus(null, { scrollIntoView: false });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [editor]);
+
+  useEffect(() => {
     if (!consumePrintOnOpen(meta.id)) return;
     const timer = window.setTimeout(() => setDialog('print'), 400);
     return () => window.clearTimeout(timer);
@@ -537,7 +553,7 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
       const c = ctxRef.current;
       if (!c) return;
       const mod = e.ctrlKey || e.metaKey;
-      const key = e.key.toLowerCase();
+      const key = shortcutKey(e);
       if (e.key === 'F7') { e.preventDefault(); setDialog('proofread'); return; }
       if (e.key === 'Escape' && c.view.showFind) { setView({ showFind: false }); return; }
       if (e.key === 'Escape' && c.view.focusMode) { setView({ focusMode: false }); return; }
@@ -551,6 +567,12 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
       }
       if (!mod) return;
       const handled = (() => {
+        if (e.altKey) {
+          if (key === 'm') return void addComment(c), true;
+          if (key === 'f') return void insertFootnote(c), true;
+          if (key === ' ') return c.readAloud.toggle(), true;
+          return false;
+        }
         if (key === 's') return c.saveNow(), true;
         if (key === 'f' && !e.shiftKey) return setView({ showFind: true, findReplace: false }), true;
         if (key === 'h') return setView({ showFind: true, findReplace: true }), true;
@@ -560,12 +582,9 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
         if (e.key === 'F1') return setView({ ribbonCollapsed: !c.view.ribbonCollapsed }), true;
         if (key === 'k') return void editLink(c), true;
         if (key === '/') return setDialog('shortcuts'), true;
-        if (key === '\\') return editor.chain().focus().unsetAllMarks().run(), true;
+        if (key === '\\') return editor.chain().focus().command(clearFormattingCommand()).run(), true;
         if (key === '=' || key === '+') return setView({ zoom: ZOOM_STEPS.find((z) => z > c.view.zoom) ?? 200 }), true;
         if (key === '-') return setView({ zoom: [...ZOOM_STEPS].reverse().find((z) => z < c.view.zoom) ?? 50 }), true;
-        if (e.altKey && key === 'm') return void addComment(c), true;
-        if (e.altKey && key === 'f') return void insertFootnote(c), true;
-        if (e.altKey && key === ' ') return c.readAloud.toggle(), true;
         if (e.shiftKey && key === 'c') return c.formatPainter.toggle(), true;
         if (e.shiftKey && key === 'e') return setView({ editMode: c.view.editMode === 'suggesting' ? 'editing' : 'suggesting' }), true;
         if (e.shiftKey && key === 'g') return setDialog('wordcount'), true;

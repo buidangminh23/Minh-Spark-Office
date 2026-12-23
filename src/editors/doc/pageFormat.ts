@@ -26,7 +26,7 @@ const fillTokens = (text: string, vars: { page: number; pages: number; title: st
 
 const pick = (page: PageSettings, zone: 'header' | 'footer', index: number) => {
   if (page.differentFirstPage && index === 0) return (zone === 'header' ? page.headerFirst : page.footerFirst) ?? '';
-  if (page.differentOddEven && index % 2 === 1) return (zone === 'header' ? page.headerEven : page.footerEven) ?? '';
+  if (page.differentOddEven && ((page.pageNumberStart ?? 1) + index) % 2 === 0) return (zone === 'header' ? page.headerEven : page.footerEven) ?? '';
   return zone === 'header' ? page.header : page.footer;
 };
 

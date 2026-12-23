@@ -14,7 +14,8 @@ export function nativeOutputMime(extension: string): string | undefined {
 
 export async function checkLegacySheetSize(file: File) {
   const XLSX = await import('xlsx');
-  const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array', sheetRows: 1 });
+  const { readWithSheetJs } = await import('./sheetJsReader');
+  const workbook = await readWithSheetJs(XLSX, await file.arrayBuffer(), file.name.split('.').pop()!.toLowerCase(), { sheetRows: 1 });
   for (const sheet of Object.values(workbook.Sheets)) {
     const ref = sheet['!fullref'] || sheet['!ref'];
     if (!ref) continue;

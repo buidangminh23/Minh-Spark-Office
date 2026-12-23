@@ -52,13 +52,28 @@ struct ScriptJob<'a> {
     messages: Vec<ScriptMessage>,
 }
 
+fn truncate_keeping_extension(name: &str, limit: usize) -> String {
+    if name.chars().count() <= limit {
+        return name.to_string();
+    }
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && name[dot..].chars().count() <= 16 => {
+            let extension = &name[dot..];
+            let room = limit - extension.chars().count();
+            let stem: String = name[..dot].chars().take(room).collect();
+            format!("{}{extension}", stem.trim_end())
+        }
+        _ => name.chars().take(limit).collect::<String>().trim_end().to_string(),
+    }
+}
+
 pub(crate) fn safe_attachment_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .filter(|c| !c.is_control() && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*'))
         .collect();
     let trimmed = cleaned.trim().trim_end_matches(['.', ' ']).trim_start_matches('.');
-    let mut result: String = trimmed.chars().take(120).collect();
+    let mut result = truncate_keeping_extension(trimmed, 120);
     if result.is_empty() {
         result = "tep-dinh-kem".into();
     }
@@ -274,6 +289,19 @@ mod tests {
         assert_eq!(safe_attachment_name("con.txt"), "_con.txt");
         assert_eq!(safe_attachment_name("   "), "tep-dinh-kem");
         assert_eq!(safe_attachment_name("Hợp đồng.pdf"), "Hợp đồng.pdf");
+    }
+
+    #[test]
+    fn audit_desktop_long_attachment_names_keep_their_extension() {
+        let long = format!("{}.pdf", "Báo cáo tổng hợp ".repeat(12));
+        let cleaned = safe_attachment_name(&long);
+        assert!(cleaned.ends_with(".pdf"), "{cleaned}");
+        assert_eq!(cleaned.chars().count(), 120);
+        let spaced = format!("{} .docx", "a".repeat(119));
+        let cleaned = safe_attachment_name(&spaced);
+        assert!(cleaned.ends_with(".docx") && !cleaned.contains(" ."), "{cleaned}");
+        let no_extension = safe_attachment_name(&"b".repeat(300));
+        assert_eq!(no_extension.chars().count(), 120);
     }
 
     #[test]

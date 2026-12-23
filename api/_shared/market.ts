@@ -42,12 +42,15 @@ type SsiIndex = { data?: { indexValue?: number; prevIndexValue?: number; change?
 type SsiStock = { data?: { stockSymbol?: string; companyNameVi?: string; matchedPrice?: number; refPrice?: number; priceChange?: number; priceChangePercent?: number; tradingDate?: string } };
 
 export async function fetchIndices(fetcher: Fetcher): Promise<MarketQuote[]> {
-  const rows = await Promise.all(INDICES.map(async ([code, name]): Promise<MarketQuote | null> => {
+  const rows = await Promise.allSettled(INDICES.map(async ([code, name]): Promise<MarketQuote | null> => {
     const { data } = await getJson<SsiIndex>(fetcher, `https://iboard-query.ssi.com.vn/exchange-index/${code}`);
     if (!data || typeof data.indexValue !== 'number') return null;
     return { id: `idx-${code}`, category: 'index' as const, symbol: code === 'HNXIndex' ? 'HNX-INDEX' : code === 'VNINDEX' ? 'VN-INDEX' : code, name, price: data.indexValue, change: data.change ?? null, changePercent: data.changePercent ?? null, unit: 'Điểm', source: 'SSI iBoard', asOf: data.time ? new Date(data.time).toISOString() : null };
   }));
-  return rows.filter((r): r is MarketQuote => r !== null);
+  const quotes = rows.flatMap((r) => (r.status === 'fulfilled' && r.value ? [r.value] : []));
+  const failure = rows.find((r): r is PromiseRejectedResult => r.status === 'rejected');
+  if (!quotes.length && failure) throw failure.reason;
+  return quotes;
 }
 
 export async function fetchStocks(fetcher: Fetcher, symbols: string[]): Promise<MarketQuote[]> {

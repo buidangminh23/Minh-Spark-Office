@@ -6,6 +6,9 @@ import type { WorkbookData } from '../../../lib/sheetTypes';
 import { useDoc, type MergeData } from '../DocContext';
 import { parseDelimited } from '../docTools';
 import { guessFieldMap } from '../mailMerge';
+import { decodeDelimitedBytes } from '../../../lib/delimitedTable';
+import { readWithSheetJs } from '../../../lib/sheetJsReader';
+import { useDialogKeys } from './useDialogKeys';
 
 const cellText = (cell?: { v?: unknown; p?: { body?: { dataStream?: string } } }) => {
   if (!cell) return '';
@@ -25,11 +28,11 @@ const fromWorkbook = (workbook: WorkbookData, source: string): MergeData => {
 
 async function readSpreadsheetFile(file: File): Promise<MergeData> {
   if (/\.(csv|txt|tsv)$/i.test(file.name)) {
-    const parsed = parseDelimited(await file.text());
+    const parsed = parseDelimited(decodeDelimitedBytes(await file.arrayBuffer()).text);
     return { ...parsed, source: file.name };
   }
   const XLSX = await import('xlsx');
-  const book = XLSX.read(await file.arrayBuffer());
+  const book = await readWithSheetJs(XLSX, await file.arrayBuffer(), file.name.split('.').pop()!.toLowerCase(), { dateNF: 'dd/mm/yyyy' });
   const rows = XLSX.utils.sheet_to_json<string[]>(book.Sheets[book.SheetNames[0]], { header: 1, raw: false, defval: '' });
   const [head = [], ...body] = rows;
   const headers = head.map((h, i) => String(h).trim() || `Cột ${i + 1}`);
@@ -64,9 +67,10 @@ export function MailMergeDialog({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const keys = useDialogKeys(onClose);
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <section className="dialog wide" role="dialog" aria-modal="true" aria-label="Chọn danh sách người nhận">
+      <section {...keys} style={{ outline: 'none' }} className="dialog wide" role="dialog" aria-modal="true" aria-label="Chọn danh sách người nhận">
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng"><X size={18} /></button>
         <h2>Trộn thư — chọn danh sách người nhận</h2>
         <div className="dialog-subtitle">Dòng đầu tiên là tên cột. Mỗi dòng tiếp theo tạo ra một bản tài liệu.</div>

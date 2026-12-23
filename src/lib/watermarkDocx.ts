@@ -65,7 +65,7 @@ function imageShapeXml(spec: WatermarkSpec, contentWidthPx: number, size: { widt
 const insertRun = (xml: string, run: string) => {
   const close = xml.indexOf('</w:p>');
   if (close >= 0) return `${xml.slice(0, close)}${run}${xml.slice(close)}`;
-  return xml.replace('</w:hdr>', `<w:p>${run}</w:p></w:hdr>`);
+  return xml.replace('</w:hdr>', () => `<w:p>${run}</w:p></w:hdr>`);
 };
 
 async function addImageRelationship(zip: JSZip, headerPath: string, target: string) {
@@ -124,6 +124,21 @@ const layoutFromStyle = (style: string) => {
   return rotation && Math.abs(Number(rotation[1]) % 360) > 1 ? 'diagonal' : 'horizontal';
 };
 
+const VML_COLORS: Record<string, string> = { aqua: '#00ffff', black: '#000000', blue: '#0000ff', fuchsia: '#ff00ff', gray: '#808080', green: '#008000', lime: '#00ff00', maroon: '#800000', navy: '#000080', olive: '#808000', purple: '#800080', red: '#ff0000', silver: '#c0c0c0', teal: '#008080', white: '#ffffff', yellow: '#ffff00' };
+
+const vmlColor = (value: string) => {
+  const name = value.trim().split(/\s/)[0].toLowerCase();
+  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/.exec(name);
+  if (short) return `#${short.slice(1).map((digit) => digit + digit).join('')}`;
+  return /^#?[0-9a-f]{6}$/.test(name) ? `#${value.trim().split(/\s/)[0].replace('#', '')}` : VML_COLORS[name] ?? '#c0c0c0';
+};
+
+const vmlFraction = (value: string | null, fallback: number) => {
+  const number = parseFloat(value ?? '');
+  if (!Number.isFinite(number)) return fallback;
+  return /f$/.test(value!) ? number / GAIN_UNIT : /%$/.test(value!) ? number / 100 : number;
+};
+
 export type ParsedDocxWatermark = { watermark: string; watermarkOptions: Omit<WatermarkSpec, 'text'> };
 
 export function parseTextWatermark(xml: string): ParsedDocxWatermark | null {
@@ -134,16 +149,15 @@ export function parseTextWatermark(xml: string): ParsedDocxWatermark | null {
   const text = xmlUnescape(attrOf(textpath, 'string') ?? '').trim();
   if (!text) return null;
   const fill = /<v:fill\b[^>]*>/.exec(shape[1])?.[0] ?? '';
-  const opacity = Number(attrOf(fill, 'opacity') ?? '0.5');
+  const opacity = vmlFraction(attrOf(fill, 'opacity'), fill ? 1 : 0.5);
   const font = /font-family:\s*(?:&quot;|")?([^;&"]+)/.exec(xmlUnescape(attrOf(textpath, 'style') ?? ''))?.[1]?.trim();
-  const fillColor = attrOf(open, 'fillcolor') ?? '';
-  const color = /^#?[0-9a-f]{6}$/i.test(fillColor) ? `#${fillColor.replace('#', '')}` : fillColor === 'silver' ? '#c0c0c0' : '#c0c0c0';
+  const color = vmlColor(attrOf(open, 'fillcolor') ?? '');
   const style = attrOf(open, 'style') ?? '';
   const height = /height:\s*([\d.]+)pt/.exec(style);
   const size = height ? Math.round(Number(height[1]) / PX_TO_PT) : 64;
   return {
     watermark: text,
-    watermarkOptions: { kind: 'text', color, opacity: clampOpacity(Number.isFinite(opacity) ? opacity : 0.5), font: font || 'Arial', size: Math.min(200, Math.max(16, size)), layout: layoutFromStyle(style) },
+    watermarkOptions: { kind: 'text', color, opacity: clampOpacity(opacity), font: font || 'Arial', size: Math.min(200, Math.max(16, size)), layout: layoutFromStyle(style) },
   };
 }
 
@@ -167,7 +181,7 @@ export async function readDocxWatermark(zip: JSZip, headerPath: string): Promise
   const ext = path.split('.').pop()?.toLowerCase();
   const mime = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : 'image/png';
   const gain = attrOf(imagedata, 'gain');
-  const opacity = gain ? Number(gain.replace(/f$/, '')) / GAIN_UNIT : 0.3;
+  const opacity = vmlFraction(gain, 0.3);
   const open = /<v:shape\b[^>]*>/.exec(shape[0])![0];
   return {
     watermark: '',

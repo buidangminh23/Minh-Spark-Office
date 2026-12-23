@@ -4,7 +4,7 @@ import { TableCell, TableHeader } from '@tiptap/extension-table';
 import { NodeSelection } from '@tiptap/pm/state';
 import type { ResizableNodeView } from '@tiptap/core';
 import { enhanceImageView } from './resizeObjects';
-import { safeImageSrc } from './safeUrl';
+import { displayImageSrc } from './safeUrl';
 import { nextFontSize } from '../../lib/fontSizeStep';
 
 declare module '@tiptap/core' {
@@ -44,6 +44,22 @@ const TYPES = ['paragraph', 'heading'];
 export const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 13, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72];
 export const DEFAULT_FONT_SIZE = 12;
 
+const CSS_UNIT_PX: Record<string, number> = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4, q: 96 / 101.6, em: 16, rem: 16 };
+
+export const cssLengthToPx = (value: string): number | null => {
+  const match = /^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*([a-z]*)\s*$/i.exec(value);
+  if (!match) return null;
+  const amount = Number(match[1]);
+  if (!match[2]) return amount === 0 ? 0 : null;
+  const factor = CSS_UNIT_PX[match[2].toLowerCase()];
+  return factor === undefined ? null : amount * factor;
+};
+
+const cssLengthToPt = (value: string) => {
+  const px = cssLengthToPx(value);
+  return px === null ? null : px * 0.75;
+};
+
 export const ParagraphFormat = Extension.create({
   name: 'paragraphFormat',
   priority: 1000,
@@ -67,22 +83,22 @@ export const ParagraphFormat = Extension.create({
         },
         spaceBefore: {
           default: null,
-          parseHTML: (element) => (element.style.marginTop ? parseFloat(element.style.marginTop) * 0.75 : null),
+          parseHTML: (element) => cssLengthToPt(element.style.marginTop),
           renderHTML: (attributes) => (attributes.spaceBefore !== null && attributes.spaceBefore !== undefined ? { style: `margin-top: ${attributes.spaceBefore / 0.75}px` } : {}),
         },
         spaceAfter: {
           default: null,
-          parseHTML: (element) => (element.style.marginBottom ? parseFloat(element.style.marginBottom) * 0.75 : null),
+          parseHTML: (element) => cssLengthToPt(element.style.marginBottom),
           renderHTML: (attributes) => (attributes.spaceAfter !== null && attributes.spaceAfter !== undefined ? { style: `margin-bottom: ${attributes.spaceAfter / 0.75}px` } : {}),
         },
         indentRight: {
           default: 0,
-          parseHTML: (element) => parseFloat(element.style.marginRight) || 0,
+          parseHTML: (element) => cssLengthToPx(element.style.marginRight) ?? 0,
           renderHTML: (attributes) => (attributes.indentRight ? { style: `margin-right: ${attributes.indentRight}px` } : {}),
         },
         firstLine: {
           default: 0,
-          parseHTML: (element) => parseFloat(element.style.textIndent) || 0,
+          parseHTML: (element) => cssLengthToPx(element.style.textIndent) ?? 0,
           renderHTML: (attributes) => (attributes.firstLine ? { style: `text-indent: ${attributes.firstLine}px` } : {}),
         },
         styleId: {
@@ -369,9 +385,9 @@ export const LayoutImage = Image.extend({
       ...this.parent?.(),
       src: {
         default: null,
-        parseHTML: (element) => safeImageSrc(element.getAttribute('src')),
+        parseHTML: (element) => displayImageSrc(element.getAttribute('src'), element.getAttribute('alt'), element.getAttribute('width'), element.getAttribute('height')),
         renderHTML: (attributes) => {
-          const src = safeImageSrc(attributes.src);
+          const src = displayImageSrc(attributes.src, attributes.alt, attributes.width, attributes.height);
           return src ? { src } : {};
         },
       },

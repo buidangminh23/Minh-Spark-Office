@@ -111,6 +111,12 @@ const quotedLiterals = (section: string): { prefix: string; suffix: string } => 
   return { prefix: clean(section.slice(0, firstNum)), suffix: clean(section.slice(lastNum + 1)) };
 };
 
+const toFixedDecimal = (abs: number, decimals: number): string => {
+  if (decimals > 15 || !Number.isFinite(abs)) return abs.toFixed(Math.min(decimals, 100));
+  const scaled = Math.round(Number((abs * 10 ** decimals).toPrecision(15)));
+  return Number.isSafeInteger(scaled) ? (scaled / 10 ** decimals).toFixed(decimals) : abs.toFixed(decimals);
+};
+
 const excelSerialToDate = (serial: number): Date => new Date(Math.round((serial - 25569) * 86400 * 1000));
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -121,20 +127,38 @@ export const formatNumberPreview = (value: unknown, pattern: string): string => 
   if (!pattern || pattern === 'General') return num === null ? String(value) : String(num).replace('.', ',');
   if (pattern === '@' || num === null) return String(value);
 
-  if (/[dy]/i.test(pattern) || /hh|ss/i.test(pattern)) {
+  const patternCore = pattern.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(/_./g, '').replace(/\[[^\]]*\]/g, '');
+  if (/[dy]/i.test(patternCore) || /hh|ss|h:/i.test(patternCore)) {
     const d = excelSerialToDate(num);
     if (Number.isNaN(d.getTime())) return String(value);
-    let out = pattern.replace(/"([^"]*)"/g, '$1');
-    out = out
-      .replace(/yyyy/gi, String(d.getUTCFullYear()))
-      .replace(/dd/gi, pad2(d.getUTCDate()))
-      .replace(/hh/gi, pad2(d.getUTCHours()))
-      .replace(/ss/gi, pad2(d.getUTCSeconds()));
-    out = out.replace(/mm/gi, (_match: string, offset: number, whole: string) => {
-      const before = whole.slice(0, offset);
-      return /hh?[:\s]*$|\d{2}:$/.test(before) ? pad2(d.getUTCMinutes()) : pad2(d.getUTCMonth() + 1);
+    const tokenPattern = /"([^"]*)"|\\(.)|AM\/PM|yyyy|yy|dd|d|hh|h|mm|m|ss|s/gi;
+    const kinds = [...pattern.matchAll(tokenPattern)].map((token) => (token[1] !== undefined || token[2] !== undefined ? 'literal' : token[0].toLowerCase()));
+    const hours = kinds.includes('am/pm') ? d.getUTCHours() % 12 || 12 : d.getUTCHours();
+    let index = -1;
+    return pattern.replace(tokenPattern, (_all, quoted: string | undefined, escaped: string | undefined) => {
+        index += 1;
+        const kind = kinds[index];
+        if (kind === 'literal') return quoted ?? escaped ?? '';
+        if (kind === 'am/pm') return d.getUTCHours() < 12 ? 'AM' : 'PM';
+        const wide = kind.length === 2;
+        switch (kind[0]) {
+          case 'y':
+            return kind === 'yyyy' ? String(d.getUTCFullYear()) : pad2(d.getUTCFullYear() % 100);
+          case 'd':
+            return wide ? pad2(d.getUTCDate()) : String(d.getUTCDate());
+          case 'h':
+            return wide ? pad2(hours) : String(hours);
+          case 's':
+            return wide ? pad2(d.getUTCSeconds()) : String(d.getUTCSeconds());
+          default: {
+            const previous = kinds.slice(0, index).reverse().find((k) => k !== 'literal');
+            const next = kinds.slice(index + 1).find((k) => k !== 'literal');
+            const isMinute = previous?.[0] === 'h' || next?.[0] === 's';
+            const part = isMinute ? d.getUTCMinutes() : d.getUTCMonth() + 1;
+            return wide ? pad2(part) : String(part);
+          }
+        }
     });
-    return out;
   }
 
   const sections = pattern.split(';');
@@ -168,6 +192,7 @@ export const formatNumberPreview = (value: unknown, pattern: string): string => 
       if (err < best.err - 1e-12) best = { n, d, err };
     }
     if (best.n === 0) return `${prefix}${whole}${suffix}`;
+    if (best.n === best.d) return `${prefix}${whole + (value2 < 0 ? -1 : 1)}${suffix}`;
     return `${prefix}${whole ? `${whole} ` : ''}${best.n}/${best.d}${suffix}`;
   }
 
@@ -176,7 +201,7 @@ export const formatNumberPreview = (value: unknown, pattern: string): string => 
   const decimals = countDecimals(core);
   const negative = scaled < 0 && sections.length < 2;
   const abs = Math.abs(scaled);
-  const fixed = abs.toFixed(decimals);
+  const fixed = toFixedDecimal(abs, decimals);
   const [intRaw, decRaw] = fixed.split('.');
   const minIntDigits = (core.split('.')[0].match(/0/g) ?? []).length;
   const intPadded = intRaw.padStart(minIntDigits, '0');
@@ -799,11 +824,11 @@ export const buildDataTableGrid = (inputLabel: string, outputLabel: string, resu
 
 export const parseNumberList = (text: string): number[] => {
   const trimmed = text.trim();
-  const range = trimmed.match(/^(-?[\d.]+)\s*(?:\.\.|→|->|đến)\s*(-?[\d.]+)\s*(?:bước|step|:)\s*(-?[\d.]+)$/i);
-  if (range) {
-    const start = Number(range[1]);
-    const end = Number(range[2]);
-    const step = Math.abs(Number(range[3])) || 1;
+  const range = trimmed.match(/^(-?\d[\d,]*(?:\.\d[\d,]*)*)\s*(?:\.\.|→|->|đến)\s*(-?\d[\d.,]*)\s*(?:bước|step|:)\s*(-?\d[\d.,]*)$/i);
+  const bounds = range?.slice(1).map(coerceNumeric);
+  if (bounds && bounds.every((n): n is number => n !== null)) {
+    const [start, end] = bounds;
+    const step = Math.abs(bounds[2]) || 1;
     const out: number[] = [];
     const dir = end >= start ? 1 : -1;
     for (let v = start, i = 0; dir > 0 ? v <= end + 1e-9 : v >= end - 1e-9; v += step * dir, i++) {
@@ -827,7 +852,7 @@ export const numberFormatForValues = (values: unknown[]): string | null => {
 };
 
 export const estimateColumnWidths = (grid: GridValue[][], minPx = 64, maxPx = 320): number[] => {
-  const width = Math.max(0, ...grid.map((r) => r.length));
+  const width = grid.reduce((widest, r) => Math.max(widest, r.length), 0);
   return Array.from({ length: width }, (_, c) => {
     let longest = 0;
     for (const row of grid) {

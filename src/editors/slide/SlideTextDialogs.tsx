@@ -7,6 +7,9 @@ import { Dialog, DialogButtons, Field } from './ribbonParts';
 import { newElementId, useSlideExtras } from './slideExtrasContext';
 import { SLIDE_ICON_GROUPS } from './slideIconLibrary';
 import { textElement } from './ribbonHome';
+import { carriesFont, replaceFontInSlides, scopeHeaderFooter } from './slidePaneLogic';
+import { changedFields, clampInt, clampNumber, sanitizeBox } from './slideDialogMath';
+import { safeSlideLinkUrl } from '../../lib/slideTextLinks';
 
 type CloseProps = { onClose: () => void };
 
@@ -22,7 +25,7 @@ const fontLabel = (family: string | undefined) => family?.replace(/['"]/g, '').s
 export function FontDialog({ onClose }: CloseProps) {
   const x = useSlideExtras();
   const el = x.selectedElement;
-  const [draft, setDraft] = useState<Partial<SlideElement>>(() => ({
+  const [initial] = useState<Partial<SlideElement>>(() => ({
     fontFamily: el?.fontFamily,
     fontSize: el?.fontSize ?? 20,
     fontWeight: el?.fontWeight ?? 'normal',
@@ -34,10 +37,13 @@ export function FontDialog({ onClose }: CloseProps) {
     letterSpacing: el?.letterSpacing ?? 0,
     textShadow: el?.textShadow ?? false,
   }));
+  const [draft, setDraft] = useState<Partial<SlideElement>>(initial);
   const styleIndex = FONT_STYLES.findIndex(([, s]) => s.fontWeight === (draft.fontWeight === 'normal' ? 'normal' : 'bold') && s.fontStyle === draft.fontStyle);
   const families = Array.from(new Set([fontLabel(el?.fontFamily), ...SLIDE_FONTS, 'Calibri Light', 'Cambria', 'Georgia', 'Verdana', 'Tahoma', 'Trebuchet MS', 'Arial Black', 'Courier New']));
   const apply = () => {
-    x.updateSelected({ ...draft, letterSpacing: draft.letterSpacing || undefined });
+    const patch = changedFields(initial, { ...draft, fontSize: clampInt(draft.fontSize, 6, 400, initial.fontSize ?? 20) });
+    if ('letterSpacing' in patch) patch.letterSpacing = patch.letterSpacing || undefined;
+    if (Object.keys(patch).length > 0) x.updateSelected(patch);
     onClose();
   };
   return (
@@ -91,7 +97,7 @@ export function FontDialog({ onClose }: CloseProps) {
 export function ParagraphDialog({ onClose }: CloseProps) {
   const x = useSlideExtras();
   const el = x.selectedElement;
-  const [draft, setDraft] = useState<Partial<SlideElement>>(() => ({
+  const [initial] = useState<Partial<SlideElement>>(() => ({
     textAlign: el?.textAlign ?? 'left',
     indentLevel: el?.indentLevel ?? 0,
     lineHeight: el?.lineHeight ?? 1.4,
@@ -100,8 +106,18 @@ export function ParagraphDialog({ onClose }: CloseProps) {
     textDirection: el?.textDirection ?? 'horizontal',
     textColumns: el?.textColumns ?? 1,
   }));
+  const [draft, setDraft] = useState<Partial<SlideElement>>(initial);
   const apply = () => {
-    x.updateSelected({ ...draft, indentLevel: clampIndent(draft.indentLevel ?? 0), textDirection: draft.textDirection === 'horizontal' ? undefined : draft.textDirection, textColumns: (draft.textColumns ?? 1) > 1 ? draft.textColumns : undefined });
+    const patch = changedFields(initial, {
+      ...draft,
+      indentLevel: clampIndent(clampInt(draft.indentLevel, 0, 8, initial.indentLevel ?? 0)),
+      padding: clampInt(draft.padding, 0, 80, initial.padding ?? 8),
+      lineHeight: clampNumber(draft.lineHeight, 0.8, 4, initial.lineHeight ?? 1.4),
+      textColumns: clampInt(draft.textColumns, 1, 4, initial.textColumns ?? 1),
+    });
+    if (patch.textDirection === 'horizontal') patch.textDirection = undefined;
+    if ('textColumns' in patch && (patch.textColumns ?? 1) <= 1) patch.textColumns = undefined;
+    if (Object.keys(patch).length > 0) x.updateSelected(patch);
     onClose();
   };
   return (
@@ -149,22 +165,12 @@ export function ParagraphDialog({ onClose }: CloseProps) {
 
 export function ReplaceFontsDialog({ onClose }: CloseProps) {
   const x = useSlideExtras();
-  const used = useMemo(() => Array.from(new Set(x.presentation.slides.flatMap((s) => s.elements.map((e) => fontLabel(e.fontFamily))))).sort(), [x.presentation.slides]);
+  const used = useMemo(() => Array.from(new Set(x.presentation.slides.flatMap((s) => s.elements.filter(carriesFont).map((e) => fontLabel(e.fontFamily))))).sort(), [x.presentation.slides]);
   const [from, setFrom] = useState(used[0] ?? 'Segoe UI');
   const [to, setTo] = useState(SLIDE_FONTS[1]);
   const apply = () => {
-    let count = 0;
-    x.commit((p) => ({
-      ...p,
-      slides: p.slides.map((s) => ({
-        ...s,
-        elements: s.elements.map((e) => {
-          if (fontLabel(e.fontFamily) !== from) return e;
-          count += 1;
-          return { ...e, fontFamily: `'${to}', sans-serif` };
-        }),
-      })),
-    }));
+    const { count } = replaceFontInSlides(x.presentation.slides, fontLabel, from, to);
+    if (count > 0) x.commit((p) => ({ ...p, slides: replaceFontInSlides(p.slides, fontLabel, from, to).slides }));
     x.toast(`Đã thay phông ${from} bằng ${to}${count ? ` (${count} đối tượng)` : ''}`);
     onClose();
   };
@@ -220,12 +226,15 @@ export function LinkDialog({ onClose }: CloseProps) {
   const apply = () => {
     if (!el) return;
     const clean: SlideLink = { ...link };
-    if (clean.kind === 'email' && clean.url && !clean.url.startsWith('mailto:')) clean.url = `mailto:${clean.url}`;
+    if (clean.url !== undefined) clean.url = clean.url.trim();
+    if (clean.kind === 'email' && clean.url && !/^mailto:/i.test(clean.url)) clean.url = `mailto:${clean.url}`;
     if (clean.kind === 'url' && clean.url && !/^[a-z][a-z0-9+.-]*:/i.test(clean.url)) clean.url = `https://${clean.url}`;
     x.updateElement(el.id, { link: clean });
     onClose();
   };
-  const valid = link.kind === 'slide' ? Boolean(link.slideId) : link.kind === 'url' || link.kind === 'email' ? Boolean(link.url && link.url !== 'https://') : true;
+  const typedUrl = (link.url ?? '').trim();
+  const urlReady = typedUrl !== '' && typedUrl !== 'https://' && (link.kind === 'email' ? Boolean(safeSlideLinkUrl(/^mailto:/i.test(typedUrl) ? typedUrl : `mailto:${typedUrl}`)) : Boolean(safeSlideLinkUrl(/^[a-z][a-z0-9+.-]*:/i.test(typedUrl) ? typedUrl : `https://${typedUrl}`)));
+  const valid = link.kind === 'slide' ? Boolean(link.slideId) : link.kind === 'url' || link.kind === 'email' ? urlReady : true;
   return (
     <Dialog
       title="Liên kết và hành động"
@@ -274,25 +283,22 @@ export function LinkDialog({ onClose }: CloseProps) {
 
 export function HeaderFooterDialog({ onClose }: CloseProps) {
   const x = useSlideExtras();
-  const initial = x.presentation.headerFooter ?? {};
+  const initial = { ...x.presentation.headerFooter, ...x.currentSlide?.headerFooter };
+  const master = x.presentation.slideMaster?.enabled ? x.presentation.slideMaster : undefined;
   const [hf, setHf] = useState({
     showDate: initial.showDate ?? false,
     dateMode: initial.dateMode ?? 'auto',
     dateFormat: initial.dateFormat ?? DATE_FORMATS[0],
     fixedDate: initial.fixedDate ?? formatDate(new Date(), DATE_FORMATS[0]),
-    showSlideNumber: initial.showSlideNumber ?? x.presentation.slideMaster?.showSlideNumber ?? false,
-    showFooter: initial.showFooter ?? Boolean(x.presentation.slideMaster?.footerText),
-    footerText: initial.footerText ?? x.presentation.slideMaster?.footerText ?? '',
+    showSlideNumber: initial.showSlideNumber ?? master?.showSlideNumber ?? false,
+    showFooter: initial.showFooter ?? Boolean(master?.footerText),
+    footerText: initial.footerText ?? master?.footerText ?? '',
     hideOnTitle: initial.hideOnTitle ?? false,
     notesHeader: initial.notesHeader ?? '',
     notesFooter: initial.notesFooter ?? '',
   });
   const apply = (all: boolean) => {
-    x.commit((p) => ({
-      ...p,
-      headerFooter: hf,
-      slides: all ? p.slides : p.slides.map((s, i) => (i === x.activeSlideIndex ? { ...s, hideBackgroundGraphics: undefined } : { ...s, hideBackgroundGraphics: true })),
-    }));
+    x.commit((p) => scopeHeaderFooter(p, x.activeSlideIndex, hf, all));
     onClose();
   };
   return (
@@ -395,7 +401,7 @@ export function IconsDialog({ onClose }: CloseProps) {
   const x = useSlideExtras();
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
-  const q = query.trim().toLowerCase();
+  const q = query.trim().toLowerCase().normalize('NFC');
   const groups = SLIDE_ICON_GROUPS.map((g) => ({ ...g, icons: g.icons.filter(([id, , label]) => !q || id.includes(q) || label.includes(q)) })).filter((g) => g.icons.length);
   const toggle = (id: string) => setSelected((list) => (list.includes(id) ? list.filter((i) => i !== id) : [...list, id]));
   const insert = () => {
@@ -436,7 +442,13 @@ export function ObjectDialog({ onClose }: CloseProps) {
       x.toast('Tệp lớn hơn 25 MB, không nhúng được.', true);
       return;
     }
-    const url = await readAsDataUrl(file);
+    let url: string;
+    try {
+      url = await readAsDataUrl(file);
+    } catch {
+      x.toast('Không đọc được tệp này.', true);
+      return;
+    }
     x.addElement({ id: newElementId('obj'), type: 'object', x: 40, y: 38, width: 20, height: 24, name: file.name, objectData: { name: file.name, mime: file.type || 'application/octet-stream', url, size: file.size, displayAsIcon: true }, altText: file.name });
     x.toast('Đã nhúng tệp. Khi trình chiếu, bấm vào biểu tượng để mở tệp.');
     onClose();
@@ -500,7 +512,7 @@ export function SizePositionDialog({ onClose }: CloseProps) {
     />
   );
   return (
-    <Dialog title="Kích cỡ và vị trí" onClose={onClose} width={420} footer={<DialogButtons onCancel={onClose} onOk={() => { if (el) x.updateElement(el.id, { ...draft, rotation: ((draft.rotation % 360) + 360) % 360 }); onClose(); }} okDisabled={!el} />}>
+    <Dialog title="Kích cỡ và vị trí" onClose={onClose} width={420} footer={<DialogButtons onCancel={onClose} onOk={() => { if (el) x.updateElement(el.id, sanitizeBox(draft, el)); onClose(); }} okDisabled={!el} />}>
       <div className="ppx-grid-2">
         <Field label="Rộng (%)">{num('width')}</Field>
         <Field label="Cao (%)">{num('height')}</Field>

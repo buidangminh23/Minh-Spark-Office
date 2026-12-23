@@ -16,6 +16,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { copyText } from '../../lib/shellActions';
 import { saveActiveDocumentForExit } from '../../lib/documentCloser';
 import { loadEditor, loadedEditors } from '../../lib/editorModules';
 import {
@@ -28,6 +29,7 @@ import {
   trackMeta,
   versionMeta,
 } from '../../lib/mos/grader';
+import { cappedDuration, createExamClock } from '../../lib/mos/examClock';
 import { solutionForTask } from '../../lib/mos/solutions';
 import type {
   MosAttemptRecord,
@@ -121,7 +123,7 @@ export function MosExamRunner({
   config: MosSessionConfig;
   initialDraft?: MosSavedDraft | null;
   customProjects?: ReadonlyArray<MosProject>;
-  onSaveDraft?: (draft: MosSavedDraft) => void;
+  onSaveDraft?: (draft: MosSavedDraft) => Promise<boolean>;
   onClearDraft?: () => void;
   onCancel: () => void;
   onFinish: (attempt: MosAttemptRecord) => void;
@@ -233,12 +235,15 @@ export function MosExamRunner({
       const attempt = gradeExamAttempt({
         config: { ...config, lang },
         contentsByProjectId: snapshot,
-        durationSec: Math.max(1, elapsedRef.current),
+        durationSec: cappedDuration(elapsedRef.current, config.timeLimitSec),
         customProjects,
       });
       onClearDraft?.();
       if (autoByTimeout) ui.toast('Hết thời gian làm bài. Hệ thống đã tự động nộp bài và chấm điểm.');
       onFinish(attempt);
+    } catch {
+      submittedRef.current = false;
+      ui.toast('Chưa nộp được bài. Bài làm vẫn được giữ, hãy bấm nộp lại.', true);
     } finally {
       setSubmitting(false);
     }
@@ -246,15 +251,15 @@ export function MosExamRunner({
 
   useEffect(() => {
     if (!started || submitting) return;
+    const clock = createExamClock(elapsedRef.current);
     const timer = setInterval(() => {
-      setElapsedSec((prev) => {
-        const next = prev + 1;
-        if (config.timeLimitSec !== null && next >= config.timeLimitSec) {
-          clearInterval(timer);
-          void submitExam(true);
-        }
-        return next;
-      });
+      const next = Math.max(elapsedRef.current, clock.elapsed());
+      elapsedRef.current = next;
+      setElapsedSec(next);
+      if (config.timeLimitSec !== null && next >= config.timeLimitSec) {
+        clearInterval(timer);
+        void submitExam(true);
+      }
     }, 1000);
     return () => clearInterval(timer);
   }, [started, submitting, config.timeLimitSec, submitExam]);
@@ -268,10 +273,7 @@ export function MosExamRunner({
 
   const handleCopyToken = useCallback((token: string) => {
     setCopiedToken(token);
-    if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      void navigator.clipboard.writeText(token).catch(() => undefined);
-    }
-    ui.toast(`Đã sao chép: ${token}`);
+    void copyText(token).then((copied) => ui.toast(copied ? `Đã sao chép: ${token}` : 'Chưa sao chép được văn bản. Hãy chọn chữ và sao chép thủ công.', !copied));
     setTimeout(() => {
       setCopiedToken((prev) => (prev === token ? null : prev));
     }, 1600);
@@ -336,7 +338,7 @@ export function MosExamRunner({
     }
     await saveActiveDocumentForExit().catch(() => false);
     const snapshot = buildSnapshot();
-    onSaveDraft({
+    const stored = await onSaveDraft({
       config: { ...config, lang },
       projectIndex,
       activeTab,
@@ -346,6 +348,10 @@ export function MosExamRunner({
       docs: snapshot,
       savedAt: Date.now(),
     });
+    if (!stored) {
+      ui.toast('Không lưu tạm được bài thi vì bộ nhớ của trình duyệt đã đầy. Hãy giải phóng dung lượng rồi thử lại trước khi thoát.', true);
+      return;
+    }
     ui.toast('Đã lưu tạm bài thi MOS. Bạn có thể bấm Tiếp tục bất cứ lúc nào.');
     onCancel();
   };

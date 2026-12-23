@@ -10,6 +10,7 @@ import { acquireWorkspaceExit } from '../lib/workspaceLifecycle';
 import { clearDockProgress, requestDockAttention, showDockProgress } from '../lib/desktopProgress';
 import { UpdateProgressRing, type RingMode } from './UpdateProgressRing';
 import './workspaceStatus.css';
+import { autoUpdateEnabled, setAutoUpdate } from '../lib/settings/resetPreferences';
 import { UPDATE_EVENTS } from './settings/settingsShared';
 import { publishUpdaterStatus } from '../lib/updaterStatus';
 import { AUTO_INSTALL_POSTPONE_MS, activitySnapshot, autoInstallDecision } from '../lib/userActivity';
@@ -42,7 +43,7 @@ export function DesktopUpdater({ editing }: { editing: boolean }) {
   const [downloaded, setDownloaded] = useState(0);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState('');
-  const [automatic, setAutomatic] = useState(() => localStorage.getItem('office-auto-check') !== 'false');
+  const [automatic, setAutomatic] = useState(autoUpdateEnabled);
   const [countdown, setCountdown] = useState<number | null>(null);
   const postponedUntil = useRef(0);
   const setPostponed = (value: boolean) => { postponedUntil.current = value ? Date.now() + AUTO_INSTALL_POSTPONE_MS : 0; };
@@ -283,7 +284,7 @@ export function DesktopUpdater({ editing }: { editing: boolean }) {
       {phase === 'downloaded' && countdown !== null && <p>Tự cài đặt và mở lại sau {countdown} giây.</p>}
       {phase === 'installing' && <p>Đang mở bộ cài. Tài liệu đã lưu trên máy vẫn được giữ.</p>}
       {error && <p className="update-error" role="alert">{error}</p>}
-      <label className="update-setting"><input type="checkbox" checked={automatic} disabled={working} onChange={(event) => { const value = event.target.checked; if (!value) autoRun.current += 1; setAutomatic(value); localStorage.setItem('office-auto-check', String(value)); }} />Tự động cập nhật để app luôn giống bản web</label>
+      <label className="update-setting"><input type="checkbox" checked={automatic} disabled={working} onChange={(event) => setAutoUpdate(event.target.checked)} />Tự động cập nhật để app luôn giống bản web</label>
       <div className="sync-dialog-actions">
         {phase !== 'installing' && <button className="btn" onClick={dismiss}>{phase === 'downloading' ? 'Tải trong nền' : 'Để sau'}</button>}
         {phase === 'available' && <button className="btn btn-primary" onClick={() => void download()}>Tải bản cập nhật</button>}

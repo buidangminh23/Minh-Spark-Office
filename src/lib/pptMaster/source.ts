@@ -1,3 +1,4 @@
+import { decodeDelimitedBytes } from '../delimitedTable';
 import { MAX_CONTEXT_CHARS, MAX_SERVER_PDF_BASE64, trimContext, type AddinPdf } from '../../../api/_shared/addin';
 
 export type DeckSource = { name: string; text: string; pdf?: AddinPdf };
@@ -6,6 +7,7 @@ export const SOURCE_ACCEPT = '.txt,.md,.markdown,.csv,.docx,.pdf,.html,.htm';
 
 const htmlToText = (html: string) => {
   const doc = new DOMParser().parseFromString(html, 'text/html');
+  doc.querySelectorAll('script, style, noscript, template').forEach((node) => node.remove());
   doc.querySelectorAll('br').forEach((br) => br.replaceWith('\n'));
   doc.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li, tr').forEach((node) => node.append('\n'));
   doc.querySelectorAll('td, th').forEach((node) => node.append('\t'));
@@ -30,7 +32,7 @@ export async function readDeckSource(file: File, pdfLimit = MAX_SERVER_PDF_BASE6
     const { html } = await importDocxFull(await file.arrayBuffer());
     return { name: file.name, text: trimContext(htmlToText(html), MAX_CONTEXT_CHARS) };
   }
-  const raw = await file.text();
+  const raw = decodeDelimitedBytes(await file.arrayBuffer()).text;
   const text = /\.html?$/.test(lower) ? htmlToText(raw) : raw;
   return { name: file.name, text: trimContext(text.trim(), MAX_CONTEXT_CHARS) };
 }

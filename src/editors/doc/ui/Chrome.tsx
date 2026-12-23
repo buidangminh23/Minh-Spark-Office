@@ -19,7 +19,9 @@ import { makeCopy } from '../actionsExtra';
 import { DOC_TEMPLATES } from '../docTemplates';
 import { ZOOM_STEPS } from './tabs/ViewTabs';
 import { currentAuthorName } from '../../../lib/currentAuthor';
+import { useDialogKeys } from './useDialogKeys';
 import { isShareableFileId, requestTeamShare } from '../../../lib/teamShare';
+import { titleWithoutExtension } from '../autoTitle';
 
 type Section = 'info' | 'new' | 'open' | 'export' | 'share';
 
@@ -59,8 +61,9 @@ export function Backstage({ onClose, initialSection = 'info' }: { onClose: () =>
       ctx.ui.toast('Chưa lưu được phiên bản. Nội dung đang soạn vẫn được giữ nguyên.', true);
     }
   };
+  const { ref: dialogRef, ...keys } = useDialogKeys(onClose);
   return (
-    <div className="backstage" role="dialog" aria-modal="true" aria-label="Tệp">
+    <div ref={(node) => { dialogRef.current = node; }} {...keys} style={{ outline: 'none' }} className="backstage" role="dialog" aria-modal="true" aria-label="Tệp">
       <nav className="backstage-nav">
         <button className="backstage-back" onClick={onClose}><ArrowLeft size={18} /> Quay lại</button>
         {nav.map((item) => <button key={item.id} className={`backstage-item ${section === item.id ? 'active' : ''}`} onClick={() => setSection(item.id)}>{item.icon}{item.label}</button>)}
@@ -160,7 +163,7 @@ export function Backstage({ onClose, initialSection = 'info' }: { onClose: () =>
               )}
               <button className="export-tile" onClick={async () => {
                 try {
-                  await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([standaloneHtmlFrom(ctx.editor, flattenForExport(ctx.editor), ctx.title.replace(/\.[^/.]+$/, ''), ctx.page)], { type: 'text/html' }), 'text/plain': new Blob([ctx.editor.getText({ blockSeparator: '\n' })], { type: 'text/plain' }) })]);
+                  await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([standaloneHtmlFrom(ctx.editor, flattenForExport(ctx.editor), titleWithoutExtension(ctx.title), ctx.page)], { type: 'text/html' }), 'text/plain': new Blob([ctx.editor.getText({ blockSeparator: '\n' })], { type: 'text/plain' }) })]);
                   ctx.ui.toast('Đã sao chép tài liệu có định dạng — dán vào email hoặc Google Docs');
                 } catch {
                   ctx.ui.toast('Trình duyệt chặn ghi clipboard', true);

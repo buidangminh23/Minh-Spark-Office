@@ -1,3 +1,5 @@
+import { signedRadixValue } from './vbaLexer';
+
 export const NOTHING: unique symbol = Symbol('Nothing');
 export const MISSING: unique symbol = Symbol('Missing');
 
@@ -5,6 +7,13 @@ export class VbaDate {
   readonly serial: number;
   constructor(serial: number) {
     this.serial = serial;
+  }
+}
+
+export class VbaErrorValue {
+  readonly code: number;
+  constructor(code: number) {
+    this.code = code;
   }
 }
 
@@ -28,6 +37,28 @@ export class VbaArray {
     const array = new VbaArray([{ lb: 1, ub: rows.length }, { lb: 1, ub: columns }]);
     rows.forEach((row, r) => row.forEach((value, c) => (array.data[r * columns + c] = value)));
     return array;
+  }
+
+  clone(): VbaArray {
+    const copy = new VbaArray([]);
+    copy.bounds = this.bounds.map((bound) => ({ ...bound }));
+    copy.data = this.data.map((value) => (value instanceof VbaArray ? value.clone() : value));
+    return copy;
+  }
+
+  columnFirst(): VbaValue[] {
+    if (this.bounds.length < 2) return this.data.slice();
+    const sizes = this.bounds.map(({ lb, ub }) => ub - lb + 1);
+    const weights = sizes.map((_, d) => sizes.slice(d + 1).reduce((total, size) => total * size, 1));
+    return this.data.map((_, index) => {
+      let rest = index;
+      let position = 0;
+      sizes.forEach((size, d) => {
+        position += (rest % size) * weights[d];
+        rest = Math.floor(rest / size);
+      });
+      return this.data[position];
+    });
   }
 
   offset(indices: number[]): number {
@@ -85,15 +116,23 @@ export abstract class VbaObject {
   load?(): void;
 }
 
-export type VbaValue = number | string | boolean | null | undefined | VbaDate | VbaArray | VbaObject | typeof NOTHING | typeof MISSING;
+export type VbaValue = number | string | boolean | null | undefined | VbaDate | VbaErrorValue | VbaArray | VbaObject | typeof NOTHING | typeof MISSING;
 
 export class VbaError extends Error {
   readonly number: number;
   line = 0;
   source = '';
+  cellError: number | null = null;
   constructor(number: number, message: string) {
     super(message);
     this.number = number;
+  }
+}
+
+export class VbaSuspend {
+  readonly wait: Promise<unknown>;
+  constructor(wait: Promise<unknown>) {
+    this.wait = wait;
   }
 }
 
@@ -145,30 +184,54 @@ export function partsToSerial(year: number, month: number, day: number, hour = 0
 
 const pad = (value: number, length = 2) => String(value).padStart(length, '0');
 
-export function parseDateText(text: string): number | null {
+const validCalendarDate = (year: number, month: number, day: number): boolean =>
+  month >= 1 && month <= 12 && day >= 1 && day <= new Date(Date.UTC(year, month, 0)).getUTCDate();
+
+const MONTH_PREFIXES = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const MONTH_WORD = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
+const CLOCK = /^(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?\s*(AM|PM)?$/i;
+const DAY_MONTH_YEAR = new RegExp(`^(\\d{1,2})[\\s-]+(${MONTH_WORD})[\\s,-]+(\\d{4}|\\d{2})$`, 'i');
+const MONTH_DAY_YEAR = new RegExp(`^(${MONTH_WORD})\\s+(\\d{1,2}),?\\s+(\\d{4})$`, 'i');
+
+const fullYear = (text: string): number => (text.length > 2 ? +text : +text + (+text < 30 ? 2000 : 1900));
+
+function parseClock(text: string): number | null {
+  const match = CLOCK.exec(text);
+  if (!match) return null;
+  const half = match[4]?.toUpperCase();
+  let hour = +match[1];
+  if (hour > 23 || (half === 'AM' && hour > 12) || +match[2] > 59 || +(match[3] ?? 0) > 59) return null;
+  if (half === 'PM' && hour < 12) hour += 12;
+  if (half === 'AM' && hour === 12) hour = 0;
+  return (hour * 3600 + +match[2] * 60 + +(match[3] ?? 0)) / 86400;
+}
+
+function parseCalendar(text: string, order: 'dmy' | 'mdy'): number | null {
+  const build = (year: number, month: number, day: number) => (validCalendarDate(year, month, day) ? partsToSerial(year, month, day) : null);
+  let match = /^(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})$/.exec(text);
+  if (match) return build(+match[1], +match[2], +match[3]);
+  match = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})$/.exec(text);
+  if (match) {
+    const [day, month] = order === 'dmy' ? [+match[1], +match[2]] : [+match[2], +match[1]];
+    const year = fullYear(match[3]);
+    return month > 12 && day <= 12 ? build(year, day, month) : build(year, month, day);
+  }
+  const monthOf = (word: string) => MONTH_PREFIXES.indexOf(word.slice(0, 3).toLowerCase()) + 1;
+  match = DAY_MONTH_YEAR.exec(text);
+  if (match) return build(fullYear(match[3]), monthOf(match[2]), +match[1]);
+  match = MONTH_DAY_YEAR.exec(text);
+  return match ? build(+match[3], monthOf(match[1]), +match[2]) : null;
+}
+
+export function parseDateText(text: string, order: 'dmy' | 'mdy' = 'dmy'): number | null {
   const trimmed = text.trim();
-  let match = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(trimmed);
-  if (match) return partsToSerial(+match[1], +match[2], +match[3], +(match[4] ?? 0), +(match[5] ?? 0), +(match[6] ?? 0));
-  match = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?)?$/i.exec(trimmed);
-  if (match) {
-    let year = +match[3];
-    if (year < 100) year += year < 30 ? 2000 : 1900;
-    let first = +match[1];
-    let second = +match[2];
-    if (first > 12) [first, second] = [second, first];
-    let hour = +(match[4] ?? 0);
-    if (match[7]?.toUpperCase() === 'PM' && hour < 12) hour += 12;
-    if (match[7]?.toUpperCase() === 'AM' && hour === 12) hour = 0;
-    return partsToSerial(year, first, second, hour, +(match[5] ?? 0), +(match[6] ?? 0));
-  }
-  match = /^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?$/i.exec(trimmed);
-  if (match) {
-    let hour = +match[1];
-    if (match[4]?.toUpperCase() === 'PM' && hour < 12) hour += 12;
-    if (match[4]?.toUpperCase() === 'AM' && hour === 12) hour = 0;
-    return (hour * 3600 + +match[2] * 60 + +(match[3] ?? 0)) / 86400;
-  }
-  return null;
+  const clockOnly = parseClock(trimmed);
+  if (clockOnly !== null) return clockOnly;
+  const split = /^(.*\d)(?:[ T]+)(\d{1,2}:.*)$/.exec(trimmed);
+  const calendar = parseCalendar(split ? split[1] : trimmed, order);
+  if (calendar === null || !split) return calendar;
+  const clock = parseClock(split[2]);
+  return clock === null ? null : calendar + clock;
 }
 
 export function formatDate(serial: number): string {
@@ -178,14 +241,16 @@ export function formatDate(serial: number): string {
   const datePart = `${pad(p.day)}/${pad(p.month)}/${p.year}`;
   const timePart = `${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}`;
   if (hasDate && hasTime) return `${datePart} ${timePart}`;
-  return hasTime && !hasDate ? timePart : datePart;
+  return hasDate ? datePart : timePart;
 }
 
 export function formatNumber(value: number): string {
   if (!Number.isFinite(value)) return String(value);
-  if (Number.isInteger(value)) return String(value);
-  const text = Number(value.toPrecision(15)).toString();
-  return text.includes('e') ? value.toPrecision(15).replace(/\.?0+e/, 'E') : text;
+  const rounded = Number(value.toPrecision(15));
+  const size = Math.abs(rounded);
+  if (size === 0 || (size >= 1e-4 && size < 1e15)) return String(rounded);
+  const [mantissa, exponent] = rounded.toExponential().split('e');
+  return `${mantissa}E${exponent[0]}${exponent.slice(1).padStart(2, '0')}`;
 }
 
 export function toStr(value: VbaValue): string {
@@ -196,6 +261,7 @@ export function toStr(value: VbaValue): string {
   if (typeof v === 'boolean') return v ? 'True' : 'False';
   if (typeof v === 'number') return formatNumber(v);
   if (v instanceof VbaDate) return formatDate(v.serial);
+  if (v instanceof VbaErrorValue) return `Error ${v.code}`;
   if (v instanceof VbaArray) throw new VbaError(13, 'Không đổi được mảng thành chuỗi');
   return '';
 }
@@ -209,10 +275,13 @@ export function tryNumber(value: VbaValue): number | null {
   if (typeof v === 'string') {
     const trimmed = v.trim();
     if (!trimmed) return null;
-    if (/^&H[0-9a-f]+$/i.test(trimmed)) return parseInt(trimmed.slice(2), 16);
+    const radix = /^&(?:H([0-9a-f]+)|O([0-7]+))&?$/i.exec(trimmed);
+    if (radix) return radix[1] ? signedRadixValue(radix[1], 16) : signedRadixValue(radix[2], 8);
     const normalized = trimmed.replace(/,(?=\d{3}(\D|$))/g, '');
-    const number = Number(normalized);
-    if (Number.isFinite(number)) return number;
+    if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(normalized)) {
+      const number = Number(normalized);
+      if (Number.isFinite(number)) return number;
+    }
     const date = parseDateText(trimmed);
     return date;
   }
@@ -224,7 +293,8 @@ export function toNumber(value: VbaValue): number {
   if (number === null) {
     const v = scalar(value);
     if (v === null) throw new VbaError(94, 'Dùng Null không hợp lệ');
-    throw new VbaError(13, `Kiểu không khớp: "${typeof v === 'string' ? v : String(v)}" không phải số`);
+    if (v instanceof VbaErrorValue) throw new VbaError(13, `Kiểu không khớp: giá trị lỗi ${v.code} không phải số`);
+    throw new VbaError(13, `Kiểu không khớp: "${typeof v === 'string' ? v : typeNameOf(v)}" không phải số`);
   }
   return number;
 }
@@ -246,13 +316,19 @@ export function bankersRound(value: number, digits = 0): number {
   const floor = Math.floor(scaled);
   const diff = scaled - floor;
   let rounded: number;
-  if (Math.abs(diff - 0.5) < 1e-9) rounded = floor % 2 === 0 ? floor : floor + 1;
+  if (Math.abs(diff - 0.5) <= Math.max(Math.abs(scaled), 1) * 4e-16) rounded = floor % 2 === 0 ? floor : floor + 1;
   else rounded = Math.round(scaled);
   return rounded / factor;
 }
 
 export function toInteger(value: VbaValue): number {
   return bankersRound(toNumber(value));
+}
+
+export function toWholeNumber(value: VbaValue): number {
+  const result = toInteger(value);
+  if (!Number.isSafeInteger(result)) throw new VbaError(6, `Tràn số: ${result} quá lớn để giữ chính xác`);
+  return result;
 }
 
 export function typeNameOf(value: VbaValue): string {
@@ -263,6 +339,7 @@ export function typeNameOf(value: VbaValue): string {
   if (typeof value === 'boolean') return 'Boolean';
   if (typeof value === 'number') return Number.isInteger(value) && Math.abs(value) < 2 ** 31 ? 'Long' : 'Double';
   if (value instanceof VbaDate) return 'Date';
+  if (value instanceof VbaErrorValue) return 'Error';
   if (value instanceof VbaArray) return 'Variant()';
   if (value instanceof VbaObject) return value.typeName;
   return 'Variant';
@@ -317,44 +394,65 @@ export function compareValues(left: VbaValue, right: VbaValue, textCompare: bool
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
+const ERROR_COMPARISONS = new Set(['=', '<>', '<', '>', '<=', '>=']);
+
+const finite = (value: number): number => {
+  if (!Number.isFinite(value)) throw new VbaError(6, 'Tràn số: kết quả vượt giới hạn Double');
+  return value;
+};
+
+const power = (base: number, exponent: number): number => {
+  if (base === 0 && exponent < 0) throw new VbaError(11, 'Chia cho 0');
+  const result = base ** exponent;
+  if (Number.isNaN(result)) throw new VbaError(5, 'Không lấy được luỹ thừa lẻ của số âm');
+  return finite(result);
+};
+
 export function binaryOp(op: string, left: VbaValue, right: VbaValue, textCompare: boolean): VbaValue {
   if (op === 'is') return left === right || (left === NOTHING && right === NOTHING);
   const a = scalar(left);
   const b = scalar(right);
+  const isErrorLeft = a instanceof VbaErrorValue;
+  const isErrorRight = b instanceof VbaErrorValue;
+  if ((isErrorLeft || isErrorRight) && !(isErrorLeft && isErrorRight && ERROR_COMPARISONS.has(op))) throw new VbaError(13, 'Kiểu không khớp: phép tính có giá trị lỗi');
   switch (op) {
     case '&':
       if (a === null && b === null) return null;
       return toStr(a === null ? '' : a) + toStr(b === null ? '' : b);
     case '+':
       if (a === null || b === null) return null;
-      if (typeof a === 'string' && typeof b === 'string') return a + b;
+      if (typeof a === 'string' && (typeof b === 'string' || b === undefined)) return a + (b ?? '');
+      if (a === undefined && typeof b === 'string') return b;
       if (a instanceof VbaDate || b instanceof VbaDate) return new VbaDate(toNumber(a) + toNumber(b));
-      return toNumber(a) + toNumber(b);
+      return finite(toNumber(a) + toNumber(b));
     case '-':
       if (a === null || b === null) return null;
       if (a instanceof VbaDate && !(b instanceof VbaDate)) return new VbaDate(toNumber(a) - toNumber(b));
-      return toNumber(a) - toNumber(b);
+      return finite(toNumber(a) - toNumber(b));
     case '*':
       if (a === null || b === null) return null;
-      return toNumber(a) * toNumber(b);
+      return finite(toNumber(a) * toNumber(b));
     case '/': {
       if (a === null || b === null) return null;
       const divisor = toNumber(b);
       if (divisor === 0) throw new VbaError(11, 'Chia cho 0');
-      return toNumber(a) / divisor;
+      return finite(toNumber(a) / divisor);
     }
     case '\\': {
+      if (a === null || b === null) return null;
       const divisor = toInteger(b);
       if (divisor === 0) throw new VbaError(11, 'Chia cho 0');
       return Math.trunc(toInteger(a) / divisor);
     }
     case 'mod': {
+      if (a === null || b === null) return null;
       const divisor = toInteger(b);
       if (divisor === 0) throw new VbaError(11, 'Chia cho 0');
       return toInteger(a) % divisor;
     }
     case '^':
-      return Math.pow(toNumber(a), toNumber(b));
+      if (a === null || b === null) return null;
+      return power(toNumber(a), toNumber(b));
     case '=':
     case '<>':
     case '<':
@@ -377,6 +475,12 @@ export function binaryOp(op: string, left: VbaValue, right: VbaValue, textCompar
     case 'xor':
     case 'eqv':
     case 'imp': {
+      if (a === null || b === null) {
+        const known = a === null ? b : a;
+        if (known !== null && op === 'and' && !toBool(known)) return known;
+        if (known !== null && op === 'or' && toBool(known)) return known;
+        return null;
+      }
       if (typeof a === 'boolean' && typeof b === 'boolean') {
         if (op === 'and') return a && b;
         if (op === 'or') return a || b;

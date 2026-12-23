@@ -153,6 +153,8 @@ export async function removeBackground(src: string, tolerance = COLOR_TOLERANCE)
 }
 
 export async function compressImage(src: string, maxDimension = 1600, quality = 0.82): Promise<{ src: string; before: number; after: number }> {
+  if (!src.startsWith('data:')) return { src, before: 0, after: 0 };
+  if (!/^data:image\/(png|jpe?g|webp)[;,]/i.test(src)) return { src, before: src.length, after: src.length };
   const img = await loadImage(src);
   const scale = Math.min(1, maxDimension / Math.max(img.naturalWidth, img.naturalHeight));
   const canvas = document.createElement('canvas');

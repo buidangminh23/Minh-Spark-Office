@@ -1,3 +1,4 @@
+import { keepGridFocus } from './sheetUiHelpers';
 import type { ReactNode } from 'react';
 import { ArrowDownAZ, ArrowUpAZ, Download, Filter, History, Paintbrush, Printer, Redo2, Save, Search, Snowflake, Undo2 } from 'lucide-react';
 import { useSettings } from '../../lib/appSettings';
@@ -37,7 +38,7 @@ export function SheetQuickAccess({ placement, handlers, active }: { placement: S
   const commands = sheetQatCommands.filter((id) => id in SHEET_QAT_LABELS);
   if (!sheetQatShow || sheetQatPosition !== placement || !commands.length) return null;
   return (
-    <div className={`sheet-qat sheet-qat-${placement}`} role="toolbar" aria-label="Thanh truy cập nhanh">
+    <div className={`sheet-qat sheet-qat-${placement}`} onMouseDown={keepGridFocus} role="toolbar" aria-label="Thanh truy cập nhanh">
       {commands.map((id) => {
         const label = SHEET_QAT_LABELS[id];
         const shortcut = SHORTCUTS[id];

@@ -49,7 +49,7 @@ const decodeEntities = (text: string) =>
   text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (whole, code: string) => {
     if (code[0] !== '#') return ENTITIES[code.toLowerCase()] ?? whole;
     const point = code[1].toLowerCase() === 'x' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
-    return Number.isFinite(point) ? String.fromCodePoint(point) : whole;
+    return point <= 0x10ffff ? String.fromCodePoint(point) : whole;
   });
 
 const plainText = (markup: string) => decodeEntities(markup.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();

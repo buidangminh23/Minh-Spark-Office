@@ -267,15 +267,15 @@ test('formatCellDisplay renders time and date-time formats', () => {
   const show = (v: number, pattern: string) => formatCellDisplay(undefined, { v, s: { n: { pattern } } });
   assert.equal(show(0.5, 'h:mm'), '12:00');
   assert.equal(show(0.5, 'hh:mm:ss'), '12:00:00');
-  assert.equal(show(0.75, 'h:mm AM/PM'), '6:00 PM');
+  assert.equal(show(0.75, 'h:mm AM/PM'), '6:00 CH');
   assert.equal(show(46000.75, 'dd/mm/yyyy hh:mm'), '09/12/2025 18:00');
   assert.equal(show(46000, 'dd/mm/yyyy'), '09/12/2025');
   assert.equal(show(46000, 'yyyy-mm-dd'), '2025-12-09');
   assert.equal(show(46000, 'd/m/yy'), '9/12/25');
-  assert.equal(show(46000, 'mmm yyyy'), 'Dec 2025');
+  assert.equal(show(46000, 'mmm yyyy'), 'thg 12 2025');
   assert.equal(show(1.25, '[h]:mm'), '30:00');
   assert.equal(show(0.000694444, 'mm:ss'), '01:00');
-  assert.equal(show(1234.5, '#,##0.00'), '1,234.50');
+  assert.equal(show(1234.5, '#,##0.00'), '1.234,50');
   assert.equal(show(0.25, '0%'), '25%');
 });
 

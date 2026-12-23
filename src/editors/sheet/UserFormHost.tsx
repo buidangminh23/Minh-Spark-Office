@@ -28,6 +28,18 @@ const boxStyle = (control: FormControl): CSSProperties => ({
 });
 
 const focusValues = new WeakMap<FormControl, unknown>();
+const focusElements = new WeakMap<FormControl, Element>();
+
+let returningFocus = false;
+
+function returnFocus(element: HTMLElement) {
+  returningFocus = true;
+  try {
+    element.focus();
+  } finally {
+    returningFocus = false;
+  }
+}
 
 function guard(action: () => void) {
   try {
@@ -45,12 +57,22 @@ function ControlView({ control }: { control: FormControl }): ReactNode {
     onFocus: () => {
       form.focus = control;
       focusValues.set(control, control.value());
+      if (document.activeElement) focusElements.set(control, document.activeElement);
+      if (returningFocus) return;
       form.fireControl(control, 'Enter');
     },
     onBlur: () => {
+      if (returningFocus) {
+        focusValues.delete(control);
+        return;
+      }
+      const element = focusElements.get(control);
+      const cancel = new ReturnBoolean();
       if (focusValues.has(control) && focusValues.get(control) !== control.value()) form.fireControl(control, 'AfterUpdate');
       focusValues.delete(control);
-      form.fireControl(control, 'Exit', [new ReturnBoolean()]);
+      void form.session.fire(form.name, `${control.name}_Exit`, [cancel]).then(() => {
+        if (cancel.value && element instanceof HTMLElement && element.isConnected) returnFocus(element);
+      });
     },
   };
   switch (control.type) {
@@ -176,8 +198,9 @@ function ControlView({ control }: { control: FormControl }): ReactNode {
 
 function FormWindow({ form, index, active }: { form: UserFormInstance; index: number; active: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const first = ref.current?.querySelector<HTMLElement>('input, textarea, button, [role=listbox]');
+    const first = controlsRef.current?.querySelector<HTMLElement>('input, textarea, button, [role=listbox]');
     first?.focus();
   }, []);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -213,7 +236,7 @@ function FormWindow({ form, index, active }: { form: UserFormInstance; index: nu
             <X size={16} />
           </button>
         </div>
-        <div data-no-translate style={{ position: 'relative', width, height, overflow: 'auto' }}>
+        <div ref={controlsRef} data-no-translate style={{ position: 'relative', width, height, overflow: 'auto' }}>
           {form.controls.map((control) => (
             <ControlView key={control.name} control={control} />
           ))}

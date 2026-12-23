@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { FileSpreadsheet } from 'lucide-react';
 import { ProDialog } from '../SheetProModals';
+import { formulaAsText } from './bizHelpers';
 import { columnLetter, diffSheets, type CellChange, type DiffValue, type SheetSnapshot } from '../../../lib/sheetDiff';
 
 export type DiffVersion = { id: string; label: string; timestamp: number; sheets: SheetSnapshot[] };
@@ -69,8 +70,8 @@ export function WorkbookDiffModal({
       columnLetter(x.col),
       x.before,
       x.after,
-      x.beforeFormula ?? '',
-      x.afterFormula ?? '',
+      formulaAsText(x.beforeFormula),
+      formulaAsText(x.afterFormula),
       KIND_LABEL[x.kind],
       pair,
     ]));

@@ -1,7 +1,7 @@
 import catalog from './catalog-v1.json';
 import type { PresentationData } from '../slideTypes';
 import type { SlideContent } from '../storage';
-import { baseSlide, countAnimations, foldSlide, hasAnyLink } from './pptHelpers';
+import { baseSlide, bestFooterMatch, countAnimations, foldSlide, hasAnyLink } from './pptHelpers';
 import type { MosExamNumber, MosPptProject, MosVersion } from './types';
 
 type PptDeckSeed = {
@@ -362,11 +362,7 @@ function makePptAssocTasks(prefix: string, version: MosVersion, variant: number,
           }
         },
         check: (sc) => {
-          const hf = sc.presentation.headerFooter;
-          const sm = sc.presentation.slideMaster;
-          const numOk = Boolean(hf?.showSlideNumber || (sm?.enabled && sm?.showSlideNumber));
-          const ftr = hf?.footerText ?? sm?.footerText ?? '';
-          const ftrOk = foldSlide(ftr).includes(foldSlide(seed.footerBrand));
+          const { footerText: ftr, footerOk: ftrOk, numberOk: numOk } = bestFooterMatch(sc.presentation, seed.footerBrand);
           const cmtOk = sc.presentation.slides.some((s) => (s.comments?.length ?? 0) >= 1);
           return numOk && ftrOk && cmtOk
             ? { passed: true, detail: `Đã bật chân trang “${ftr}”, số trang và nhận xét kiểm duyệt.` }
@@ -399,11 +395,7 @@ function makePptAssocTasks(prefix: string, version: MosVersion, variant: number,
           sc.presentation.sections = [{ id: `${prefix}-sec`, name: seed.sectionLabel }];
         },
         check: (sc) => {
-          const hf = sc.presentation.headerFooter;
-          const sm = sc.presentation.slideMaster;
-          const numOk = Boolean(hf?.showSlideNumber || (sm?.enabled && sm?.showSlideNumber));
-          const ftr = hf?.footerText ?? sm?.footerText ?? '';
-          const ftrOk = foldSlide(ftr).includes(foldSlide(seed.footerBrand));
+          const { footerText: ftr, footerOk: ftrOk, numberOk: numOk } = bestFooterMatch(sc.presentation, seed.footerBrand);
           const secOk = (sc.presentation.sections?.length ?? 0) >= 1;
           return numOk && ftrOk && secOk
             ? { passed: true, detail: `Đã thiết lập chân trang “${ftr}”, số trang và phân nhóm Section.` }

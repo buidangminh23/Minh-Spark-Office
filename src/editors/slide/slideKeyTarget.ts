@@ -17,3 +17,22 @@ export function isEditableKeyTarget(target: EventTarget | null | undefined): boo
   }
   return false;
 }
+
+const OPEN_DIALOG = '[aria-modal="true"], .ppt-modal-backdrop';
+
+export function isDialogOpen(): boolean {
+  return typeof document !== 'undefined' && typeof document.querySelector === 'function' && Boolean(document.querySelector(OPEN_DIALOG));
+}
+
+export function blocksBehindDialog(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey'>): boolean {
+  return event.key === 'F5' || ((event.ctrlKey || event.metaKey) && ['p', 'f', 'd', 'g'].includes(event.key.toLowerCase()));
+}
+
+export function isFindShortcut(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey'>): boolean {
+  return (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'f';
+}
+
+export function isInsideDialog(target: EventTarget | null | undefined): boolean {
+  const node = target as { closest?: (selector: string) => unknown } | null | undefined;
+  return typeof node?.closest === 'function' && Boolean(node.closest('[role="dialog"], .ppt-modal-backdrop'));
+}

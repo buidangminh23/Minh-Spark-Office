@@ -1,7 +1,26 @@
-import type { SlideData, SlideElement } from '../slideTypes';
+import type { HeaderFooterSettings, PresentationData, SlideData, SlideElement } from '../slideTypes';
 
 export function foldSlide(value: string): string {
   return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().trim();
+}
+
+export function headerFooterScopes(presentation: PresentationData): HeaderFooterSettings[] {
+  if (!presentation.slides.length) return [presentation.headerFooter ?? {}];
+  return [...new Set(presentation.slides.map((slide) => slide.headerFooter ?? presentation.headerFooter))].map((settings) => settings ?? {});
+}
+
+export function bestFooterMatch(presentation: PresentationData, wanted: string, needNumber = true) {
+  const master = presentation.slideMaster;
+  const matches = headerFooterScopes(presentation).map((settings) => {
+    const footerText = (settings.showFooter ? settings.footerText : master?.enabled ? master.footerText : settings.footerText ?? master?.footerText) ?? '';
+    return {
+      footerText,
+      footerOk: foldSlide(footerText).includes(foldSlide(wanted)),
+      numberOk: !needNumber || Boolean(settings.showSlideNumber || (master?.enabled && master.showSlideNumber)),
+    };
+  });
+  const score = (match: (typeof matches)[number]) => Number(match.footerOk) + Number(match.numberOk);
+  return matches.reduce((best, match) => (score(match) > score(best) ? match : best));
 }
 
 export function slideText(slide: SlideData): string {

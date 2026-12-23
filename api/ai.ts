@@ -4,6 +4,7 @@ import { AI_DAILY_LIMIT, reserveAiQuota } from './_shared/aiQuota.js';
 import { providerStream } from './_shared/providerStream.js';
 import { clientIp } from './_shared/clientIp.js';
 import { runProvider } from './_shared/run.js';
+import { isKeyServiceFailure } from './_shared/tokenFailure.js';
 import { getFirestoreAccessToken, type ServiceAccountBindings } from './_shared/serviceAccount.js';
 
 const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'minh-spark-office';
@@ -29,7 +30,8 @@ async function verifyUser(request: Request) {
   try {
     const { payload } = await jwtVerify(token, GOOGLE_KEYS, { issuer: `https://securetoken.google.com/${PROJECT_ID}`, audience: PROJECT_ID });
     return typeof payload.sub === 'string' && payload.sub ? { uid: payload.sub, token } : null;
-  } catch {
+  } catch (error) {
+    if (isKeyServiceFailure(error)) throw error;
     return null;
   }
 }
@@ -72,7 +74,12 @@ export function OPTIONS(request: Request) {
 }
 
 export async function POST(request: Request, bindings?: ServiceAccountBindings) {
-  const user = await verifyUser(request);
+  let user: Awaited<ReturnType<typeof verifyUser>>;
+  try {
+    user = await verifyUser(request);
+  } catch {
+    return fail(request, 503, 'Chưa xác thực được tài khoản. Vui lòng thử lại sau ít phút.', 'auth-unavailable');
+  }
   if (!user) return fail(request, 401, 'Hãy đăng nhập Google để dùng add-in bằng hạn mức của Office 23.', 'auth');
   const declared = Number(request.headers.get('content-length') ?? 0);
   if (declared > MAX_BODY_BYTES) return fail(request, 413, 'Nội dung gửi đi quá lớn cho chế độ dùng chung. Nhập API key riêng để gửi tài liệu lớn.', 'too-large');

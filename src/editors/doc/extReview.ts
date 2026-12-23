@@ -4,7 +4,7 @@ import { Plugin, PluginKey, type Transaction } from '@tiptap/pm/state';
 import { AddMarkStep, RemoveMarkStep } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { AuthorityList, formatNote, getRefs } from './extensionsExtra';
-import { getPagination, pageAtPos } from './pagination';
+import { getPagination, pageLabelAtPos } from './pagination';
 import { FormatChangeMark } from './trackChanges';
 import { FLATTEN_EXTRA } from './docFlattenExtra';
 import { NODE_EDITORS } from './nodeEditors';
@@ -109,7 +109,7 @@ function noteDecorations(editor: Editor, doc: PMNode) {
     foot += 1;
     let number = foot + settings.start - 1;
     if (settings.restart === 'page' && refs) {
-      const page = pageAtPos(editor, pos);
+      const page = pageLabelAtPos(editor, pos);
       const next = (perPage.get(page) ?? 0) + 1;
       perPage.set(page, next);
       number = next;

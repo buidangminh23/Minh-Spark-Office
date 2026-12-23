@@ -43,7 +43,7 @@ export const looksLikeDisplayMath = (content: string): boolean => {
   return MATH_HINT.test(trimmed) || /[A-Za-z]/.test(trimmed);
 };
 
-export const symbolForCommand = (command: string): string | null => MATH_SYMBOL_COMMANDS[command] ?? null;
+export const symbolForCommand = (command: string): string | null => (Object.hasOwn(MATH_SYMBOL_COMMANDS, command) ? MATH_SYMBOL_COMMANDS[command] : null);
 
 export const SYMBOL_TRIGGER = /\\([A-Za-z]+)\s$/;
 

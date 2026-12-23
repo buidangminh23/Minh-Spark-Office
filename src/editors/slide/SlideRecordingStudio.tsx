@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Camera, CameraOff, Maximize2, Mic, MicOff, Minimize2, Pause, Play, Square } from 'lucide-react';
 import {
-  PresentationRecorder, cornerRect, formatDuration, listMediaDevices, openCameraStream, recordingSupport, type CameraCorner, type CameraShape,
+  PresentationRecorder, cornerRect, formatDuration, listMediaDevices, mediaErrorText, openCameraStream, recordingSupport, resolveDeviceChoice, type CameraCorner, type CameraShape,
   type MediaDeviceChoice, type RecorderSetup,
 } from '../../lib/slideRecorder';
 import { Dialog, Field } from './ribbonParts';
@@ -86,8 +86,20 @@ export function RecordSetupDialog({ title, onCancel, onStart }: SetupProps) {
           setMics(devices.mics);
         }
       })
-      .catch(() => {
-        if (!cancelled) setError('Chưa được cấp quyền camera/micro. Bấm biểu tượng ổ khóa trên thanh địa chỉ để cho phép.');
+      .catch(async (error: unknown) => {
+        const devices = await listMediaDevices().catch(() => ({ cameras: [], mics: [] }));
+        if (cancelled) return;
+        setCameras(devices.cameras);
+        setMics(devices.mics);
+        const denied = error instanceof Error && error.name === 'NotAllowedError';
+        const nextCamera = resolveDeviceChoice(cameraId, devices.cameras);
+        const nextMic = resolveDeviceChoice(micId, devices.mics);
+        if (!denied && (nextCamera !== cameraId || nextMic !== micId)) {
+          setCameraId(nextCamera);
+          setMicId(nextMic);
+          if (nextCamera !== null || nextMic !== null) return;
+        }
+        setError(mediaErrorText(error, 'Chưa được cấp quyền camera/micro. Bấm biểu tượng ổ khóa trên thanh địa chỉ để cho phép.'));
       });
     return () => {
       cancelled = true;
@@ -172,11 +184,10 @@ interface OverlayProps {
   recorder: PresentationRecorder;
   preview: MediaStream | null;
   prefs: RecordingPrefs;
-  onStarted: () => void;
   onStop: () => void;
 }
 
-export function RecordingOverlay({ recorder, preview, prefs, onStarted, onStop }: OverlayProps) {
+export function RecordingOverlay({ recorder, preview, prefs, onStop }: OverlayProps) {
   const [countdown, setCountdown] = useState(COUNTDOWN_SECONDS);
   const [minimized, setMinimized] = useState(false);
   const [corner, setCorner] = useState<CameraCorner>(prefs.corner);
@@ -202,7 +213,7 @@ export function RecordingOverlay({ recorder, preview, prefs, onStarted, onStop }
       videoRef.current.srcObject = preview;
       void videoRef.current.play().catch(() => undefined);
     }
-  }, [preview, minimized]);
+  }, [preview, minimized, cameraOff]);
 
   const currentRect = useCallback(() => {
     if (!hasCamera) return null;
@@ -221,7 +232,6 @@ export function RecordingOverlay({ recorder, preview, prefs, onStarted, onStop }
       if (countdown === 1) {
         try {
           recorder.start();
-          onStarted();
         } catch {
           onStop();
         }
@@ -229,7 +239,7 @@ export function RecordingOverlay({ recorder, preview, prefs, onStarted, onStop }
       setCountdown((v) => v - 1);
     }, 1000);
     return () => clearTimeout(timer);
-  }, [countdown, recorder, onStarted, onStop]);
+  }, [countdown, recorder, onStop]);
 
   useEffect(() => {
     if (countdown > 0) return;

@@ -1,6 +1,8 @@
 import { useMemo, useState, type KeyboardEvent } from 'react';
 import { FilePlus2, Pencil, Play, Save, Trash2 } from 'lucide-react';
 import { ProDialog } from './SheetProModals';
+import { createDraftStore } from './dialogDrafts';
+import { tabFrameId } from '../../lib/documentTabs';
 import { defaultAttributes, type VbaModuleData } from '../../lib/vbaProject';
 import { listProcedures, runnableMacros } from './vba/vbaInterpreter';
 
@@ -26,9 +28,14 @@ const nextModuleName = (modules: VbaModuleData[]) => {
 const renameAttributes = (attributes: string[], name: string) =>
   attributes.map((line) => (/^\s*Attribute\s+VB_Name\s*=/i.test(line) ? `Attribute VB_Name = "${name}"` : line));
 
+const vbaDrafts = createDraftStore<VbaModuleData[]>();
+
+const draftKeyFor = (explicit: string | undefined, modules: VbaModuleData[]) => explicit ?? tabFrameId() ?? (modules.length ? JSON.stringify(modules) : null);
+
 export function VbaEditorModal({
   modules: initialModules,
   initialModule,
+  draftKey: explicitDraftKey,
   output,
   onSave,
   onRun,
@@ -37,13 +44,15 @@ export function VbaEditorModal({
 }: {
   modules: VbaModuleData[];
   initialModule?: string;
+  draftKey?: string;
   output: string[];
   onSave: (modules: VbaModuleData[]) => void;
   onRun: (macroId: string, modules: VbaModuleData[]) => void;
   onClearOutput: () => void;
   onClose: () => void;
 }) {
-  const [modules, setModules] = useState<VbaModuleData[]>(() => (initialModules.length ? initialModules : [newStandardModule('Module1')]));
+  const draftKey = draftKeyFor(explicitDraftKey, initialModules);
+  const [modules, setModules] = useState<VbaModuleData[]>(() => vbaDrafts.read(draftKey, initialModules) ?? (initialModules.length ? initialModules : [newStandardModule('Module1')]));
   const [selected, setSelected] = useState(() => initialModule ?? initialModules.find((module) => module.kind === 'standard')?.name ?? initialModules[0]?.name ?? 'Module1');
   const [renaming, setRenaming] = useState<string | null>(null);
   const current = modules.find((module) => module.name === selected) ?? modules[0];
@@ -54,7 +63,12 @@ export function VbaEditorModal({
   const runTarget = macros.find((proc) => `${proc.module}.${proc.name}` === macroId) ?? macros.find((proc) => proc.module === current?.name) ?? macros[0];
   const isDirty = JSON.stringify(modules) !== JSON.stringify(initialModules);
 
-  const updateCode = (code: string) => setModules((previous) => previous.map((module) => (module.name === current.name ? { ...module, code } : module)));
+  const changeModules = (next: VbaModuleData[]) => {
+    vbaDrafts.write(draftKey, initialModules, next);
+    setModules(next);
+  };
+
+  const updateCode = (code: string) => changeModules(modules.map((module) => (module.name === current.name ? { ...module, code } : module)));
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Tab') return;
@@ -68,14 +82,14 @@ export function VbaEditorModal({
 
   const addModule = () => {
     const name = nextModuleName(modules);
-    setModules((previous) => [...previous, newStandardModule(name)]);
+    changeModules([...modules, newStandardModule(name)]);
     setSelected(name);
   };
 
   const removeModule = () => {
     if (!current || current.kind === 'document') return;
     const rest = modules.filter((module) => module.name !== current.name);
-    setModules(rest);
+    changeModules(rest);
     setSelected(rest[0]?.name ?? '');
   };
 
@@ -84,7 +98,7 @@ export function VbaEditorModal({
     const clean = name.trim();
     if (!current || clean === current.name || !IDENTIFIER.test(clean)) return;
     if (modules.some((module) => module.name.toLowerCase() === clean.toLowerCase())) return;
-    setModules((previous) => previous.map((module) => (module.name === current.name ? { ...module, name: clean, attributes: renameAttributes(module.attributes, clean) } : module)));
+    changeModules(modules.map((module) => (module.name === current.name ? { ...module, name: clean, attributes: renameAttributes(module.attributes, clean) } : module)));
     setSelected(clean);
   };
 
@@ -97,10 +111,17 @@ export function VbaEditorModal({
       actions={
         <>
           <button className="btn" onClick={onClose}>Đóng</button>
-          <button className="btn" disabled={!isDirty} onClick={() => onSave(modules)}>
+          <button className="btn" disabled={!isDirty} onClick={() => {
+            vbaDrafts.clear(draftKey);
+            onSave(modules);
+          }}>
             <Save size={14} /> <span>Lưu mã</span>
           </button>
-          <button className="btn btn-sheet" disabled={!runTarget || errors.length > 0} onClick={() => runTarget && onRun(`${runTarget.module}.${runTarget.name}`, modules)}>
+          <button className="btn btn-sheet" disabled={!runTarget || errors.length > 0} onClick={() => {
+            if (!runTarget) return;
+            vbaDrafts.clear(draftKey);
+            onRun(`${runTarget.module}.${runTarget.name}`, modules);
+          }}>
             <Play size={14} /> <span>Lưu và chạy</span>
           </button>
         </>
@@ -129,7 +150,9 @@ export function VbaEditorModal({
                 onBlur={(e) => commitRename(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') commitRename(e.currentTarget.value);
-                  if (e.key === 'Escape') setRenaming(null);
+                  if (e.key !== 'Escape') return;
+                  e.preventDefault();
+                  setRenaming(null);
                 }}
               />
             ) : (

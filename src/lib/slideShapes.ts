@@ -1,3 +1,5 @@
+import type { ShapeGeometry, ShapeGeometryPath, SlideElement } from './slideTypes';
+
 export type ShapeCategory =
   | 'lines'
   | 'rectangles'
@@ -278,6 +280,8 @@ export function shapeLabel(id: string | undefined): string {
   return id === 'custom' ? 'Hình tự do' : getShapeDef(id).label;
 }
 
+export const exactShapeFromPrst = (prst: string | undefined): string | undefined => (prst ? SHAPE_BY_PRST.get(prst) : undefined);
+
 export function shapeFromPrst(prst: string | undefined): string {
   if (!prst) return 'rectangle';
   return SHAPE_BY_PRST.get(prst) ?? PRST_ALIASES[prst] ?? 'rectangle';
@@ -306,4 +310,47 @@ export function parseSimplePath(d: string): PathCommand[] {
     commands.push({ type, points });
   }
   return commands;
+}
+
+export interface ShapeDrawing {
+  paths: (ShapeGeometryPath & { hint?: boolean })[];
+  evenOdd: boolean;
+}
+
+export function activeGeometry(el: Pick<SlideElement, 'geometry' | 'shapeType'>): ShapeGeometry | undefined {
+  return el.geometry?.paths?.length && el.geometry.shapeType === el.shapeType ? el.geometry : undefined;
+}
+
+export function shapeDrawing(el: Pick<SlideElement, 'geometry' | 'shapeType' | 'customPath'>): ShapeDrawing {
+  const geometry = activeGeometry(el);
+  if (geometry) return { paths: geometry.paths, evenOdd: true };
+  if (el.shapeType === 'custom' && el.customPath) return { paths: [{ d: el.customPath }], evenOdd: true };
+  const def = getShapeDef(el.shapeType);
+  return {
+    paths: [{ d: def.d }, ...(def.detail ? [{ d: def.detail, tone: 'none' as const, hint: true }] : [])],
+    evenOdd: Boolean(def.evenOdd),
+  };
+}
+
+export const TONE_OVERLAYS: Partial<Record<NonNullable<ShapeGeometryPath['tone']>, string>> = {
+  lighten: 'rgba(255, 255, 255, 0.4)',
+  lightenLess: 'rgba(255, 255, 255, 0.2)',
+  darken: 'rgba(0, 0, 0, 0.4)',
+  darkenLess: 'rgba(0, 0, 0, 0.2)',
+};
+
+export const isFilledPath = (path: ShapeGeometryPath): boolean => path.tone !== 'none' && path.tone !== 'stroke';
+
+export function shapeMaskUrl({ paths, evenOdd }: ShapeDrawing): string {
+  const rule = evenOdd ? 'evenodd' : 'nonzero';
+  const body = paths.filter(isFilledPath).map(({ d }) => `<path d="${d.replace(/[^MLHVCSQTAZ\d\s.,e+-]/gi, '')}" fill-rule="${rule}"/>`).join('');
+  return `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none">${body}</svg>`)}")`;
+}
+
+export function shapeTextInset(el: Pick<SlideElement, 'geometry' | 'shapeType' | 'flipH' | 'flipV'>): string | undefined {
+  const text = activeGeometry(el)?.text;
+  if (!text) return undefined;
+  const [top, bottom] = el.flipV ? [text.bottom, text.top] : [text.top, text.bottom];
+  const [left, right] = el.flipH ? [text.right, text.left] : [text.left, text.right];
+  return `${top}% ${right}% ${bottom}% ${left}%`;
 }

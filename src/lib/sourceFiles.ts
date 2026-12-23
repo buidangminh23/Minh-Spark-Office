@@ -52,3 +52,8 @@ export async function removeSourceFile(id: string): Promise<void> {
     return;
   }
 }
+
+export async function copySourceFile(from: string, to: string): Promise<void> {
+  const source = await loadSourceFile(from);
+  if (source) await saveSourceFile(to, source);
+}

@@ -115,7 +115,7 @@ function inkPoints(image: GrayImage): { xs: Float32Array; ys: Float32Array; leng
   const xs: number[] = [];
   const ys: number[] = [];
   for (let y = 0; y < image.height; y += step) {
-    for (let x = 0; x < image.width; x += step) if (image.data[y * image.width + x] < threshold) { xs.push(x / step); ys.push(y / step); }
+    for (let x = 0; x < image.width; x += step) if (image.data[y * image.width + x] <= threshold) { xs.push(x / step); ys.push(y / step); }
   }
   const stride = Math.max(1, Math.ceil(xs.length / MAX_INK_POINTS));
   const length = Math.ceil(xs.length / stride);

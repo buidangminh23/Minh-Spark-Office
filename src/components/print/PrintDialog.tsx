@@ -9,7 +9,7 @@ import { directPrinting, loadChoice, printerNotes, resolveChoice, saveChoice, sa
 import { OptionCard, type CardOption } from './OptionCard';
 import { CmField } from './MarginGallery';
 import { MarginControls } from './PrintLayoutControls';
-import { PAGES_PER_SHEET, composePages, duplexSide, expandCopies, filterParity, physicalSheets, type PagesPerSheet, type PrintRun } from './printOutput';
+import { PAGES_PER_SHEET, composePages, duplexSide, expandCopies, filterParity, pairsDuplexCopies, physicalSheets, type PagesPerSheet, type PrintRun } from './printOutput';
 import { planSheets, selectSheets } from './printPages';
 import { OutputPageView, PrintPortal } from './PrintSheetView';
 import { loadSettings, saveSettings, type PrintSettings, type PrintSource } from './printTypes';
@@ -148,7 +148,8 @@ export function PrintDialog({ source, onClose, extraOptions, cards, autoNotes, i
   const selected = useMemo(() => filterParity(selectSheets(plan, settings, source.currentItem), settings.parity), [plan, settings, source.currentItem]);
   const outputs = useMemo(() => (plan.sheets.length ? composePages(plan.sheets, selected, settings.pagesPerSheet) : []), [plan.sheets, selected, settings.pagesPerSheet]);
   const manual = settings.sides === 'manual' && target.kind !== 'pdf';
-  const fullRun = useMemo(() => expandCopies(outputs, settings.copies, settings.collate || manual, manual), [outputs, settings.copies, settings.collate, manual]);
+  const duplexPairs = pairsDuplexCopies(settings.sides, target.kind);
+  const fullRun = useMemo(() => expandCopies(outputs, settings.copies, settings.collate || manual, manual, duplexPairs), [outputs, settings.copies, settings.collate, manual, duplexPairs]);
   const run: PrintRun = useMemo(() => (step === 'all' ? fullRun : duplexSide(fullRun, step, settings.reverseBack)), [fullRun, step, settings.reverseBack]);
   const ctx = useMemo(() => ({ sheets: plan.sheets, source, settings, total: plan.sheets.length }), [plan.sheets, source, settings]);
 
@@ -266,7 +267,7 @@ export function PrintDialog({ source, onClose, extraOptions, cards, autoNotes, i
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement;
-      if (event.key === 'Escape' && !typing) { event.preventDefault(); if (!latest.current.locked) latest.current.onClose(); }
+      if (event.key === 'Escape' && !typing && !document.querySelector('.mp-card-list')) { event.preventDefault(); if (!latest.current.locked) latest.current.onClose(); }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') { event.preventDefault(); startPrint(); }
       if (!typing && event.key === 'PageDown') scrollToPage(Math.min(outputs.length - 1, current + 1));
       if (!typing && event.key === 'PageUp') scrollToPage(Math.max(0, current - 1));

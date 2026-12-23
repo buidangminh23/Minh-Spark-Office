@@ -114,7 +114,7 @@ function toInvite(snapshot: DocumentSnapshot<DocumentData>): TeamInvite | null {
   };
 }
 
-function toItem(snapshot: QueryDocumentSnapshot<DocumentData> | DocumentSnapshot<DocumentData>): TeamItem | null {
+export function toItem(snapshot: QueryDocumentSnapshot<DocumentData> | DocumentSnapshot<DocumentData>): TeamItem | null {
   const data = snapshot.data();
   const teamId = snapshot.ref.parent.parent?.id;
   if (!data || !teamId) return null;
@@ -123,7 +123,7 @@ function toItem(snapshot: QueryDocumentSnapshot<DocumentData> | DocumentSnapshot
     teamId,
     type: data.type === 'document' ? 'document' : 'template',
     name: text(data.name, 200),
-    kind: data.kind === 'sheet' || data.kind === 'slide' ? data.kind : 'doc',
+    kind: data.kind === 'sheet' || data.kind === 'slide' || data.kind === 'pdf' ? data.kind : 'doc',
     description: text(data.description, 1000),
     category: text(data.category, 60),
     authorUid: text(data.authorUid, 128),
@@ -363,17 +363,9 @@ export function createTeamStore(db: Firestore, user: TeamUser) {
   });
 
   const updateItemInfo = async (item: TeamItem, patch: Partial<Pick<TeamItem, 'name' | 'description' | 'category'>>) => {
+    const { name, description, category, updatedAt, updatedBy, updatedByName } = itemFields(item, patch);
     const batch = writeBatch(db);
-    batch.set(itemRef(item.teamId, item.id), {
-      ...itemFields(item, patch),
-      revision: item.revision,
-      chunkCount: item.chunkCount,
-      compressedBytes: item.compressedBytes,
-      uncompressedBytes: item.uncompressedBytes,
-      sha256: item.sha256,
-      preview: item.preview,
-      size: item.size,
-    });
+    batch.update(itemRef(item.teamId, item.id), { name, description, category, updatedAt, updatedBy, updatedByName });
     await batch.commit();
   };
 
@@ -409,9 +401,11 @@ export function createTeamStore(db: Firestore, user: TeamUser) {
     for (const name of ['live', 'liveChunks', 'peers', 'signals']) {
       const rest = await getDocs(collection(db, 'teams', item.teamId, 'items', item.id, name)).catch(() => null);
       if (!rest?.size) continue;
-      const batch = writeBatch(db);
-      rest.docs.slice(0, BATCH_LIMIT).forEach((entry) => batch.delete(entry.ref));
-      await batch.commit().catch(() => undefined);
+      for (let start = 0; start < rest.docs.length; start += BATCH_LIMIT) {
+        const batch = writeBatch(db);
+        rest.docs.slice(start, start + BATCH_LIMIT).forEach((entry) => batch.delete(entry.ref));
+        await batch.commit().catch(() => undefined);
+      }
     }
   };
 

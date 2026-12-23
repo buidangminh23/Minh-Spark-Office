@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileSpreadsheet, RefreshCw } from 'lucide-react';
 import { ProDialog } from '../SheetProModals';
+import { marketTimeText, refreshedSelection } from './bizHelpers';
 import { isDesktop } from '../../../lib/desktop';
 import type { MarketCategory, MarketQuote, MarketSnapshot } from '../../../../api/_shared/market';
 
@@ -19,11 +20,7 @@ const readStocks = () => {
 };
 
 const signed = (n: number | null, suffix = '') => (n === null ? '' : `${n > 0 ? '+' : ''}${n.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}${suffix}`);
-const asOfText = (q: MarketQuote) => {
-  if (!q.asOf) return '';
-  const d = new Date(q.asOf);
-  return Number.isNaN(d.getTime()) ? q.asOf : d.toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });
-};
+const asOfText = (q: MarketQuote) => marketTimeText(q.asOf);
 
 export function MarketQuotesModal({
   onExportQuotes,
@@ -39,24 +36,33 @@ export function MarketQuotesModal({
   const [category, setCategory] = useState<'all' | MarketCategory>('all');
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
+  const loadId = useRef(0);
+  const quoteIds = useRef<string[]>([]);
+
   const load = useCallback(async (symbols: string) => {
+    const id = ++loadId.current;
     setLoading(true);
     setFailure('');
     try {
       const response = await fetch(`${API_URL}?stocks=${encodeURIComponent(symbols)}`, { cache: 'no-store' });
       const body = (await response.json()) as MarketSnapshot;
       if (!body.quotes?.length) throw new Error(body.errors?.map((e) => `${e.source}: ${e.message}`).join('; ') || `HTTP ${response.status}`);
+      if (id !== loadId.current) return;
+      const previousIds = quoteIds.current;
+      const nextIds = body.quotes.map((q) => q.id);
+      quoteIds.current = nextIds;
       setSnapshot(body);
-      setSelected(new Set(body.quotes.map((q) => q.id)));
+      setSelected((previous) => refreshedSelection(previousIds, previous, nextIds));
       try {
         localStorage.setItem(STOCKS_KEY, symbols);
       } catch {
         return;
       }
     } catch (error) {
+      if (id !== loadId.current) return;
       setFailure(`Chưa lấy được dữ liệu thị trường. ${error instanceof Error ? error.message : ''} Kiểm tra kết nối mạng rồi bấm Cập nhật.`);
     } finally {
-      setLoading(false);
+      if (id === loadId.current) setLoading(false);
     }
   }, []);
 

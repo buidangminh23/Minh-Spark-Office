@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import JSZip from 'jszip';
 import { buildPptxFile, textRuns, transitionXml } from '../src/lib/pptxExport.ts';
-import { customGeometryPath, importFromPptx, importPptxDetailed } from '../src/lib/pptxImport.ts';
+import { importFromPptx, importPptxDetailed } from '../src/lib/pptxImport.ts';
+import { customGeometry } from '../src/lib/shapeGeometry.ts';
 import { parseXml, descendants } from '../src/lib/miniXml.ts';
 import type { PresentationData, SlideElement } from '../src/lib/slideTypes.ts';
 import { applyPatch } from '../src/lib/slideArrange.ts';
@@ -238,7 +239,7 @@ test('group shapes, placeholders, theme colours and hand-written slide xml are r
   near(ellipse.width, 12.5);
   near(ellipse.height, 12.5);
   assert.equal(ellipse.fill?.toUpperCase(), '#336699');
-  assert.equal(ellipse.stroke?.toUpperCase(), '#1A334D');
+  assert.equal(ellipse.stroke?.toUpperCase(), '#23496F');
   assert.equal(ellipse.flipH, true);
   assert.equal(ellipse.text, 'Tròn');
   assert.equal(ellipse.color?.toUpperCase(), '#FFFFFF');
@@ -256,7 +257,7 @@ test('group shapes, placeholders, theme colours and hand-written slide xml are r
 
 test('custom geometry arcs become bezier curves', () => {
   const xml = parseXml('<a:custGeom><a:pathLst><a:path w="200" h="100"><a:moveTo><a:pt x="0" y="50"/></a:moveTo><a:arcTo wR="100" hR="50" stAng="10800000" swAng="10800000"/><a:lnTo><a:pt x="100" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>');
-  const d = customGeometryPath(descendants(xml, 'a:custGeom')[0]);
+  const d = customGeometry(descendants(xml, 'a:custGeom')[0], 200, 100)?.paths[0].d;
   assert.ok(d);
   assert.match(d, /^M0 50C/);
   assert.match(d, /100 50L50 100Z$/);
@@ -290,7 +291,7 @@ test('bullet lines export as real bullets and transitions as valid slide xml', (
 
   assert.equal(transitionXml({ type: 'none', duration: 0.5 }), '');
   assert.equal(transitionXml({ type: 'push', duration: 0.5, direction: 'from-right' }), '<p:transition spd="fast"><p:push dir="l"/></p:transition>');
-  assert.match(transitionXml({ type: 'origami', duration: 1.2 }), /^<p:transition spd="slow"><p:fade\/><\/p:transition>$/);
+  assert.match(transitionXml({ type: 'origami', duration: 1.2 }), /<p15:prstTrans prst="origami"\/>[\s\S]*<mc:Fallback><p:transition spd="slow"><p:fade\/><\/p:transition><\/mc:Fallback>/);
   const extended = transitionXml({ type: 'honeycomb', duration: 2, advanceOnClick: false });
   assert.match(extended, /<mc:Choice[^>]*Requires="p14"><p:transition spd="slow" advClick="0" p14:dur="2000"><p14:honeycomb\/>/);
   assert.match(extended, /<mc:Fallback><p:transition[^>]*><p:fade\/><\/p:transition><\/mc:Fallback>/);

@@ -1,5 +1,6 @@
 import { checkNativeFile, nativeOutputMime } from './officeNativeFormats';
 
+const START_STALL_LIMITS = [20_000, 45_000, 0];
 const assetRoot = '/layout-engine/2.3.1/';
 const token = location.hash.slice(1);
 const status = document.querySelector<HTMLElement>('#status')!;
@@ -15,6 +16,8 @@ async function unpack(name: string, type: string, signal: AbortSignal) {
     ? await new Response(asset.stream().pipeThrough(new DecompressionStream('gzip'))).blob() : asset;
   return URL.createObjectURL(new Blob([bytes], { type }));
 }
+
+class EngineStalledError extends Error {}
 
 function start() {
   const channel = new BroadcastChannel(`office-layout-${token}`);
@@ -43,15 +46,22 @@ function start() {
     if (Date.now() - lastPing > 120_000) stop();
   }, 15_000);
   window.addEventListener('pagehide', stop, { once: true });
-  function request(type: string, fields: Record<string, unknown>, response: string): Promise<Uint8Array<ArrayBuffer> | undefined> {
+  function request(type: string, fields: Record<string, unknown>, response: string, stallLimit = 0): Promise<Uint8Array<ArrayBuffer> | undefined> {
     const engine = worker!;
     return new Promise((resolve, reject) => {
+      let stall: number | undefined;
+      const watch = () => {
+        clearTimeout(stall);
+        if (stallLimit) stall = window.setTimeout(() => { cleanup(); reject(new EngineStalledError()); }, stallLimit);
+      };
       const cleanup = () => {
+        clearTimeout(stall);
         engine.removeEventListener('message', message);
         engine.removeEventListener('error', failure);
       };
       const failure = () => { cleanup(); reject(new Error('Bộ giữ bố cục gặp lỗi khi đọc tài liệu.')); };
       const message = ({ data }: MessageEvent) => {
+        watch();
         if (data.id !== active) return;
         if (data.type === 'progress' && typeof data.progress?.percent === 'number') {
           progress.max = 100;
@@ -62,6 +72,7 @@ function start() {
       };
       engine.addEventListener('message', message);
       engine.addEventListener('error', failure);
+      watch();
       engine.postMessage({ type, id: active, ...fields });
     });
   }
@@ -82,14 +93,18 @@ function start() {
       assetUrl('soffice.wasm.gz', 'application/wasm'), assetUrl('soffice.data.gz', 'application/octet-stream'),
       location.hostname === 'tauri.localhost' ? assetUrl('soffice.js', 'text/javascript') : url('soffice.js?threads=16'),
     ]);
-    worker = new Worker(url('browser.worker.global.js?formats=3'));
-    try {
-      await request('init', { sofficeJs: script, sofficeWorkerJs: url('soffice.worker.js'), sofficeWasm: wasm, sofficeData: data }, 'ready');
-    } catch (error) {
-      worker.terminate();
-      worker = undefined;
-      urls.splice(0).forEach(URL.revokeObjectURL);
-      throw error;
+    for (const [attempt, stallLimit] of START_STALL_LIMITS.entries()) {
+      worker = new Worker(url('browser.worker.global.js?formats=4'));
+      try {
+        await request('init', { sofficeJs: script, sofficeWorkerJs: url('soffice.worker.js'), sofficeWasm: wasm, sofficeData: data }, 'ready', stallLimit);
+        return;
+      } catch (error) {
+        worker.terminate();
+        worker = undefined;
+        if (error instanceof EngineStalledError && attempt < START_STALL_LIMITS.length - 1 && !disposed) continue;
+        urls.splice(0).forEach(URL.revokeObjectURL);
+        throw error;
+      }
     }
   }
   channel.onmessage = async ({ data }) => {
@@ -107,10 +122,26 @@ function start() {
       if (!['pdf', 'docx', 'doc', 'dot', 'odt', 'fodt', 'rtf', 'xlsx', 'xls', 'xlt', 'ods', 'fods', 'pptx', 'ppt', 'pps', 'pot', 'odp', 'fodp'].includes(outputFormat)) throw new Error('Định dạng đầu ra chưa được hỗ trợ.');
       notify(outputFormat === 'pdf' ? 'Đang dàn trang theo bố cục in…' : 'Đang chuyển sang ' + outputFormat.toUpperCase() + '…');
       const binaryFormat = ({ dot: 'doc', xlt: 'xls', pps: 'ppt' } as Record<string, string>)[outputFormat] ?? outputFormat;
-      let bytes = await request('convert', { inputData: new Uint8Array(await file.arrayBuffer()), inputExt: file.name.split('.').pop()?.toLowerCase(), outputFormat: binaryFormat }, 'result');
+      const sourceExt = file.name.split('.').pop()?.toLowerCase() ?? '';
+      let source: Uint8Array = new Uint8Array(await file.arrayBuffer());
+      if (binaryFormat === 'doc' && ['docx', 'docm', 'dotx', 'dotm', 'rtf'].includes(sourceExt)) {
+        const { unframeHeadersAndFooters, unframeRtfHeaders } = await import('./docxHeaderFrames');
+        source = sourceExt === 'rtf' ? unframeRtfHeaders(source) : await unframeHeadersAndFooters(source) ?? source;
+      }
+      const written = source;
+      if (outputFormat === 'rtf' && /^do[ct][xm]$/.test(sourceExt)) source = await (await import('./docShapeTypes')).useWrittenVml(source).catch(() => source);
+      if (/^f?od[tsp]$/.test(sourceExt)) {
+        const { keepWrittenOdfColors } = await import('./odfShapeRepair');
+        source = await keepWrittenOdfColors(source, sourceExt).catch(() => source);
+      }
+      if (/^xl[st]$/.test(sourceExt)) source = await (await import('./xlsEngineSource')).localizeXls(source, !/^(?:xls|xlsx|ods|fods)$/.test(binaryFormat)).catch(() => source);
+      let bytes = await request('convert', { inputData: source, inputExt: sourceExt, outputFormat: binaryFormat }, 'result');
       if (!bytes?.byteLength || bytes.byteLength > 200 * 1024 * 1024) throw new Error('Bộ chuyển đổi chưa tạo được tệp trong giới hạn 200 MB.');
+      if (binaryFormat === 'doc' && /^do[ct][xm]$/.test(sourceExt)) bytes = await (await import('./docShapeTypes')).keepNativeDocShapes(bytes, source).catch(() => bytes!);
+      if (outputFormat === 'rtf' && /^do[ct][xm]$/.test(sourceExt)) bytes = await (await import('./docShapeTypes')).keepNativeRtfShapes(bytes, written).catch(() => bytes!);
       if (outputFormat === 'dot' || outputFormat === 'xlt') bytes = await (await import('./legacyOfficeTemplates')).createLegacyTemplate(bytes, outputFormat);
       if (outputFormat === 'xlsx') bytes = await (await import('./xlsxEngineRepair')).repairEngineXlsx(bytes);
+      if (['odt', 'fodt', 'odp', 'fodp'].includes(outputFormat)) bytes = await (await import('./odfShapeRepair')).repairEngineOdf(bytes, outputFormat);
       const blob = new Blob([bytes], { type: nativeOutputMime(outputFormat) });
       await checkNativeFile(await blob.arrayBuffer(), outputFormat);
       channel.postMessage({ type: 'result', id: active, blob });

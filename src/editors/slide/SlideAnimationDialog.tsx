@@ -8,6 +8,8 @@ import type {
   TransitionSound,
 } from '../../lib/slideTypes';
 import { playTransitionSound } from '../../lib/slideAudio';
+import { animationLabel } from '../../lib/slideEffects';
+import { clampNumber } from './slideDialogMath';
 
 interface SlideAnimationDialogProps {
   isOpen: boolean;
@@ -79,8 +81,8 @@ function SlideAnimationDialogBody({
 
   // Timing states
   const [trigger, setTrigger] = useState<AnimationTrigger>(animation.trigger);
-  const [delay, setDelay] = useState<number>(animation.delay);
-  const [duration, setDuration] = useState<number>(animation.duration);
+  const [durationText, setDurationText] = useState<string>(String(animation.duration));
+  const [delayText, setDelayText] = useState<string>(String(animation.delay));
   const [repeat, setRepeat] = useState<number | 'until-next-click' | 'until-end-of-slide'>(
     animation.repeat || 0
   );
@@ -99,8 +101,8 @@ function SlideAnimationDialogBody({
       dimColor: afterAnimation === 'dim' ? dimColor : undefined,
       animateText: element.text ? animateText : undefined,
       trigger,
-      delay,
-      duration,
+      delay: clampNumber(delayText, 0, 60, animation.delay),
+      duration: clampNumber(durationText, 0.1, 60, animation.duration || 0.5),
       repeat,
       autoReverse,
       triggerElementId: triggerElementId || undefined,
@@ -128,7 +130,7 @@ function SlideAnimationDialogBody({
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <Sparkles size={16} color="#D83B01" />
             <span style={{ fontWeight: 700, fontSize: '13px' }}>
-              Tùy chọn Hoạt hình: {animation.type.toUpperCase()}
+              Tùy chọn Hoạt hình: {animationLabel(animation.type)}
             </span>
           </div>
           <button className="ppt-dialog-close-btn" onClick={onClose}>
@@ -309,8 +311,8 @@ function SlideAnimationDialogBody({
                     max="60"
                     className="ppt-dialog-input"
                     style={{ width: '90px' }}
-                    value={delay}
-                    onChange={(e) => setDelay(Math.max(0, parseFloat(e.target.value) || 0))}
+                    value={delayText}
+                    onChange={(e) => setDelayText(e.target.value)}
                   />
                   <span style={{ fontSize: '12px', color: '#64748B' }}>giây</span>
                 </div>
@@ -323,14 +325,17 @@ function SlideAnimationDialogBody({
                   <select
                     className="ppt-dialog-select"
                     style={{ width: '180px' }}
-                    value={duration}
-                    onChange={(e) => setDuration(parseFloat(e.target.value))}
+                    value={String(clampNumber(durationText, 0.1, 60, animation.duration || 0.5))}
+                    onChange={(e) => setDurationText(e.target.value)}
                   >
+                    {![0.5, 1, 2, 3, 5].includes(clampNumber(durationText, 0.1, 60, animation.duration || 0.5)) && (
+                      <option value={String(clampNumber(durationText, 0.1, 60, animation.duration || 0.5))}>{clampNumber(durationText, 0.1, 60, animation.duration || 0.5)} giây</option>
+                    )}
                     <option value="0.5">0.5 giây (Rất nhanh)</option>
-                    <option value="1.0">1.0 giây (Nhanh)</option>
-                    <option value="2.0">2.0 giây (Trung bình)</option>
-                    <option value="3.0">3.0 giây (Chậm)</option>
-                    <option value="5.0">5.0 giây (Rất chậm)</option>
+                    <option value="1">1.0 giây (Nhanh)</option>
+                    <option value="2">2.0 giây (Trung bình)</option>
+                    <option value="3">3.0 giây (Chậm)</option>
+                    <option value="5">5.0 giây (Rất chậm)</option>
                   </select>
                   <input
                     type="number"
@@ -339,8 +344,8 @@ function SlideAnimationDialogBody({
                     max="60"
                     className="ppt-dialog-input"
                     style={{ width: '70px' }}
-                    value={duration}
-                    onChange={(e) => setDuration(Math.max(0.1, parseFloat(e.target.value) || 0.5))}
+                    value={durationText}
+                    onChange={(e) => setDurationText(e.target.value)}
                   />
                   <span style={{ fontSize: '12px', color: '#64748B' }}>s</span>
                 </div>
@@ -445,6 +450,7 @@ function SlideAnimationDialogBody({
           <button
             className="ppt-dialog-btn"
             onClick={handleTestSound}
+            disabled={sound === 'none'}
             style={{ marginRight: 'auto', display: 'flex', alignItems: 'center', gap: '4px' }}
           >
             <Play size={14} /> Xem trước

@@ -91,7 +91,10 @@ test('PDF links keep their actual destination after page indices change', async 
   const annotation = page.node.Annots()!.lookup(0, PDFDict);
   assert.equal(annotation.get(PDFName.of('P')), page.ref);
   assert.equal(annotation.lookup(PDFName.of('Dest'), PDFArray).get(0), output.getPage(2).ref);
-  await assert.rejects(splitPdf(bytes, [{ label: '1', pages: [0] }]), /liên kết/);
+  const [alone] = await splitPdf(bytes, [{ label: '1', pages: [0] }]);
+  const aloneDoc = await PDFDocument.load(alone);
+  assert.equal(aloneDoc.getPageCount(), 1);
+  assert.equal(aloneDoc.getPage(0).node.Annots()?.size() ?? 0, 0);
 });
 
 test('PDF assembly rejects document structures it cannot transfer', async () => {
@@ -247,7 +250,7 @@ test('writeProperties stores Vietnamese document properties', async () => {
   assert.equal(properties.title, 'Biên bản nghiệm thu');
   assert.equal(properties.author, 'Bùi Đăng Minh');
   assert.equal(properties.subject, 'Hồ sơ');
-  assert.equal(properties.keywords, 'pdf biên bản');
+  assert.equal(properties.keywords, 'pdf, biên bản');
 });
 
 test('addWatermark stamps Vietnamese text and images on every page', async () => {

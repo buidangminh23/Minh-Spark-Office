@@ -12,7 +12,9 @@ const MAX_PASSES = 4;
 const SCHEDULE_MS = 60;
 
 export type VerticalAlign = 'top' | 'center' | 'justify' | 'bottom';
-export type PaginationConfig = { pageHeight: number; marginTop: number; marginBottom: number; zoom: number; contentWidth: number; verticalAlign?: VerticalAlign };
+export type PaginationConfig = { pageHeight: number; marginTop: number; marginBottom: number; zoom: number; contentWidth: number; verticalAlign?: VerticalAlign; pageNumberStart?: number };
+
+export const pageNumberParity = (start: number | undefined, pageIndex: number) => (((Math.floor(start ?? 1) + pageIndex) % 2) + 2) % 2;
 export type RepeatHeader = { html: string[]; height: number };
 export type PageBreakInfo = { pos: number; height: number; kind: 'block' | 'inline' | 'row'; colspan: number; header?: RepeatHeader };
 export type PageNote = { text: string; number: number };
@@ -39,6 +41,8 @@ const key = new PluginKey<PluginStateValue>('docPagination');
 export const getPagination = (editor: Editor) => (editor.storage as unknown as { pagination: PaginationStorage }).pagination;
 
 export const pageAtPos = (editor: Editor, pos: number) => 1 + getPagination(editor).result.breaks.filter((b) => b.pos <= pos).length;
+
+export const pageLabelAtPos = (editor: Editor, pos: number) => pageAtPos(editor, pos) + Math.floor(getPagination(editor).config?.pageNumberStart ?? 1) - 1;
 
 const LIST_TYPES = new Set(['bulletList', 'orderedList', 'taskList']);
 
@@ -200,7 +204,7 @@ function computeLayout(view: EditorView, config: PaginationConfig, current: Page
     const blockKind: PageBreakInfo['kind'] = unit.kind === 'row' ? 'row' : 'block';
 
     if (unit.force && top() > contentTop(page) + 2) addBreak(unit.breakPos, contentTop(page + 1) - top(), blockKind, unit.colspan);
-    if (unit.parity !== null && (page + 1) % 2 !== unit.parity) addBreak(unit.breakPos, pageSpan, blockKind, unit.colspan);
+    if (unit.parity !== null && pageNumberParity(config.pageNumberStart, page) !== unit.parity) addBreak(unit.breakPos, pageSpan, blockKind, unit.colspan);
 
     const next = units[index + 1];
     const nextEl = next ? view.nodeDOM(next.pos) : null;

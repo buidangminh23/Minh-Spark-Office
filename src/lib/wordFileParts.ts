@@ -277,7 +277,7 @@ async function selectionValidator(pkg: WordPackage) {
   const bookmarks = new Map<string, number>();
   const comments = new Map<string, number[]>();
   for (const [i, part] of pkg.parts.entries()) {
-    for (const el of elements(part, W, '*')) {
+    for (const el of [part, ...elements(part, W, '*')]) {
       if (word(el, 'bookmarkStart')) bookmarks.set(wAttr(el, 'name'), i);
       if (['commentRangeStart', 'commentRangeEnd', 'commentReference'].includes(el.localName)) {
         const id = wAttr(el, 'id');
@@ -290,7 +290,7 @@ async function selectionValidator(pkg: WordPackage) {
         if (wAttr(el, 'fldCharType') === 'end' && fields.length) ranges.push([fields.pop()!, i]);
       }
       const match = /^(bookmark|commentRange|moveFromRange|moveToRange|perm|customXml\w+Range)(Start|End)$/.exec(el.localName);
-      if (!match) continue;
+      if (!match || (el === part && match[1] === 'bookmark')) continue;
       const key = match[1] + ':' + wAttr(el, 'id');
       if (match[2] === 'Start') starts.set(key, i);
       else if (starts.has(key)) ranges.push([starts.get(key)!, i]);

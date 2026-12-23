@@ -2,6 +2,8 @@ import type { CellStyle, CellValue, WorkbookData } from './sheetTypes';
 import { inferDelimitedCell, type DelimitedCell } from './delimitedTable';
 
 export const EXCEL_EPOCH = Date.UTC(1899, 11, 30);
+export const MAX_CELL_TEXT = 32_767;
+export const cellTooLong = (sheet: string, address: string) => new Error(`Ô ${address} của trang “${sheet}” dài hơn 32.767 ký tự, vượt giới hạn của Excel. Hãy chia nhỏ nội dung ô rồi xuất lại.`);
 export const MAX_IMPORT_ROWS = 20000;
 export const MAX_IMPORT_COLS = 500;
 

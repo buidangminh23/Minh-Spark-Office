@@ -69,11 +69,23 @@ export function composePages(sheets: PrintSheet[], indices: number[], perSheet: 
 
 export type PrintRun = (OutputPage | null)[];
 
-export function expandCopies(pages: OutputPage[], copies: number, collate: boolean, padToEven: boolean): PrintRun {
+export function expandCopies(pages: OutputPage[], copies: number, collate: boolean, padToEven: boolean, duplexPairs = false): PrintRun {
   const count = Math.max(1, Math.min(999, Math.floor(copies) || 1));
-  const set: PrintRun = padToEven && pages.length % 2 === 1 ? [...pages, null] : [...pages];
+  const align = padToEven || (duplexPairs && count > 1);
+  const set: PrintRun = align && pages.length % 2 === 1 ? [...pages, null] : [...pages];
   if (collate) return Array.from({ length: count }, () => set).flat();
-  return set.flatMap((page) => Array.from({ length: count }, () => page));
+  if (!duplexPairs) return set.flatMap((page) => Array.from({ length: count }, () => page));
+  const run: PrintRun = [];
+  for (let start = 0; start < set.length; start += 2) {
+    const pair = set.slice(start, start + 2);
+    if (pair.length === 1 && count > 1) pair.push(null);
+    for (let copy = 0; copy < count; copy += 1) run.push(...pair);
+  }
+  return run;
+}
+
+export function pairsDuplexCopies(sides: 'one' | 'manual' | 'auto', target: 'printer' | 'pdf' | 'system'): boolean {
+  return sides === 'auto' && target !== 'pdf';
 }
 
 export function duplexSide(run: PrintRun, side: 'front' | 'back', reverseBack: boolean): PrintRun {

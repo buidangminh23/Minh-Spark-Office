@@ -74,6 +74,25 @@ async function runClaude(instruction: string, text: string, onText: (chunk: stri
   return message.content.map((block) => (block.type === 'text' ? block.text : '')).join('');
 }
 
+type ClaudeSdk = Awaited<ReturnType<typeof loadClaude>>;
+
+export const claudeFailure = (sdk: ClaudeSdk, error: unknown, signal?: AbortSignal): unknown => {
+  if (signal?.aborted || error instanceof sdk.APIUserAbortError) return new DOMException('Đã dừng', 'AbortError');
+  if (error instanceof sdk.AuthenticationError) return new Error('API key Claude không hợp lệ. Mở cài đặt 23 AI để nhập lại.');
+  if (error instanceof sdk.RateLimitError) return new Error('Claude đang giới hạn tốc độ, thử lại sau ít phút.');
+  if (error instanceof sdk.APIConnectionError) return new Error('Không kết nối được tới Claude. Kiểm tra mạng.');
+  if (error instanceof sdk.APIError) return new Error(`Claude báo lỗi ${error.status ?? ''}: ${error.message}`);
+  return error;
+};
+
+async function runClaudeChecked(instruction: string, text: string, onText: (chunk: string) => void, signal: AbortSignal) {
+  try {
+    return await runClaude(instruction, text, onText, signal);
+  } catch (error) {
+    throw claudeFailure(await loadClaude(), error, signal);
+  }
+}
+
 async function runBuiltin(instruction: string, text: string) {
   const model = await builtin('LanguageModel')!.create({ initialPrompts: [{ role: 'system', content: SYSTEM_PROMPT }] });
   return model.prompt(`${instruction}\n\n${text}`);
@@ -82,18 +101,7 @@ async function runBuiltin(instruction: string, text: string) {
 export async function runAi(action: AiAction, text: string, custom: string, onText: (chunk: string) => void, signal: AbortSignal) {
   const instruction = action === 'custom' ? custom : AI_ACTIONS.find((a) => a.id === action)?.instruction ?? custom;
   if (!text.trim() && action !== 'custom') throw new Error('Hãy chọn đoạn văn hoặc soạn nội dung trước.');
-  if (getApiKey()) {
-    try {
-      return await runClaude(instruction, text, onText, signal);
-    } catch (error) {
-      const Anthropic = await loadClaude();
-      if (error instanceof Anthropic.AuthenticationError) throw new Error('API key Claude không hợp lệ. Mở cài đặt 23 AI để nhập lại.');
-      if (error instanceof Anthropic.RateLimitError) throw new Error('Claude đang giới hạn tốc độ, thử lại sau ít phút.');
-      if (error instanceof Anthropic.APIConnectionError) throw new Error('Không kết nối được tới Claude. Kiểm tra mạng.');
-      if (error instanceof Anthropic.APIError) throw new Error(`Claude báo lỗi ${error.status ?? ''}: ${error.message}`);
-      throw error;
-    }
-  }
+  if (getApiKey()) return runClaudeChecked(instruction, text, onText, signal);
   if (await builtinAvailable('LanguageModel')) {
     const result = await runBuiltin(instruction, text);
     onText(result);
@@ -122,7 +130,7 @@ export const LANGUAGES = [
 
 export async function translateText(text: string, target: string, onText: (chunk: string) => void, signal: AbortSignal) {
   const label = LANGUAGES.find((l) => l.code === target)?.label ?? target;
-  if (getApiKey()) return runClaude(`Translate the text into ${label} (${target}). Preserve line breaks.`, text, onText, signal);
+  if (getApiKey()) return runClaudeChecked(`Translate the text into ${label} (${target}). Preserve line breaks.`, text, onText, signal);
   const translator = builtin('Translator');
   if (translator) {
     const detector = builtin('LanguageDetector');

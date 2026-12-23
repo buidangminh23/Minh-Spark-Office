@@ -1,5 +1,5 @@
 import { countEvent, readStats, statsConfig, type Stats, type StatsBindings } from './_shared/stats.js';
-const ALLOWED_ORIGINS = new Set(['https://office.minhspark.com', 'https://minh-spark-office.vercel.app', 'http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost']);
+const ALLOWED_ORIGINS = new Set(['https://office.minhspark.com', 'https://minh-spark-office.vercel.app', 'https://minhsparkoffice.minhspark.com', 'http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost']);
 
 function corsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get('origin') ?? '';

@@ -2,6 +2,7 @@ import { Printer, Download, X, FileText, Image as ImageIcon } from 'lucide-react
 import type { PresentationData } from '../../lib/slideTypes';
 import { buildStandaloneHtml } from '../../lib/slideHtmlExport';
 import { downloadBlob } from '../../lib/download';
+import { offlineHtmlName } from './slidePaneLogic';
 
 interface SlideExportModalProps {
   isOpen: boolean;
@@ -22,7 +23,7 @@ export function SlideExportModal({
 
   const handleExportHtml5 = () => {
     const blob = new Blob([buildStandaloneHtml(presentation)], { type: 'text/html;charset=utf-8' });
-    downloadBlob(blob, `${presentation.title || 'Bai-Thuyet-Trinh'}-Offline.html`);
+    downloadBlob(blob, offlineHtmlName(presentation.title));
   };
 
   return (

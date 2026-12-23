@@ -47,7 +47,7 @@ function wrapStyle(attrs: Record<string, unknown>) {
   const y = Number(attrs.offsetY) || 0;
   const z = zIndexFor(wrap, Number(attrs.zIndex) || 0);
   const gap = attrs.wrapGap === null || attrs.wrapGap === undefined || attrs.wrapGap === 0 ? DEFAULT_GAP[wrap] ?? 0 : Number(attrs.wrapGap);
-  if (wrap === 'behind' || wrap === 'front') return `position: absolute; float: none; margin: ${y}px 0 0 ${x}px; z-index: ${z}`;
+  if (wrap === 'behind' || wrap === 'front') return `position: absolute; float: none; margin: ${y}px 0 0 ${x}px; z-index: ${z}${attrs.position === 'column' ? '; left: 0; top: 0' : ''}`;
   if (wrap === 'topBottom') {
     const justify = attrs.align === 'left' ? 'flex-start' : attrs.align === 'right' ? 'flex-end' : 'center';
     return `position: relative; float: none; clear: both; display: flex; justify-content: ${justify}; margin: ${gap + y}px 0 ${gap}px ${x}px; z-index: ${z}`;
@@ -65,6 +65,7 @@ function objectDecoration(node: PMNode, pos: number) {
   if (wrap) {
     attrs['data-object-wrap'] = String(wrap);
     attrs.style = wrapStyle(node.attrs);
+    if (node.attrs.position === 'column') attrs['data-anchor'] = 'column';
   }
   if (hidden) attrs.style = `${attrs.style ?? ''}; display: none`;
   return Decoration.node(pos, pos + node.nodeSize, attrs);

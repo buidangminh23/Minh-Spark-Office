@@ -28,8 +28,16 @@ import json as _json
 import pandas as pd
 import numpy as np
 _payload = _json.loads(_ms_input)
-df = pd.DataFrame(_payload["rows"], columns=_payload["headers"])
+_names = []
+for _h in _payload["headers"]:
+    _name, _n = _h, 1
+    while _name in _names:
+        _name, _n = f"{_h}.{_n}", _n + 1
+    _names.append(_name)
+df = pd.DataFrame(_payload["rows"], columns=_names)
 for _c in df.columns:
+    if df[_c].map(lambda v: isinstance(v, str) and len(v) > 1 and v[0] == "0" and v.isdigit()).any():
+        continue
     _conv = pd.to_numeric(df[_c], errors="coerce")
     if _conv.notna().sum() == df[_c].notna().sum() and df[_c].notna().any():
         df[_c] = _conv

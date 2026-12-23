@@ -171,10 +171,12 @@ function HorizontalScrollBar({ storageKey, readExtent, scrollBy }: BarProps) {
     const end = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
       onEnd?.();
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
   };
 
   const dragThumb = (event: ReactPointerEvent<HTMLElement>) =>
@@ -213,8 +215,10 @@ function HorizontalScrollBar({ storageKey, readExtent, scrollBy }: BarProps) {
       window.clearTimeout(delay);
       window.clearInterval(repeat);
       window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
     };
     window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
   };
 
   const pageTrack = (event: ReactPointerEvent<HTMLElement>) => {

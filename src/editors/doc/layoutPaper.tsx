@@ -115,7 +115,7 @@ export function LineNumberGutter() {
   if (!enabled || !items.length) return null;
   return (
     <div className="line-number-gutter" style={{ width: page.margins.left }} aria-hidden>
-      {items.map((item) => <span key={item.value} style={{ top: item.top }}>{item.value}</span>)}
+      {items.map((item, index) => <span key={`${index}-${item.value}`} style={{ top: item.top }}>{item.value}</span>)}
     </div>
   );
 }

@@ -61,9 +61,7 @@ export function resolveShown(ctx: DocCtx, accept: boolean) {
     ctx.ui.toast('Không có thay đổi nào đang hiện');
     return;
   }
-  [...list].sort((a, b) => b.from - a.from).forEach((change) => {
-    editor.commands[accept ? 'acceptChange' : 'rejectChange']({ from: change.from, to: change.to });
-  });
+  editor.commands.resolveChanges(list.map(({ from, to }) => ({ from, to })), accept);
   ctx.ui.toast(`Đã ${accept ? 'chấp nhận' : 'từ chối'} ${list.length} thay đổi`);
 }
 
@@ -207,7 +205,7 @@ export function readabilityReport(text: string): ReadabilityReport {
   const syllablesPerWord = words ? syllableCount / words : 0;
   return {
     words,
-    chars: text.length,
+    chars: text.replace(/\r?\n/g, '').length,
     charsNoSpaces,
     paragraphs,
     sentences,

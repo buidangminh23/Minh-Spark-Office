@@ -2,7 +2,7 @@ export type ChartKind = 'column' | 'column-stacked' | 'column-percent' | 'column
   | 'line' | 'line-smooth' | 'area' | 'area-stacked' | 'area-percent' | 'combo' | 'pie' | 'pie-exploded' | 'doughnut' | 'polar-area' | 'sunburst' | 'treemap'
   | 'radar' | 'radar-filled' | 'scatter' | 'scatter-line' | 'bubble' | 'stock' | 'histogram' | 'pareto' | 'box' | 'funnel' | 'waterfall' | 'gauge' | 'gantt' | 'heatmap';
 
-export type ChartData = { categories: string[]; series: { name: string; values: number[] }[] };
+export type ChartData = { categories: string[]; series: { name: string; values: number[]; missing?: number[] }[] };
 export type ChartSpec = { kind: ChartKind; title: string; raw: string; palette: string; legend: boolean; labels: boolean; grid: boolean };
 
 export const CHART_KINDS: { id: ChartKind; label: string; group: string; hint: string }[] = [
@@ -94,9 +94,11 @@ const splitCells = (line: string) => {
   return line.split(',');
 };
 
-const toNumber = (cell: string) => {
+export const chartNumber = (cell: string) => {
   let value = cell.trim().replace(/[\s%]/g, '');
   if (!value) return NaN;
+  if (/^[+-]?\d{1,3}(\.\d{3}){2,}$/.test(value)) return Number(value.replace(/\./g, ''));
+  if (/^[+-]?\d{1,3}(,\d{3}){2,}$/.test(value)) return Number(value.replace(/,/g, ''));
   const comma = value.lastIndexOf(',');
   const dot = value.lastIndexOf('.');
   if (comma >= 0 && dot >= 0) value = comma > dot ? value.replace(/\./g, '').replace(',', '.') : value.replace(/,/g, '');
@@ -109,12 +111,12 @@ const isYear = (cell: string) => /^(19|20)\d{2}$/.test(cell.trim());
 const isHeaderRow = (row: string[]) => {
   const rest = row.slice(1);
   if (!rest.length) return false;
-  if (rest.every((cell) => !Number.isFinite(toNumber(cell)))) return true;
+  if (rest.every((cell) => !Number.isFinite(chartNumber(cell)))) return true;
   return rest.every(isYear) && rest.every((cell, i) => i === 0 || Number(cell) > Number(rest[i - 1]));
 };
 
 export function parseChartData(raw: string): ChartData {
-  const rows = raw.split('\n').map((line) => line.trim()).filter(Boolean);
+  const rows = raw.split(/\r?\n/).filter((line) => line.trim());
   if (!rows.length) return { categories: [], series: [] };
   const table = rows.map((line) => splitCells(line).map((cell) => cell.trim()));
   const width = Math.max(...table.map((row) => row.length));
@@ -124,10 +126,13 @@ export function parseChartData(raw: string): ChartData {
   const categories: string[] = [];
   for (const row of table) {
     if (!row[0]) continue;
-    const values = series.map((_, i) => toNumber(row[i + 1] ?? ''));
+    const values = series.map((_, i) => chartNumber(row[i + 1] ?? ''));
     if (!values.some(Number.isFinite)) continue;
     categories.push(row[0]);
-    series.forEach((item, i) => item.values.push(Number.isFinite(values[i]) ? values[i] : 0));
+    series.forEach((item: ChartData['series'][number], i) => {
+      if (!Number.isFinite(values[i])) (item.missing ??= []).push(item.values.length);
+      item.values.push(Number.isFinite(values[i]) ? values[i] : 0);
+    });
   }
   return { categories, series };
 }
@@ -140,7 +145,11 @@ export const TEXT = '#1e2430';
 export const MUTED = '#6b7385';
 export const GRID = '#e3e7ee';
 
-export const fmt = (value: number) => value.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
+export const fmt = (value: number) => {
+  const size = Math.abs(value);
+  if (size < 1e-9) return '0';
+  return value.toLocaleString('vi-VN', size < 0.1 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 2 });
+};
 export const color = (d: Draw, i: number) => d.colors[i % d.colors.length];
 
 const niceStep = (range: number, ticks: number) => {
@@ -171,14 +180,15 @@ export const stackTotals = (data: ChartData) => data.categories.map((_, c) => da
 const valueRange = (d: Draw) => {
   const { kind } = d.spec;
   if (kind.endsWith('percent')) return { min: 0, max: 100, step: 20 };
-  if (kind === 'column-stacked' || kind === 'bar-stacked' || kind === 'area-stacked') return niceRange(0, Math.max(...stackTotals(d.data), 1));
+  if (kind === 'area-stacked') return niceRange(0, Math.max(...stackTotals(d.data)));
+  if (kind === 'column-stacked' || kind === 'bar-stacked') return niceRange(Math.min(...d.data.categories.map((_, c) => d.data.series.reduce((sum, s) => sum + Math.min(0, s.values[c]), 0))), Math.max(...stackTotals(d.data)));
   if (kind === 'waterfall') {
     let run = 0;
     const points = [0, ...(d.data.series[0]?.values ?? []).map((v) => (run += v))];
     return niceRange(Math.min(...points), Math.max(...points));
   }
   const all = d.data.series.flatMap((s) => s.values);
-  return niceRange(Math.min(0, ...all), Math.max(...all, 1));
+  return niceRange(Math.min(0, ...all), Math.max(...all, 0));
 };
 
 export const valueAxis = (d: Draw, range: { min: number; max: number; step: number }, horizontal: boolean) => {
@@ -218,7 +228,7 @@ export const drawBars = (d: Draw, horizontal: boolean) => {
   const percent = spec.kind.endsWith('percent');
   const stacked = spec.kind.includes('stacked') || percent;
   const combo = spec.kind === 'combo';
-  const range = combo ? niceRange(Math.min(0, ...(data.series[0]?.values ?? [0])), Math.max(...(data.series[0]?.values ?? [1]), 1)) : valueRange(d);
+  const range = combo ? niceRange(Math.min(0, ...(data.series[0]?.values ?? [0])), Math.max(...(data.series[0]?.values ?? []), 0)) : valueRange(d);
   const pos = valueAxis(d, range, horizontal);
   const cat = categoryAxis(d, horizontal);
   const totals = stackTotals(data);
@@ -226,13 +236,15 @@ export const drawBars = (d: Draw, horizontal: boolean) => {
   const groupSize = cat.size * 0.72;
   const barSize = stacked ? groupSize : groupSize / Math.max(1, seriesList.length);
   data.categories.forEach((_, c) => {
-    let acc = 0;
+    let above = 0;
+    let below = 0;
     seriesList.forEach((s, i) => {
       const raw = s.values[c];
       const value = percent ? (totals[c] ? (Math.max(0, raw) / totals[c]) * 100 : 0) : raw;
-      const from = stacked ? acc : 0;
-      const to = stacked ? acc + Math.max(0, value) : value;
-      if (stacked) acc = to;
+      const from = !stacked ? 0 : value < 0 ? below : above;
+      const to = from + value;
+      if (stacked && value < 0) below = to;
+      else if (stacked) above = to;
       const offset = stacked ? -groupSize / 2 : -groupSize / 2 + barSize * i;
       const a = pos(from);
       const b = pos(to);
@@ -251,7 +263,7 @@ export const drawBars = (d: Draw, horizontal: boolean) => {
 
 const secondaryAxis = (d: Draw, series: ChartData['series']) => {
   const values = series.flatMap((s) => s.values);
-  const range = niceRange(Math.min(0, ...values), Math.max(...values, 1));
+  const range = niceRange(Math.min(0, ...values), Math.max(...values, 0));
   const { box } = d;
   const pos = (v: number) => box.bottom - ((v - range.min) / (range.max - range.min || 1)) * (box.bottom - box.top);
   for (let v = range.min; v <= range.max + range.step / 2; v += range.step) text(d, fmt(v), box.right + 6, pos(v), 'left', 11);
@@ -392,7 +404,7 @@ export const drawRadar = (d: Draw) => {
   const cx = (box.left + box.right) / 2;
   const cy = (box.top + box.bottom) / 2;
   const radius = Math.min(box.right - box.left, box.bottom - box.top) / 2 - (d.mini ? 4 : 22);
-  const max = niceRange(0, Math.max(...data.series.flatMap((s) => s.values), 1), 4).max;
+  const max = niceRange(0, Math.max(...data.series.flatMap((s) => s.values), 0), 4).max;
   const at = (i: number, r: number) => [cx + r * Math.cos(-Math.PI / 2 + (i * Math.PI * 2) / count), cy + r * Math.sin(-Math.PI / 2 + (i * Math.PI * 2) / count)];
   ctx.strokeStyle = GRID;
   ctx.lineWidth = 1;
@@ -424,8 +436,8 @@ export const drawRadar = (d: Draw) => {
 
 export const drawScatter = (d: Draw) => {
   const { ctx, box, data } = d;
-  const xs = data.categories.map((c) => Number(c.replace(',', '.')));
-  const xr = niceRange(Math.min(...xs.filter(Number.isFinite), 0), Math.max(...xs.filter(Number.isFinite), 1));
+  const xs = data.categories.map(chartNumber);
+  const xr = niceRange(Math.min(...xs.filter(Number.isFinite), 0), Math.max(...xs.filter(Number.isFinite), 0));
   const pos = valueAxis(d, valueRange(d), false);
   const xpos = (v: number) => box.left + ((v - xr.min) / (xr.max - xr.min || 1)) * (box.right - box.left);
   for (let v = xr.min; v <= xr.max + xr.step / 2; v += xr.step) text(d, fmt(v), xpos(v), box.bottom + 14, 'center', 11);
@@ -441,7 +453,7 @@ export const drawScatter = (d: Draw) => {
 export const drawFunnel = (d: Draw) => {
   const { ctx, box, data } = d;
   const values = data.series[0]?.values ?? [];
-  const max = Math.max(...values, 1);
+  const max = Math.max(...values, 0) || 1;
   const rowH = (box.bottom - box.top) / Math.max(1, values.length);
   const cx = (box.left + box.right) / 2;
   const full = box.right - box.left;

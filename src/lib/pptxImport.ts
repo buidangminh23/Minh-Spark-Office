@@ -10,14 +10,20 @@ import type {
   SlideTableCellStyle,
   SlideTextLink,
   SlideTransition,
-  TransitionDirection,
-  TransitionType,
+  SlideLink,
+  SlideTableMerge,
 } from './slideTypes';
 import { child, childrenOf, descendants, localName, parseXml, path, type XmlNode } from './miniXml';
-import { morphModeOf, readSlideAnimations, shapeIdOf } from './pptxAnimations';
-import { shapeFromPrst } from './slideShapes';
+import { readSlideAnimations, shapeIdOf } from './pptxAnimations';
+import { dateFieldFormat, shareHeaderFooter } from './pptxHeaderFooter';
+import { readTransitionEffect } from './pptxTransitions';
+import { css, DEFAULT_CLR_MAP, hexToRgb, parseTheme, readColor, readFill, readLine, rgbToHex, type ColorContext, type Fill, type Line, type Theme } from './drawingStyle';
+import { tintRgb } from './ooxmlColor';
+import { arrowHead, customGeometry, presetGeometry, readAdjustments } from './shapeGeometry';
+import { exactShapeFromPrst, isFilledPath } from './slideShapes';
 import { safeSlideLinkUrl } from './slideTextLinks';
 import { SLIDE_ASPECTS, slideBaseWidth } from './settings/slideOptions';
+import type { HeaderFooterSettings, ShapeGeometry } from './slideTypes';
 import type { SlideWatermark } from './watermark';
 
 function nearestAspect(ratio: number): PresentationData['aspectRatio'] {
@@ -39,18 +45,6 @@ interface Rel {
   type: string;
 }
 
-interface Theme {
-  colors: Record<string, string>;
-  majorFont: string;
-  minorFont: string;
-  lineWidths: number[];
-}
-
-interface ColorContext {
-  theme: Theme;
-  clrMap: Record<string, string>;
-}
-
 interface Xfrm {
   x: number;
   y: number;
@@ -64,8 +58,14 @@ interface Xfrm {
 interface Transform {
   sx: number;
   sy: number;
-  tx: number;
-  ty: number;
+  a: number;
+  b: number;
+  c: number;
+  d: number;
+  e: number;
+  f: number;
+  angle: number;
+  mirror: boolean;
 }
 
 interface TextStyle {
@@ -78,6 +78,12 @@ interface TextStyle {
   font?: string;
   align?: string;
   bullet?: 'none' | 'char' | 'number';
+  numbering?: { start: number; type: string };
+  gradient?: string;
+  outline?: string;
+  glow?: string;
+  highlight?: string;
+  spacing?: number;
   lineHeight?: number;
 }
 
@@ -116,11 +122,11 @@ interface SlideEnv {
   mediaCache: Map<string, Promise<string | null>>;
   mediaLimit?: number;
   diagramDrawings: string[];
-  shapeIds?: Map<string, SlideElement>;
+  shapeIds?: Map<string, SlideElement[]>;
 }
 
 const EMU_PER_PT = 12700;
-const IDENTITY: Transform = { sx: 1, sy: 1, tx: 0, ty: 0 };
+const IDENTITY: Transform = { sx: 1, sy: 1, a: 1, b: 0, c: 0, d: 1, e: 0, f: 0, angle: 0, mirror: false };
 const MASTER_MEDIA_LIMIT = 300 * 1024;
 const DOWNSCALE_ABOVE = 1.5 * 1024 * 1024;
 const CHART_PALETTE = ['#4472C4', '#ED7D31', '#A5A5A5', '#FFC000', '#5B9BD5', '#70AD47', '#264478', '#9E480E'];
@@ -133,117 +139,6 @@ const IMAGE_TYPES: Record<string, string> = {
   svg: 'image/svg+xml',
   webp: 'image/webp',
 };
-const PRESET_COLORS: Record<string, string> = {
-  black: '000000',
-  white: 'FFFFFF',
-  red: 'FF0000',
-  green: '008000',
-  blue: '0000FF',
-  yellow: 'FFFF00',
-  gray: '808080',
-  grey: '808080',
-  orange: 'FFA500',
-  purple: '800080',
-  cyan: '00FFFF',
-  magenta: 'FF00FF',
-  silver: 'C0C0C0',
-  navy: '000080',
-  teal: '008080',
-  maroon: '800000',
-  lime: '00FF00',
-  olive: '808000',
-};
-const DEFAULT_THEME: Theme = {
-  colors: {
-    dk1: '000000',
-    lt1: 'FFFFFF',
-    dk2: '44546A',
-    lt2: 'E7E6E6',
-    accent1: '4472C4',
-    accent2: 'ED7D31',
-    accent3: 'A5A5A5',
-    accent4: 'FFC000',
-    accent5: '5B9BD5',
-    accent6: '70AD47',
-    hlink: '0563C1',
-    folHlink: '954F72',
-  },
-  majorFont: 'Calibri Light',
-  minorFont: 'Calibri',
-  lineWidths: [0.5, 1, 1.5],
-};
-const DEFAULT_CLR_MAP: Record<string, string> = {
-  bg1: 'lt1',
-  tx1: 'dk1',
-  bg2: 'lt2',
-  tx2: 'dk2',
-};
-const TRANSITION_NAMES: Record<string, TransitionType> = {
-  fade: 'fade',
-  push: 'push',
-  wipe: 'wipe',
-  split: 'split',
-  cut: 'cut',
-  cover: 'cover',
-  pull: 'uncover',
-  randomBar: 'random-bars',
-  dissolve: 'dissolve',
-  checker: 'checkerboard',
-  blinds: 'blinds',
-  wheel: 'clock',
-  wheelReverse: 'clock',
-  zoom: 'zoom',
-  circle: 'shape',
-  diamond: 'shape',
-  plus: 'shape',
-  wedge: 'shape',
-  newsflash: 'zoom',
-  strips: 'wipe',
-  comb: 'comb',
-  random: 'random',
-  vortex: 'vortex',
-  switch: 'switch',
-  flip: 'flip',
-  ripple: 'ripple',
-  honeycomb: 'honeycomb',
-  prism: 'cube',
-  doors: 'doors',
-  window: 'window',
-  ferris: 'ferris',
-  gallery: 'gallery',
-  conveyor: 'conveyor',
-  pan: 'pan',
-  glitter: 'glitter',
-  warp: 'zoom',
-  flythrough: 'fly-through',
-  flash: 'flash',
-  shred: 'shred',
-  reveal: 'reveal',
-  morph: 'morph',
-  fallOver: 'fall-over',
-  drape: 'drape',
-  curtains: 'curtains',
-  wind: 'wind',
-  prestige: 'prestige',
-  fracture: 'fracture',
-  crush: 'crush',
-  peelOff: 'peel-off',
-  pageCurlDouble: 'page-curl',
-  pageCurlSingle: 'page-curl',
-  airplane: 'airplane',
-  origami: 'origami',
-};
-const TRANSITION_DIRECTIONS: Record<string, TransitionDirection> = {
-  l: 'from-right',
-  r: 'from-left',
-  u: 'from-bottom',
-  d: 'from-top',
-  horz: 'horizontal',
-  vert: 'vertical',
-  in: 'in',
-  out: 'out',
-};
-
 function resolvePath(basePart: string, target: string): string {
   if (target.startsWith('/')) return target.slice(1);
   const segments = basePart.split('/');
@@ -269,7 +164,7 @@ async function readRels(zip: JSZip, partPath: string): Promise<Map<string, Rel>>
   for (const node of descendants(doc, 'Relationship')) {
     if (node.attrs.TargetMode === 'External') {
       const url = safeSlideLinkUrl(node.attrs.Target);
-      if (node.attrs.Type?.endsWith('/hyperlink') && url) rels.set(node.attrs.Id, { target: url, type: node.attrs.Type });
+      if (/\/(hyperlink|video|audio)$/.test(node.attrs.Type ?? '') && url) rels.set(node.attrs.Id, { target: url, type: node.attrs.Type });
       continue;
     }
     rels.set(node.attrs.Id, { target: resolvePath(partPath, node.attrs.Target ?? ''), type: node.attrs.Type ?? '' });
@@ -282,187 +177,6 @@ function relByType(rels: Map<string, Rel>, suffix: string): string | undefined {
     if (rel.type.endsWith(suffix)) return rel.target;
   }
   return undefined;
-}
-
-function hexToRgb(hex: string): [number, number, number] {
-  return [parseInt(hex.slice(0, 2), 16), parseInt(hex.slice(2, 4), 16), parseInt(hex.slice(4, 6), 16)];
-}
-
-function rgbToHex(rgb: number[]): string {
-  return rgb
-    .map((value) => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, '0'))
-    .join('')
-    .toUpperCase();
-}
-
-function rgbToHsl([r, g, b]: number[]): [number, number, number] {
-  const rn = r / 255;
-  const gn = g / 255;
-  const bn = b / 255;
-  const max = Math.max(rn, gn, bn);
-  const min = Math.min(rn, gn, bn);
-  const light = (max + min) / 2;
-  if (max === min) return [0, 0, light];
-  const delta = max - min;
-  const sat = light > 0.5 ? delta / (2 - max - min) : delta / (max + min);
-  let hue: number;
-  if (max === rn) hue = (gn - bn) / delta + (gn < bn ? 6 : 0);
-  else if (max === gn) hue = (bn - rn) / delta + 2;
-  else hue = (rn - gn) / delta + 4;
-  return [hue / 6, sat, light];
-}
-
-function hslToRgb([h, s, l]: number[]): [number, number, number] {
-  if (s === 0) return [l * 255, l * 255, l * 255];
-  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
-  const p = 2 * l - q;
-  const channel = (t: number) => {
-    let value = t;
-    if (value < 0) value += 1;
-    if (value > 1) value -= 1;
-    if (value < 1 / 6) return p + (q - p) * 6 * value;
-    if (value < 1 / 2) return q;
-    if (value < 2 / 3) return p + (q - p) * (2 / 3 - value) * 6;
-    return p;
-  };
-  return [channel(h + 1 / 3) * 255, channel(h) * 255, channel(h - 1 / 3) * 255];
-}
-
-interface Rgba {
-  hex: string;
-  alpha: number;
-}
-
-function readColorNode(node: XmlNode | undefined, ctx: ColorContext, phColor?: Rgba): Rgba | undefined {
-  if (!node) return undefined;
-  let hex: string | undefined;
-  let alpha = 1;
-  const kind = localName(node.name);
-  if (kind === 'srgbClr') hex = node.attrs.val;
-  else if (kind === 'sysClr') hex = node.attrs.lastClr ?? (node.attrs.val === 'window' ? 'FFFFFF' : '000000');
-  else if (kind === 'prstClr') hex = PRESET_COLORS[node.attrs.val ?? ''] ?? '000000';
-  else if (kind === 'scrgbClr') {
-    const part = (name: string) => (parseInt(node.attrs[name] ?? '0', 10) / 100000) * 255;
-    hex = rgbToHex([part('r'), part('g'), part('b')]);
-  } else if (kind === 'schemeClr') {
-    const key = node.attrs.val ?? '';
-    if (key === 'phClr') {
-      if (!phColor) return undefined;
-      hex = phColor.hex;
-      alpha = phColor.alpha;
-    } else {
-      hex = ctx.theme.colors[ctx.clrMap[key] ?? key];
-    }
-  }
-  if (!hex || !/^[0-9a-f]{6}$/i.test(hex)) return undefined;
-  let rgb = hexToRgb(hex);
-  for (const modifier of node.children) {
-    const amount = parseInt(modifier.attrs.val ?? '100000', 10) / 100000;
-    switch (localName(modifier.name)) {
-      case 'alpha':
-        alpha *= amount;
-        break;
-      case 'lumMod': {
-        const hsl = rgbToHsl(rgb);
-        rgb = hslToRgb([hsl[0], hsl[1], Math.min(1, hsl[2] * amount)]);
-        break;
-      }
-      case 'lumOff': {
-        const hsl = rgbToHsl(rgb);
-        rgb = hslToRgb([hsl[0], hsl[1], Math.max(0, Math.min(1, hsl[2] + amount))]);
-        break;
-      }
-      case 'tint':
-        rgb = [rgb[0] * amount + 255 * (1 - amount), rgb[1] * amount + 255 * (1 - amount), rgb[2] * amount + 255 * (1 - amount)];
-        break;
-      case 'shade':
-        rgb = [rgb[0] * amount, rgb[1] * amount, rgb[2] * amount];
-        break;
-      default:
-        break;
-    }
-  }
-  return { hex: rgbToHex(rgb), alpha };
-}
-
-function readColor(parent: XmlNode | undefined, ctx: ColorContext, phColor?: Rgba): Rgba | undefined {
-  if (!parent) return undefined;
-  for (const node of parent.children) {
-    if (/Clr$/.test(node.name)) return readColorNode(node, ctx, phColor);
-  }
-  return undefined;
-}
-
-function css(color: Rgba): string {
-  if (color.alpha >= 0.995) return `#${color.hex}`;
-  const [r, g, b] = hexToRgb(color.hex);
-  return `rgba(${r}, ${g}, ${b}, ${Math.round(color.alpha * 100) / 100})`;
-}
-
-type Fill =
-  | { kind: 'solid'; color: Rgba }
-  | { kind: 'gradient'; css: string }
-  | { kind: 'image'; relId: string }
-  | { kind: 'none' };
-
-function readFill(container: XmlNode | undefined, ctx: ColorContext, phColor?: Rgba): Fill | undefined {
-  if (!container) return undefined;
-  for (const node of container.children) {
-    const kind = localName(node.name);
-    if (kind === 'noFill') return { kind: 'none' };
-    if (kind === 'solidFill') {
-      const color = readColor(node, ctx, phColor);
-      return color ? { kind: 'solid', color } : undefined;
-    }
-    if (kind === 'gradFill') {
-      const stops = childrenOf(child(node, 'a:gsLst'), 'a:gs')
-        .map((stop) => ({ pos: parseInt(stop.attrs.pos ?? '0', 10) / 1000, color: readColor(stop, ctx, phColor) }))
-        .filter((stop): stop is { pos: number; color: Rgba } => stop.color !== undefined)
-        .sort((a, b) => a.pos - b.pos);
-      if (stops.length === 0) return undefined;
-      if (stops.length === 1) return { kind: 'solid', color: stops[0].color };
-      const list = stops.map((stop) => `${css(stop.color)} ${Math.round(stop.pos)}%`).join(', ');
-      if (child(node, 'a:path')) return { kind: 'gradient', css: `radial-gradient(circle, ${list})` };
-      const angle = parseInt(child(node, 'a:lin')?.attrs.ang ?? '5400000', 10) / 60000;
-      return { kind: 'gradient', css: `linear-gradient(${Math.round(angle + 90) % 360}deg, ${list})` };
-    }
-    if (kind === 'blipFill') {
-      const relId = child(node, 'a:blip')?.attrs['r:embed'];
-      return relId ? { kind: 'image', relId } : undefined;
-    }
-    if (kind === 'pattFill') {
-      const color = readColor(child(node, 'a:fgClr'), ctx, phColor);
-      return color ? { kind: 'solid', color } : undefined;
-    }
-  }
-  return undefined;
-}
-
-interface Line {
-  color?: Rgba;
-  width: number;
-  dash?: 'dashed' | 'dotted';
-  head: boolean;
-  tail: boolean;
-  none: boolean;
-}
-
-function readLine(ln: XmlNode | undefined, ctx: ColorContext, phColor?: Rgba): Line | undefined {
-  if (!ln) return undefined;
-  const fill = readFill(ln, ctx, phColor);
-  const dashName = child(ln, 'a:prstDash')?.attrs.val ?? '';
-  const end = (name: string) => {
-    const type = child(ln, name)?.attrs.type;
-    return type !== undefined && type !== 'none';
-  };
-  return {
-    color: fill?.kind === 'solid' ? fill.color : undefined,
-    width: ln.attrs.w ? parseInt(ln.attrs.w, 10) / EMU_PER_PT : Number.NaN,
-    dash: /dot/i.test(dashName) ? 'dotted' : /dash/i.test(dashName) ? 'dashed' : undefined,
-    head: end('a:headEnd'),
-    tail: end('a:tailEnd'),
-    none: fill?.kind === 'none',
-  };
 }
 
 function readXfrm(node: XmlNode | undefined): Xfrm | undefined {
@@ -481,12 +195,61 @@ function readXfrm(node: XmlNode | undefined): Xfrm | undefined {
 }
 
 function applyTransform(xfrm: Xfrm, transform: Transform): Xfrm {
+  const cx = xfrm.cx * transform.sx;
+  const cy = xfrm.cy * transform.sy;
+  const centerX = xfrm.x + xfrm.cx / 2;
+  const centerY = xfrm.y + xfrm.cy / 2;
+  const mappedX = transform.a * centerX + transform.c * centerY + transform.e;
+  const mappedY = transform.b * centerX + transform.d * centerY + transform.f;
+  const turned = transform.angle !== 0 || transform.mirror;
   return {
     ...xfrm,
-    x: xfrm.x * transform.sx + transform.tx,
-    y: xfrm.y * transform.sy + transform.ty,
-    cx: xfrm.cx * transform.sx,
-    cy: xfrm.cy * transform.sy,
+    x: mappedX - cx / 2,
+    y: mappedY - cy / 2,
+    cx,
+    cy,
+    rot: turned ? (transform.mirror ? transform.angle - xfrm.rot : transform.angle + xfrm.rot) : xfrm.rot,
+    flipH: transform.mirror ? !xfrm.flipH : xfrm.flipH,
+  };
+}
+
+function shiftTransform(transform: Transform, dx: number, dy: number): Transform {
+  return {
+    ...transform,
+    e: transform.a * dx + transform.c * dy + transform.e,
+    f: transform.b * dx + transform.d * dy + transform.f,
+  };
+}
+
+function groupTransform(parent: Transform, outer: Xfrm, chOff: { x: number; y: number }, scaleX: number, scaleY: number): Transform {
+  const radians = (outer.rot * Math.PI) / 180;
+  const fx = outer.flipH ? -1 : 1;
+  const fy = outer.flipV ? -1 : 1;
+  const lin = { a: Math.cos(radians) * fx * scaleX, b: Math.sin(radians) * fx * scaleX, c: -Math.sin(radians) * fy * scaleY, d: Math.cos(radians) * fy * scaleY };
+  const originX = outer.x - chOff.x * scaleX;
+  const originY = outer.y - chOff.y * scaleY;
+  const centerX = outer.x + outer.cx / 2;
+  const centerY = outer.y + outer.cy / 2;
+  const mx = Math.cos(radians) * fx;
+  const my = Math.sin(radians) * fx;
+  const nx = -Math.sin(radians) * fy;
+  const ny = Math.cos(radians) * fy;
+  const rx = originX - centerX;
+  const ry = originY - centerY;
+  const e = centerX + mx * rx + nx * ry;
+  const f = centerY + my * rx + ny * ry;
+  const own: Transform = { sx: scaleX, sy: scaleY, ...lin, e, f, angle: outer.rot + (outer.flipV ? 180 : 0), mirror: outer.flipH !== outer.flipV };
+  return {
+    sx: parent.sx * scaleX,
+    sy: parent.sy * scaleY,
+    a: parent.a * own.a + parent.c * own.b,
+    b: parent.b * own.a + parent.d * own.b,
+    c: parent.a * own.c + parent.c * own.d,
+    d: parent.b * own.c + parent.d * own.d,
+    e: parent.a * own.e + parent.c * own.f + parent.e,
+    f: parent.b * own.e + parent.d * own.f + parent.f,
+    angle: parent.angle + (parent.mirror ? -1 : 1) * own.angle,
+    mirror: parent.mirror !== own.mirror,
   };
 }
 
@@ -499,10 +262,41 @@ function readRunStyle(rPr: XmlNode | undefined, ctx: ColorContext): TextStyle {
   if (rPr.attrs.u !== undefined) style.underline = rPr.attrs.u !== 'none';
   if (rPr.attrs.strike !== undefined) style.strike = rPr.attrs.strike !== 'noStrike';
   const color = readColor(child(rPr, 'a:solidFill'), ctx);
-  if (color) style.color = css(color);
+  if (color) Object.assign(style, { color: css(color), gradient: '' });
+  const painted = child(rPr, 'a:gradFill') ? readFill(rPr, ctx) : undefined;
+  if (painted?.kind === 'gradient') Object.assign(style, { gradient: painted.css, color: css(readColor(path(rPr, 'a:gradFill', 'a:gsLst', 'a:gs'), ctx)!) });
+  const outline = readColor(path(rPr, 'a:ln', 'a:solidFill'), ctx);
+  if (outline) style.outline = css(outline);
+  const glow = readColor(path(rPr, 'a:effectLst', 'a:glow'), ctx);
+  if (glow) style.glow = css({ ...glow, alpha: 1 });
+  const highlight = readColor(child(rPr, 'a:highlight'), ctx);
+  if (highlight) style.highlight = css(highlight);
+  if (Number(rPr.attrs.spc)) style.spacing = Number(rPr.attrs.spc) / 100;
   const face = child(rPr, 'a:latin')?.attrs.typeface;
   if (face) style.font = face.startsWith('+mj') ? ctx.theme.majorFont : face.startsWith('+mn') ? ctx.theme.minorFont : face;
   return style;
+}
+
+function numberLabel(value: number, type: string): string {
+  const letters = 'abcdefghijklmnopqrstuvwxyz'[(value - 1) % 26].repeat(Math.ceil(value / 26));
+  const roman = () => {
+    let left = value;
+    return ([[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']] as const).reduce((text, [size, sign]) => {
+      const count = Math.floor(left / size);
+      left -= count * size;
+      return text + sign.repeat(count);
+    }, '');
+  };
+  const plain = type.startsWith('alpha') ? letters : type.startsWith('roman') ? roman() : String(value);
+  const cased = /^(alpha|roman)Uc/.test(type) ? plain.toUpperCase() : plain;
+  return type.endsWith('ParenBoth') ? `(${cased})` : type.endsWith('ParenR') ? `${cased})` : type.endsWith('Plain') ? cased : `${cased}.`;
+}
+
+function soleDateField(txBody: XmlNode): string | undefined {
+  const fields = descendants(txBody, 'a:fld');
+  const shown = descendants(txBody, 'a:t').filter((node) => node.text);
+  if (fields.length !== 1 || shown.length !== 1) return undefined;
+  return dateFieldFormat(fields[0].attrs.type, shown[0].text);
 }
 
 function readParagraphStyle(pPr: XmlNode | undefined, ctx: ColorContext): TextStyle {
@@ -510,7 +304,11 @@ function readParagraphStyle(pPr: XmlNode | undefined, ctx: ColorContext): TextSt
   const style = readRunStyle(child(pPr, 'a:defRPr'), ctx);
   if (pPr.attrs.algn) style.align = pPr.attrs.algn;
   if (child(pPr, 'a:buNone')) style.bullet = 'none';
-  else if (child(pPr, 'a:buAutoNum')) style.bullet = 'number';
+  else if (child(pPr, 'a:buAutoNum')) {
+    const { startAt, type } = child(pPr, 'a:buAutoNum')!.attrs;
+    style.bullet = 'number';
+    style.numbering = { start: Math.max(1, parseInt(startAt ?? '1', 10) || 1), type: type ?? 'arabicPeriod' };
+  }
   else if (child(pPr, 'a:buChar') || child(pPr, 'a:buBlip')) style.bullet = 'char';
   const spacing = path(pPr, 'a:lnSpc', 'a:spcPct')?.attrs.val;
   if (spacing) style.lineHeight = parseInt(spacing, 10) / 100000;
@@ -657,6 +455,46 @@ async function takeWatermark(tree: XmlNode | undefined, env: SlideEnv): Promise<
   };
 }
 
+const FOOTER_TYPES: Record<string, 'showDate' | 'showFooter' | 'showSlideNumber'> = { dt: 'showDate', ftr: 'showFooter', sldNum: 'showSlideNumber' };
+const FOOTER_BAND = 0.88;
+
+function takeHeaderFooter(tree: XmlNode | undefined, env: SlideEnv, animated: Set<string>): HeaderFooterSettings | undefined {
+  const settings: HeaderFooterSettings = {};
+  const taken = new Set<XmlNode>();
+  for (const sp of childrenOf(tree, 'p:sp')) {
+    const ph = path(sp, 'p:nvSpPr', 'p:nvPr', 'p:ph');
+    const flag = FOOTER_TYPES[ph?.attrs.type ?? ''];
+    const spPr = child(sp, 'p:spPr');
+    const txBody = child(sp, 'p:txBody');
+    if (!flag || settings[flag] || !txBody || animated.has(shapeIdOf(sp).id ?? '')) continue;
+    if (path(sp, 'p:nvSpPr', 'p:cNvPr')?.attrs.hidden === '1' || descendants(sp, 'a:hlinkClick').length || child(sp, 'p:style')) continue;
+    if (['a:solidFill', 'a:gradFill', 'a:blipFill', 'a:pattFill'].some((name) => child(spPr, name) || path(spPr, 'a:ln', name))) continue;
+    const xfrm = readXfrm(child(spPr, 'a:xfrm')) ?? findPlaceholder(env.layout?.placeholders, ph!.attrs.type, ph!.attrs.idx, false)?.xfrm ?? findPlaceholder(env.master?.placeholders, ph!.attrs.type, undefined, true)?.xfrm;
+    if (!xfrm || xfrm.rot || (xfrm.y + xfrm.cy / 2) / env.slideCy < FOOTER_BAND) continue;
+    const centre = (xfrm.x + xfrm.cx / 2) / env.slideCx;
+    const text = descendants(txBody, 'a:t').map((node) => node.text).join('').trim();
+    const field = descendants(txBody, 'a:fld')[0]?.attrs.type;
+    if (!text || childrenOf(txBody, 'a:p').length > 1) continue;
+    if (flag === 'showDate') {
+      if (centre > 0.4) continue;
+      const dateFormat = soleDateField(txBody);
+      if (field && !dateFormat) continue;
+      Object.assign(settings, dateFormat ? { showDate: true, dateMode: 'auto', dateFormat } : { showDate: true, dateMode: 'fixed', fixedDate: text });
+    } else if (flag === 'showSlideNumber') {
+      if (centre < 0.6 || !/slidenum/i.test(field ?? '') || !/^(Trang\s*)?(\d+|‹#›)$/.test(text)) continue;
+      settings.showSlideNumber = true;
+    } else {
+      if (field) continue;
+      Object.assign(settings, { showFooter: true, footerText: text });
+    }
+    taken.add(sp);
+  }
+  if (!taken.size) return undefined;
+  tree!.children = tree!.children.filter((node) => !taken.has(node));
+  const { showDate = false, showFooter = false, showSlideNumber = false, ...rest } = settings;
+  return { showDate, showFooter, showSlideNumber, ...rest };
+}
+
 async function mediaFromRel(env: SlideEnv, rels: Map<string, Rel>, relId: string | undefined): Promise<string | null> {
   const rel = relId ? rels.get(relId) : undefined;
   if (!rel) return null;
@@ -690,7 +528,13 @@ interface TextResult {
   style: TextStyle;
   anchor: 'top' | 'middle' | 'bottom';
   fontScale: number;
+  direction?: SlideElement['textDirection'];
+  columns: number;
+  slideNumber: boolean;
+  dateFormat?: string;
 }
+
+const VERTICAL_TEXT: Record<string, SlideElement['textDirection']> = { vert: 'rotate-90', eaVert: 'rotate-90', vert270: 'rotate-270', wordArtVert: 'stacked', wordArtVertRtl: 'stacked' };
 
 function readTextBody(
   txBody: XmlNode | undefined,
@@ -710,7 +554,7 @@ function readTextBody(
 
   const lines: { text: string; links: SlideTextLink[] }[] = [];
   let dominant: TextStyle | undefined;
-  let counter = 0;
+  const counters: { start: number; type: string; value: number }[] = [];
   for (const paragraph of childrenOf(txBody, 'a:p')) {
     const pPr = child(paragraph, 'a:pPr');
     const level = parseInt(pPr?.attrs.lvl ?? '0', 10) || 0;
@@ -747,12 +591,20 @@ function readTextBody(
       }
     }
     if (line.trim() && base.bullet && base.bullet !== 'none') {
-      counter = base.bullet === 'number' ? counter + 1 : 0;
-      const prefix = `${'  '.repeat(level)}${base.bullet === 'number' ? `${counter}.` : '•'} `;
+      counters.length = Math.min(counters.length, level + 1);
+      let label = '•';
+      if (base.bullet === 'number') {
+        const { start, type } = base.numbering ?? { start: 1, type: 'arabicPeriod' };
+        const running = counters[level];
+        const value = running && running.start === start && running.type === type ? running.value + 1 : start;
+        counters[level] = { start, type, value };
+        label = numberLabel(value, type);
+      } else delete counters[level];
+      const prefix = `${'  '.repeat(level)}${label} `;
       for (const link of links) link.start += prefix.length;
       line = prefix + line;
     } else if (line.trim()) {
-      counter = 0;
+      counters.length = Math.min(counters.length, level);
     }
     lines.push({ text: line, links });
     if (!dominant && runStyle) dominant = runStyle;
@@ -762,6 +614,7 @@ function readTextBody(
   if (lines.length === 0) return undefined;
 
   const anchorName = bodyPr?.attrs.anchor ?? layoutPh?.bodyPr?.attrs.anchor ?? masterPh?.bodyPr?.attrs.anchor ?? 't';
+  const inheritedBody = (name: string) => bodyPr?.attrs[name] ?? layoutPh?.bodyPr?.attrs[name] ?? masterPh?.bodyPr?.attrs[name];
   const autofit = child(bodyPr, 'a:normAutofit')?.attrs.fontScale;
   const style = dominant ?? {};
   if (!style.color && fallbackColor) style.color = fallbackColor;
@@ -778,6 +631,10 @@ function readTextBody(
     style,
     anchor: anchorName === 'ctr' ? 'middle' : anchorName === 'b' ? 'bottom' : 'top',
     fontScale: autofit ? parseInt(autofit, 10) / 100000 : 1,
+    direction: VERTICAL_TEXT[inheritedBody('vert') ?? ''],
+    columns: Math.min(4, parseInt(inheritedBody('numCol') ?? '1', 10) || 1),
+    dateFormat: soleDateField(txBody),
+    slideNumber: /^\d+$/.test(lines.map((line) => line.text).join('')) && descendants(txBody, 'a:t').filter((node) => node.text).length === 1 && descendants(txBody, 'a:fld').some((node) => /slidenum/i.test(node.attrs.type ?? '')),
   };
 }
 
@@ -794,92 +651,20 @@ function textProps(result: TextResult, env: SlideEnv, defaultSize: number): Part
     fontStyle: style.italic ? 'italic' : 'normal',
     textDecoration: style.underline ? 'underline' : style.strike ? 'line-through' : 'none',
     color: style.color ?? '#000000',
+    ...(style.strike && style.underline ? { strikethrough: true } : {}),
+    ...(style.gradient ? { textGradient: style.gradient } : {}),
+    ...(style.outline ? { textOutline: style.outline } : {}),
+    ...(style.glow ? { textGlow: style.glow } : {}),
+    ...(style.highlight ? { highlight: style.highlight } : {}),
+    ...(style.spacing ? { letterSpacing: Math.round(style.spacing * pxScale(env) * 10) / 10 } : {}),
+    ...(result.direction ? { textDirection: result.direction } : {}),
+    ...(result.columns > 1 ? { textColumns: result.columns } : {}),
+    ...(result.slideNumber ? { field: 'slide-number' as const } : {}),
+    ...(result.dateFormat ? { field: 'date' as const, fieldFormat: result.dateFormat } : {}),
     textAlign: align,
     verticalAlign: result.anchor,
     lineHeight: Math.round((style.lineHeight ?? 1) * 1.2 * 100) / 100,
   };
-}
-
-function arcToCubics(cx: number, cy: number, rx: number, ry: number, start: number, sweep: number): number[][] {
-  const pieces = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2)));
-  const step = sweep / pieces;
-  const k = (4 / 3) * Math.tan(step / 4);
-  const curves: number[][] = [];
-  for (let index = 0; index < pieces; index++) {
-    const a0 = start + step * index;
-    const a1 = a0 + step;
-    curves.push([
-      cx + rx * (Math.cos(a0) - k * Math.sin(a0)),
-      cy + ry * (Math.sin(a0) + k * Math.cos(a0)),
-      cx + rx * (Math.cos(a1) + k * Math.sin(a1)),
-      cy + ry * (Math.sin(a1) - k * Math.cos(a1)),
-      cx + rx * Math.cos(a1),
-      cy + ry * Math.sin(a1),
-    ]);
-  }
-  return curves;
-}
-
-export function customGeometryPath(custGeom: XmlNode | undefined): string | undefined {
-  const parts: string[] = [];
-  for (const shapePath of childrenOf(child(custGeom, 'a:pathLst'), 'a:path')) {
-    const width = parseInt(shapePath.attrs.w ?? '0', 10) || 1;
-    const height = parseInt(shapePath.attrs.h ?? '0', 10) || 1;
-    const fx = (value: number) => Math.round((value / width) * 10000) / 100;
-    const fy = (value: number) => Math.round((value / height) * 10000) / 100;
-    const points = (node: XmlNode) =>
-      childrenOf(node, 'a:pt').map((pt) => [parseInt(pt.attrs.x ?? '0', 10), parseInt(pt.attrs.y ?? '0', 10)]);
-    let cursor = [0, 0];
-    for (const command of shapePath.children) {
-      const pts = points(command);
-      switch (localName(command.name)) {
-        case 'moveTo':
-          if (pts[0]) {
-            parts.push(`M${fx(pts[0][0])} ${fy(pts[0][1])}`);
-            cursor = pts[0];
-          }
-          break;
-        case 'lnTo':
-          if (pts[0]) {
-            parts.push(`L${fx(pts[0][0])} ${fy(pts[0][1])}`);
-            cursor = pts[0];
-          }
-          break;
-        case 'cubicBezTo':
-          if (pts.length === 3) {
-            parts.push(`C${pts.map((pt) => `${fx(pt[0])} ${fy(pt[1])}`).join(' ')}`);
-            cursor = pts[2];
-          }
-          break;
-        case 'quadBezTo':
-          if (pts.length === 2) {
-            parts.push(`Q${pts.map((pt) => `${fx(pt[0])} ${fy(pt[1])}`).join(' ')}`);
-            cursor = pts[1];
-          }
-          break;
-        case 'arcTo': {
-          const rx = parseInt(command.attrs.wR ?? '0', 10);
-          const ry = parseInt(command.attrs.hR ?? '0', 10);
-          const start = (parseInt(command.attrs.stAng ?? '0', 10) / 60000) * (Math.PI / 180);
-          const sweep = (parseInt(command.attrs.swAng ?? '0', 10) / 60000) * (Math.PI / 180);
-          if (!Number.isFinite(rx + ry + start + sweep) || rx <= 0 || ry <= 0) break;
-          const centerX = cursor[0] - rx * Math.cos(start);
-          const centerY = cursor[1] - ry * Math.sin(start);
-          for (const curve of arcToCubics(centerX, centerY, rx, ry, start, sweep)) {
-            parts.push(`C${fx(curve[0])} ${fy(curve[1])} ${fx(curve[2])} ${fy(curve[3])} ${fx(curve[4])} ${fy(curve[5])}`);
-            cursor = [curve[4], curve[5]];
-          }
-          break;
-        }
-        case 'close':
-          parts.push('Z');
-          break;
-        default:
-          break;
-      }
-    }
-  }
-  return parts.length > 0 ? parts.join('') : undefined;
 }
 
 const LINE_PRESETS = /^(line|straightConnector1|bentConnector\d|curvedConnector\d)$/;
@@ -921,6 +706,26 @@ function lineElement(env: SlideEnv, xfrm: Xfrm, line: Line | undefined, groupId:
   };
 }
 
+const ELBOW_PRESETS = /^(bentConnector|curvedConnector)\d$/;
+
+function shapeGeometryOf(spPr: XmlNode | undefined, xfrm: Xfrm, line: Line | undefined, env: SlideEnv): ShapeGeometry | undefined {
+  const preset = child(spPr, 'a:prstGeom');
+  const prst = preset?.attrs.prst;
+  if (prst === 'rect') return undefined;
+  const geometry = customGeometry(child(spPr, 'a:custGeom'), xfrm.cx, xfrm.cy) ?? presetGeometry(prst, xfrm.cx, xfrm.cy, readAdjustments(preset));
+  if (!geometry || !(line?.head || line?.tail) || geometry.paths.some(isFilledPath)) return geometry;
+  const width = (xfrm.cx / env.slideCx) * env.canvasW;
+  const height = (xfrm.cy / env.slideCy) * env.canvasH;
+  const size = Math.max(8, line.width * pxScale(env) * 3.2);
+  const last = geometry.paths[geometry.paths.length - 1].d;
+  const heads = [line.head && arrowHead(geometry.paths[0].d, false, width, height, size), line.tail && arrowHead(last, true, width, height, size)];
+  return {
+    ...geometry,
+    paths: [...geometry.paths, ...heads.filter((d): d is string => Boolean(d)).map((d) => ({ d, tone: 'stroke' as const }))],
+    arrows: { ...(line.head ? { head: true } : {}), ...(line.tail ? { tail: true } : {}) },
+  };
+}
+
 async function shapeElement(
   sp: XmlNode,
   env: SlideEnv,
@@ -951,7 +756,6 @@ async function shapeElement(
   const lineRefIdx = parseInt(child(style, 'a:lnRef')?.attrs.idx ?? '0', 10);
 
   const prst = child(spPr, 'a:prstGeom')?.attrs.prst;
-  const customPath = customGeometryPath(child(spPr, 'a:custGeom'));
   const explicitFill = readFill(spPr, ctx, styleFill);
   const fill: Fill | undefined = explicitFill ?? (styleFill && fillRefIdx > 0 ? { kind: 'solid', color: styleFill } : undefined);
   const explicitLine = readLine(child(spPr, 'a:ln'), ctx, styleLine);
@@ -964,7 +768,8 @@ async function shapeElement(
         ? { color: styleLine, width: explicitLine?.width ?? themeWidth, dash: explicitLine?.dash, head: Boolean(explicitLine?.head), tail: Boolean(explicitLine?.tail), none: false }
         : explicitLine;
 
-  if (connector || (prst && LINE_PRESETS.test(prst))) {
+  const elbow = ELBOW_PRESETS.test(prst ?? '') && Math.min(xfrm.cx, xfrm.cy) > EMU_PER_PT;
+  if ((connector && !elbow) || (prst && LINE_PRESETS.test(prst) && !elbow)) {
     if (line?.none) return undefined;
     return lineElement(env, xfrm, line, groupId);
   }
@@ -989,12 +794,15 @@ async function shapeElement(
 
   if (fill?.kind === 'image') {
     const src = await mediaFromRel(env, env.rels, fill.relId);
-    if (src) return { ...base, type: 'image', src, objectFit: 'fill', borderRadius: 0, shapeShadow: false };
+    if (src) return { ...base, type: 'image', src, objectFit: 'fill', borderRadius: 0, shapeShadow: false, flipH: xfrm.flipH || undefined, flipV: xfrm.flipV || undefined, imageMask: IMAGE_MASKS[prst ?? ''] };
   }
 
   const visibleFill = fill !== undefined && fill.kind !== 'none' && fill.kind !== 'image';
   const visibleLine = line !== undefined && !line.none && line.color !== undefined;
-  const plainBox = !customPath && (!prst || prst === 'rect');
+  const geometry = shapeGeometryOf(spPr, xfrm, line, env);
+  const exactShape = child(spPr, 'a:custGeom') ? undefined : exactShapeFromPrst(prst);
+  const shapeType = geometry && !exactShape ? 'custom' : exactShape ?? 'rectangle';
+  const plainBox = !geometry && (!prst || prst === 'rect');
   const defaultSize = placeholder && TITLE_TYPES.has(placeholder.type) ? 44 : 18;
 
   if (!visibleFill && !visibleLine && plainBox) {
@@ -1009,8 +817,9 @@ async function shapeElement(
 
   const element: SlideElement = {
     ...base,
-    shapeType: customPath ? 'custom' : shapeFromPrst(prst),
-    customPath,
+    shapeType,
+    ...(geometry ? { geometry: { shapeType, ...geometry } } : {}),
+    ...(geometry && shapeType === 'custom' ? { customPath: geometry.paths.map((shape) => shape.d).join('') } : {}),
     flipH: xfrm.flipH || undefined,
     flipV: xfrm.flipV || undefined,
     fillType: !visibleFill ? 'none' : fill.kind === 'gradient' ? 'gradient' : 'solid',
@@ -1028,6 +837,65 @@ async function shapeElement(
   return element;
 }
 
+function readSourceCrop(blipFill: XmlNode | undefined): { top: number; right: number; bottom: number; left: number } | undefined {
+  const rect = child(blipFill, 'a:srcRect');
+  if (!rect) return undefined;
+  const side = (name: string) => parseInt(rect.attrs[name] ?? '0', 10) / OOXML_PERCENT;
+  const [left, top, right, bottom] = [side('l'), side('t'), side('r'), side('b')];
+  const values = [left, top, right, bottom];
+  if (values.some((value) => !Number.isFinite(value) || value < 0) || values.every((value) => value === 0)) return undefined;
+  if (left + right > 0.95 || top + bottom > 0.95) return undefined;
+  return { top, right, bottom, left };
+}
+
+function uncroppedFrame(frame: Xfrm, crop: { top: number; right: number; bottom: number; left: number }): Xfrm {
+  const width = frame.cx / (1 - crop.left - crop.right);
+  const height = frame.cy / (1 - crop.top - crop.bottom);
+  const dx = ((crop.left - crop.right) * width * (frame.flipH ? -1 : 1)) / 2;
+  const dy = ((crop.top - crop.bottom) * height * (frame.flipV ? -1 : 1)) / 2;
+  const angle = (frame.rot * Math.PI) / 180;
+  const centerX = frame.x + frame.cx / 2 - (dx * Math.cos(angle) - dy * Math.sin(angle));
+  const centerY = frame.y + frame.cy / 2 - (dx * Math.sin(angle) + dy * Math.cos(angle));
+  return { ...frame, x: centerX - width / 2, y: centerY - height / 2, cx: width, cy: height };
+}
+
+const IMAGE_MASKS: Record<string, SlideElement['imageMask']> = { ellipse: 'circle', roundRect: 'rounded', hexagon: 'hexagon', star5: 'star', diamond: 'diamond' };
+
+const MEDIA_TYPES: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/x-m4v', mov: 'video/quicktime', webm: 'video/webm', ogv: 'video/ogg', mpg: 'video/mpeg', mpeg: 'video/mpeg', avi: 'video/x-msvideo', wmv: 'video/x-ms-wmv', mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', aac: 'audio/aac', ogg: 'audio/ogg', wma: 'audio/x-ms-wma' };
+const EMBED_LIMIT = 100 * 1024 * 1024;
+
+function decodedName(name: string): string {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
+async function readPictureMedia(pic: XmlNode, env: SlideEnv): Promise<{ kind: 'video' | 'audio' | 'online'; url: string; name: string } | undefined> {
+  const nvPr = path(pic, 'p:nvPicPr', 'p:nvPr');
+  const file = child(nvPr, 'a:videoFile') ?? child(nvPr, 'a:audioFile');
+  if (!nvPr || !file) return undefined;
+  const kind = localName(file.name) === 'videoFile' ? 'video' : 'audio';
+  const embedded = descendants(nvPr, 'p14:media')[0]?.attrs['r:embed'];
+  for (const id of [embedded, file.attrs['r:link']]) {
+    const rel = id ? env.rels.get(id) : undefined;
+    if (!rel) continue;
+    const name = decodedName(rel.target.split('/').pop() ?? '').replace(/[?#].*$/, '');
+    if (/^https?:\/\//i.test(rel.target)) return { kind: 'online', url: rel.target, name };
+    const part = env.zip.file(rel.target);
+    const mime = MEDIA_TYPES[name.split('.').pop()!.toLowerCase()];
+    if (!part || !mime) continue;
+    const size = (part as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0;
+    if (size > Math.min(env.mediaLimit ?? EMBED_LIMIT, EMBED_LIMIT)) {
+      env.report.skipped.push(`Tệp phương tiện ${name} quá lớn để mở trong bài`);
+      return undefined;
+    }
+    return { kind: mime.startsWith('audio/') ? 'audio' : kind, url: `data:${mime};base64,${await part.async('base64')}`, name };
+  }
+  return undefined;
+}
+
 async function pictureElement(
   pic: XmlNode,
   env: SlideEnv,
@@ -1039,12 +907,21 @@ async function pictureElement(
   if (!rawXfrm) return undefined;
   const xfrm = applyTransform(rawXfrm, transform);
   const src = await mediaFromRel(env, env.rels, path(pic, 'p:blipFill', 'a:blip')?.attrs['r:embed']);
+  const media = await readPictureMedia(pic, env);
+  if (media && media.kind !== 'online') {
+    const base = { id: env.nextId(), ...percentBox(env, xfrm), rotation: xfrm.rot ? Math.round((((xfrm.rot % 360) + 360) % 360) * 10) / 10 : undefined, groupId };
+    return media.kind === 'video'
+      ? { ...base, type: 'video', videoData: { url: media.url, poster: src ?? undefined } }
+      : { ...base, type: 'audio', audioData: { url: media.url, name: media.name } };
+  }
   if (!src) return undefined;
   const prst = child(spPr, 'a:prstGeom')?.attrs.prst;
+  const crop = readSourceCrop(child(pic, 'p:blipFill'));
   return {
     id: env.nextId(),
     type: 'image',
-    ...percentBox(env, xfrm),
+    ...percentBox(env, crop ? uncroppedFrame(xfrm, crop) : xfrm),
+    ...(crop ? { crop: { top: crop.top * 100, right: crop.right * 100, bottom: crop.bottom * 100, left: crop.left * 100 } } : {}),
     rotation: xfrm.rot ? Math.round((((xfrm.rot % 360) + 360) % 360) * 10) / 10 : undefined,
     src,
     alt: path(pic, 'p:nvPicPr', 'p:cNvPr')?.attrs.descr,
@@ -1053,7 +930,8 @@ async function pictureElement(
     shapeShadow: false,
     flipH: xfrm.flipH || undefined,
     flipV: xfrm.flipV || undefined,
-    imageMask: prst === 'ellipse' ? 'circle' : prst === 'roundRect' ? 'rounded' : undefined,
+    imageMask: IMAGE_MASKS[prst ?? ''],
+    ...(media ? { link: { kind: 'url' as const, url: media.url } } : {}),
     groupId,
   };
 }
@@ -1077,7 +955,7 @@ const mediumTableAccents = ['{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}', '{21E4AEA4
   '{7DF18680-E054-41AD-8BC1-D1AEF772440D}', '{93296810-A885-4BE3-A3E7-6D5BEEA58F35}'];
 
 function mediumTableRegions(accent: string, theme: Theme): Record<string, SlideTableCellStyle> {
-  const tint = (amount: number) => `#${rgbToHex(hexToRgb(accent).map((value) => value * amount + 255 * (1 - amount)))}`;
+  const tint = (amount: number) => `#${rgbToHex(tintRgb(hexToRgb(accent), amount))}`;
   const edge = { fill: `#${accent}`, color: `#${theme.colors.lt1}`, bold: true };
   const band = { fill: tint(0.4) };
   return { wholeTbl: { fill: tint(0.2), color: `#${theme.colors.dk1}` }, band1H: band, band1V: band,
@@ -1098,9 +976,20 @@ function tableRegionStyle(region: XmlNode, ctx: ColorContext): SlideTableCellSty
   };
 }
 
+export function readTableMerges(cells: XmlNode[][]): SlideTableMerge[] {
+  const span = (cell: XmlNode, name: string) => Math.max(1, parseInt(cell.attrs[name] ?? '1', 10) || 1);
+  const covered = (cell: XmlNode) => ['hMerge', 'vMerge'].some((name) => ['1', 'true'].includes(cell.attrs[name] ?? ''));
+  return cells.flatMap((row, r) => row.flatMap((cell, c) => {
+    const merge = { row: r, col: c, rowSpan: Math.min(span(cell, 'rowSpan'), cells.length - r), colSpan: Math.min(span(cell, 'gridSpan'), row.length - c) };
+    return !covered(cell) && merge.rowSpan * merge.colSpan > 1 ? [merge] : [];
+  }));
+}
+
 function tableElement(tbl: XmlNode, env: SlideEnv, xfrm: Xfrm, groupId: string | undefined): SlideElement {
   const rowNodes = childrenOf(tbl, 'a:tr');
   const cells = rowNodes.map((row) => childrenOf(row, 'a:tc'));
+  const merges = readTableMerges(cells);
+  const covered = (row: number, col: number) => merges.some((merge) => (row !== merge.row || col !== merge.col) && row >= merge.row && col >= merge.col && row < merge.row + merge.rowSpan && col < merge.col + merge.colSpan);
   const properties = child(tbl, 'a:tblPr');
   const enabled = (name: string) => ['1', 'true'].includes(properties?.attrs[name] ?? '');
   const styleId = child(properties, 'a:tableStyleId')?.text.trim() ?? env.tableStyles?.attrs.def;
@@ -1149,7 +1038,8 @@ function tableElement(tbl: XmlNode, env: SlideEnv, xfrm: Xfrm, groupId: string |
     ...percentBox(env, xfrm),
     tableRows: cells.length,
     tableCols: Math.max(0, ...cells.map((row) => row.length)),
-    tableData: cells.map((row) => row.map(cellText)),
+    tableData: cells.map((row, r) => row.map((cell, c) => (covered(r, c) ? '' : cellText(cell)))),
+    ...(merges.length ? { tableMerges: merges } : {}),
     tableCellStyles: cellStyles,
     tableColumnWidths: childrenOf(child(tbl, 'a:tblGrid'), 'a:gridCol').map((col) => Number(col.attrs.w)),
     tableRowHeights: rowNodes.map((row) => Number(row.attrs.h)),
@@ -1161,9 +1051,18 @@ function tableElement(tbl: XmlNode, env: SlideEnv, xfrm: Xfrm, groupId: string |
   };
 }
 
+const MAX_CHART_POINTS = 50000;
+
 function cachedValues(node: XmlNode | undefined): string[] {
-  const points = descendants(node, 'c:pt').sort((a, b) => parseInt(a.attrs.idx ?? '0', 10) - parseInt(b.attrs.idx ?? '0', 10));
-  return points.map((point) => child(point, 'c:v')?.text ?? '');
+  const source = descendants(node, 'c:lvl')[0] ?? node;
+  const values: string[] = [];
+  for (const point of descendants(source, 'c:pt')) {
+    const index = parseInt(point.attrs.idx ?? '', 10);
+    if (Number.isInteger(index) && index >= 0 && index < MAX_CHART_POINTS) values[index] = child(point, 'c:v')?.text ?? '';
+  }
+  const declared = parseInt(descendants(source, 'c:ptCount')[0]?.attrs.val ?? '0', 10);
+  const length = Math.min(MAX_CHART_POINTS, Math.max(values.length, Number.isFinite(declared) ? declared : 0));
+  return Array.from({ length }, (_, index) => values[index] ?? '');
 }
 
 function chartText(node: XmlNode | undefined) {
@@ -1197,6 +1096,17 @@ function numericPoints(node: XmlNode | undefined) {
   return values;
 }
 
+function plotTypeOf(plot: XmlNode): ChartType {
+  const kind = localName(plot.name);
+  if (/^(scatter|bubble)/.test(kind)) return 'scatter';
+  if (/^(line|area|radar|stock|surface)/.test(kind)) return 'line';
+  if (/^doughnut/.test(kind)) return 'doughnut';
+  if (/^(pie|ofPie)/.test(kind)) return 'pie';
+  return child(plot, 'c:barDir')?.attrs.val === 'bar' ? 'bar' : 'column';
+}
+
+const seriesOrder = (series: XmlNode) => chartNumber(child(series, 'c:order')?.attrs.val) ?? 0;
+
 async function chartElement(
   partPath: string,
   env: SlideEnv,
@@ -1205,21 +1115,19 @@ async function chartElement(
 ): Promise<SlideElement | undefined> {
   const doc = await readXml(env.zip, partPath);
   const plotArea = descendants(doc, 'c:plotArea')[0];
-  const plot = plotArea?.children.find((node) => /Chart$/.test(node.name));
+  const plots = (plotArea?.children ?? []).filter((node) => /Chart$/.test(node.name) && child(node, 'c:ser'));
+  const plot = plots[0];
   if (!plot) return undefined;
-  const kind = localName(plot.name);
-  let chartType: ChartType = 'column';
-  if (/^bar/.test(kind)) chartType = child(plot, 'c:barDir')?.attrs.val === 'bar' ? 'bar' : 'column';
-  else if (kind === 'scatterChart') chartType = 'scatter';
-  else if (/^(line|area|radar)/.test(kind)) chartType = 'line';
-  else if (/^doughnut/.test(kind)) chartType = 'doughnut';
-  else if (/^(pie|ofPie)/.test(kind)) chartType = 'pie';
-  const series = childrenOf(plot, 'c:ser');
-  if (series.length === 0) return undefined;
-  const categories = cachedValues(child(series[0], 'c:cat'));
-  const scatterStyle = child(plot, 'c:scatterStyle')?.attrs.val ?? 'marker';
+  const chartType = plotTypeOf(plot);
+  const series = plots.flatMap((owner) => childrenOf(owner, 'c:ser').map((node) => ({ node, owner })))
+    .sort((a, b) => seriesOrder(a.node) - seriesOrder(b.node));
+  const axisIds = (owner: XmlNode) => childrenOf(owner, 'c:axId').map((node) => node.attrs.val).sort().join(' ');
+  const categories = series.map(({ node }) => cachedValues(child(node, 'c:cat'))).find((values) => values.length) ?? [];
   const grouping = child(plot, 'c:grouping')?.attrs.val;
-  const chartSeries: ChartSeries[] = series.map((ser, index) => {
+  const chartSeries: ChartSeries[] = series.map(({ node: ser, owner }, index) => {
+    const ownType = plotTypeOf(owner);
+    const bubble = /^bubble/.test(localName(owner.name));
+    const scatterStyle = child(owner, 'c:scatterStyle')?.attrs.val ?? 'marker';
     const marker = child(ser, 'c:marker');
     const line = path(ser, 'c:spPr', 'a:ln');
     const color = readColor(path(marker, 'c:spPr', 'a:solidFill'), env.color)
@@ -1230,16 +1138,23 @@ async function chartElement(
       values: cachedValues(child(ser, 'c:val')).map((value) => Number(value) || 0),
       color: color ? css(color) : CHART_PALETTE[index % CHART_PALETTE.length],
     };
-    if (chartType === 'scatter') {
+    if (ownType !== chartType) data.plotType = ownType;
+    if (axisIds(owner) !== axisIds(plot)) data.secondaryAxis = true;
+    if (ownType === 'scatter') {
       const xs = numericPoints(child(ser, 'c:xVal'));
       const ys = numericPoints(child(ser, 'c:yVal'));
       const pairs = [...ys].sort(([a], [b]) => a - b).filter(([i]) => xs.has(i));
       data.xValues = pairs.map(([i]) => xs.get(i)!);
       data.values = pairs.map(([, y]) => y);
-      data.showLine = /^(line|smooth)/.test(scatterStyle) && !child(line, 'a:noFill');
+      data.showLine = !bubble && /^(line|smooth)/.test(scatterStyle) && !child(line, 'a:noFill');
       const symbol = child(marker, 'c:symbol')?.attrs.val;
       data.markerSize = symbol === 'none' || (!marker && !/marker/i.test(scatterStyle))
         ? 0 : chartNumber(child(marker, 'c:size')?.attrs.val) ?? 5;
+      if (bubble) {
+        const sizes = numericPoints(child(ser, 'c:bubbleSize'));
+        data.markerSize = 9;
+        data.bubbleSizes = pairs.map(([i]) => sizes.get(i) ?? 1);
+      }
     }
     return data;
   });
@@ -1287,7 +1202,7 @@ async function frameElements(
   const fallbackPicture = descendants(data, 'p:pic')[0];
   if (fallbackPicture) {
     const picture = await pictureElement(fallbackPicture, env, transform, groupId);
-    if (picture) return [{ ...picture, ...percentBox(env, xfrm) }];
+    if (picture) return [picture.crop ? picture : { ...picture, ...percentBox(env, xfrm) }];
   }
   if (child(data, 'dgm:relIds')) {
     const drawingPath = env.diagramDrawings.shift();
@@ -1296,12 +1211,7 @@ async function frameElements(
       const xml = (await file.async('string')).replace(/<(\/?)dsp:/g, '<$1p:');
       const drawing = parseXml(xml);
       const tree = descendants(drawing, 'p:spTree')[0];
-      const inner: Transform = {
-        sx: transform.sx,
-        sy: transform.sy,
-        tx: rawXfrm.x * transform.sx + transform.tx,
-        ty: rawXfrm.y * transform.sy + transform.ty,
-      };
+      const inner = shiftTransform(transform, rawXfrm.x, rawXfrm.y);
       const group = groupId ?? env.nextId().replace('el-', 'grp-');
       const savedRels = env.rels;
       env.rels = await readRels(env.zip, drawingPath);
@@ -1316,10 +1226,34 @@ async function frameElements(
   return [];
 }
 
+const SHOW_JUMPS: Record<string, SlideLink['kind']> = { nextslide: 'next', previousslide: 'prev', firstslide: 'first', lastslide: 'last', endshow: 'end' };
+
+function readShapeLink(node: XmlNode, env: SlideEnv): SlideLink | undefined {
+  const props = node.children.map((item) => child(item, 'p:cNvPr')).find(Boolean);
+  for (const [name, trigger] of [['a:hlinkClick', 'click'], ['a:hlinkHover', 'hover']] as const) {
+    const link = child(props, name);
+    if (!link) continue;
+    const extra = { ...(link.attrs.tooltip ? { tooltip: link.attrs.tooltip } : {}), ...(trigger === 'hover' ? { trigger } : {}) };
+    const jump = SHOW_JUMPS[/jump=(\w+)/i.exec(link.attrs.action ?? '')?.[1].toLowerCase() ?? ''];
+    if (jump) return { kind: jump, ...extra };
+    const rel = env.rels.get(link.attrs['r:id'] ?? '');
+    const slideId = rel?.type.endsWith('/slide') ? env.slideIds.get(rel.target) : undefined;
+    if (slideId) return { kind: 'slide', slideId, ...extra };
+    const url = rel?.type.endsWith('/hyperlink') ? safeSlideLinkUrl(rel.target) : undefined;
+    if (url) return { kind: /^mailto:/i.test(url) ? 'email' : 'url', url, ...extra };
+  }
+  return undefined;
+}
+
 function rememberShape(node: XmlNode, element: SlideElement, env: SlideEnv): SlideElement {
   const { id, name } = shapeIdOf(node);
+  const link = readShapeLink(node, env);
+  if (link) element.link = link;
+  const props = node.children.map((item) => child(item, 'p:cNvPr')).find(Boolean);
+  if (['1', 'true'].includes(props?.attrs.hidden ?? '')) element.hidden = true;
+  if (props?.attrs.descr && element.type !== 'image') element.altText = props.attrs.descr;
   if (!env.shapeIds) return element;
-  if (id) env.shapeIds.set(id, element);
+  if (id) env.shapeIds.set(id, [element]);
   if (name?.startsWith('!!') && !element.name) element.name = name;
   return element;
 }
@@ -1348,6 +1282,8 @@ async function treeElements(
       } else if (node.name === 'p:graphicFrame') {
         const frames = await frameElements(node, env, transform, groupId);
         if (frames[0]) rememberShape(node, frames[0], env);
+        const frameId = shapeIdOf(node).id;
+        if (frameId && frames.length > 1) env.shapeIds?.set(frameId, frames);
         elements.push(...frames);
       } else if (node.name === 'p:grpSp') {
         const xfrmNode = path(node, 'p:grpSpPr', 'a:xfrm');
@@ -1360,15 +1296,15 @@ async function treeElements(
           const childCy = parseInt(chExt.attrs.cy ?? '0', 10) || outer.cy || 1;
           const scaleX = outer.cx / childCx;
           const scaleY = outer.cy / childCy;
-          inner = {
-            sx: transform.sx * scaleX,
-            sy: transform.sy * scaleY,
-            tx: transform.sx * (outer.x - parseInt(chOff.attrs.x ?? '0', 10) * scaleX) + transform.tx,
-            ty: transform.sy * (outer.y - parseInt(chOff.attrs.y ?? '0', 10) * scaleY) + transform.ty,
-          };
+          inner = groupTransform(transform, outer, { x: parseInt(chOff.attrs.x ?? '0', 10), y: parseInt(chOff.attrs.y ?? '0', 10) }, scaleX, scaleY);
         }
         const group = groupId ?? env.nextId().replace('el-', 'grp-');
-        elements.push(...(await treeElements(node, env, inner, group, skipPlaceholders)));
+        const members = await treeElements(node, env, inner, group, skipPlaceholders);
+        const groupLink = readShapeLink(node, env);
+        if (groupLink) for (const member of members) member.link ??= groupLink;
+        const groupShape = shapeIdOf(node).id;
+        if (groupShape && members.length) env.shapeIds?.set(groupShape, members);
+        elements.push(...members);
       }
     }
   }
@@ -1397,41 +1333,21 @@ function readTransition(root: XmlNode | undefined): SlideTransition {
   const node = descendants(root, 'p:transition')[0];
   const transition: SlideTransition = { type: 'none', duration: 0.7 };
   if (!node) return transition;
-  const effect = node.children.find((item) => !/extLst$/.test(item.name));
-  const name = effect ? localName(effect.name) : '';
-  const preset = effect?.attrs.prst;
-  transition.type = TRANSITION_NAMES[preset ?? ''] ?? TRANSITION_NAMES[name] ?? 'fade';
+  Object.assign(transition, readTransitionEffect(node));
   const duration = node.attrs['p14:dur'] ?? node.attrs.dur;
   if (duration) transition.duration = Math.max(0.1, parseInt(duration, 10) / 1000);
   else transition.duration = node.attrs.spd === 'slow' ? 1.2 : node.attrs.spd === 'med' ? 0.75 : 0.5;
-  const direction = TRANSITION_DIRECTIONS[effect?.attrs.dir ?? effect?.attrs.orient ?? ''];
-  if (direction) transition.direction = direction;
   if (node.attrs.advTm) transition.advanceAfterSeconds = parseInt(node.attrs.advTm, 10) / 1000;
   if (node.attrs.advClick === '0') transition.advanceOnClick = false;
-  if (transition.type === 'morph') transition.morphMode = morphModeOf(effect?.attrs.option);
   return transition;
 }
 
-async function readTheme(zip: JSZip, themePath: string | undefined): Promise<Theme> {
-  const doc = themePath ? await readXml(zip, themePath) : undefined;
-  const scheme = descendants(doc, 'a:clrScheme')[0];
-  if (!scheme) return DEFAULT_THEME;
-  const colors: Record<string, string> = { ...DEFAULT_THEME.colors };
-  for (const entry of scheme.children) {
-    const value = entry.children[0];
-    const hex = value?.attrs.val && /^[0-9a-f]{6}$/i.test(value.attrs.val) ? value.attrs.val : value?.attrs.lastClr;
-    if (hex) colors[localName(entry.name)] = hex.toUpperCase();
-  }
-  const fonts = descendants(doc, 'a:fontScheme')[0];
-  const lineWidths = childrenOf(descendants(doc, 'a:lnStyleLst')[0], 'a:ln').map(
-    (node) => parseInt(node.attrs.w ?? '12700', 10) / EMU_PER_PT
-  );
-  return {
-    colors,
-    majorFont: path(fonts, 'a:majorFont', 'a:latin')?.attrs.typeface || DEFAULT_THEME.majorFont,
-    minorFont: path(fonts, 'a:minorFont', 'a:latin')?.attrs.typeface || DEFAULT_THEME.minorFont,
-    lineWidths: lineWidths.length > 0 ? lineWidths : DEFAULT_THEME.lineWidths,
-  };
+const readTheme = async (zip: JSZip, themePath: string | undefined): Promise<Theme> =>
+  parseTheme(themePath ? await readXml(zip, themePath) : undefined);
+
+function colorMapOverride(root: XmlNode | undefined): Record<string, string> {
+  const override = child(child(root?.children[0], 'p:clrMapOvr'), 'a:overrideClrMapping');
+  return override ? { ...override.attrs } : {};
 }
 
 async function readLayer(zip: JSZip, partPath: string | undefined): Promise<LayerInfo | undefined> {
@@ -1446,8 +1362,13 @@ async function readLayer(zip: JSZip, partPath: string | undefined): Promise<Laye
   };
 }
 
-async function readNotes(zip: JSZip, notesPath: string | undefined): Promise<string> {
+async function readNotes(zip: JSZip, notesPath: string | undefined, footers: Pick<HeaderFooterSettings, 'notesHeader' | 'notesFooter'>): Promise<string> {
   const doc = notesPath ? await readXml(zip, notesPath) : undefined;
+  for (const sp of descendants(doc, 'p:sp')) {
+    const type = path(sp, 'p:nvSpPr', 'p:nvPr', 'p:ph')?.attrs.type;
+    const text = type === 'hdr' || type === 'ftr' ? descendants(sp, 'a:t').map((node) => node.text).join('').trim() : '';
+    if (text) footers[type === 'hdr' ? 'notesHeader' : 'notesFooter'] ??= text;
+  }
   for (const sp of descendants(doc, 'p:sp')) {
     if (path(sp, 'p:nvSpPr', 'p:nvPr', 'p:ph')?.attrs.type !== 'body') continue;
     return childrenOf(child(sp, 'p:txBody'), 'a:p')
@@ -1511,7 +1432,15 @@ export async function importPptxDetailed(
   const slideIds = new Map(slidePaths.map((partPath, index) => [partPath, `imported-slide-${index + 1}-${stamp}`]));
   let counter = 0;
   const slides: SlideData[] = [];
+  const footers: (HeaderFooterSettings | undefined)[] = [];
+  const notesFooters: Pick<HeaderFooterSettings, 'notesHeader' | 'notesFooter'> = {};
   let watermark: SlideWatermark | undefined;
+  const slideNodes = childrenOf(path(presentationDoc, 'p:presentation', 'p:sldIdLst'), 'p:sldId');
+  const sections = descendants(presentationDoc, 'p14:section').map((node, position) => ({
+    id: `imported-section-${position + 1}-${stamp}`,
+    name: node.attrs.name ?? '',
+    slides: descendants(node, 'p14:sldId').map((slide) => slide.attrs.id),
+  }));
 
   for (let index = 0; index < slidePaths.length; index++) {
     const partPath = slidePaths[index];
@@ -1545,14 +1474,19 @@ export async function importPptxDetailed(
 
     const slideNode = root.children[0];
     const elements: SlideElement[] = [];
-    const showMaster = slideNode?.attrs.showMasterSp !== '0' && layout?.root.children[0]?.attrs.showMasterSp !== '0';
-    for (const layer of [showMaster ? master : undefined, layout]) {
+    const hideBackground = slideNode?.attrs.showMasterSp === '0';
+    const showMaster = !hideBackground && layout?.root.children[0]?.attrs.showMasterSp !== '0';
+    const masterMap = env.color.clrMap;
+    const layoutMap = { ...masterMap, ...colorMapOverride(layout?.root) };
+    for (const layer of [showMaster ? master : undefined, hideBackground ? undefined : layout]) {
       if (!layer) continue;
+      env.color = { theme, clrMap: layer === layout ? layoutMap : masterMap };
       env.rels = layer.rels;
       env.mediaLimit = MASTER_MEDIA_LIMIT;
       env.diagramDrawings = [];
       elements.push(...(await treeElements(path(layer.root.children[0], 'p:cSld', 'p:spTree'), env, IDENTITY, undefined, true)));
     }
+    env.color = { theme, clrMap: { ...layoutMap, ...colorMapOverride(root) } };
     env.rels = rels;
     env.mediaLimit = undefined;
     env.shapeIds = new Map();
@@ -1560,8 +1494,10 @@ export async function importPptxDetailed(
     const slideTree = path(slideNode, 'p:cSld', 'p:spTree');
     const slideWatermark = await takeWatermark(slideTree, env);
     if (slideWatermark && !watermark) watermark = slideWatermark;
+    const animated = new Set(descendants(descendants(root, 'p:timing')[0], 'p:spTgt').map((node) => node.attrs.spid));
+    footers.push(takeHeaderFooter(slideTree, env, animated));
     elements.push(...(await treeElements(slideTree, env, IDENTITY, undefined, false)));
-    readSlideAnimations(root, env.shapeIds);
+    readSlideAnimations(root, env.shapeIds, slideCx / slideCy);
     env.shapeIds = undefined;
 
     const background =
@@ -1578,16 +1514,18 @@ export async function importPptxDetailed(
       layout: index === 0 ? 'title' : 'title-content',
       background,
       transition: readTransition(root),
-      notes: await readNotes(zip, relByType(rels, '/notesSlide')),
+      notes: await readNotes(zip, relByType(rels, '/notesSlide'), notesFooters),
       hidden: slideNode?.attrs.show === '0' ? true : undefined,
+      ...(sections.length ? { sectionId: sections.find((section) => section.slides.includes(slideNodes[index]?.attrs.id))?.id } : {}),
       elements,
     });
   }
 
   report.slides = slides.length;
+  const headerFooter = shareHeaderFooter(slides, footers, notesFooters);
   report.skipped = [...new Set(report.skipped)];
   return {
-    presentation: { aspectRatio, themeId: 'office-classic', title: fileName, slides, ...(watermark ? { watermark } : {}) },
+    presentation: { aspectRatio, themeId: 'office-classic', title: fileName, slides, ...(sections.length ? { sections: sections.map(({ id, name }) => ({ id, name })) } : {}), ...(watermark ? { watermark } : {}), ...(headerFooter ? { headerFooter } : {}) },
     report,
   };
 }

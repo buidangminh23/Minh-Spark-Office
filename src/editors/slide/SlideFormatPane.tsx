@@ -18,7 +18,9 @@ import {
   Clapperboard,
 } from 'lucide-react';
 import type { SlideData, SlideElement, SlideBackground, AnimationType } from '../../lib/slideTypes';
-import { ANIMATION_DEFS, normalizeAnimationType } from '../../lib/slideEffects';
+import { ANIMATION_DEFS, elementAnimations, normalizeAnimationType } from '../../lib/slideEffects';
+import { SlideNumberInput } from './SlideNumberInput';
+import { withPrimaryAnimationDuration, withPrimaryAnimationType } from './slideAnimationEdits';
 
 const ANIMATION_GROUPS = [
   { category: 'entrance', label: 'Xuất hiện' },
@@ -145,18 +147,19 @@ export function SlideFormatPane({
               <div className="ppt-format-btn-group">
                 <button
                   className={`ppt-btn-toggle ${slide.background.type === 'solid' ? 'is-active' : ''}`}
-                  onClick={() => onUpdateSlideBackground({ type: 'solid', value: '#FFFFFF' })}
+                  onClick={() => { if (slide.background.type !== 'solid') onUpdateSlideBackground({ type: 'solid', value: '#FFFFFF' }); }}
                 >
                   Đơn sắc
                 </button>
                 <button
                   className={`ppt-btn-toggle ${slide.background.type === 'gradient' ? 'is-active' : ''}`}
-                  onClick={() =>
+                  onClick={() => {
+                    if (slide.background.type === 'gradient') return;
                     onUpdateSlideBackground({
                       type: 'gradient',
                       value: GRADIENT_PRESETS[0].value,
-                    })
-                  }
+                    });
+                  }}
                 >
                   Chuyển màu
                 </button>
@@ -231,7 +234,7 @@ export function SlideFormatPane({
                   </button>
                   <button
                     className={`ppt-btn-toggle ${!selectedElement.fillType || selectedElement.fillType === 'solid' ? 'is-active' : ''}`}
-                    onClick={() => onUpdateElement({ fillType: 'solid', fill: selectedElement.fill || '#0284C7' })}
+                    onClick={() => onUpdateElement({ fillType: 'solid', fill: selectedElement.fill && selectedElement.fill !== 'transparent' && selectedElement.fill !== 'none' ? selectedElement.fill : '#0284C7' })}
                   >
                     Đơn sắc
                   </button>
@@ -240,7 +243,7 @@ export function SlideFormatPane({
                     onClick={() =>
                       onUpdateElement({
                         fillType: 'gradient',
-                        gradient: GRADIENT_PRESETS[1].value,
+                        gradient: selectedElement.gradient || GRADIENT_PRESETS[1].value,
                       })
                     }
                   >
@@ -377,43 +380,19 @@ export function SlideFormatPane({
               <div className="ppt-format-grid-2">
                 <div className="ppt-format-input-unit">
                   <label>Rộng (%)</label>
-                  <input
-                    type="number"
-                    min="5"
-                    max="100"
-                    value={Math.round(selectedElement.width)}
-                    onChange={(e) => onUpdateElement({ width: Math.max(5, Math.min(100, Number(e.target.value))) })}
-                  />
+                  <SlideNumberInput key={`${selectedElement.id}-width`} value={selectedElement.width} min={5} max={100} onCommit={(next) => onUpdateElement({ width: next })} />
                 </div>
                 <div className="ppt-format-input-unit">
                   <label>Cao (%)</label>
-                  <input
-                    type="number"
-                    min="5"
-                    max="100"
-                    value={Math.round(selectedElement.height)}
-                    onChange={(e) => onUpdateElement({ height: Math.max(5, Math.min(100, Number(e.target.value))) })}
-                  />
+                  <SlideNumberInput key={`${selectedElement.id}-height`} value={selectedElement.height} min={5} max={100} onCommit={(next) => onUpdateElement({ height: next })} />
                 </div>
                 <div className="ppt-format-input-unit">
                   <label>Vị trí X (%)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    value={Math.round(selectedElement.x)}
-                    onChange={(e) => onUpdateElement({ x: Math.max(0, Math.min(100, Number(e.target.value))) })}
-                  />
+                  <SlideNumberInput key={`${selectedElement.id}-x`} value={selectedElement.x} min={0} max={100} onCommit={(next) => onUpdateElement({ x: next })} />
                 </div>
                 <div className="ppt-format-input-unit">
                   <label>Vị trí Y (%)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    value={Math.round(selectedElement.y)}
-                    onChange={(e) => onUpdateElement({ y: Math.max(0, Math.min(100, Number(e.target.value))) })}
-                  />
+                  <SlideNumberInput key={`${selectedElement.id}-y`} value={selectedElement.y} min={0} max={100} onCommit={(next) => onUpdateElement({ y: next })} />
                 </div>
               </div>
 
@@ -562,7 +541,7 @@ export function SlideFormatPane({
                 <option value="1.1">1.1 (Đoàn kết)</option>
                 <option value="1.4">1.4 (Tiêu chuẩn)</option>
                 <option value="1.6">1.6 (Thoáng)</option>
-                <option value="2.0">2.0 (Gấp đôi)</option>
+                <option value="2">2.0 (Gấp đôi)</option>
               </select>
             </div>
 
@@ -766,17 +745,8 @@ export function SlideFormatPane({
                 <span className="ppt-format-label">Hiệu ứng:</span>
                 <select
                   className="ppt-select"
-                  value={normalizeAnimationType(selectedElement.animations?.[0]?.type || selectedElement.animation?.type || 'none')}
-                  onChange={(e) =>
-                    onUpdateElement({
-                      animation: {
-                        type: e.target.value as AnimationType,
-                        duration: selectedElement.animation?.duration || 0.5,
-                        delay: selectedElement.animation?.delay || 0,
-                      },
-                      animations: undefined,
-                    })
-                  }
+                  value={normalizeAnimationType(elementAnimations(selectedElement)[0]?.type ?? 'none')}
+                  onChange={(e) => onUpdateElement(withPrimaryAnimationType(selectedElement, slide.elements, e.target.value as AnimationType))}
                 >
                   <option value="none">Không hiệu ứng</option>
                   {ANIMATION_GROUPS.map((group) => (
@@ -791,21 +761,17 @@ export function SlideFormatPane({
                 </select>
               </div>
 
-              {selectedElement.animation && selectedElement.animation.type !== 'none' && (
+              {elementAnimations(selectedElement).length > 0 && (
                 <div className="ppt-format-row">
                   <span className="ppt-format-label">Thời lượng (giây):</span>
                   <select
                     className="ppt-select"
-                    value={selectedElement.animation.duration}
-                    onChange={(e) =>
-                      onUpdateElement({
-                        animation: {
-                          ...selectedElement.animation!,
-                          duration: Number(e.target.value),
-                        },
-                      })
-                    }
+                    value={elementAnimations(selectedElement)[0].duration}
+                    onChange={(e) => onUpdateElement(withPrimaryAnimationDuration(selectedElement, Number(e.target.value)))}
                   >
+                    {![0.25, 0.5, 1, 2].includes(elementAnimations(selectedElement)[0].duration) && (
+                      <option value={elementAnimations(selectedElement)[0].duration}>{elementAnimations(selectedElement)[0].duration} giây</option>
+                    )}
                     <option value="0.25">0.25 giây (Rất nhanh)</option>
                     <option value="0.5">0.5 giây (Tiêu chuẩn)</option>
                     <option value="1">1.0 giây (Chậm rãi)</option>

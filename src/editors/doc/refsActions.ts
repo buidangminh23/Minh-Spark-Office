@@ -3,7 +3,7 @@ import type { Node as PMNode } from '@tiptap/pm/model';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import { newId, type DocCtx } from './DocContext';
 import { formatNote, type DocListKind, type NoteFormat } from './extensionsExtra';
-import { getPagination } from './pagination';
+import { getPagination, pageLabelAtPos } from './pagination';
 
 export const AUTHORITY_CATEGORIES = ['Hiến pháp', 'Bộ luật, Luật', 'Nghị định', 'Thông tư', 'Quyết định', 'Án lệ', 'Điều ước quốc tế', 'Khác'];
 export const CAPTION_LABELS = ['Hình', 'Bảng', 'Biểu đồ', 'Công thức', 'Sơ đồ'];
@@ -74,7 +74,7 @@ export function removeToc(ctx: DocCtx) {
 export function insertManualToc(ctx: DocCtx) {
   const { editor } = ctx;
   const headings = findNodes(editor, ['heading']).filter(({ node }) => node.textContent.trim());
-  const rows = headings.length ? headings.map(({ node, pos }) => ({ text: node.textContent, level: Number(node.attrs.level), page: 1 + getPagination(editor).result.breaks.filter((b) => b.pos <= pos).length })) : [{ text: 'Nhập tiêu đề chương', level: 1, page: 1 }, { text: 'Nhập tiêu đề mục', level: 2, page: 2 }, { text: 'Nhập tiêu đề mục con', level: 3, page: 3 }];
+  const rows = headings.length ? headings.map(({ node, pos }) => ({ text: node.textContent, level: Number(node.attrs.level), page: pageLabelAtPos(editor, pos) })) : [{ text: 'Nhập tiêu đề chương', level: 1, page: 1 }, { text: 'Nhập tiêu đề mục', level: 2, page: 2 }, { text: 'Nhập tiêu đề mục con', level: 3, page: 3 }];
   editor.chain().focus().insertContent([
     { type: 'paragraph', attrs: { textAlign: 'center' }, content: [{ type: 'text', text: 'MỤC LỤC', marks: [{ type: 'bold' }] }] },
     ...rows.map((row) => ({ type: 'paragraph', attrs: { indent: Math.max(0, row.level - 1) * 0.5 }, content: [{ type: 'text', text: `${row.text} ........ ${row.page}` }] })),
@@ -313,6 +313,6 @@ export function insertAuthority(ctx: DocCtx, attrs: { text: string; short: strin
   const type = editor.schema.nodes.authorityEntry;
   const tr = editor.state.tr;
   [...positions].reverse().forEach((pos) => tr.insert(pos, type.create(attrs)));
-  if (positions.length) editor.view.dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(editor.state.selection.from))));
+  if (positions.length) editor.view.dispatch(tr.setSelection(TextSelection.near(tr.doc.resolve(tr.mapping.map(editor.state.selection.from)))));
   return positions.length;
 }

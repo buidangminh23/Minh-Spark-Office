@@ -41,12 +41,14 @@ function createEditor(code = source, failBoot = false) {
     setValue: (value: unknown) => {
       if (state.failCommit) throw new Error('Cell write rejected');
       workbook.sheets.sheet.cellData[row] ??= {};
-      workbook.sheets.sheet.cellData[row][column] = { v: value };
+      workbook.sheets.sheet.cellData[row][column] = value && typeof value === 'object' ? (value as { v: unknown }) : { v: value };
     },
   });
   const worksheet = {
     getRange: range,
-    getSelection: () => ({ getActiveRange: () => range(state.row, state.column) }),
+    getSheet: () => ({ getCellRaw: () => null, getRowVisible: () => true }),
+    getLastColumn: () => -1,
+    getSelection: () => ({ getActiveRange: () => range(state.row, state.column), getActiveRangeList: () => [range(state.row, state.column)] }),
     getSheetId: () => 'sheet',
     getSheetName: () => 'Sheet1',
     getLastRow: () => -1,
@@ -54,6 +56,8 @@ function createEditor(code = source, failBoot = false) {
   };
   const disposable = () => ({ dispose() {} });
   const fWorkbook = {
+    getId: () => 'workbook',
+    getWorkbook: () => ({}),
     getActiveSheet: () => worksheet,
     getSheets: () => [],
     getDefinedNames: () => [],
@@ -64,6 +68,17 @@ function createEditor(code = source, failBoot = false) {
     save: () => structuredClone(workbook),
   };
   const api = { getActiveWorkbook: () => state.available ? fWorkbook : null, getFormula: () => null, addEvent: disposable, Event: {} };
+  const services = {
+    writeCellInterceptor: { intercept: disposable },
+    intercept: disposable,
+    onWriteCell: (_workbook: unknown, _worksheet: unknown, _row: number, _column: number, cell: { v: unknown }) => ({ v: cell.v !== '' && Number.isFinite(Number(cell.v)) ? Number(cell.v) : cell.v }),
+    addClipboardHook: disposable,
+    registerCommand: disposable,
+    registerShortcut: disposable,
+    beginUndoRedoGroup: disposable,
+    getAllShortcuts: () => [],
+    focus() {},
+  };
   const hooks = {
     useState(initial: any) {
       const slot = index++;
@@ -87,17 +102,19 @@ function createEditor(code = source, failBoot = false) {
     localStorage: { getItem: () => null },
     document: { createElement: () => ({ style: {}, remove() {} }) },
     setTimeout: () => 0,
+    queueMicrotask,
+    window: { clearTimeout() {}, setTimeout: () => 0 },
     require(name: string) {
       if (name === 'react') return hooks;
       if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx };
       if (name === 'lucide-react') return new Proxy({}, { get: (_, key) => key });
-      if (name === '@univerjs/presets') return { ...stub, createUniver: () => { if (failBoot) throw new Error('Spreadsheet engine failed to start'); return { univer: { createUnit() {} }, univerAPI: api }; }, LocaleType: {}, UniverInstanceType: {}, mergeLocales: () => ({}) };
+      if (name === '@univerjs/presets') return { ...stub, createUniver: () => { if (failBoot) throw new Error('Spreadsheet engine failed to start'); return { univer: { createUnit() {}, __getInjector: () => ({ get: () => services }) }, univerAPI: api }; }, LocaleType: {}, UniverInstanceType: {}, CellValueType: { STRING: 1, NUMBER: 2, BOOLEAN: 3, FORCE_STRING: 4 }, CommandType: {}, InterceptorEffectEnum: {}, mergeLocales: () => ({}) };
       if (name.startsWith('@univerjs/')) return stub;
       if (name.endsWith('/Authentication')) return { useAccount: () => ({ user: { uid: 'fixture-account' }, login: async () => null }) };
       if (name.endsWith('/storage')) return { useWorkspace: () => ({}) };
       if (name.endsWith('/ui')) return { useUi: () => ({ toast(message: string) { state.toasts.push(message); } }) };
       if (name.endsWith('/documentCloser')) return { useDocumentCloser: (fn: typeof closer) => { closer = fn; } };
-      if (['./sheetUtils', './sheetPro', './sheetAutomation', './autoFitColumn'].includes(name)) return require(resolve('src/editors/sheet', name));
+      if (['./sheetUtils', './sheetPro', './sheetAutomation', './autoFitColumn', './sheetUiHelpers', './excelParity'].includes(name)) return require(resolve('src/editors/sheet', name));
       return stub;
     },
   });

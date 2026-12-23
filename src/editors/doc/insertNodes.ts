@@ -1,9 +1,10 @@
 import { Extension, Node, mergeAttributes, type Editor } from '@tiptap/core';
+import { titleWithoutExtension } from './autoTitle';
 import type { JSONContent } from '@tiptap/react';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import type { DocProperties } from '../../lib/storage';
 import { getRefs } from './extensionsExtra';
-import { getPagination, pageAtPos } from './pagination';
+import { getPagination, pageLabelAtPos } from './pagination';
 import { FLATTEN_EXTRA } from './docFlattenExtra';
 import { NODE_EDITORS } from './nodeEditors';
 import { defaultFormat, formatDate, type FieldKind } from './insertFields';
@@ -53,7 +54,7 @@ export function fieldText(editor: Editor, attrs: Record<string, unknown>, pos: n
   const kind = String(attrs.kind) as FieldKind;
   const info = fieldInfo(editor);
   switch (kind) {
-    case 'page': return String(pos === null ? pageAtPos(editor, editor.state.selection.from) : pageAtPos(editor, pos));
+    case 'page': return String(pos === null ? pageLabelAtPos(editor, editor.state.selection.from) : pageLabelAtPos(editor, pos));
     case 'numpages': return String(getPagination(editor).result.pages);
     case 'numwords': {
       const counter = (editor.storage as unknown as { characterCount?: { words?: () => number } }).characterCount;
@@ -62,7 +63,7 @@ export function fieldText(editor: Editor, attrs: Record<string, unknown>, pos: n
     case 'date':
     case 'time': return formatDate(String(attrs.format || defaultFormat(kind)));
     case 'filename': return info.title;
-    case 'title': return info.title.replace(/\.[^/.]+$/, '');
+    case 'title': return titleWithoutExtension(info.title);
     case 'author': return info.properties.author || currentAuthorName();
     default: return info.properties[kind as 'subject' | 'keywords' | 'company'] || PLACEHOLDERS[kind] || '';
   }

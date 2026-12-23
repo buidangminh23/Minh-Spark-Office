@@ -1,13 +1,15 @@
+import { convertWordLists } from './wordPaste';
 import { useEffect } from 'react';
 import type { Editor } from '@tiptap/core';
+import { Fragment, Slice } from '@tiptap/pm/model';
 import { getSettings, setSettings, useSettings, type AppSettings, type PasteMode } from '../../lib/appSettings';
 import { resolvedTheme } from '../../lib/appChrome';
 import type { ViewState } from './DocContext';
 import type { AutoCorrectFlags } from './extensionsExtra';
 
 const INTERNAL_SLICE = /data-pm-slice=/;
-const STYLE_ATTRS = /\s(?:style|class|face|color|size|bgcolor|lang)="[^"]*"/gi;
-const FONT_TAGS = /<\/?(?:font|span)(?:\s[^>]*)?>/gi;
+const HTML_TAG = /<(\/?)([a-z][\w:-]*)((?:\s(?:"[^"]*"|'[^']*'|[^"'>])*)?)>/gi;
+const STYLE_ATTRS = /\s(?:style|class|face|color|size|bgcolor|lang)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+)/gi;
 
 export function viewFromSettings(saved: Pick<ViewState, 'ribbonCollapsed'>, settings = getSettings()): Partial<ViewState> {
   return {
@@ -35,22 +37,41 @@ export function pasteModeFor(html: string, settings = getSettings()): PasteMode 
 }
 
 export function mergeFormatting(html: string) {
-  return html.replace(STYLE_ATTRS, '').replace(FONT_TAGS, '');
+  const spans: boolean[] = [];
+  return html.replace(HTML_TAG, (tag: string, closing: string, name: string, attributes: string) => {
+    const kind = name.toLowerCase();
+    if (closing) return kind === 'font' || (kind === 'span' && !spans.pop()) ? '' : tag;
+    const carriesNode = /\sdata-/i.test(attributes);
+    if (kind === 'span') spans.push(carriesNode);
+    if (kind === 'font' || (kind === 'span' && !carriesNode)) return '';
+    return `<${name}${attributes.replace(STYLE_ATTRS, '')}>`;
+  });
+}
+
+export function pastePlainText(editor: Editor, text: string) {
+  const { state } = editor;
+  const { paragraph } = state.schema.nodes;
+  const marks = state.storedMarks ?? state.selection.$from.marks();
+  const lines = text.split(/\r\n?|\n/);
+  const tr = state.tr;
+  if (lines.length === 1) tr.insertText(lines[0]);
+  else tr.replaceSelection(new Slice(Fragment.fromArray(lines.map((line) => paragraph.create(null, line ? state.schema.text(line, marks) : null))), 1, 1));
+  editor.view.dispatch(tr.setMeta('paste', true).setMeta('uiEvent', 'paste').scrollIntoView());
 }
 
 export function handleConfiguredPaste(editor: Editor, event: ClipboardEvent) {
   const data = event.clipboardData;
-  const html = data?.getData('text/html') ?? '';
-  if (!data || !html) return false;
-  const mode = pasteModeFor(html);
-  if (mode === 'keep') return false;
+  const source = data?.getData('text/html') ?? '';
+  if (!data || !source) return false;
+  const mode = pasteModeFor(source);
+  const html = convertWordLists(source);
+  if (mode === 'keep' && html === source) return false;
   event.preventDefault();
   if (mode === 'text') {
-    const text = data.getData('text/plain');
-    editor.chain().focus().insertContent(text.split(/\r?\n/).map((line) => ({ type: 'paragraph', content: line ? [{ type: 'text', text: line }] : [] }))).run();
+    pastePlainText(editor, data.getData('text/plain'));
     return true;
   }
-  editor.chain().focus().insertContent(mergeFormatting(html)).run();
+  editor.view.pasteHTML(mode === 'keep' ? html : mergeFormatting(html));
   return true;
 }
 

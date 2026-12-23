@@ -6,6 +6,7 @@ import { QAT_LABELS } from '../../../lib/appSettingsMeta';
 import { useDoc, type DocCtx } from '../DocContext';
 import { addComment, insertImageFromDevice } from '../actions';
 import { exportFormat } from '../exportFormats';
+import { knownIds } from './proofFix';
 
 type Command = { icon: ReactNode; shortcut?: string; run: (ctx: DocCtx) => void; active?: (ctx: DocCtx) => boolean };
 
@@ -31,10 +32,11 @@ export function QuickAccess({ placement }: { placement: 'above' | 'below' }) {
   const ctx = useDoc();
   const { qatShow, qatPosition, qatCommands } = useSettings();
   const history = useEditorState({ editor: ctx.editor, selector: ({ editor }) => ({ undo: editor.can().undo(), redo: editor.can().redo() }) });
-  if (!qatShow || qatPosition !== placement || !qatCommands.length) return null;
+  const commandIds = knownIds(qatCommands, Object.keys(COMMANDS) as QatCommand[]);
+  if (!qatShow || qatPosition !== placement || !commandIds.length) return null;
   return (
     <div className={`quick-access quick-access-${placement}`} role="toolbar" aria-label="Thanh truy cập nhanh">
-      {qatCommands.map((id) => {
+      {commandIds.map((id) => {
         const command = COMMANDS[id];
         const label = QAT_LABELS[id];
         const disabled = (id === 'undo' && !history.undo) || (id === 'redo' && !history.redo);

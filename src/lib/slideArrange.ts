@@ -133,13 +133,18 @@ export function ungroupElements(elements: SlideElement[], ids: string[]): Elemen
   return patch;
 }
 
+export function clampShift(start: number, size: number, delta: number): number {
+  const slack = 100 - size - start;
+  return Math.max(Math.min(-start, slack, 0), Math.min(Math.max(-start, slack, 0), delta));
+}
+
 export function moveBoxes(origins: Record<string, Box>, dx: number, dy: number): ElementPatch {
   const ids = Object.keys(origins);
   const patch: ElementPatch = {};
   if (ids.length === 0) return patch;
   const frame = boundsOf(ids.map((id) => origins[id]));
-  const clampedX = Math.max(-frame.x, Math.min(100 - frame.width - frame.x, dx));
-  const clampedY = Math.max(-frame.y, Math.min(100 - frame.height - frame.y, dy));
+  const clampedX = clampShift(frame.x, frame.width, dx);
+  const clampedY = clampShift(frame.y, frame.height, dy);
   for (const id of ids) {
     patch[id] = { x: round1(origins[id].x + clampedX), y: round1(origins[id].y + clampedY) };
   }
@@ -152,6 +157,7 @@ export function elementsInRect(elements: SlideElement[], rect: Box): string[] {
   return elements
     .filter(
       (element) =>
+        !element.hidden &&
         element.x < right &&
         element.x + element.width > rect.x &&
         element.y < bottom &&
@@ -169,4 +175,53 @@ export function applyPatch(elements: SlideElement[], patch: ElementPatch): Slide
     }
     return { ...element, ...changes };
   });
+}
+
+export type ZOrderMode = 'front' | 'back' | 'forward' | 'backward';
+
+const DEFAULT_Z = 10;
+
+export function stackOrder<T extends Pick<SlideElement, 'zIndex'>>(elements: T[]): T[] {
+  return elements
+    .map((element, index) => ({ element, index }))
+    .sort((a, b) => (b.element.zIndex ?? DEFAULT_Z) - (a.element.zIndex ?? DEFAULT_Z) || b.index - a.index)
+    .map((entry) => entry.element);
+}
+
+export function arrangeZOrder(elements: SlideElement[], ids: string[], mode: ZOrderMode): ElementPatch {
+  const chosen = new Set(ids);
+  const ranked = elements
+    .map((element, index) => ({ id: element.id, z: element.zIndex ?? DEFAULT_Z, index }))
+    .sort((a, b) => a.z - b.z || a.index - b.index)
+    .map((entry) => entry.id);
+  if (!ranked.some((id) => chosen.has(id))) return {};
+  let order = ranked;
+  if (mode === 'front' || mode === 'back') {
+    const picked = ranked.filter((id) => chosen.has(id));
+    const rest = ranked.filter((id) => !chosen.has(id));
+    order = mode === 'front' ? [...rest, ...picked] : [...picked, ...rest];
+  } else if (mode === 'forward') {
+    order = [...ranked];
+    for (let i = order.length - 2; i >= 0; i--) {
+      if (chosen.has(order[i]) && !chosen.has(order[i + 1])) [order[i], order[i + 1]] = [order[i + 1], order[i]];
+    }
+  } else {
+    order = [...ranked];
+    for (let i = 1; i < order.length; i++) {
+      if (chosen.has(order[i]) && !chosen.has(order[i - 1])) [order[i], order[i - 1]] = [order[i - 1], order[i]];
+    }
+  }
+  const patch: ElementPatch = {};
+  order.forEach((id, rank) => {
+    const z = DEFAULT_Z + rank;
+    const current = elements.find((element) => element.id === id)?.zIndex;
+    if (current !== z) patch[id] = { zIndex: z };
+  });
+  return patch;
+}
+
+export function customShowSlides<T extends { id: string }>(slides: T[], slideIds: string[]): T[] {
+  const byId = new Map(slides.map((slide) => [slide.id, slide]));
+  const picked = slideIds.map((id) => byId.get(id)).filter((slide): slide is T => Boolean(slide));
+  return picked.length > 0 ? picked : slides;
 }

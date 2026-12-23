@@ -55,6 +55,29 @@ export function pickRecordingMime(): string {
   return MIME_CANDIDATES.find((mime) => MediaRecorder.isTypeSupported(mime)) ?? '';
 }
 
+export function extensionForMime(mimeType: string): 'mp4' | 'webm' {
+  return mimeType.split(';')[0].trim().toLowerCase() === 'video/mp4' ? 'mp4' : 'webm';
+}
+
+export function longestNarrations(narrations: readonly { slideIndex: number; blob: Blob }[]): { slideIndex: number; blob: Blob }[] {
+  const kept = new Map<number, { slideIndex: number; blob: Blob }>();
+  for (const narration of narrations) {
+    const current = kept.get(narration.slideIndex);
+    if (!current || narration.blob.size > current.blob.size) kept.set(narration.slideIndex, narration);
+  }
+  return [...kept.values()];
+}
+
+export function resolveDeviceChoice(deviceId: string | null, devices: readonly MediaDeviceChoice[]): string | null {
+  if (deviceId === null || devices.length === 0) return null;
+  return devices.some((device) => device.deviceId === deviceId) ? deviceId : '';
+}
+
+export function mediaErrorText(error: unknown, fallback: string): string {
+  const name = error instanceof Error ? error.name : '';
+  return name === 'NotFoundError' || name === 'OverconstrainedError' ? 'Không tìm thấy camera hoặc micro.' : fallback;
+}
+
 export function recordingSupport() {
   const media = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
   return {
@@ -149,10 +172,10 @@ export class PresentationRecorder {
   private surface: string | undefined;
   private narrationEnabled = false;
   private narrationRecorder: MediaRecorder | null = null;
-  private narrationSlide = -1;
-  private narrationChunks: Blob[] = [];
   private narrationDone: Promise<void>[] = [];
   private narrations: { slideIndex: number; blob: Blob }[] = [];
+  private currentSlide: number | null = null;
+  private disposed = false;
 
   private setup: RecorderSetup;
 
@@ -166,6 +189,10 @@ export class PresentationRecorder {
 
   get isPaused() {
     return this.recorder?.state === 'paused';
+  }
+
+  get camera() {
+    return this.cameraStream;
   }
 
   get hasScreen() {
@@ -204,46 +231,42 @@ export class PresentationRecorder {
   }
 
   markSlide(slideIndex: number) {
-    const atMs = this.elapsedMs();
+    this.currentSlide = slideIndex;
+    if (!this.recorder) return;
     const last = this.timeline[this.timeline.length - 1];
     if (last && last.slideIndex === slideIndex) return;
-    this.timeline.push({ slideIndex, atMs });
-    if (this.recorder) this.startNarrationSegment(slideIndex);
+    this.timeline.push({ slideIndex, atMs: this.elapsedMs() });
+    this.startNarrationSegment(slideIndex);
   }
 
   private finishNarrationSegment() {
     const recorder = this.narrationRecorder;
-    if (!recorder || recorder.state === 'inactive') return;
-    const slideIndex = this.narrationSlide;
-    const chunks = this.narrationChunks;
-    this.narrationDone.push(
-      new Promise<void>((resolve) => {
-        recorder.onstop = () => {
-          if (chunks.length) this.narrations.push({ slideIndex, blob: new Blob(chunks, { type: recorder.mimeType.split(';')[0] || 'audio/webm' }) });
-          resolve();
-        };
-        recorder.stop();
-      }),
-    );
     this.narrationRecorder = null;
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
   }
 
   private startNarrationSegment(slideIndex: number) {
     if (!this.narrationEnabled) return;
-    const tracks = this.cameraStream?.getAudioTracks() ?? [];
-    if (tracks.length === 0) return;
     this.finishNarrationSegment();
+    const tracks = (this.cameraStream?.getAudioTracks() ?? []).filter((track) => track.readyState !== 'ended');
+    if (tracks.length === 0) return;
     const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : '';
     const recorder = new MediaRecorder(new MediaStream(tracks), { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 48_000 });
     const chunks: Blob[] = [];
     recorder.ondataavailable = (event) => {
       if (event.data.size > 0) chunks.push(event.data);
     };
+    this.narrationDone.push(
+      new Promise<void>((resolve) => {
+        recorder.onstop = () => {
+          if (chunks.length) this.narrations.push({ slideIndex, blob: new Blob(chunks, { type: recorder.mimeType.split(';')[0] || 'audio/webm' }) });
+          resolve();
+        };
+      }),
+    );
     recorder.start(RECORD_TIMESLICE_MS);
     if (this.isPaused) recorder.pause();
     this.narrationRecorder = recorder;
-    this.narrationChunks = chunks;
-    this.narrationSlide = slideIndex;
   }
 
   async acquire(existingCamera: MediaStream | null) {
@@ -266,6 +289,7 @@ export class PresentationRecorder {
   }
 
   start() {
+    if (this.disposed) return;
     this.mimeType = pickRecordingMime();
     if (!this.mimeType) throw new Error('Trình duyệt này không hỗ trợ ghi video.');
     this.screenVideo = this.screenStream ? hiddenVideo(this.screenStream) : null;
@@ -299,6 +323,10 @@ export class PresentationRecorder {
     this.timeline = [];
     this.narrations = [];
     this.narrationDone = [];
+    if (this.currentSlide !== null) {
+      this.timeline.push({ slideIndex: this.currentSlide, atMs: 0 });
+      this.startNarrationSegment(this.currentSlide);
+    }
   }
 
   pause() {
@@ -333,18 +361,19 @@ export class PresentationRecorder {
     const result: RecordingResult = {
       blob: new Blob(this.chunks, { type: mimeType }),
       mimeType,
-      extension: mimeType === 'video/mp4' ? 'mp4' : 'webm',
+      extension: extensionForMime(mimeType),
       durationMs,
       slideTimeline: [...this.timeline],
       hadScreen: Boolean(this.screenStream),
       hadCamera: Boolean(this.cameraVideo),
-      narrations: [...this.narrations],
+      narrations: longestNarrations(this.narrations),
     };
     this.dispose();
     return result;
   }
 
   dispose(keepCamera = false) {
+    this.disposed = true;
     if (this.drawTimer) clearInterval(this.drawTimer);
     this.drawTimer = null;
     this.screenStream?.getTracks().forEach((track) => track.stop());

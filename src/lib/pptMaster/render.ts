@@ -2,7 +2,7 @@ import type { SlideBackground, SlideData, SlideElement, SlideLayout } from '../s
 import { findStyle, type PptMasterPalette, type PptMasterStyle } from './catalog';
 import type { DeckItem, DeckPage, DeckSpec } from './deck';
 
-type Ctx = { style: PptMasterStyle; palette: PptMasterPalette; deck: DeckSpec; index: number; total: number; seq: () => string };
+type Ctx = { style: PptMasterStyle; palette: PptMasterPalette; deck: DeckSpec; index: number; total: number; language: 'vi' | 'en'; seq: () => string };
 type Box = { x: number; y: number; width: number; height: number };
 
 const MARGIN_X = 6;
@@ -10,6 +10,7 @@ const CONTENT_TOP = 30;
 const CONTENT_BOTTOM = 88;
 const TITLE_SIZE = 32;
 const BODY_SIZE = 17;
+const MAX_CARDS_PER_ROW = 4;
 const SERIES_SHADES = [1, 0.7, 0.45, 0.25];
 
 const hexToRgb = (hex: string) => {
@@ -104,7 +105,7 @@ function motif(ctx: Ctx, emphasis: boolean): SlideElement[] {
 function footer(ctx: Ctx, source?: string): SlideElement[] {
   const label = { fontFamily: ctx.style.tokens.labelFont, fontSize: 10, color: ctx.palette.muted };
   const elements = [text(ctx, { x: 80, y: 92, width: 14, height: 4 }, `${ctx.index + 1} / ${ctx.total}`, { ...label, textAlign: 'right' })];
-  if (source) elements.push(text(ctx, { x: MARGIN_X, y: 92, width: 70, height: 4 }, `Nguồn: ${source}`, label));
+  if (source) elements.push(text(ctx, { x: MARGIN_X, y: 92, width: 70, height: 4 }, `${ctx.language === 'en' ? 'Source' : 'Nguồn'}: ${source}`, label));
   return elements;
 }
 
@@ -121,6 +122,14 @@ function header(ctx: Ctx, page: DeckPage): SlideElement[] {
   return elements;
 }
 
+const itemLine = (item: DeckItem) => {
+  const label = [item.value, item.label].filter(Boolean).join(' ');
+  return item.detail ? `${label}: ${item.detail}` : label;
+};
+const columnLines = (column: DeckPage['left']) => (column ? [column.heading, ...column.bullets].filter(Boolean) : []);
+const pageBullets = (page: DeckPage) => page.bullets ?? (page.items ? page.items.map(itemLine) : [...columnLines(page.left), ...columnLines(page.right)]);
+const pageItems = (page: DeckPage): DeckItem[] => page.items ?? pageBullets(page).map((label) => ({ label }));
+
 const contentTop = (page: DeckPage) => (page.takeaway ? CONTENT_TOP + 2 : CONTENT_TOP);
 
 function card(ctx: Ctx, box: Box, item: DeckItem, index: number, numbered: boolean): SlideElement[] {
@@ -136,14 +145,17 @@ function card(ctx: Ctx, box: Box, item: DeckItem, index: number, numbered: boole
     y += item.value ? 11 : 8;
   }
   elements.push(text(ctx, { ...inner, y, height: 7 }, item.label, { fontSize: 16, fontWeight: 'bold', color: ink }));
-  if (item.detail) elements.push(text(ctx, { ...inner, y: y + 7, height: box.y + box.height - y - 8 }, item.detail, { fontSize: 13.5, color: readableOn(surface, ctx.palette.muted) }));
+  if (item.detail) elements.push(text(ctx, { ...inner, y: y + 7, height: Math.max(2, box.y + box.height - y - 8) }, item.detail, { fontSize: 13.5, color: readableOn(surface, ctx.palette.muted) }));
   return elements;
 }
 
 function cardRow(ctx: Ctx, items: DeckItem[], top: number, numbered: boolean) {
   const gap = 2.4;
-  const width = (100 - MARGIN_X * 2 - gap * (items.length - 1)) / items.length;
-  return items.flatMap((item, i) => card(ctx, { x: MARGIN_X + i * (width + gap), y: top, width, height: CONTENT_BOTTOM - top }, item, i, numbered));
+  const rows = Math.ceil(items.length / MAX_CARDS_PER_ROW);
+  const columns = Math.ceil(items.length / Math.max(1, rows));
+  const width = (100 - MARGIN_X * 2 - gap * (columns - 1)) / columns;
+  const height = (CONTENT_BOTTOM - top - gap * (rows - 1)) / rows;
+  return items.flatMap((item, i) => card(ctx, { x: MARGIN_X + (i % columns) * (width + gap), y: top + Math.floor(i / columns) * (height + gap), width, height }, item, i, numbered));
 }
 
 const chartColors = (ctx: Ctx, count: number) => Array.from({ length: count }, (_, i) => (i === 0 ? ctx.palette.primary : i === 1 ? ctx.palette.accent : mix(ctx.palette.background, ctx.palette.primary, SERIES_SHADES[i] ?? 0.3)));
@@ -154,7 +166,7 @@ function chartElement(ctx: Ctx, page: DeckPage, box: Box): SlideElement {
   return {
     id: ctx.seq(), type: 'chart', ...box,
     chartType: chart.type,
-    chartTitle: chart.unit ? `Đơn vị: ${chart.unit}` : undefined,
+    chartTitle: chart.unit ? `${ctx.language === 'en' ? 'Unit' : 'Đơn vị'}: ${chart.unit}` : undefined,
     chartCategories: chart.categories,
     chartSeries: chart.series.map((series, i) => ({ name: series.name, values: series.values, color: colors[i] })),
     chartLegend: chart.series.length > 1 || chart.type === 'pie' || chart.type === 'doughnut',
@@ -204,24 +216,25 @@ const PAGE_BUILDERS: Record<DeckPage['role'], (ctx: Ctx, page: DeckPage) => Slid
     title(ctx, page.title, { x: MARGIN_X, y: 48, width: 80, height: 18 }, 38),
     ...(page.takeaway ? [text(ctx, { x: MARGIN_X, y: 68, width: 70, height: 10 }, page.takeaway, { fontSize: 17, color: ctx.palette.muted })] : []),
   ],
-  bullets: (ctx, page) => [...header(ctx, page), bulletBlock(ctx, { x: MARGIN_X, y: contentTop(page), width: 100 - MARGIN_X * 2, height: CONTENT_BOTTOM - contentTop(page) }, page.bullets ?? (page.items ?? []).map((item) => (item.detail ? `${item.label}: ${item.detail}` : item.label)), 19), ...footer(ctx, page.source)],
-  cards: (ctx, page) => [...header(ctx, page), ...cardRow(ctx, (page.items ?? (page.bullets ?? []).map((label) => ({ label }))).slice(0, 4), contentTop(page), false), ...footer(ctx, page.source)],
-  kpi: (ctx, page) => [...header(ctx, page), ...cardRow(ctx, (page.items ?? []).slice(0, 4), contentTop(page) + 4, false), ...footer(ctx, page.source)],
+  bullets: (ctx, page) => [...header(ctx, page), bulletBlock(ctx, { x: MARGIN_X, y: contentTop(page), width: 100 - MARGIN_X * 2, height: CONTENT_BOTTOM - contentTop(page) }, pageBullets(page), 19), ...footer(ctx, page.source)],
+  cards: (ctx, page) => [...header(ctx, page), ...cardRow(ctx, pageItems(page), contentTop(page), false), ...footer(ctx, page.source)],
+  kpi: (ctx, page) => [...header(ctx, page), ...cardRow(ctx, pageItems(page), contentTop(page) + 4, false), ...footer(ctx, page.source)],
   chart: (ctx, page) => {
     const top = contentTop(page);
-    const side = page.bullets?.length ? 32 : 0;
+    const side = page.chart && page.bullets?.length ? 32 : 0;
     const box = { x: MARGIN_X, y: top, width: 100 - MARGIN_X * 2 - side, height: CONTENT_BOTTOM - top };
-    const elements = [...header(ctx, page), page.chart ? chartElement(ctx, page, box) : bulletBlock(ctx, box, page.bullets ?? [])];
-    if (side && page.chart) elements.push(bulletBlock(ctx, { x: 100 - MARGIN_X - side + 2, y: top + 4, width: side - 2, height: box.height - 4 }, page.bullets!, 15));
+    const elements = [...header(ctx, page), page.chart ? chartElement(ctx, page, box) : bulletBlock(ctx, box, pageBullets(page))];
+    if (side) elements.push(bulletBlock(ctx, { x: 100 - MARGIN_X - side + 2, y: top + 4, width: side - 2, height: box.height - 4 }, page.bullets!, 15));
     return [...elements, ...footer(ctx, page.source)];
   },
   table: (ctx, page) => {
     const top = contentTop(page);
-    const box = { x: MARGIN_X, y: top, width: 100 - MARGIN_X * 2, height: Math.min(CONTENT_BOTTOM - top, 7 * ((page.table?.rows.length ?? 0) + 1)) };
-    return [...header(ctx, page), page.table ? tableElement(ctx, page, box) : bulletBlock(ctx, box, page.bullets ?? []), ...footer(ctx, page.source)];
+    const box = { x: MARGIN_X, y: top, width: 100 - MARGIN_X * 2, height: page.table ? Math.min(CONTENT_BOTTOM - top, 7 * (page.table.rows.length + 1)) : CONTENT_BOTTOM - top };
+    return [...header(ctx, page), page.table ? tableElement(ctx, page, box) : bulletBlock(ctx, box, pageBullets(page)), ...footer(ctx, page.source)];
   },
   comparison: (ctx, page) => {
     const top = contentTop(page);
+    if (!page.left && !page.right) return [...header(ctx, page), bulletBlock(ctx, { x: MARGIN_X, y: top, width: 100 - MARGIN_X * 2, height: CONTENT_BOTTOM - top }, pageBullets(page)), ...footer(ctx, page.source)];
     const width = (100 - MARGIN_X * 2 - 4) / 2;
     const column = (data: DeckPage['left'], x: number, accent: string) => data ? [
       shape(ctx, { x, y: top, width, height: 1 }, accent, { shapeType: 'rectangle', borderRadius: 0, stroke: 'transparent', strokeWidth: 0, shapeShadow: undefined }),
@@ -231,7 +244,7 @@ const PAGE_BUILDERS: Record<DeckPage['role'], (ctx: Ctx, page: DeckPage) => Slid
     return [...header(ctx, page), ...column(page.left, MARGIN_X, ctx.palette.primary), ...column(page.right, MARGIN_X + width + 4, ctx.palette.accent), ...footer(ctx, page.source)];
   },
   timeline: (ctx, page) => {
-    const items: DeckItem[] = (page.items ?? (page.bullets ?? []).map((label) => ({ label }))).slice(0, 6);
+    const items = pageItems(page);
     const top = contentTop(page) + 6;
     const step = (100 - MARGIN_X * 2) / Math.max(1, items.length);
     const lineY = top + 8;
@@ -276,14 +289,14 @@ function backgroundOf(ctx: Ctx, role: DeckPage['role']): SlideBackground {
   return { type: 'solid', value: background };
 }
 
-export function renderDeck(deck: DeckSpec, styleId: string): SlideData[] {
+export function renderDeck(deck: DeckSpec, styleId: string, language: 'vi' | 'en' = 'vi'): SlideData[] {
   const style = findStyle(styleId);
   const palette = resolvePalette(style, deck.palette);
   const stamp = Date.now().toString(36);
   let counter = 0;
   const seq = () => `pm-${stamp}-${(counter += 1)}`;
   return deck.pages.map((page, index) => {
-    const ctx: Ctx = { style, palette, deck, index, total: deck.pages.length, seq };
+    const ctx: Ctx = { style, palette, deck, index, total: deck.pages.length, language, seq };
     const elements = PAGE_BUILDERS[page.role](ctx, page).map((element, z) => ({ ...element, zIndex: element.zIndex ?? 10 + z }));
     return {
       id: `slide-${stamp}-${index}`,

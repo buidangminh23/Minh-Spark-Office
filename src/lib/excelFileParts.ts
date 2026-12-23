@@ -9,6 +9,7 @@ const MAIN = 'xl/workbook.xml';
 const TYPES = '[Content_Types].xml';
 const incompatible = () => new Error('Các tệp Excel có thiết lập hoặc tài nguyên không tương thích để giữ nguyên định dạng.');
 const unsupported = () => new Error('Tệp Excel có thành phần chưa hỗ trợ bảo toàn khi gộp hoặc tách.');
+const duplicateTable = () => new Error('Có bảng Excel trùng tên. Hãy đổi tên bảng trong Excel trước khi gộp.');
 const dependency = () => new Error('Công thức hoặc liên kết phụ thuộc trang tính ngoài nhóm. Hãy giữ các trang liên quan cùng nhau.');
 const children = (el: Element) => Array.from(el.childNodes).filter((node): node is Element => node.nodeType === 1);
 const elements = (doc: Document | Element, name: string) => Array.from(doc.getElementsByTagNameNS('*', name));
@@ -80,18 +81,19 @@ async function openBook(file: File) {
   const theme = part('theme');
   const rootRels = await links(zip, '');
   const allowedRoot = new Set([R + '/officeDocument', R + '/extended-properties', R + '/custom-properties', P + '/metadata/core-properties']);
-  if (rootRels.some(r => !allowedRoot.has(r.kind)) || rels.some(r => !['worksheet','styles','theme','sharedStrings','calcChain'].some(kind => r.kind === R + '/' + kind))) throw unsupported();
+  if (rootRels.some(r => !allowedRoot.has(r.kind)) || rels.some(r => !['worksheet','styles','theme','sharedStrings','calcChain','sheetMetadata'].some(kind => r.kind === R + '/' + kind))) throw unsupported();
   const allowed = new Set(['fileVersion','workbookPr','workbookProtection','bookViews','sheets','definedNames','calcPr']);
   for (const el of children(doc.documentElement)) {
     if (allowed.has(el.localName) && el.namespaceURI === S) continue;
     if (el.localName === 'revisionPtr' && el.namespaceURI === 'http://schemas.microsoft.com/office/spreadsheetml/2014/revision') continue;
     if (el.localName === 'AlternateContent' && elements(el,'*').every(e => ['Choice','absPath'].includes(e.localName))) continue;
-    if (el.localName === 'extLst' && elements(el,'*').every(e => ['ext','calcFeatures','feature'].includes(e.localName))) continue;
+    if (el.localName === 'extLst' && elements(el,'*').every(e => ['ext','calcFeatures','feature','workbookPr','version'].includes(e.localName))) continue;
     throw unsupported();
   }
   const protection = elements(doc,'workbookProtection')[0];
   if (protection && Array.from(protection.attributes).some(a => a.namespaceURI !== 'http://www.w3.org/2000/xmlns/')) throw unsupported();
-  return { file, zip, doc, sheets, rels, rootRels, overrides, defaults, styles: styles ? await readXml(zip, styles) : undefined,
+  const metadata = part('sheetMetadata');
+  return { file, zip, doc, sheets, rels, rootRels, overrides, metadata: metadata ? await readXml(zip, metadata) : undefined, defaults, styles: styles ? await readXml(zip, styles) : undefined,
     theme: theme ? await readXml(zip, theme) : undefined, strings: strings ? children((await readXml(zip, strings)).documentElement) : [], part };
 }
 
@@ -198,7 +200,7 @@ function combineStyles(base: Document | undefined, source: Document | undefined,
 function rewriteFormula(value: string, names: Map<string,string>, omitted: Set<string>, changed: boolean) {
   if (!changed) return value;
   if (/\b(?:INDIRECT|SHEETS?|HYPERLINK)\s*\(/i.test(value)) throw dependency();
-  return value.replace(/"(?:[^"]|"")*"|('(?:[^']|'')+'|[\p{L}\p{M}\p{N}_.]+)(?::('(?:[^']|'')+'|[\p{L}\p{M}\p{N}_.]+))?!/gu, (token, raw, end) => {
+  return value.replace(/"(?:[^"]|"")*"|#(?:REF|VALUE|NAME|NUM|NULL|N\/A|DIV\/0)[!?]?|('(?:[^']|'')+'|[\p{L}\p{M}\p{N}_.]+)(?::('(?:[^']|'')+'|[\p{L}\p{M}\p{N}_.]+))?!/gu, (token, raw, end) => {
     if (!raw) return token;
     const name = raw.startsWith("'") ? raw.slice(1, -1).replaceAll("''", "'") : raw;
     if (end || name.includes(':') || omitted.has(name.toLowerCase())) throw dependency();
@@ -209,6 +211,8 @@ function rewriteFormula(value: string, names: Map<string,string>, omitted: Set<s
 }
 
 const allowedChildren = new Set(['worksheet','drawing','chart','image','table','comments','vmlDrawing','printerSettings','hyperlink','themeOverride','chartUserShapes','chartStyle','chartColorStyle']);
+
+const WORKBOOK_SETTINGS = [['workbookPr','date1904','0'],['calcPr','calcMode','auto'],['calcPr','fullPrecision','1'],['calcPr','iterate','0'],['calcPr','iterateCount','100'],['calcPr','iterateDelta','0.001'],['calcPr','refMode','A1']] as const;
 
 function freshPath(path: string, used: Set<string>) {
   if (!used.has(path)) return path;
@@ -269,6 +273,16 @@ async function assemble(input: { book: Book; indices: number[] }[]) {
     addBookRel(kind,part);
     out.file(part,await base.zip.file(part)!.async('uint8array'));
   }
+  const metadataSource = input.find(({ book }) => book.metadata)?.book;
+  if (metadataSource) {
+    const part = metadataSource.part('sheetMetadata')!;
+    if (metadataSource.zip.file(relPath(part)) || input.some(({ book }) => book.metadata && signature(book.metadata.documentElement) !== signature(metadataSource.metadata!.documentElement))) throw incompatible();
+    const path = freshPath(part,usedPaths);
+    usedPaths.add(path);
+    addType(metadataSource,part,path);
+    addBookRel('sheetMetadata',path);
+    out.file(path,await metadataSource.zip.file(part)!.async('uint8array'));
+  }
   const sst = parse('<sst xmlns="' + S + '"/>');
   const usedNames = new Set<string>();
   const definedNames = new Set<string>();
@@ -283,8 +297,13 @@ async function assemble(input: { book: Book; indices: number[] }[]) {
     if (!indices.length || indices.some(i => !Number.isInteger(i) || !book.sheets[i]) || new Set(indices).size !== indices.length) throw new Error('Nhóm trang tính trống, bị lặp hoặc nằm ngoài phạm vi của tệp.');
     if (sourceIndex > 0) {
       if (signature(book.theme?.documentElement) !== signature(base.theme?.documentElement)) throw incompatible();
-      for (const name of ['workbookPr','calcPr','extLst']) {
-        if (signature(elements(book.doc,name)[0]) !== signature(elements(base.doc,name)[0])) throw incompatible();
+      for (const [name,key,fallback] of WORKBOOK_SETTINGS) {
+        const setting = (doc: Document) => {
+          const el = children(doc.documentElement).find(child => child.localName === name);
+          const value = el?.getAttribute(key) || fallback;
+          return value === 'true' ? '1' : value === 'false' ? '0' : value;
+        };
+        if (setting(book.doc) !== setting(base.doc)) throw incompatible();
       }
       if (elements(book.doc,'workbookView').length > 1 || elements(base.doc,'workbookView').length > 1) throw incompatible();
       if (book.rootRels.some(rel => rel.kind === R + '/custom-properties')) throw incompatible();
@@ -312,6 +331,7 @@ async function assemble(input: { book: Book; indices: number[] }[]) {
       if (local !== undefined) clone.setAttribute('localSheetId',String(local + offset));
       const key = attr(clone,'localSheetId') + ':' + attr(clone,'name').toLowerCase();
       if (definedNames.has(key)) throw incompatible();
+      if (key.startsWith(':') && tableNames.has(key.slice(1))) throw duplicateTable();
       definedNames.add(key);
       clone.textContent = formula(clone.textContent ?? '');
       definitions.appendChild(clone);
@@ -336,8 +356,8 @@ async function assemble(input: { book: Book; indices: number[] }[]) {
         };
         for (const el of elements(doc,'*')) {
           const name = el.localName;
-          const idExtensions = name === 'extLst' && children(el).every(ext => children(ext).every(e => ['creationId','useLocalDpi','uniqueId'].includes(e.localName)));
-          if ((name === 'extLst' && !idExtensions) || name === 'AlternateContent' || name === 'controls' || name === 'oleObjects' || name === 'sheetPr' && el.hasAttribute('codeName')) throw unsupported();
+          const idExtensions = name === 'extLst' && children(el).every(ext => children(ext).every(e => ['creationId','useLocalDpi','uniqueId','id','dataDisplayOptions16','conditionalFormattings','dataValidations','sparklineGroups','table'].includes(e.localName)));
+          if ((name === 'extLst' && !idExtensions) || (name === 'AlternateContent' && !elements(el,'*').every(e => ['Choice','Fallback',...(kind === 'chart' ? ['style'] : attr(el.parentNode as Element,'type') === 'list' && (el.parentNode as Element).localName === 'dataValidation' ? ['list','formula1'] : [])].includes(e.localName))) || name === 'controls' || name === 'oleObjects') throw unsupported();
           if (name === 'c' && el.namespaceURI === S && attr(el,'t') === 's') {
             const v = children(el).find(child => child.localName === 'v');
             const index = Number(v?.textContent);
@@ -374,7 +394,7 @@ async function assemble(input: { book: Book; indices: number[] }[]) {
           }
           if (name === 'table' && kind === 'table') {
             const name = attr(el,'displayName').toLowerCase();
-            if (tableNames.has(name)) throw new Error('Có bảng Excel trùng tên. Hãy đổi tên bảng trong Excel trước khi gộp.');
+            if (tableNames.has(name) || definedNames.has(':' + name)) throw duplicateTable();
             tableNames.add(name);
             set(el,'id',String(++tableId));
           }
@@ -421,7 +441,10 @@ async function assemble(input: { book: Book; indices: number[] }[]) {
     if (headings && titles) {
       const count = elements(headings,'i4');
       const vector = elements(titles,'vector')[0];
-      if (count.length !== 1 || !vector) throw unsupported();
+      const pairs = elements(headings,'vector')[0];
+      if (!count.length || !vector || !pairs) throw unsupported();
+      for (const extra of children(pairs).slice(2)) pairs.removeChild(extra);
+      pairs.setAttribute('size','2');
       count[0].textContent = String(sheetId);
       while (vector.firstChild) vector.removeChild(vector.firstChild);
       vector.setAttribute('size',String(sheetId));
@@ -433,11 +456,11 @@ async function assemble(input: { book: Book; indices: number[] }[]) {
       out.file(appPath,serialize(app));
     }
   }
-  if (definitions.firstChild) workbook.documentElement.insertBefore(definitions,elements(workbook,'calcPr')[0] ?? null);
+  if (definitions.firstChild) workbook.documentElement.insertBefore(definitions,sheetList.nextSibling);
   const firstVisible = children(sheetList).findIndex(el => !attr(el,'state') || attr(el,'state') === 'visible');
   for (const el of elements(workbook,'workbookView')) {
     for (const key of ['activeTab','firstSheet']) {
-      if (!el.hasAttribute(key)) continue;
+      if (key === 'firstSheet' && !el.hasAttribute(key)) continue;
       const before = Number(attr(el,key));
       const mapped = input[0].indices.indexOf(before);
       el.setAttribute(key,String(mapped < 0 ? firstVisible : mapped));

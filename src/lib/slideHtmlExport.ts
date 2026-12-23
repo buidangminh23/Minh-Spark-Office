@@ -1,5 +1,6 @@
 import type { PresentationData, SlideElement } from './slideTypes';
-import { getShapeDef } from './slideShapes';
+import { getShapeDef, shapeDrawing, shapeMaskUrl } from './slideShapes';
+import { elementHref, elementMarkup, masterMarkup, withoutDuplicates } from './slideHtmlElements';
 import { slideWatermarkSpec, watermarkCss } from './watermark';
 
 const DEFAULT_TITLE = 'Bài Thuyết Trình 23 Slides';
@@ -25,12 +26,25 @@ export function serializeJsonForHtml(value: unknown): string {
 const PLAYER_SCRIPT = `
 (function () {
   var deck = JSON.parse(document.getElementById('deck-data').textContent);
-  var slides = deck.slides.filter(function (slide) { return !slide.hidden; });
+  var extras = deck.extras || [];
+  var slides = [];
+  var slideExtras = [];
+  deck.slides.forEach(function (slide, index) {
+    if (slide.hidden) return;
+    slides.push(slide);
+    slideExtras.push(extras[index] || { markup: {}, href: {}, master: '' });
+  });
   var stage = document.getElementById('stage');
   var pageIndicator = document.getElementById('pageIndicator');
   var currentIdx = 0;
   if (deck.aspectRatio === '4:3') stage.className = 'slide-stage is-4x3';
-  else if (deck.aspectRatio && deck.aspectRatio !== '16:9') stage.style.setProperty('aspect-ratio', String(({ '16:10': 864, A4: 764, '1:1': 540 })[deck.aspectRatio] / 540 || 16 / 9));
+  else if (deck.aspectRatio && deck.aspectRatio !== '16:9') {
+    var baseWidth = ({ '16:10': 864, A4: 764, '1:1': 540 })[deck.aspectRatio] || 960;
+    var limit = 'min(90vw, ' + (87.75 * baseWidth / 540) + 'vh)';
+    stage.style.setProperty('aspect-ratio', String(baseWidth / 540));
+    stage.style.setProperty('width', limit);
+    stage.style.setProperty('--unit', 'calc(' + limit + ' / ' + baseWidth + ')');
+  }
 
   function backgroundCss(background) {
     if (!background || !background.value) return '#FFFFFF';
@@ -53,54 +67,55 @@ const PLAYER_SCRIPT = `
   }
 
   function applyText(node, el) {
-    node.style.color = el.color || '#1E293B';
-    node.style.fontSize = 'calc(' + (el.fontSize || 18) + ' * var(--unit))';
-    node.style.fontWeight = el.fontWeight || 'normal';
+    var shape = el.type === 'shape';
+    node.style.color = el.color || (shape ? '#FFFFFF' : '#1E293B');
+    node.style.fontSize = 'calc(' + (el.fontSize || (shape ? 16 : 18)) + ' * var(--unit))';
+    node.style.fontWeight = el.fontWeight || (shape ? 'bold' : 'normal');
     node.style.fontStyle = el.fontStyle || 'normal';
-    node.style.textDecoration = el.textDecoration || 'none';
-    node.style.textAlign = el.textAlign || 'left';
+    var strike = el.strikethrough || el.textDecoration === 'line-through';
+    node.style.textDecoration = [el.textDecoration === 'underline' ? 'underline' : '', strike ? 'line-through' : ''].filter(Boolean).join(' ') || 'none';
+    var align = el.textAlign || (shape ? 'center' : 'left');
+    node.style.textAlign = align;
+    node.style.padding = 'calc(' + (el.padding === undefined || el.padding === null ? 8 : el.padding) + ' * var(--unit))';
+    node.style.lineHeight = String(el.lineHeight || 1.4);
+    if (el.letterSpacing) node.style.letterSpacing = 'calc(' + el.letterSpacing + ' * var(--unit))';
+    if (el.textOutline) node.style.webkitTextStroke = 'calc(1.2 * var(--unit)) ' + el.textOutline;
+    if (el.textGlow) node.style.textShadow = '0 0 6px ' + el.textGlow + ', 0 0 14px ' + el.textGlow;
+    if (el.textDirection && el.textDirection !== 'horizontal') {
+      node.style.writingMode = 'vertical-rl';
+      if (el.textDirection === 'stacked') node.style.textOrientation = 'upright';
+      if (el.textDirection === 'rotate-270') node.style.transform = (node.style.transform || '') + ' rotate(180deg)';
+    }
     if (el.fontFamily) node.style.fontFamily = el.fontFamily;
-    node.style.justifyContent = el.textAlign === 'center' ? 'center' : el.textAlign === 'right' ? 'flex-end' : 'flex-start';
-    node.style.alignItems = el.verticalAlign === 'top' ? 'flex-start' : el.verticalAlign === 'bottom' ? 'flex-end' : 'center';
+    var vertical = el.verticalAlign || (shape ? 'middle' : 'top');
+    node.style.justifyContent = align === 'center' ? 'center' : align === 'right' ? 'flex-end' : 'flex-start';
+    node.style.alignItems = vertical === 'top' ? 'flex-start' : vertical === 'bottom' ? 'flex-end' : 'center';
   }
 
-  function renderTable(node, el) {
-    var table = document.createElement('table');
-    (el.tableData || []).forEach(function (row, rowIdx) {
-      var tr = document.createElement('tr');
-      row.forEach(function (cell) {
-        var td = document.createElement(rowIdx === 0 && el.tableHeaderRow !== false ? 'th' : 'td');
-        td.textContent = cell;
-        if (rowIdx === 0 && el.tableHeaderRow !== false) {
-          td.style.background = el.tableHeaderColor || '#0F172A';
-          td.style.color = el.tableHeaderTextColor || '#FFFFFF';
-        }
-        tr.appendChild(td);
-      });
-      table.appendChild(tr);
-    });
-    node.appendChild(table);
-  }
-
-  function renderElement(el) {
-    var node = document.createElement('div');
+  function renderElement(el, markup, href) {
+    var node = document.createElement(href ? 'a' : 'div');
     node.className = 'element';
+    if (href) {
+      node.href = href;
+      if (href.charAt(0) !== '#') { node.target = '_blank'; node.rel = 'noopener noreferrer'; }
+    }
     applyBox(node, el);
+    if (markup && el.type !== 'shape') {
+      if (el.type === 'text') { applyText(node, el); node.style.whiteSpace = 'normal'; }
+      node.innerHTML = markup;
+      return node;
+    }
     if (el.type === 'image' && el.src) {
       var img = document.createElement('img');
       img.src = el.src;
       img.alt = el.alt || '';
-      img.style.objectFit = el.objectFit || 'contain';
+      img.style.objectFit = el.objectFit || 'cover';
       node.appendChild(img);
-      return node;
-    }
-    if (el.type === 'table') {
-      renderTable(node, el);
       return node;
     }
     if (el.type === 'shape') {
       var gradient = el.fillType === 'gradient' && el.gradient;
-      node.style.background = el.fillType === 'none' ? 'transparent' : (gradient || el.fill || 'transparent');
+      node.style.background = el.fillType === 'none' ? 'transparent' : (gradient || el.fill || '#0284C7');
       if (el.stroke && el.strokeWidth) node.style.border = el.strokeWidth + 'px ' + (el.borderStyle || 'solid') + ' ' + el.stroke;
       if (el.shapeLine) {
         var lineColor = el.stroke && el.stroke !== 'transparent' ? el.stroke : (el.fill || '#0284C7');
@@ -116,7 +131,8 @@ const PLAYER_SCRIPT = `
       }
     }
     applyText(node, el);
-    node.textContent = el.text || '';
+    if (markup) node.innerHTML = markup;
+    else node.textContent = el.text || '';
     return node;
   }
 
@@ -129,7 +145,9 @@ const PLAYER_SCRIPT = `
     }
     var slide = slides[idx];
     stage.style.background = backgroundCss(slide.background);
-    (slide.elements || []).forEach(function (el) { stage.appendChild(renderElement(el)); });
+    var extra = slideExtras[idx];
+    (slide.elements || []).forEach(function (el, index) { if (!el.hidden) stage.appendChild(renderElement(el, extra.markup[index], extra.href[index])); });
+    if (extra.master) { var master = document.createElement('div'); master.className = 'master'; master.innerHTML = extra.master; stage.appendChild(master); }
     if (deck.watermark) { var mark = document.createElement('div'); mark.className = 'wm'; mark.innerHTML = deck.watermark; stage.appendChild(mark); }
     pageIndicator.textContent = (idx + 1) + ' / ' + slides.length;
   }
@@ -141,6 +159,20 @@ const PLAYER_SCRIPT = `
     renderSlide(currentIdx);
   }
 
+  function follow(event) {
+    var node = event.target;
+    while (node && node !== stage && node.tagName !== 'A') node = node.parentNode;
+    var href = node && node !== stage && node.getAttribute ? node.getAttribute('href') || '' : '';
+    if (href.charAt(0) !== '#') return;
+    event.preventDefault();
+    if (href === '#next') go(1);
+    else if (href === '#prev') go(-1);
+    else if (href === '#first') go(-currentIdx);
+    else if (href === '#last') go(slides.length - 1 - currentIdx);
+    else if (href.indexOf('#slide-') === 0) go(Number(href.slice(7)) - currentIdx);
+  }
+
+  stage.onclick = follow;
   renderSlide(0);
   document.getElementById('prevBtn').onclick = function () { go(-1); };
   document.getElementById('nextBtn').onclick = function () { go(1); };
@@ -157,10 +189,7 @@ function withShapeMask(el: SlideElement): SlideElement & { shapeMask?: string; s
   const def = getShapeDef(el.shapeType);
   if (!custom && def.line) return { ...el, shapeLine: true };
   if (!custom && def.id === 'rectangle') return el;
-  const d = custom ? el.customPath : def.d;
-  const rule = custom || def.evenOdd ? 'evenodd' : 'nonzero';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="${d}" fill-rule="${rule}"/></svg>`;
-  return { ...el, shapeMask: `url("data:image/svg+xml,${encodeURIComponent(svg)}")` };
+  return { ...el, shapeMask: shapeMaskUrl(shapeDrawing(el)) };
 }
 
 const cssKey = (key: string) => key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
@@ -175,11 +204,30 @@ export function watermarkMarkup(presentation: PresentationData): string {
   return `<span style="${escapeHtmlText(style)}">${escapeHtmlText(spec.text ?? '')}</span>`;
 }
 
+function slideExtras(presentation: PresentationData) {
+  return presentation.slides.map((slide, slideIndex) => {
+    const markup: Record<number, string> = {};
+    const href: Record<number, string> = {};
+    slide.elements.forEach((el, index) => {
+      const html = elementMarkup(el, slideIndex, presentation.slides);
+      const target = elementHref(el, presentation.slides);
+      if (html) markup[index] = html;
+      if (target) href[index] = target;
+    });
+    return { markup, href, master: masterMarkup(presentation, slide, slideIndex) };
+  });
+}
+
 export function buildStandaloneHtml(presentation: PresentationData): string {
   const title = escapeHtmlText(presentation.title || DEFAULT_TITLE);
+  const extras = slideExtras(presentation);
   const deck = {
     aspectRatio: presentation.aspectRatio,
-    slides: presentation.slides.map((slide) => ({ ...slide, elements: slide.elements.map(withShapeMask) })),
+    slides: presentation.slides.map((slide, index) => ({ ...slide, elements: slide.elements.map((el, at) => {
+      const kept = withoutDuplicates(el, extras[index].markup[at]);
+      return kept === el || el.type !== 'shape' ? withShapeMask(kept) : kept;
+    }) })),
+    extras,
     watermark: watermarkMarkup(presentation),
   };
   return `<!DOCTYPE html>
@@ -196,10 +244,12 @@ export function buildStandaloneHtml(presentation: PresentationData): string {
     .element { position: absolute; display: flex; align-items: center; white-space: pre-wrap; overflow: hidden; }
     .element img { width: 100%; height: 100%; }
     .element table { width: 100%; height: 100%; border-collapse: collapse; color: #1E293B; font-size: calc(14 * var(--unit)); }
-    .element th, .element td { border: 1px solid #CBD5E1; padding: 4px 8px; text-align: left; }
+    .element th, .element td { border: 1px solid #CBD5E1; padding: calc(8 * var(--unit)) calc(12 * var(--unit)); white-space: pre-wrap; overflow-wrap: anywhere; }
     .controls { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: rgba(15,23,42,0.9); padding: 8px 16px; border-radius: 999px; display: flex; gap: 12px; align-items: center; z-index: 100; font-size: 13px; }
     .btn { background: #334155; border: none; color: #FFF; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-weight: 600; }
     .btn:hover { background: #475569; }
+    .master { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 5; }
+    a.element { color: inherit; text-decoration: none; }
     .wm { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 50; }
   </style>
 </head>

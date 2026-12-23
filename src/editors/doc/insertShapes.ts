@@ -210,7 +210,7 @@ export const SHAPES: ShapeDef[] = [
 
 export const SHAPE_GROUPS = [...new Set(SHAPES.map((shape) => shape.group))];
 
-const escapeXml = (text: string) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
+const escapeXml = (text: string) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c);
 
 export type ShapeSpec = { id: string; fill: string; stroke: string; text?: string; textColor?: string };
 

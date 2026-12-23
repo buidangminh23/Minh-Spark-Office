@@ -1,6 +1,7 @@
 import { useState, type ComponentType, type CSSProperties } from 'react';
 import { Sparkles, X, Check, LayoutGrid, SplitSquareVertical, BarChart2, Layers, Moon, Columns, ImageIcon } from 'lucide-react';
 import type { SlideData, SlideElement, SlideBackground } from '../../lib/slideTypes';
+import { keepBodyTexts } from './slidePaneLogic';
 import './slideDesigner.css';
 
 interface SlideDesignerPaneProps {
@@ -60,12 +61,12 @@ function fitIntoSlot(media: SlideElement[], slot: SlotRect): SlideElement[] {
   });
 }
 
-function composeDesign(idea: DesignIdea, slide: SlideData, media: SlideElement[]): DesignResult {
+function composeDesign(idea: DesignIdea, slide: SlideData, media: SlideElement[], decor: SlideElement[]): DesignResult {
   const base = idea.generate(slide.elements, slide.background);
-  if (media.length === 0) return { ...base, mediaPlaced: false };
-  if (!idea.mediaSlot) return { ...base, elements: [...base.elements, ...media], mediaPlaced: false };
+  if (media.length === 0) return { ...base, elements: [...base.elements, ...decor], mediaPlaced: false };
+  if (!idea.mediaSlot) return { ...base, elements: [...base.elements, ...decor, ...media], mediaPlaced: false };
   const kept = base.elements.filter((el) => !idea.mediaSlot!.replaces.test(el.id));
-  return { ...base, elements: [...kept, ...fitIntoSlot(media, idea.mediaSlot)], mediaPlaced: true };
+  return { ...base, elements: [...kept, ...decor, ...fitIntoSlot(media, idea.mediaSlot)], mediaPlaced: true };
 }
 
 function DesignPreview({ result }: { result: DesignResult }) {
@@ -120,6 +121,7 @@ export function SlideDesignerPane({
   const bodyElements = textElements.filter((el) => el.id !== titleEl?.id);
   const bodyText = (index: number, fallback: string) => bodyElements[index]?.text?.trim() || fallback;
   const media = slide.elements.filter((el) => !TEXT_TYPES.has(el.type));
+  const decor = slide.elements.filter((el) => TEXT_TYPES.has(el.type) && !el.text?.trim());
 
   // 6 Algorithmic Designer Layouts (100% Offline, Zero API Key Required)
   const DESIGN_IDEAS: DesignIdea[] = [
@@ -492,7 +494,10 @@ export function SlideDesignerPane({
     },
   ];
 
-  const designs = DESIGN_IDEAS.map((idea) => ({ idea, result: composeDesign(idea, slide, media) })).sort(
+  const designs = DESIGN_IDEAS.map((idea) => {
+    const result = composeDesign(idea, slide, media, decor);
+    return { idea, result: { ...result, elements: keepBodyTexts(result.elements, bodyElements.map((el) => el.text!.trim())) } };
+  }).sort(
     (a, b) => Number(b.result.mediaPlaced) - Number(a.result.mediaPlaced)
   );
 

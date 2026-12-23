@@ -2,7 +2,7 @@ import type { VbaModuleData, VbaProjectData } from '../../../lib/vbaProject';
 import { procShortcut } from '../../../lib/vbaProject';
 import { ExcelModel, RangeObject, evaluateBracketText, type Box4, type ExcelHostCallbacks } from './vbaExcel';
 import { Box, VbaInterpreter, runnableMacros, type VbaHost, type VbaModuleSource } from './vbaInterpreter';
-import { VbaArray, VbaCollection, VbaDictionary, VbaError, VbaObject, type VbaValue } from './vbaRuntime';
+import { VbaArray, VbaCollection, VbaDictionary, VbaError, VbaObject, VbaSuspend, type VbaValue } from './vbaRuntime';
 import { UserFormSession } from './vbaUserForm';
 
 export const VB_OK = 1;
@@ -96,7 +96,8 @@ export function createExcelHost(api: unknown, callbacks: VbaRunCallbacks, model 
         }
         if (target.startsWith(FORM_DOCUMENT_PREFIX)) return extras.forms?.()?.instance(target.slice(FORM_DOCUMENT_PREFIX.length)) ?? null;
         return model.sheetByKey(target);
-      } catch {
+      } catch (error) {
+        if (error instanceof VbaSuspend) throw error;
         return null;
       }
     },
@@ -160,6 +161,7 @@ export class VbaSession {
       hasHandler: (module, proc) => this.interpreter.hasProcedure(module, proc),
       fire: (module, proc, args) => this.interpreter.runEvent(`${module}.${proc}`, args),
       wait: (promise) => this.interpreter.requestWait(promise),
+      settle: () => this.model.calculation.require(),
       resetModule: (module) => this.interpreter.resetModule(module),
       readRange: (address) => this.readRange(address),
       report: (error) => callbacks.report(describeVbaError(error)),
@@ -269,6 +271,7 @@ export class VbaSession {
 
   dispose() {
     this.forms.closeAll();
+    this.model.calculation.dispose();
   }
 }
 

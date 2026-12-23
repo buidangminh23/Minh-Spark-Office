@@ -3,10 +3,12 @@ import type { CP$Utils } from 'xlsx/dist/cpexcel.full.mjs';
 import { checkConversionAbort, type ConversionOptions, type ConversionResult } from './conversionTypes';
 import { openOfficeZip } from './openOfficeZip';
 import { readDbf, writeDbf } from './dbfExchange';
+import { exchangedDate, normalizeSylk, readDif } from './exchangeLocale';
 import type { DataExchangeFormat } from './dataExchangeFormats';
 
 type Engine = typeof import('xlsx');
 const ns = 'urn:schemas-microsoft-com:office:spreadsheet';
+const DATE_1904_OFFSET = 1462;
 const limit = () => new Error('Bảng vượt giới hạn 50.000 hàng, 512 cột hoặc 250.000 ô. Hãy chia nhỏ tệp.');
 
 async function codepages() {
@@ -79,6 +81,19 @@ function readSpreadsheetXml(text: string, xlsx: Engine) {
   return book;
 }
 
+function readSylk(text: string, xlsx: Engine) {
+  const book = xlsx.read(text, { type: 'binary', cellNF: true, cellText: false });
+  const date1904 = !!book.Workbook?.WBProps?.date1904;
+  const sheet = book.Sheets[book.SheetNames[0]];
+  const program = text.split('\n', 1)[0].split(';')[1]?.trim();
+  if (program && sheet.A1?.v === 'ID' && sheet.B1?.v === program) throw new Error('Tệp SYLK có bản ghi hỏng nên không đọc được. Hãy lưu lại từ ứng dụng gốc.');
+  for (const [address, cell] of Object.entries(sheet)) {
+    if (address.startsWith('!') || cell.t !== 'n' || !cell.z) continue;
+    try { cell.w = xlsx.SSF.format(cell.z, cell.v, { date1904 }); } catch { cell.w = String(cell.v); }
+  }
+  return book;
+}
+
 export async function readDataExchangeWorkbook(buffer: ArrayBuffer, ext: DataExchangeFormat, xlsx: Engine): Promise<WorkBook> {
   if (ext === 'dbf') return readDbf(buffer, xlsx);
   if (ext === 'numbers') {
@@ -111,10 +126,11 @@ export async function readDataExchangeWorkbook(buffer: ArrayBuffer, ext: DataExc
   } else if (!/^TABLE[\r\n]/i.test(text) || !/[\r\n]DATA[\r\n]/i.test(text) || !/[\r\n]EOD\s*$/i.test(text)) {
     throw new Error('Tệp DIF thiếu bảng dữ liệu hoặc bản ghi kết thúc.');
   }
-  return xlsx.read(text.replace(/\r\n|\r/g, '\n'), { type: 'binary', cellNF: true });
+  if (ext === 'dif') return readDif(text, xlsx);
+  return readSylk(normalizeSylk(text), xlsx);
 }
 
-function projectedSheet(sheet: WorkSheet, format: DataExchangeFormat, xlsx: Engine) {
+function projectedSheet(sheet: WorkSheet, format: DataExchangeFormat, xlsx: Engine, date1904: boolean) {
   const result = { ...sheet };
   for (const [key, orig] of Object.entries(sheet)) {
     if (key.startsWith('!')) continue;
@@ -124,6 +140,11 @@ function projectedSheet(sheet: WorkSheet, format: DataExchangeFormat, xlsx: Engi
       result[key] = { ...orig, f: undefined };
     } else if (orig.t === 'e' && format !== 'slk') {
       result[key] = { t: 's', v: orig.w || xlsx.utils.format_cell(orig) };
+    } else if (format === 'dif' && orig.t === 'n') {
+      const elapsed = orig.z && /\[[hms]+\]/i.test(String(orig.z)) ? orig.w : undefined;
+      result[key] = { ...orig, w: exchangedDate(orig, xlsx, date1904) ?? elapsed };
+    } else if (format === 'numbers' && !date1904 && orig.t === 'n' && orig.z && xlsx.SSF.is_date(String(orig.z))) {
+      result[key] = { ...orig, v: Number(orig.v) - DATE_1904_OFFSET };
     }
   }
   return result;
@@ -147,6 +168,7 @@ function writeSylk(book: WorkBook, name: string, sheet: WorkSheet, xlsx: Engine)
 
 export async function writeDataExchangeWorkbook(book: WorkBook, target: DataExchangeFormat, base: string, options: ConversionOptions, xlsx: Engine): Promise<ConversionResult> {
   checkConversionAbort(options);
+  const date1904 = !!book.Workbook?.WBProps?.date1904;
   if (target === 'xml') {
     for (const sheet of Object.values(book.Sheets)) if (xlsx.utils.decode_range(sheet['!ref'] || 'A1').e.c >= 256) throw new Error('Excel XML 2003 hỗ trợ tối đa 256 cột. Hãy chọn XLSX để giữ toàn bộ cột.');
     const xml = (xlsx.write(book, { bookType: 'xlml', type: 'string', cellStyles: true }) as string).replaceAll('<Data ss:Type="Error"></Data>', '');
@@ -155,7 +177,7 @@ export async function writeDataExchangeWorkbook(book: WorkBook, target: DataExch
   if (target === 'numbers') {
     const { default: template } = await import('xlsx/dist/xlsx.zahl.mjs');
     const sheets = Object.fromEntries(book.SheetNames.map(name => {
-      const sheet = projectedSheet(book.Sheets[name], target, xlsx);
+      const sheet = projectedSheet(book.Sheets[name], target, xlsx, date1904);
       if (!sheet['!ref']) sheet['!ref'] = 'A1';
       return [name, sheet];
     }));
@@ -169,7 +191,7 @@ export async function writeDataExchangeWorkbook(book: WorkBook, target: DataExch
   for (const [index, name] of book.SheetNames.entries()) {
     checkConversionAbort(options);
     const stem = book.SheetNames.length === 1 ? base : `${base} - ${index + 1} - ${name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')}`;
-    const sheet = projectedSheet(book.Sheets[name], target, xlsx);
+    const sheet = projectedSheet(book.Sheets[name], target, xlsx, date1904);
     if (target === 'dbf') {
       const { blob, unicode, labels } = writeDbf(sheet, xlsx);
       result.files.push({ name: stem + '.dbf', blob });
@@ -185,6 +207,7 @@ export async function writeDataExchangeWorkbook(book: WorkBook, target: DataExch
     } else {
       const text = target === 'slk' ? writeSylk(book, name, sheet, xlsx)
         : xlsx.write({ ...book, Sheets: { [name]: sheet }, SheetNames: [name] }, { type: 'string', bookType: 'dif' });
+      if (Object.entries(sheet).some(([key, cell]) => !key.startsWith('!') && cell.t === 'n' && typeof cell.v === 'number' && !Number.isInteger(cell.v))) warnings.add('Số lẻ trong tệp dùng dấu chấm thập phân. Excel trên máy đặt vùng Việt Nam có thể bỏ trống hoặc đọc các số này thành chữ; hãy chọn XLSX nếu cần mở bằng Excel.');
       const codepage = target === 'slk' ? 1252 : 437;
       const table = await codepages();
       const legacy = Uint8Array.from(table.encode(codepage, text, 'arr') as ArrayLike<number>);

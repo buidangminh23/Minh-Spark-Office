@@ -115,15 +115,28 @@ const asNumber = (value: string) => {
   return cleaned && !Number.isNaN(Number(cleaned)) ? Number(cleaned) : null;
 };
 
+export const asDate = (value: string) => {
+  const text = value.trim();
+  const dayFirst = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(text);
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$/.exec(text);
+  const [year, month, day] = dayFirst ? [Number(dayFirst[3]), Number(dayFirst[2]), Number(dayFirst[1])] : iso ? [Number(iso[1]), Number(iso[2]), Number(iso[3])] : [];
+  if (year === undefined || month === undefined || day === undefined) return null;
+  const stamp = Date.UTC(year, month - 1, day);
+  const check = new Date(stamp);
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day ? stamp : null;
+};
+
 export function testCondition(row: MergeRecord, condition: Condition): boolean {
   const left = (row[condition.field] ?? '').trim();
   const right = condition.value.trim();
   if (condition.op === 'empty') return !left;
   if (condition.op === 'filled') return Boolean(left);
   if (condition.op === 'contains') return fold(left).includes(fold(right));
+  const dateA = asDate(left);
+  const dateB = asDate(right);
   const a = asNumber(left);
   const b = asNumber(right);
-  const compare = a !== null && b !== null ? a - b : fold(left).localeCompare(fold(right), 'vi');
+  const compare = dateA !== null && dateB !== null ? dateA - dateB : a !== null && b !== null ? a - b : fold(left).localeCompare(fold(right), 'vi');
   switch (condition.op) {
     case 'eq': return compare === 0;
     case 'ne': return compare !== 0;
@@ -304,9 +317,10 @@ const wrap76 = (text: string) => text.replace(/.{1,76}/g, '$&\r\n').trimEnd();
 
 export function buildEml(message: { to: string; cc?: string; subject: string; body: string; html: boolean; attachments?: { name: string; data: string; type?: string }[] }): string {
   const boundary = `----=_MinhOffice_${Math.random().toString(36).slice(2)}`;
+  const addressHeader = (value: string) => value.replace(/[\r\n\u2028\u2029]+/g, ' ').trim();
   const head = [
-    `To: ${message.to}`,
-    ...(message.cc ? [`Cc: ${message.cc}`] : []),
+    `To: ${addressHeader(message.to)}`,
+    ...(message.cc && addressHeader(message.cc) ? [`Cc: ${addressHeader(message.cc)}`] : []),
     `Subject: ${encodeHeader(message.subject)}`,
     'MIME-Version: 1.0',
     'X-Unsent: 1',
@@ -331,13 +345,15 @@ export function buildEml(message: { to: string; cc?: string; subject: string; bo
 
 export const MAILTO_LIMIT = 1800;
 
-export function mailtoUrl(to: string, subject: string, body: string): string {
-  const query = (text: string) => encodeURIComponent(text).replace(/%20/g, '%20');
-  let trimmed = body;
-  let url = `mailto:${encodeURIComponent(to)}?subject=${query(subject)}&body=${query(trimmed)}`;
-  while (url.length > MAILTO_LIMIT && trimmed.length > 0) {
-    trimmed = trimmed.slice(0, Math.floor(trimmed.length * 0.9));
-    url = `mailto:${encodeURIComponent(to)}?subject=${query(subject)}&body=${query(`${trimmed}…`)}`;
+export function mailtoUrl(to: string, subject: string, body: string, cc?: string): string {
+  const query = (text: string) => encodeURIComponent(text.replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '\ufffd'));
+  const copy = cc ? `&cc=${query(cc)}` : '';
+  const build = (text: string) => `mailto:${encodeURIComponent(to)}?subject=${query(subject)}${copy}&body=${query(text)}`;
+  let kept = Array.from(body);
+  let url = build(body);
+  while (url.length > MAILTO_LIMIT && kept.length > 0) {
+    kept = kept.slice(0, Math.floor(kept.length * 0.9));
+    url = build(`${kept.join('')}…`);
   }
   return url;
 }

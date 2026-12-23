@@ -15,12 +15,15 @@ import type { Editor } from '@tiptap/core';
 import { getSettings, useSettings, type AppSettings } from '../../../lib/appSettings';
 import type { CommentItem, FileMeta } from '../../../lib/storage';
 import { COMMENTS_PER_PAGE, CommentsPage, PropertiesPage } from './PrintInfoPages';
+import { titleWithoutExtension } from '../autoTitle';
+import { buildColumnPaper, singleColumnPage, type ColumnPaper } from '../columnPaper';
 
 const PX_PER_MM = 3.78;
 const toPx = (mm: number) => Math.round(mm * PX_PER_MM * 10) / 10;
 const toMm = (px: number) => Math.round((px / PX_PER_MM) * 10) / 10;
 const OBJECT_SELECTOR = '.tiptap table, .tiptap img, .tiptap .doc-textbox, .tiptap figure, .tiptap svg';
 const PRUNE_PAD = 80;
+const COLUMN_BUILD_MS = 80;
 const MARGIN_KEYS: (keyof Margins)[] = ['top', 'bottom', 'left', 'right'];
 const LAST_KEY = 'minh-doc-last-margins';
 
@@ -45,7 +48,7 @@ const writeLast = (value: LastCustom) => {
   }
 };
 
-const livePaper = () => document.querySelector<HTMLElement>('.doc-editor .doc-paper.paged');
+const livePaper = () => document.querySelector<HTMLElement>('.doc-workspace .doc-paper.paged');
 
 function isPrintOnly(media: string) {
   const text = media.toLowerCase();
@@ -132,14 +135,14 @@ function infoPages({ box, title, meta, editor, pages, comments, printProperties,
   return items;
 }
 
-function pageClone(paper: HTMLElement, index: number, pageTop: number, height: number): HTMLElement {
-  const clone = paper.cloneNode(true) as HTMLElement;
+function pageClone(paper: HTMLElement, index: number, pageTop: number, height: number, columnar: boolean): HTMLElement {
+  const clone = columnar ? singleColumnPage(paper, index) : (paper.cloneNode(true) as HTMLElement);
   clone.querySelectorAll('[contenteditable]').forEach((node) => node.setAttribute('contenteditable', 'false'));
   clone.querySelectorAll('[data-placeholder]').forEach((node) => { node.removeAttribute('data-placeholder'); node.classList.remove('is-editor-empty', 'is-empty'); });
   clone.querySelectorAll('.doc-ruler-v, .selection-bubble, .doc-object-handle, [data-resize-handle], .column-resize-handle').forEach((node) => node.remove());
-  clone.querySelectorAll(':scope > .page-sheet').forEach((sheet, i) => { if (i !== index) sheet.remove(); });
+  if (!columnar) clone.querySelectorAll(':scope > .page-sheet').forEach((sheet, i) => { if (i !== index) sheet.remove(); });
   applyPrintOptions(clone, getSettings());
-  pruneFlow(paper, clone, pageTop, height);
+  if (!columnar) pruneFlow(paper, clone, pageTop, height);
   clone.style.margin = `${-pageTop}px 0 0 0`;
   clone.style.height = `${pageTop + height}px`;
   clone.style.minHeight = '0';
@@ -149,22 +152,22 @@ function pageClone(paper: HTMLElement, index: number, pageTop: number, height: n
   return clone;
 }
 
-function DocPageClone({ index, version, width, height, sheet }: { index: number; version: number; width: number; height: number; sheet: () => CSSStyleSheet }) {
+function DocPageClone({ index, version, width, height, sheet, columnPaper }: { columnPaper: HTMLElement | null; index: number; version: number; width: number; height: number; sheet: () => CSSStyleSheet }) {
   const host = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const target = host.current;
-    const paper = livePaper();
+    const paper = columnPaper ?? livePaper();
     if (!target || !paper) return;
     const sheets = paper.querySelectorAll<HTMLElement>(':scope > .page-sheet');
-    const top = sheets[index]?.offsetTop ?? index * height;
+    const top = columnPaper ? index * height : sheets[index]?.offsetTop ?? index * height;
     const root = target.shadowRoot ?? target.attachShadow({ mode: 'open' });
     root.adoptedStyleSheets = [sheet()];
     const frame = document.createElement('div');
     frame.className = 'doc-editor';
     frame.style.cssText = `display:block;position:relative;width:${width}px;height:${height}px;overflow:hidden;background:#fff;padding:0;margin:0;min-height:0`;
-    frame.appendChild(pageClone(paper, index, top, height));
+    frame.appendChild(pageClone(paper, index, top, height, Boolean(columnPaper)));
     root.replaceChildren(frame);
-  }, [index, version, height, width, sheet]);
+  }, [index, version, height, width, sheet, columnPaper]);
   return <div ref={host} style={{ width, height }} />;
 }
 
@@ -218,6 +221,27 @@ export function DocPrintDialog({ onClose }: { onClose: () => void }) {
   }, [editor]);
 
   const dims = pageDimensions(page.size, page.orientation);
+  const columns = page.columns ?? 1;
+  const pageReady = view.zoom === 100 && view.viewMode === 'print' && view.pageMove === 'vertical';
+  const [columnar, setColumnar] = useState<ColumnPaper | null>(null);
+  useEffect(() => {
+    if (columns < 2 || !pageReady) {
+      setColumnar(null);
+      return;
+    }
+    let built: ColumnPaper | null = null;
+    const timer = window.setTimeout(() => {
+      const live = document.querySelector<HTMLElement>('.doc-workspace .doc-paper.view-print');
+      if (!live) return;
+      built = buildColumnPaper(live, page, titleWithoutExtension(title), { width: dims.width, height: dims.height });
+      setColumnar(built);
+    }, COLUMN_BUILD_MS);
+    return () => {
+      window.clearTimeout(timer);
+      built?.dispose();
+    };
+  }, [columns, pageReady, page, title, version, dims.width, dims.height]);
+  const pageCount = Math.max(1, columns > 1 ? columnar?.pages ?? 1 : result.pages);
   const paperMm = useMemo(() => ({ w: pxToMm(dims.width), h: pxToMm(dims.height) }), [dims.width, dims.height]);
   const current = useMemo(() => {
     try { return result.pages > 0 ? pageAtPos(editor, editor.state.selection.head) - 1 : 0; } catch { return 0; }
@@ -225,20 +249,20 @@ export function DocPrintDialog({ onClose }: { onClose: () => void }) {
 
   const source: PrintSource = useMemo(() => ({
     kind: 'document',
-    title: title.replace(/\.[^/.]+$/, ''),
+    title: titleWithoutExtension(title),
     fixedPaper: { size: paperMm, landscape: page.orientation === 'landscape' },
     guideMargins: { top: pxToMm(page.margins.top), right: pxToMm(page.margins.right), bottom: pxToMm(page.margins.bottom), left: pxToMm(page.margins.left) },
     currentItem: current,
-    loading: view.zoom !== 100 || view.viewMode !== 'print',
+    loading: !pageReady || (columns > 1 && !columnar),
     items: [
-      ...Array.from({ length: Math.max(1, result.pages) }, (_, i) => ({
+      ...Array.from({ length: pageCount }, (_, i) => ({
         key: `doc-${i}-${printOptions.printDrawings ? 'd' : ''}${printOptions.printBackground ? 'b' : ''}`,
         size: { w: dims.width, h: dims.height },
-        render: () => <DocPageClone index={i} version={version} width={dims.width} height={dims.height} sheet={screenSheet} />,
+        render: () => <DocPageClone index={i} version={version} width={dims.width} height={dims.height} sheet={screenSheet} columnPaper={columnar?.paper ?? null} />,
       })),
-      ...infoPages({ box: { width: dims.width, height: dims.height, padding: `${page.margins.top}px ${page.margins.right}px ${page.margins.bottom}px ${page.margins.left}px` }, title, meta, editor, pages: Math.max(1, result.pages), comments, printProperties: printOptions.printProperties, printComments: printOptions.printComments }),
+      ...infoPages({ box: { width: dims.width, height: dims.height, padding: `${page.margins.top}px ${page.margins.right}px ${page.margins.bottom}px ${page.margins.left}px` }, title, meta, editor, pages: pageCount, comments, printProperties: printOptions.printProperties, printComments: printOptions.printComments }),
     ],
-  }), [title, paperMm, page.orientation, page.margins, current, view.zoom, view.viewMode, result.pages, dims.width, dims.height, version, screenSheet, meta, editor, comments, printOptions.printProperties, printOptions.printComments, printOptions.printDrawings, printOptions.printBackground]);
+  }), [title, paperMm, page.orientation, page.margins, current, pageReady, columns, columnar, pageCount, dims.width, dims.height, version, screenSheet, meta, editor, comments, printOptions.printProperties, printOptions.printComments, printOptions.printDrawings, printOptions.printBackground]);
 
   const gutterMm = toMm(page.gutter ?? 0);
   const mirror = Boolean(page.mirrorMargins);

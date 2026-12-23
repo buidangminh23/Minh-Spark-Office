@@ -1,3 +1,5 @@
+import { columnLetter } from './workbookBasics';
+import { MAX_CELL_TEXT, cellTooLong } from './xlsxShared';
 import { DELIMITER_NAME, inferDelimitedRows, type DelimitedCell, type DelimitedTable } from './delimitedTable';
 
 const MIN_COLUMN_WIDTH = 8;
@@ -24,13 +26,13 @@ const cellText = (cell: DelimitedCell) => {
 const longestLine = (text: string) => text.split(/\r\n|\r|\n/).reduce((max, line) => Math.max(max, [...line].length), 0);
 
 function uniqueHeaders(row: string[], columns: number) {
-  const used = new Map<string, number>();
+  const used = new Set<string>();
   return Array.from({ length: columns }, (_, index) => {
     const base = (row[index] ?? '').replace(/\s+/g, ' ').trim() || `Cột ${index + 1}`;
-    const key = base.toLowerCase();
-    const count = (used.get(key) ?? 0) + 1;
-    used.set(key, count);
-    return count > 1 ? `${base} (${count})` : base;
+    let candidate = base;
+    for (let count = 2; used.has(candidate.toLowerCase()); count += 1) candidate = `${base} (${count})`;
+    used.add(candidate.toLowerCase());
+    return candidate;
   });
 }
 
@@ -40,9 +42,10 @@ function looksLikeHeader(first: string[], typedFirst: DelimitedCell[]) {
 }
 
 function typeTable(table: DelimitedTable): TypedTable {
-  const typed = inferDelimitedRows(table.rows, table.columns, table.delimiter);
-  if (typed.length > 1 && looksLikeHeader(table.rows[0], typed[0])) return { header: uniqueHeaders(table.rows[0], table.columns), body: typed.slice(1), generatedHeader: false };
-  return { header: uniqueHeaders([], table.columns), body: typed, generatedHeader: true };
+  const columns = Math.max(table.columns, 1);
+  const typed = inferDelimitedRows(table.rows, columns, table.delimiter);
+  if (typed.length > 1 && looksLikeHeader(table.rows[0], typed[0])) return { header: uniqueHeaders(table.rows[0], columns), body: typed.slice(1), generatedHeader: false };
+  return { header: uniqueHeaders([], columns), body: typed, generatedHeader: true };
 }
 
 function columnWidths(table: TypedTable) {
@@ -55,10 +58,14 @@ function columnWidths(table: TypedTable) {
 
 const excelValue = (cell: DelimitedCell) => (cell.kind === 'text' ? (cell.value === '' ? null : cell.value) : cell.value);
 
-const sheetName = (base: string) => base.replace(/[\\/?*[\]:]/g, ' ').replace(/^'+|'+$/g, '').trim().slice(0, 31) || 'Dữ liệu';
+const sheetName = (base: string) => base.replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31).replace(/[\uD800-\uDBFF]$/, '').replace(/^['\s]+|['\s]+$/g, '').replace(/^history$/i, '$&_') || 'Dữ liệu';
 
 export async function delimitedToXlsx(source: DelimitedTable, base: string): Promise<{ blob: Blob; warnings: string[] }> {
   const { default: ExcelJS } = await import('exceljs');
+  source.rows.forEach((row, index) => {
+    const column = row.findIndex((value) => value.length > MAX_CELL_TEXT);
+    if (column >= 0) throw cellTooLong(sheetName(base), `${columnLetter(column)}${index + 1}`);
+  });
   const table = typeTable(source);
   const widths = columnWidths(table);
   const workbook = new ExcelJS.Workbook();

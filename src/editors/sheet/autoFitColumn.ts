@@ -12,10 +12,17 @@ export interface CellFontSpec {
 
 export type TextMeasurer = (text: string, cssFont: string) => number;
 
+const cssFontFamily = (family: string): string =>
+  family
+    .split(',')
+    .map((part) => part.trim())
+    .map((name) => (/^(["']).*\1$/.test(name) || /^-?[\p{L}_][\p{L}\p{N}_-]*(?: +-?[\p{L}_][\p{L}\p{N}_-]*)*$/u.test(name) ? name : `"${name.replace(/["\\]/g, '')}"`))
+    .join(', ');
+
 export const cellFontCss = (font: CellFontSpec): string => {
   const style = font.italic ? 'italic ' : '';
   const weight = font.bold ? 'bold ' : '';
-  return `${style}${weight}${font.sizePt * PT_TO_PX}px ${font.family}`;
+  return `${style}${weight}${font.sizePt * PT_TO_PX}px ${cssFontFamily(font.family)}`;
 };
 
 export const requiredColumnWidthPx = (text: string, font: CellFontSpec, measure: TextMeasurer): number => {
