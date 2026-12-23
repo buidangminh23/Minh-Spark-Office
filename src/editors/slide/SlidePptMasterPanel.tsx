@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileUp, LayoutTemplate, Sparkles, Square, X } from 'lucide-react';
 import type { SlideData } from '../../lib/slideTypes';
 import { getProviderKey, AddinError, streamAddin } from '../../addins/client';
@@ -9,6 +9,7 @@ import { PPT_MASTER_ATTRIBUTION, PPT_MASTER_GROUPS, PPT_MASTER_MODES, PPT_MASTER
 import { buildDeckPrompt, MAX_PAGES, MIN_PAGES, parseDeck } from '../../lib/pptMaster/deck';
 import { renderDeck } from '../../lib/pptMaster/render';
 import { readDeckSource, SOURCE_ACCEPT, type DeckSource } from '../../lib/pptMaster/source';
+import { SlideNumberInput } from './SlideNumberInput';
 import './slidePptMaster.css';
 
 type Props = { onClose: () => void; onApply: (slides: SlideData[]) => void };
@@ -56,6 +57,7 @@ export function SlidePptMasterPanel({ onClose, onApply }: Props) {
   const [source, setSource] = useState<DeckSource | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const abortRef = useRef<AbortController | null>(null);
+  useEffect(() => () => abortRef.current?.abort(), []);
   const update = (patch: Partial<Saved>) => setSaved((current) => {
     const next = { ...current, ...patch };
     persist(next);
@@ -93,14 +95,18 @@ export function SlidePptMasterPanel({ onClose, onApply }: Props) {
         raw += chunk;
         setPhase({ kind: 'running', chars: raw.length });
       }, controller.signal);
-      const slides = renderDeck(parseDeck(raw), saved.styleId);
+      if (controller.signal.aborted) {
+        setPhase({ kind: 'idle' });
+        return;
+      }
+      const slides = renderDeck(parseDeck(raw), saved.styleId, saved.language);
       onApply(slides);
       onClose();
     } catch (error) {
       if (controller.signal.aborted) setPhase({ kind: 'idle' });
       else setPhase({ kind: 'error', message: error instanceof AddinError || error instanceof Error ? error.message : 'Chưa tạo được bài thuyết trình.' });
     } finally {
-      abortRef.current = null;
+      if (abortRef.current === controller) abortRef.current = null;
     }
   };
 
@@ -159,7 +165,7 @@ export function SlidePptMasterPanel({ onClose, onApply }: Props) {
 
         <div className="pm-row pm-options">
           <label className="pm-inline">Số trang
-            <input className="ppt-input pm-num" type="number" min={MIN_PAGES} max={MAX_PAGES} value={saved.pages} disabled={running} onChange={(e) => update({ pages: Math.min(MAX_PAGES, Math.max(MIN_PAGES, Number(e.target.value) || DEFAULT_PAGES)) })} />
+            <SlideNumberInput className="ppt-input pm-num" min={MIN_PAGES} max={MAX_PAGES} value={saved.pages} disabled={running} onCommit={(pages) => update({ pages: Math.round(pages) })} />
           </label>
           <label className="pm-inline">Ngôn ngữ
             <select className="ppt-select" value={saved.language} disabled={running} onChange={(e) => update({ language: e.target.value === 'en' ? 'en' : 'vi' })}>

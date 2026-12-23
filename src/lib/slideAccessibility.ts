@@ -82,7 +82,7 @@ export function checkAccessibility(presentation: PresentationData): Accessibilit
         push({ severity: 'error', rule: 'alt-text', elementId: el.id, message: `"${name}" trên trang ${slideIndex + 1} thiếu văn bản thay thế.`, fix: 'Chọn đối tượng, mở Văn bản thay thế và mô tả nội dung, hoặc đánh dấu là trang trí.' });
       }
       if ((el.type === 'text' || el.text) && el.text?.trim()) {
-        const surface = el.type === 'shape' && el.fillType !== 'none' ? el.fill : background;
+        const surface = el.type !== 'shape' || el.fillType === 'none' ? background : el.fillType === 'gradient' ? undefined : el.fill;
         const ratio = contrastRatio(el.color, surface);
         if (ratio !== null && ratio < MIN_CONTRAST_RATIO) push({ severity: 'warning', rule: 'contrast', elementId: el.id, message: `Chữ "${name}" có độ tương phản ${ratio.toFixed(1)}:1 (cần ≥ 4,5:1).`, fix: 'Đổi màu chữ hoặc màu nền để tăng độ tương phản.' });
         if ((el.fontSize ?? 18) < MIN_READABLE_FONT_SIZE) push({ severity: 'tip', rule: 'small-text', elementId: el.id, message: `Chữ "${name}" cỡ ${el.fontSize}pt, khó đọc khi trình chiếu.`, fix: 'Tăng cỡ chữ lên ít nhất 12pt.' });

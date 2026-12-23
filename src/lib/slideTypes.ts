@@ -214,10 +214,20 @@ export interface SlideComment {
   read?: boolean;
 }
 
+export interface SlideTableMerge {
+  row: number;
+  col: number;
+  rowSpan: number;
+  colSpan: number;
+}
+
 export interface ChartSeries {
   name: string;
   values: number[];
   color: string;
+  plotType?: ChartType;
+  secondaryAxis?: boolean;
+  bubbleSizes?: number[];
   xValues?: number[];
   showLine?: boolean;
   markerSize?: number;
@@ -247,6 +257,23 @@ export interface SlideTableCellStyle {
   align?: 'left' | 'center' | 'right' | 'justify';
   verticalAlign?: 'top' | 'middle' | 'bottom';
   padding?: [number, number, number, number];
+}
+
+export type ShapeGeometryTone = 'none' | 'lighten' | 'lightenLess' | 'darken' | 'darkenLess' | 'stroke';
+
+export interface ShapeGeometryPath {
+  d: string;
+  tone?: ShapeGeometryTone;
+  outline?: boolean;
+}
+
+export interface ShapeGeometry {
+  shapeType?: ShapeType;
+  prst?: string;
+  adjust?: Record<string, number>;
+  paths: ShapeGeometryPath[];
+  text?: { top: number; right: number; bottom: number; left: number };
+  arrows?: { head?: boolean; tail?: boolean };
 }
 
 export interface SlideElement {
@@ -300,6 +327,7 @@ export interface SlideElement {
   // Shape properties
   shapeType?: ShapeType;
   customPath?: string;
+  geometry?: ShapeGeometry;
   fill?: string;
   fillType?: 'solid' | 'gradient' | 'none';
   gradient?: string;
@@ -332,6 +360,7 @@ export interface SlideElement {
   tableColumnWidths?: number[];
   tableRowHeights?: number[];
   tableCellStyles?: SlideTableCellStyle[][];
+  tableMerges?: SlideTableMerge[];
   tableBorderColor?: string;
   tableHeaderRow?: boolean;
   tableHeaderColor?: string;
@@ -483,6 +512,7 @@ export interface SlideTransition {
   advanceAfterSeconds?: number;
   loopSound?: boolean;
   morphMode?: 'objects' | 'words' | 'characters';
+  throughBlack?: boolean;
 }
 
 export interface SlideSection {
@@ -503,6 +533,7 @@ export interface SlideData {
   comments?: SlideComment[];
   rehearsedSeconds?: number;
   hideBackgroundGraphics?: boolean;
+  headerFooter?: HeaderFooterSettings;
 }
 
 export interface SlideTheme {

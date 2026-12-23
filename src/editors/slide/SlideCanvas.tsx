@@ -3,13 +3,16 @@ import { useRef, useState, useEffect, type CSSProperties, type ReactNode } from 
 import { Lock, Sheet, Copy, ZoomIn, Cuboid, Clapperboard, Pause, Play, RotateCcw, ChartNoAxesColumn } from 'lucide-react';
 import type { SlideData, SlideElement } from '../../lib/slideTypes';
 import { collectSlideAnimations, type MorphGeometry } from '../../lib/slideEffects';
-import { boundsOf, elementsInRect, expandSelection, moveBoxes, type Box, type ElementPatch } from '../../lib/slideArrange';
-import { isLineShape } from '../../lib/slideShapes';
+import { boundsOf, clampShift, elementsInRect, expandSelection, moveBoxes, type Box, type ElementPatch } from '../../lib/slideArrange';
+import { isLineShape, shapeTextInset } from '../../lib/slideShapes';
 import { ShapeSvg } from './SlideShapeSvg';
 import { tableCellStyle, tableFractions } from '../../lib/slideTable';
+import { tableSpanLookup } from '../../lib/slideTableMerge';
+import { chartMarkup, chartNeedsMarkup } from '../../lib/slideChartSvg';
 import { SlidePlot } from './SlidePlot';
 import { ToneDot } from './slideIcons';
-import { isEditableKeyTarget } from './slideKeyTarget';
+import { isDialogOpen, isEditableKeyTarget, isInsideDialog } from './slideKeyTarget';
+import { chartNeedsPlot } from './slidePaneLogic';
 import { clearSlideDraftText, setSlideDraftText } from './slideDraftText';
 import { getSettings } from '../../lib/appSettings';
 import { gridStepPercent, slideBaseWidth, snapPosition, snapResize } from '../../lib/settings/slideOptions';
@@ -58,6 +61,7 @@ interface SlideCanvasProps {
   slideIndex?: number;
   presenting?: boolean;
   thumbnail?: boolean;
+  showMediaControls?: boolean;
   remotePeers?: RemoteSlidePeer[];
 }
 
@@ -110,6 +114,7 @@ export function SlideCanvas({
   slideIndex = 0,
   presenting = false,
   thumbnail = false,
+  showMediaControls = true,
   remotePeers = [],
 }: SlideCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -192,6 +197,7 @@ export function SlideCanvas({
     if (drawMode !== 'select') return; // In draw mode, canvas handles it
 
     e.stopPropagation();
+    if (e.button !== 0) return;
     if (editingTextId && editingTextId !== el.id) {
       const active = e.currentTarget.ownerDocument.activeElement;
       if ((active as HTMLElement | null)?.isContentEditable) (active as HTMLElement).blur();
@@ -277,6 +283,7 @@ export function SlideCanvas({
   // Canvas Drawing Pointer Down
   const handleCanvasPointerDown = (e: React.PointerEvent) => {
     if (readOnly) return;
+    suppressClickRef.current = false;
     if (drawMode === 'pen' || drawMode === 'highlighter') {
       const container = containerRef.current;
       if (!container) return;
@@ -329,8 +336,8 @@ export function SlideCanvas({
         const snapped = gridStep && anchor ? snapPosition(anchor.x + deltaXPct, anchor.y + deltaYPct, anchor, gridStep) : null;
         applyPatch(moveBoxes(dragOrigins, snapped ? snapped.x - anchor.x : deltaXPct, snapped ? snapped.y - anchor.y : deltaYPct));
       } else if (isDragging) {
-        let newX = Math.max(0, Math.min(100 - selectedElement.width, dragStart.elX + deltaXPct));
-        let newY = Math.max(0, Math.min(100 - selectedElement.height, dragStart.elY + deltaYPct));
+        let newX = dragStart.elX + clampShift(dragStart.elX, selectedElement.width, deltaXPct);
+        let newY = dragStart.elY + clampShift(dragStart.elY, selectedElement.height, deltaYPct);
         if (gridStep) ({ x: newX, y: newY } = snapPosition(newX, newY, selectedElement, gridStep));
 
         // Smart Magnetic Guides & Snapping
@@ -405,7 +412,8 @@ export function SlideCanvas({
       }
     };
 
-    const handlePointerUp = () => {
+    const handlePointerUp = (event: PointerEvent) => {
+      const cancelled = event.type === 'pointercancel';
       setSnapGuideX(null);
       setSnapGuideY(null);
       setSnapDistanceBadge(null);
@@ -416,7 +424,7 @@ export function SlideCanvas({
           width: Math.abs(marquee.x - marquee.startX),
           height: Math.abs(marquee.y - marquee.startY),
         };
-        if (box.width > 1 || box.height > 1) {
+        if (!cancelled && (box.width > 1 || box.height > 1)) {
           const ids = expandSelection(slide.elements, elementsInRect(slide.elements, box));
           selectMany(ids, ids[ids.length - 1] ?? null);
           suppressClickRef.current = true;
@@ -425,7 +433,7 @@ export function SlideCanvas({
       }
       if (isDragging || resizingHandle || isRotating) onInteractionEnd?.();
       setDragOrigins({});
-      if (isDrawing && currentInkPoints.length >= 4) {
+      if (!cancelled && isDrawing && currentInkPoints.length >= 4) {
         // Calculate bounding box
         const xs = currentInkPoints.filter((_, idx) => idx % 2 === 0);
         const ys = currentInkPoints.filter((_, idx) => idx % 2 !== 0);
@@ -468,9 +476,11 @@ export function SlideCanvas({
     if (isDragging || resizingHandle || isRotating || isDrawing || marquee) {
       window.addEventListener('pointermove', handlePointerMove);
       window.addEventListener('pointerup', handlePointerUp);
+      window.addEventListener('pointercancel', handlePointerUp);
       return () => {
         window.removeEventListener('pointermove', handlePointerMove);
         window.removeEventListener('pointerup', handlePointerUp);
+        window.removeEventListener('pointercancel', handlePointerUp);
       };
     }
   });
@@ -479,11 +489,11 @@ export function SlideCanvas({
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (readOnly || editingTextId) return;
-      if (e.defaultPrevented || isEditableKeyTarget(e.target)) return;
+      if (e.defaultPrevented || isEditableKeyTarget(e.target) || isInsideDialog(e.target) || isDialogOpen()) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
         e.preventDefault();
-        const ids = slide.elements.map((item) => item.id);
+        const ids = slide.elements.filter((item) => !item.hidden).map((item) => item.id);
         selectMany(ids, ids[ids.length - 1] ?? null);
         return;
       }
@@ -610,6 +620,13 @@ export function SlideCanvas({
               {slideMaster.footerText}
             </div>
           )}
+          {slideMaster.logoUrl && (
+            <img
+              src={slideMaster.logoUrl}
+              alt=""
+              style={{ position: 'absolute', top: '10px', right: '24px', height: '28px', maxWidth: '120px', objectFit: 'contain', pointerEvents: 'none', zIndex: 5 }}
+            />
+          )}
           {slideMaster.dateText && (
             <div className="ppt-master-date">{slideMaster.dateText}</div>
           )}
@@ -722,7 +739,7 @@ export function SlideCanvas({
             style={elStyle}
             onPointerDown={(e) => handlePointerDown(e, el)}
             onClick={(e) => {
-              if (drawMode === 'select') e.stopPropagation();
+              if (drawMode === 'select' && !readOnly) e.stopPropagation();
             }}
             onDoubleClick={(e) => {
               if (readOnly) return;
@@ -823,7 +840,7 @@ export function SlideCanvas({
               </div>
             )}
             {!readOnly && <LinkBadge el={el} />}
-            {renderElementContent(el, isEditing, (newText) => onUpdateElement(el.id, { text: newText, field: undefined }), (updates) => onUpdateElement(el.id, updates), { slideIndex, presenting, readOnly, thumbnail, aspectRatio, onLinkedSlide: drawMode === 'select' ? onLinkedSlide : undefined })}
+            {renderElementContent(el, isEditing, (newText) => { if (newText !== (el.text ?? '')) onUpdateElement(el.id, { text: newText, field: undefined }); }, (updates) => onUpdateElement(el.id, updates), { slideIndex, presenting, readOnly, thumbnail, showMediaControls, canRotateModel: showHandles && drawMode === 'select' && !el.locked, aspectRatio, onLinkedSlide: drawMode === 'select' ? onLinkedSlide : undefined, onInteractionStart, onInteractionEnd })}
 
             {showHandles && drawMode === 'select' && !el.locked && (
               <>
@@ -917,7 +934,7 @@ function renderElementContent(
   isEditing: boolean,
   onTextChange: (val: string) => void,
   onUpdateElementProps?: (updates: Partial<SlideElement>) => void,
-  ctx: { slideIndex: number; presenting: boolean; readOnly: boolean; thumbnail?: boolean; aspectRatio?: SlideAspect; onLinkedSlide?: (id: string) => void } = { slideIndex: 0, presenting: false, readOnly: false }
+  ctx: { slideIndex: number; presenting: boolean; readOnly: boolean; thumbnail?: boolean; showMediaControls?: boolean; canRotateModel?: boolean; aspectRatio?: SlideAspect; onLinkedSlide?: (id: string) => void; onInteractionStart?: () => void; onInteractionEnd?: () => void } = { slideIndex: 0, presenting: false, readOnly: false }
 ): ReactNode {
   if (el.type === 'icon') return <IconElementView el={el} />;
   if (el.type === 'audio') return <AudioElementView el={el} presenting={ctx.presenting} />;
@@ -979,10 +996,11 @@ function renderElementContent(
     return (
       <div style={{ width: '100%', height: '100%', position: 'relative' }}>
         <ShapeSvg el={el} />
-        {el.text && !lineShape && (
+        {(el.text || el.field) && !lineShape && (
           <div
             className="ppt-shape-text-overlay"
             style={{
+              inset: shapeTextInset(el),
               color: el.color || '#FFFFFF',
               fontSize: `${el.fontSize || 16}px`,
               fontFamily: el.fontFamily || 'Segoe UI, sans-serif',
@@ -999,7 +1017,7 @@ function renderElementContent(
                 el.verticalAlign === 'top' ? 'flex-start' : el.verticalAlign === 'bottom' ? 'flex-end' : undefined,
             }}
           >
-            {el.highlight || el.textGradient || el.isBullet || el.textLinks?.length ? <RichTextLines el={el} {...ctx} /> : el.text}
+            {el.field || el.highlight || el.textGradient || el.isBullet || el.textLinks?.length ? <RichTextLines el={el} {...ctx} /> : el.text}
           </div>
         )}
       </div>
@@ -1046,6 +1064,7 @@ function renderElementContent(
   if (el.type === 'table' && el.tableData) {
     const widths = tableFractions(el.tableColumnWidths, el.tableCols ?? el.tableData[0]?.length ?? 0);
     const heights = tableFractions(el.tableRowHeights, el.tableData.length);
+    const spanAt = tableSpanLookup(el);
     return (
       <table className="ppt-table" style={{ tableLayout: widths ? 'fixed' : undefined }}>
         {widths && <colgroup>{widths.map((width, index) => <col key={index} style={{ width: `${width * 100}%` }} />)}</colgroup>}
@@ -1054,10 +1073,14 @@ function renderElementContent(
             return (
               <tr key={rIdx} style={{ height: heights ? `${heights[rIdx] * 100}%` : undefined }}>
                 {row.map((cell, cIdx) => {
+                  const span = spanAt(rIdx, cIdx);
+                  if (!span) return null;
                   const style = tableCellStyle(el, rIdx, cIdx);
                   return (
                     <td
                       key={cIdx}
+                      colSpan={span.colSpan > 1 ? span.colSpan : undefined}
+                      rowSpan={span.rowSpan > 1 ? span.rowSpan : undefined}
                       style={{
                         background: style.fill,
                         borderColor: el.tableBorderColor,
@@ -1085,7 +1108,10 @@ function renderElementContent(
   }
 
   if (el.type === 'chart' && el.chartSeries && el.chartCategories) {
-    if (el.chartType === 'scatter' || (el.chartType === 'column' && el.chartGrouping)) {
+    if (chartNeedsMarkup(el)) {
+      return <div style={{ width: '100%', height: '100%' }} dangerouslySetInnerHTML={{ __html: chartMarkup(el) }} />;
+    }
+    if (chartNeedsPlot(el)) {
       return <SlidePlot el={el} width={slideBaseWidth(ctx.aspectRatio) * el.width / 100} height={540 * el.height / 100} />;
     }
     return (
@@ -1235,11 +1261,13 @@ function renderElementContent(
           position: 'relative',
         }}
         onPointerDown={(e) => {
+          if (!ctx.canRotateModel || e.button !== 0) return;
           e.stopPropagation();
           const startX = e.clientX;
           const startY = e.clientY;
           const origRotX = rotX;
           const origRotY = rotY;
+          ctx.onInteractionStart?.();
           const moveHandler = (me: PointerEvent) => {
             const dx = me.clientX - startX;
             const dy = me.clientY - startY;
@@ -1254,9 +1282,12 @@ function renderElementContent(
           const upHandler = () => {
             window.removeEventListener('pointermove', moveHandler);
             window.removeEventListener('pointerup', upHandler);
+            window.removeEventListener('pointercancel', upHandler);
+            ctx.onInteractionEnd?.();
           };
           window.addEventListener('pointermove', moveHandler);
           window.addEventListener('pointerup', upHandler);
+          window.addEventListener('pointercancel', upHandler);
         }}
       >
         <div
@@ -1312,7 +1343,14 @@ function renderElementContent(
           <video
             src={videoData.url}
             poster={videoData.poster}
-            controls
+            controls={ctx.showMediaControls !== false}
+            onClick={ctx.readOnly ? (event) => {
+              event.stopPropagation();
+              const video = event.currentTarget;
+              if (video.controls) return;
+              if (video.paused) void video.play().catch(() => undefined);
+              else video.pause();
+            } : undefined}
             autoPlay={videoData.autoplay}
             loop={videoData.loop}
             style={{ width: '100%', height: '100%', objectFit: 'cover' }}
@@ -1364,7 +1402,7 @@ function renderElementContent(
         }}
       >
         <span style={{ fontSize: '13px', fontWeight: 600, color: '#94A3B8', marginBottom: '4px' }}>
-          ⏱ ${cData.title || 'Đồng hồ đếm ngược'}
+          ⏱ {cData.title || 'Đồng hồ đếm ngược'}
         </span>
         <div style={{ fontSize: '38px', fontWeight: 800, fontFamily: 'Consolas, monospace', color: cData.remaining <= 30 ? '#EF4444' : '#38BDF8', letterSpacing: '2px' }}>
           {timeFormatted}

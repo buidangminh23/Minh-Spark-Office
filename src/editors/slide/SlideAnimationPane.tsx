@@ -17,13 +17,15 @@ import {
 } from 'lucide-react';
 import type { SlideData, SlideElement, ElementAnimation, AnimationTrigger } from '../../lib/slideTypes';
 import { SlideAnimationDialog } from './SlideAnimationDialog';
-import { animationLabel, collectSlideAnimations, elementAnimations } from '../../lib/slideEffects';
+import { animationLabel, collectSlideAnimations, moveAnimationOrder } from '../../lib/slideEffects';
+import { withAnimationEdit, withAnimationTrigger } from './slideAnimationEdits';
 
 interface SlideAnimationPaneProps {
   slide: SlideData;
   selectedElementId: string | null;
   onSelectElement: (id: string | null) => void;
   onUpdateElement: (id: string, updates: Partial<SlideElement>) => void;
+  onUpdateElements?: (patch: Record<string, Partial<SlideElement>>) => void;
   onClose: () => void;
   onPlayPreview: () => void;
   isPlayingPreview: boolean;
@@ -34,6 +36,7 @@ export function SlideAnimationPane({
   selectedElementId,
   onSelectElement,
   onUpdateElement,
+  onUpdateElements,
   onClose,
   onPlayPreview,
   isPlayingPreview,
@@ -53,23 +56,13 @@ export function SlideAnimationPane({
     defaultTab: 'effect',
   });
 
-  // Move animation up or down
-  const handleMoveOrder = (index: number, direction: 'up' | 'down') => {
-    if (direction === 'up' && index === 0) return;
-    if (direction === 'down' && index === animationList.length - 1) return;
-
-    const targetIdx = direction === 'up' ? index - 1 : index + 1;
-    const reordered = [...animationList];
-    [reordered[index], reordered[targetIdx]] = [reordered[targetIdx], reordered[index]];
-    const orderById = new Map(reordered.map((item, position) => [item.anim.id, position + 1]));
-
-    for (const element of slide.elements) {
-      const current = elementAnimations(element);
-      if (current.length === 0) continue;
-      const renumbered = current.map((anim) => ({ ...anim, order: orderById.get(anim.id) ?? anim.order }));
-      if (renumbered.every((anim, position) => anim.order === current[position].order) && element.animations) continue;
-      onUpdateElement(element.id, { animations: renumbered });
-    }
+  const handleMoveOrder = (direction: 'up' | 'down') => {
+    if (!selectedElementId) return;
+    const moved = moveAnimationOrder(slide.elements, selectedElementId, direction === 'up' ? 'earlier' : 'later');
+    if (!moved) return;
+    const patch = Object.fromEntries(Object.entries(moved).map(([id, animations]) => [id, { animations }]));
+    if (onUpdateElements) onUpdateElements(patch);
+    else for (const [id, updates] of Object.entries(patch)) onUpdateElement(id, updates);
   };
 
   // Delete animation
@@ -96,16 +89,8 @@ export function SlideAnimationPane({
     }
   };
 
-  // Change trigger
   const handleChangeTrigger = (item: { element: SlideElement; anim: ElementAnimation }, trigger: AnimationTrigger) => {
-    if (item.element.animations) {
-      const newAnims = item.element.animations.map((a) => (a.id === item.anim.id ? { ...a, trigger } : a));
-      onUpdateElement(item.element.id, { animations: newAnims });
-    } else if (item.element.animation) {
-      onUpdateElement(item.element.id, {
-        animation: { ...item.element.animation, trigger },
-      });
-    }
+    onUpdateElement(item.element.id, withAnimationTrigger(item.element, item.anim.id, trigger));
   };
 
   const handleOpenDialog = (
@@ -124,31 +109,7 @@ export function SlideAnimationPane({
   const handleSaveDialogAnimation = (elementId: string, updatedAnim: ElementAnimation) => {
     const el = slide.elements.find((e) => e.id === elementId);
     if (!el) return;
-
-    if (el.animations && el.animations.length > 0) {
-      const newAnims = el.animations.map((a) => (a.id === updatedAnim.id ? updatedAnim : a));
-      onUpdateElement(elementId, {
-        animations: newAnims,
-        animation: {
-          type: updatedAnim.type,
-          duration: updatedAnim.duration,
-          delay: updatedAnim.delay,
-          direction: updatedAnim.direction,
-          trigger: updatedAnim.trigger,
-        },
-      });
-    } else {
-      onUpdateElement(elementId, {
-        animation: {
-          type: updatedAnim.type,
-          duration: updatedAnim.duration,
-          delay: updatedAnim.delay,
-          direction: updatedAnim.direction,
-          trigger: updatedAnim.trigger,
-        },
-        animations: [updatedAnim],
-      });
-    }
+    onUpdateElement(elementId, withAnimationEdit(el, updatedAnim));
   };
 
   const hasSelectedAnimation = animationList.some((item) => item.element.id === selectedElementId);
@@ -194,10 +155,7 @@ export function SlideAnimationPane({
               className="ppt-anim-order-btn"
               title="Di chuyển hoạt hình sớm hơn"
               disabled={animationList.length <= 1}
-              onClick={() => {
-                const selIdx = animationList.findIndex((item) => item.element.id === selectedElementId);
-                if (selIdx > 0) handleMoveOrder(selIdx, 'up');
-              }}
+              onClick={() => handleMoveOrder('up')}
             >
               <ArrowUp size={14} />
             </button>
@@ -205,10 +163,7 @@ export function SlideAnimationPane({
               className="ppt-anim-order-btn"
               title="Di chuyển hoạt hình muộn hơn"
               disabled={animationList.length <= 1}
-              onClick={() => {
-                const selIdx = animationList.findIndex((item) => item.element.id === selectedElementId);
-                if (selIdx >= 0 && selIdx < animationList.length - 1) handleMoveOrder(selIdx, 'down');
-              }}
+              onClick={() => handleMoveOrder('down')}
             >
               <ArrowDown size={14} />
             </button>
@@ -265,7 +220,7 @@ export function SlideAnimationPane({
 
               return (
                 <div
-                  key={item.anim.id || idx}
+                  key={`${item.element.id}:${item.anim.id || idx}`}
                   className={`ppt-anim-item-card ${isSelected ? 'is-selected' : ''}`}
                   onClick={() => onSelectElement(item.element.id)}
                   onDoubleClick={() => handleOpenDialog(item, 'effect')}
@@ -308,14 +263,14 @@ export function SlideAnimationPane({
                       className="ppt-anim-more-btn"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setActiveItemMenuId(activeItemMenuId === item.anim.id ? null : item.anim.id);
+                        setActiveItemMenuId(activeItemMenuId === `${item.element.id}:${item.anim.id}` ? null : `${item.element.id}:${item.anim.id}`);
                       }}
                       title="Tùy chọn hoạt hình"
                     >
                       <ChevronDown size={14} />
                     </button>
 
-                    {activeItemMenuId === item.anim.id && (
+                    {activeItemMenuId === `${item.element.id}:${item.anim.id}` && (
                       <div className="ppt-anim-dropdown-menu" onClick={(e) => e.stopPropagation()}>
                         <button
                           className={`ppt-anim-drop-item ${item.anim.trigger === 'on-click' ? 'is-active' : ''}`}

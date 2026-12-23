@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Sparkles,
   X,
@@ -17,6 +17,7 @@ import { SlidePptMasterPanel } from './SlidePptMasterPanel';
 import type { SlideData, SlideElement, SlideBackground, SlideLayout } from '../../lib/slideTypes';
 import { SLIDE_THEMES } from '../../lib/slideThemes';
 import { createSlideFromLayout } from '../../lib/slideTemplates';
+import { parseChatIntent, planDeckSlides, translateElement } from './slideAiOffline';
 
 type AiModalTab = 'ppt-master' | 'topic' | 'text-to-deck' | 'chat-edit' | 'translate';
 
@@ -40,54 +41,6 @@ const TONES = [
   { id: 'product', label: 'Giới thiệu Sản phẩm', desc: 'Tập trung tính năng, so sánh lợi thế và giá trị cho người dùng' },
 ];
 
-// Offline Vietnamese <-> English Presentation Dictionary
-const DICTIONARY: Record<string, string> = {
-  // General / Deck
-  'bài thuyết trình': 'presentation',
-  'kế hoạch': 'action plan',
-  'mục tiêu': 'objectives',
-  'chiến lược': 'strategy',
-  'giới thiệu': 'introduction',
-  'tổng quan': 'overview',
-  'nội dung chính': 'agenda',
-  'kết luận': 'conclusion',
-  'thảo luận': 'discussion & qa',
-  'lộ trình': 'roadmap',
-  'báo cáo': 'report',
-  'tiến độ': 'progress',
-
-  // Business & Finance
-  'doanh thu': 'revenue',
-  'chi phí': 'costs',
-  'lợi nhuận': 'profit',
-  'tăng trưởng': 'growth',
-  'thị trường': 'market share',
-  'khách hàng': 'customers',
-  'đối tác': 'partners',
-  'sản phẩm': 'products',
-  'dịch vụ': 'services',
-  'giải pháp': 'solutions',
-  'thách thức': 'challenges',
-  'cơ hội': 'opportunities',
-  'hiện trạng': 'current state',
-  'tương lai': 'future vision',
-
-  // Common phrases
-  'cảm ơn quý vị đã lắng nghe': 'thank you for your attention',
-  'người trình bày': 'presenter',
-  'ngân sách': 'budget',
-  'dự báo': 'forecast',
-  'hiệu quả': 'efficiency',
-  'chuyển đổi số': 'digital transformation',
-  'tối ưu hóa': 'optimization',
-};
-
-// Reverse Dictionary (EN -> VI)
-const REVERSE_DICTIONARY: Record<string, string> = {};
-for (const [vi, en] of Object.entries(DICTIONARY)) {
-  REVERSE_DICTIONARY[en] = vi;
-}
-
 export function SlideAiModal({
   isOpen,
   onClose,
@@ -106,9 +59,25 @@ export function SlideAiModal({
   const [prompt, setPrompt] = useState('');
   const [selectedTone, setSelectedTone] = useState('business');
   const [slideCount, setSlideCount] = useState<number>(5);
-  const [selectedTheme, setSelectedTheme] = useState(currentThemeId);
+  const [chosenTheme, setChosenTheme] = useState<string | null>(null);
+  const selectedTheme = chosenTheme ?? currentThemeId;
   const [isGenerating, setIsGenerating] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
+  const generationTimers = useRef<number[]>([]);
+  const cancelGeneration = useCallback(() => {
+    generationTimers.current.forEach((timer) => window.clearTimeout(timer));
+    generationTimers.current = [];
+    setIsGenerating(false);
+    setStepIndex(0);
+  }, []);
+  useEffect(() => cancelGeneration, [cancelGeneration]);
+  useEffect(() => {
+    if (!isOpen) cancelGeneration();
+  }, [isOpen, cancelGeneration]);
+  const closeModal = () => {
+    cancelGeneration();
+    onClose();
+  };
 
   // Tab 2: Text-to-Deck State
   const [rawText, setRawText] = useState(
@@ -135,18 +104,23 @@ export function SlideAiModal({
     setIsGenerating(true);
     setStepIndex(1);
 
-    setTimeout(() => {
+    const schedule = (action: () => void, delay: number) => {
+      generationTimers.current.push(window.setTimeout(action, delay));
+    };
+
+    schedule(() => {
       setStepIndex(2);
     }, 500);
 
-    setTimeout(() => {
+    schedule(() => {
       setStepIndex(3);
     }, 1000);
 
-    setTimeout(() => {
+    schedule(() => {
       const titleUpper = prompt.trim().toUpperCase();
       const theme = SLIDE_THEMES[selectedTheme] || SLIDE_THEMES['sapphire-modern'];
       const generatedSlides: SlideData[] = [];
+      const plan = planDeckSlides(slideCount);
 
       // Slide 1: Title Slide
       const s1 = createSlideFromLayout('title', 0, selectedTheme, titleUpper);
@@ -161,7 +135,7 @@ export function SlideAiModal({
       generatedSlides.push(s2);
 
       // Slide 3: Comparison / Two Content
-      if (slideCount >= 3) {
+      if (plan.comparison) {
         const s3 = createSlideFromLayout('two-content', 2, selectedTheme, 'HIỆN TRẠNG & ĐỊNH HƯỚNG MỚI');
         s3.elements[1].text = `• Quy trình thủ công mất nhiều thời gian\n• Dữ liệu phân tán, thiếu liên kết\n• Chi phí vận hành gia tăng\n• Tốc độ phản hồi khách hàng chậm`;
         s3.elements[2].text = `• Tự động hoá 80% quy trình cốt lõi\n• Tập trung dữ liệu thông suốt theo thời gian thực\n• Tối ưu 35% chi phí vận hành\n• Trải nghiệm khách hàng vượt trội và tức thời`;
@@ -170,7 +144,7 @@ export function SlideAiModal({
       }
 
       // Slide 4: Chart Slide
-      if (slideCount >= 5) {
+      if (plan.chart) {
         const s4 = createSlideFromLayout('title-content', 3, selectedTheme, 'DỰ BÁO TĂNG TRƯỞNG & DOANH THU 2026');
         s4.elements = [
           s4.elements[0],
@@ -192,8 +166,9 @@ export function SlideAiModal({
         ];
         s4.notes = 'Giải thích các cột mốc doanh số và tăng trưởng theo từng quý.';
         generatedSlides.push(s4);
+      }
 
-        // Slide 5: Roadmap / Process
+      if (plan.roadmap) {
         const s5 = createSlideFromLayout('title-content', 4, selectedTheme, 'LỘ TRÌNH TRIỂN KHAI 4 BƯỚC');
         s5.elements = [
           s5.elements[0],
@@ -216,8 +191,7 @@ export function SlideAiModal({
         generatedSlides.push(s5);
       }
 
-      // Slide 6+: In-depth sections if slideCount == 8
-      if (slideCount >= 8) {
+      if (plan.depth) {
         const s6 = createSlideFromLayout('two-content', 5, selectedTheme, 'NGÂN SÁCH & PHÂN BỔ NGUỒN LỰC');
         s6.elements[1].text = `• Nghiên cứu & Phát triển (R&D): 40%\n• Hạ tầng đám mây & Công nghệ: 25%\n• Tiếp thị & Truyền thông: 20%\n• Đào tạo & Dự phòng: 15%`;
         s6.elements[2].text = `• Hoàn vốn dự kiến (ROI): 18 tháng\n• Tỷ suất hoàn vốn nội bộ (IRR): 28%\n• Điểm hòa vốn đạt vào cuối Quý III`;
@@ -234,6 +208,7 @@ export function SlideAiModal({
       sFinal.notes = 'Chuyển sang phần hỏi đáp (Q&A).';
       generatedSlides.push(sFinal);
 
+      generationTimers.current = [];
       setIsGenerating(false);
       onApplyGeneratedDeck(generatedSlides, selectedTheme);
       onClose();
@@ -271,101 +246,98 @@ export function SlideAiModal({
 
   // TAB 3: Natural Language Chat-to-Edit Intent Parser
   const handleExecuteChatCommand = (cmdText?: string) => {
-    const text = (cmdText || chatInput).toLowerCase().trim();
-    if (!text || !currentSlide) return;
+    const rawCommand = (cmdText || chatInput).trim();
+    if (!rawCommand || !currentSlide) return;
 
     let actionTaken = '';
 
-    // 1. Background color commands
-    if (text.includes('nền đen') || text.includes('dark')) {
-      onUpdateSlideBackground?.(currentSlide.id, { type: 'solid', value: '#0F172A' });
-      actionTaken = 'Đã đổi nền trang chiếu thành màu Đen Tối Giản (#0F172A)';
-    } else if (text.includes('nền trắng') || text.includes('nền sáng') || text.includes('white')) {
-      onUpdateSlideBackground?.(currentSlide.id, { type: 'solid', value: '#FFFFFF' });
-      actionTaken = 'Đã đổi nền trang chiếu thành màu Trắng Sáng Tinh Khiết';
-    } else if (text.includes('nền xanh') || text.includes('blue')) {
-      onUpdateSlideBackground?.(currentSlide.id, { type: 'solid', value: '#0284C7' });
-      actionTaken = 'Đã đổi nền trang chiếu thành màu Xanh Sapphire Hiện Đại';
-    } else if (text.includes('gradient')) {
-      onUpdateSlideBackground?.(currentSlide.id, {
-        type: 'gradient',
-        value: 'linear-gradient(135deg, #1E1B4B 0%, #4338CA 100%)',
-      });
-      actionTaken = 'Đã đổi nền trang chiếu thành hiệu ứng Gradient Sang Trọng';
-    }
-    // 2. Formatting text commands
-    else if (text.includes('in đậm') || text.includes('bold')) {
-      const updated = currentSlide.elements.map((el) =>
-        el.type === 'text' ? { ...el, fontWeight: '700' as const } : el
-      );
-      onUpdateSlideElements?.(currentSlide.id, updated);
-      actionTaken = 'Đã bật in đậm (Bold) cho tất cả hộp văn bản trên trang chiếu';
-    } else if (text.includes('căn giữa') || text.includes('center')) {
-      const updated = currentSlide.elements.map((el) =>
-        el.type === 'text' ? { ...el, textAlign: 'center' as const } : el
-      );
-      onUpdateSlideElements?.(currentSlide.id, updated);
-      actionTaken = 'Đã căn lề giữa (Center Align) cho toàn bộ văn bản';
-    }
-    // 3. Add code block
-    else if (text.includes('code') || text.includes('mã nguồn')) {
-      const newEl: SlideElement = {
-        id: `code-${Date.now()}`,
-        type: 'code',
-        x: 15,
-        y: 25,
-        width: 70,
-        height: 50,
-        codeLang: 'typescript',
-        codeContent: '// Minh Spark Copilot Generated Code\ninterface SlideSuperpower {\n  name: string;\n  ready: boolean;\n}\n\nconst power: SlideSuperpower = { name: "AI Designer", ready: true };\nconsole.log(power);',
-      };
-      onUpdateSlideElements?.(currentSlide.id, [...currentSlide.elements, newEl]);
-      actionTaken = 'Đã chèn khối mã nguồn TypeScript với giao diện IDE tối màu';
-    }
-    // 4. Add math formula
-    else if (text.includes('toán') || text.includes('math') || text.includes('công thức')) {
-      const newEl: SlideElement = {
-        id: `math-${Date.now()}`,
-        type: 'math',
-        x: 20,
-        y: 35,
-        width: 60,
-        height: 30,
-        mathFormula: 'E = mc^2 \\quad \\text{và} \\quad \\oint_{\\partial \\Omega} \\mathbf{B} \\cdot d\\mathbf{l} = \\mu_0 I_{\\text{enc}}',
-      };
-      onUpdateSlideElements?.(currentSlide.id, [...currentSlide.elements, newEl]);
-      actionTaken = 'Đã chèn công thức Toán học chuẩn LaTeX';
-    }
-    // 5. Add chart
-    else if (text.includes('biểu đồ') || text.includes('chart')) {
-      const newEl: SlideElement = {
-        id: `chart-${Date.now()}`,
-        type: 'chart',
-        chartType: 'column',
-        chartTitle: 'Chỉ Số Tăng Trưởng Doanh Nghiệp',
-        chartCategories: ['Quý 1', 'Quý 2', 'Quý 3', 'Quý 4'],
-        chartSeries: [
-          { name: 'Kế hoạch', values: [100, 150, 220, 300], color: '#0078D4' },
-          { name: 'Thực tế', values: [120, 180, 260, 380], color: '#107C41' },
-        ],
-        x: 10,
-        y: 22,
-        width: 80,
-        height: 65,
-      };
-      onUpdateSlideElements?.(currentSlide.id, [...currentSlide.elements, newEl]);
-      actionTaken = 'Đã chèn Biểu đồ Cột so sánh Kế hoạch & Thực tế';
-    }
-    // 6. Lock all elements
-    else if (text.includes('khóa') || text.includes('lock')) {
-      const updated = currentSlide.elements.map((el) => ({ ...el, locked: true }));
-      onUpdateSlideElements?.(currentSlide.id, updated);
-      actionTaken = 'Đã khóa toàn bộ đối tượng trên trang chiếu để chống vô tình di chuyển';
-    } else if (text.includes('theme') || text.includes('chủ đề')) {
-      onApplyTheme?.('emerald-growth');
-      actionTaken = 'Đã áp dụng bộ chủ đề Doanh nghiệp Tăng trưởng (Emerald Growth)';
-    } else {
-      actionTaken = `Đã ghi nhận lệnh "${chatInput}". Hãy chọn một gợi ý bên dưới để thực hiện ngay.`;
+    switch (parseChatIntent(rawCommand)) {
+      case 'bg-dark':
+        onUpdateSlideBackground?.(currentSlide.id, { type: 'solid', value: '#0F172A' });
+        actionTaken = 'Đã đổi nền trang chiếu thành màu Đen Tối Giản (#0F172A)';
+        break;
+      case 'bg-white':
+        onUpdateSlideBackground?.(currentSlide.id, { type: 'solid', value: '#FFFFFF' });
+        actionTaken = 'Đã đổi nền trang chiếu thành màu Trắng Sáng Tinh Khiết';
+        break;
+      case 'bg-blue':
+        onUpdateSlideBackground?.(currentSlide.id, { type: 'solid', value: '#0284C7' });
+        actionTaken = 'Đã đổi nền trang chiếu thành màu Xanh Sapphire Hiện Đại';
+        break;
+      case 'bg-gradient':
+        onUpdateSlideBackground?.(currentSlide.id, {
+          type: 'gradient',
+          value: 'linear-gradient(135deg, #1E1B4B 0%, #4338CA 100%)',
+        });
+        actionTaken = 'Đã đổi nền trang chiếu thành hiệu ứng Gradient Sang Trọng';
+        break;
+      case 'bold':
+        onUpdateSlideElements?.(currentSlide.id, currentSlide.elements.map((el) => (el.type === 'text' ? { ...el, fontWeight: '700' as const } : el)));
+        actionTaken = 'Đã bật in đậm (Bold) cho tất cả hộp văn bản trên trang chiếu';
+        break;
+      case 'center':
+        onUpdateSlideElements?.(currentSlide.id, currentSlide.elements.map((el) => (el.type === 'text' ? { ...el, textAlign: 'center' as const } : el)));
+        actionTaken = 'Đã căn lề giữa (Center Align) cho toàn bộ văn bản';
+        break;
+      case 'code': {
+        const newEl: SlideElement = {
+          id: `code-${Date.now()}`,
+          type: 'code',
+          x: 15,
+          y: 25,
+          width: 70,
+          height: 50,
+          codeLang: 'typescript',
+          codeContent: '// Minh Spark Copilot Generated Code\ninterface SlideSuperpower {\n  name: string;\n  ready: boolean;\n}\n\nconst power: SlideSuperpower = { name: "AI Designer", ready: true };\nconsole.log(power);',
+        };
+        onUpdateSlideElements?.(currentSlide.id, [...currentSlide.elements, newEl]);
+        actionTaken = 'Đã chèn khối mã nguồn TypeScript với giao diện IDE tối màu';
+        break;
+      }
+      case 'math': {
+        const newEl: SlideElement = {
+          id: `math-${Date.now()}`,
+          type: 'math',
+          x: 20,
+          y: 35,
+          width: 60,
+          height: 30,
+          mathFormula: 'E = mc^2 \\quad \\text{và} \\quad \\oint_{\\partial \\Omega} \\mathbf{B} \\cdot d\\mathbf{l} = \\mu_0 I_{\\text{enc}}',
+        };
+        onUpdateSlideElements?.(currentSlide.id, [...currentSlide.elements, newEl]);
+        actionTaken = 'Đã chèn công thức Toán học chuẩn LaTeX';
+        break;
+      }
+      case 'chart': {
+        const newEl: SlideElement = {
+          id: `chart-${Date.now()}`,
+          type: 'chart',
+          chartType: 'column',
+          chartTitle: 'Chỉ Số Tăng Trưởng Doanh Nghiệp',
+          chartCategories: ['Quý 1', 'Quý 2', 'Quý 3', 'Quý 4'],
+          chartSeries: [
+            { name: 'Kế hoạch', values: [100, 150, 220, 300], color: '#0078D4' },
+            { name: 'Thực tế', values: [120, 180, 260, 380], color: '#107C41' },
+          ],
+          x: 10,
+          y: 22,
+          width: 80,
+          height: 65,
+        };
+        onUpdateSlideElements?.(currentSlide.id, [...currentSlide.elements, newEl]);
+        actionTaken = 'Đã chèn Biểu đồ Cột so sánh Kế hoạch & Thực tế';
+        break;
+      }
+      case 'lock':
+        onUpdateSlideElements?.(currentSlide.id, currentSlide.elements.map((el) => ({ ...el, locked: true })));
+        actionTaken = 'Đã khóa toàn bộ đối tượng trên trang chiếu để chống vô tình di chuyển';
+        break;
+      case 'theme':
+        onApplyTheme?.('emerald-growth');
+        actionTaken = 'Đã áp dụng bộ chủ đề Doanh nghiệp Tăng trưởng (Emerald Growth)';
+        break;
+      default:
+        actionTaken = `Đã ghi nhận lệnh "${rawCommand}". Hãy chọn một gợi ý bên dưới để thực hiện ngay.`;
     }
 
     setChatFeedback(actionTaken);
@@ -374,59 +346,14 @@ export function SlideAiModal({
 
   // TAB 4: Smart Presentation Translator
   const handleTranslatePresentation = () => {
-    const dict = transDirection === 'vi-en' ? DICTIONARY : REVERSE_DICTIONARY;
-
-    const translateText = (src: string): string => {
-      let res = src;
-      for (const [key, val] of Object.entries(dict)) {
-        const regex = new RegExp(`\\b${key}\\b`, 'gi');
-        res = res.replace(regex, (match) => {
-          if (match === match.toUpperCase()) return val.toUpperCase();
-          if (match[0] === match[0].toUpperCase()) {
-            return val.charAt(0).toUpperCase() + val.slice(1);
-          }
-          return val;
-        });
-      }
-      return res;
-    };
-
     if (transScope === 'current' && currentSlide) {
-      const translatedElements = currentSlide.elements.map((el) => {
-        if (el.text) return { ...el, text: translateText(el.text) };
-        if (el.chartTitle) return { ...el, chartTitle: translateText(el.chartTitle) };
-        if (el.smartArtItems) {
-          return {
-            ...el,
-            smartArtItems: el.smartArtItems.map((item) => ({
-              ...item,
-              title: translateText(item.title),
-              desc: translateText(item.desc),
-            })),
-          };
-        }
-        return el;
-      });
+      const translatedElements = currentSlide.elements.map((el) => translateElement(el, transDirection));
       onUpdateSlideElements?.(currentSlide.id, translatedElements);
       setTransFeedback('Đã hoàn tất dịch trang chiếu hiện tại!');
     } else if (transScope === 'all' && slides.length > 0) {
       const updatedSlides = slides.map((slide) => ({
         ...slide,
-        elements: slide.elements.map((el) => {
-          if (el.text) return { ...el, text: translateText(el.text) };
-          if (el.chartTitle) return { ...el, chartTitle: translateText(el.chartTitle) };
-          if (el.smartArtItems) {
-            return {
-              ...el,
-              smartArtItems: el.smartArtItems.map((item) => ({
-                ...item,
-                title: translateText(item.title),
-                desc: translateText(item.desc),
-              })),
-            };
-          }
-          return el;
-        }),
+        elements: slide.elements.map((el) => translateElement(el, transDirection)),
       }));
       onUpdatePresentationSlides?.(updatedSlides);
       setTransFeedback(`Đã hoàn tất dịch toàn bộ ${slides.length} trang chiếu trong bài thuyết trình!`);
@@ -434,7 +361,7 @@ export function SlideAiModal({
   };
 
   return (
-    <div className="ppt-modal-backdrop" onClick={onClose}>
+    <div className="ppt-modal-backdrop" onClick={closeModal}>
       <div className="ppt-dialog-card is-wide" onClick={(e) => e.stopPropagation()}>
         {/* Header */}
         <div className="ppt-dialog-header" style={{ background: 'linear-gradient(135deg, #312E81 0%, #4338CA 100%)', color: '#FFFFFF' }}>
@@ -442,7 +369,7 @@ export function SlideAiModal({
             <Sparkles size={20} color="#FBBF24" />
             <span style={{ fontWeight: 700, fontSize: '17px' }}>AI Presentation Copilot · PPT Master</span>
           </div>
-          <button className="ppt-dialog-close-btn" style={{ color: '#FFFFFF' }} onClick={onClose}>
+          <button className="ppt-dialog-close-btn" style={{ color: '#FFFFFF' }} onClick={closeModal}>
             <X size={16} />
           </button>
         </div>
@@ -487,7 +414,7 @@ export function SlideAiModal({
         </div>
 
         {activeTab === 'ppt-master' ? (
-          <SlidePptMasterPanel onClose={onClose} onApply={(deck) => onApplyGeneratedDeck(deck, currentThemeId)} />
+          <SlidePptMasterPanel onClose={closeModal} onApply={(deck) => onApplyGeneratedDeck(deck, currentThemeId)} />
         ) : (<>
         {/* Body Container */}
         <div className="ppt-dialog-body" style={{ minHeight: '360px' }}>
@@ -546,7 +473,7 @@ export function SlideAiModal({
                       <select
                         className="ppt-select"
                         value={selectedTheme}
-                        onChange={(e) => setSelectedTheme(e.target.value)}
+                        onChange={(e) => setChosenTheme(e.target.value)}
                       >
                         {Object.values(SLIDE_THEMES).map((th) => (
                           <option key={th.id} value={th.id}>
@@ -727,7 +654,7 @@ export function SlideAiModal({
 
         {/* Footer */}
         <div className="ppt-dialog-footer">
-          <button className="ppt-secondary-action-btn" disabled={isGenerating} onClick={onClose}>
+          <button className="ppt-secondary-action-btn" onClick={closeModal}>
             Đóng
           </button>
 

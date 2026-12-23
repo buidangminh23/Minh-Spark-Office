@@ -136,8 +136,9 @@ function acquireCamera(deviceId: string | undefined) {
 
 export function CameoElementView({ el, live }: { el: SlideElement; live: boolean }) {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [error, setError] = useState('');
+  const [failure, setFailure] = useState<{ deviceId?: string } | null>(null);
   const deviceId = el.cameoData?.deviceId;
+  const error = failure && failure.deviceId === deviceId ? 'Chưa được cấp quyền camera' : '';
   useEffect(() => {
     if (!live || !navigator.mediaDevices?.getUserMedia) return;
     let cancelled = false;
@@ -149,7 +150,7 @@ export function CameoElementView({ el, live }: { el: SlideElement; live: boolean
         void videoRef.current.play().catch(() => undefined);
       })
       .catch(() => {
-        if (!cancelled) setError('Chưa được cấp quyền camera');
+        if (!cancelled) setFailure({ deviceId });
       });
     return () => {
       cancelled = true;
@@ -189,6 +190,7 @@ export function AudioElementView({ el, presenting }: { el: SlideElement; present
     event.stopPropagation();
     const audio = audioRef.current;
     if (!audio) return;
+    audio.volume = data.volume ?? 1;
     if (audio.paused) void audio.play().catch(() => undefined);
     else audio.pause();
   };

@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, Pause, Play, Square, Trash2 } from 'lucide-react';
 import type { MacroStep, PresentationData, ShowSettings, SlideAspect, SlideElement, SlideMacro } from '../../lib/slideTypes';
 import { SLIDE_ASPECTS, slideAspectInfo } from '../../lib/settings/slideOptions';
 import { compressImage } from '../../lib/slideImageOps';
-import { askSlideAi, parseJsonBlock, TRANSLATE_LANGUAGES } from '../../lib/slideAi';
+import { askSlideAi, TRANSLATE_LANGUAGES } from '../../lib/slideAi';
+import { asStringList, parseJsonBlock, parseTranslationRows } from '../../lib/slideAiJson';
+import { applyPatch } from '../../lib/slideArrange';
+import { replaceWholeWord } from '../../lib/slideFindText';
+import { updateTextLinks } from '../../lib/slideTextLinks';
+import { SlideNumberInput } from './SlideNumberInput';
+import { applyTranslations, finishShowSettings, showSettingsDraft, usesSavedTimings } from './slidePaneLogic';
+import { clampInt } from './slideDialogMath';
 import { SLIDE_THEMES } from '../../lib/slideThemes';
 import { TRANSITION_DEFS } from '../../lib/slideEffects';
 import { formatBytes, readAsDataUrl } from '../../lib/download';
@@ -35,26 +42,26 @@ export function SlideSizeDialog({ onClose, onApply }: CloseProps & { onApply: (a
 
 export function SetupShowDialog({ onClose }: CloseProps) {
   const x = useSlideExtras();
-  const [s, setS] = useState<ShowSettings>(() => ({ showType: 'speaker', loop: false, advance: 'timings', penColor: '#EF4444', laserColor: '#FF0033', ...x.presentation.showSettings }));
+  const [s, setS] = useState<ShowSettings>(() => showSettingsDraft(x.presentation.showSettings));
   const slideCount = x.presentation.slides.length;
   const customShows = x.presentation.customShows ?? [];
   const range: 'all' | 'range' | 'custom' = s.customShowId ? 'custom' : s.rangeFrom ? 'range' : 'all';
   return (
-    <Dialog title="Thiết lập trình chiếu" onClose={onClose} width={600} footer={<DialogButtons onCancel={onClose} onOk={() => { x.commit((p) => ({ ...p, showSettings: s })); onClose(); }} />}>
+    <Dialog title="Thiết lập trình chiếu" onClose={onClose} width={600} footer={<DialogButtons onCancel={onClose} onOk={() => { x.commit((p) => ({ ...p, showSettings: finishShowSettings(s, p.showSettings, slideCount) })); onClose(); }} />}>
       <div className="ppx-grid-2">
         <fieldset className="ppx-fieldset">
           <legend>Kiểu trình chiếu</legend>
           <label className="ppt-checkbox-label"><input type="radio" checked={s.showType === 'speaker'} onChange={() => setS({ ...s, showType: 'speaker' })} /> Do người thuyết trình điều khiển (toàn màn hình)</label>
           <label className="ppt-checkbox-label"><input type="radio" checked={s.showType === 'window'} onChange={() => setS({ ...s, showType: 'window' })} /> Người xem tự duyệt (trong cửa sổ)</label>
-          <label className="ppt-checkbox-label"><input type="radio" checked={s.showType === 'kiosk'} onChange={() => setS({ ...s, showType: 'kiosk', loop: true, advance: 'timings' })} /> Tự chạy ở ki-ốt (toàn màn hình)</label>
+          <label className="ppt-checkbox-label"><input type="radio" checked={s.showType === 'kiosk'} onChange={() => setS({ ...s, showType: 'kiosk', loop: true, advance: 'timings', useTimings: true })} /> Tự chạy ở ki-ốt (toàn màn hình)</label>
         </fieldset>
         <fieldset className="ppx-fieldset">
           <legend>Trang chiếu</legend>
           <label className="ppt-checkbox-label"><input type="radio" checked={range === 'all'} onChange={() => setS({ ...s, rangeFrom: undefined, rangeTo: undefined, customShowId: undefined })} /> Tất cả</label>
           <label className="ppt-checkbox-label">
             <input type="radio" checked={range === 'range'} onChange={() => setS({ ...s, rangeFrom: 1, rangeTo: slideCount, customShowId: undefined })} /> Từ
-            <input className="ppt-input ppx-num" type="number" min={1} max={slideCount} value={s.rangeFrom ?? 1} onChange={(e) => setS({ ...s, rangeFrom: Number(e.target.value), customShowId: undefined })} /> đến
-            <input className="ppt-input ppx-num" type="number" min={1} max={slideCount} value={s.rangeTo ?? slideCount} onChange={(e) => setS({ ...s, rangeTo: Number(e.target.value), rangeFrom: s.rangeFrom ?? 1, customShowId: undefined })} />
+            <SlideNumberInput className="ppt-input ppx-num" min={1} max={Math.max(1, slideCount)} value={s.rangeFrom ?? 1} onCommit={(from) => setS((current) => ({ ...current, rangeFrom: Math.round(from), customShowId: undefined }))} /> đến
+            <SlideNumberInput className="ppt-input ppx-num" min={1} max={Math.max(1, slideCount)} value={s.rangeTo ?? slideCount} onCommit={(to) => setS((current) => ({ ...current, rangeTo: Math.round(to), rangeFrom: current.rangeFrom ?? 1, customShowId: undefined }))} />
           </label>
           <label className="ppt-checkbox-label">
             <input type="radio" disabled={customShows.length === 0} checked={range === 'custom'} onChange={() => setS({ ...s, customShowId: customShows[0]?.id, rangeFrom: undefined })} /> Bài chiếu tùy biến
@@ -73,8 +80,8 @@ export function SetupShowDialog({ onClose }: CloseProps) {
         </fieldset>
         <fieldset className="ppx-fieldset">
           <legend>Chuyển trang</legend>
-          <label className="ppt-checkbox-label"><input type="radio" checked={s.advance === 'manual'} onChange={() => setS({ ...s, advance: 'manual', useTimings: false })} /> Thủ công</label>
-          <label className="ppt-checkbox-label"><input type="radio" checked={s.advance !== 'manual'} onChange={() => setS({ ...s, advance: 'timings', useTimings: true })} /> Dùng thời gian, nếu có</label>
+          <label className="ppt-checkbox-label"><input type="radio" disabled={s.showType === 'kiosk'} checked={!usesSavedTimings(s)} onChange={() => setS({ ...s, advance: 'manual', useTimings: false })} /> Thủ công</label>
+          <label className="ppt-checkbox-label"><input type="radio" checked={usesSavedTimings(s)} onChange={() => setS({ ...s, advance: 'timings', useTimings: true })} /> Dùng thời gian, nếu có</label>
           <legend className="ppx-legend-2">Nhiều màn hình</legend>
           <label className="ppt-checkbox-label"><input type="checkbox" checked={s.usePresenterView ?? false} onChange={(e) => setS({ ...s, usePresenterView: e.target.checked })} /> Dùng chế độ Diễn giả</label>
         </fieldset>
@@ -92,7 +99,7 @@ export function ExportVideoDialog({ onClose, onStart }: CloseProps & { onStart: 
       {!supported && <div className="ppx-warn">Trình duyệt này chưa cho phép ghi màn hình. Hãy dùng Chrome hoặc Edge bản mới.</div>}
       <label className="ppt-checkbox-label"><input type="checkbox" checked={useTimings} onChange={(e) => setUseTimings(e.target.checked)} /> Dùng thời gian và lời thuyết minh đã ghi</label>
       <Field label="Số giây cho mỗi trang chưa có thời gian">
-        <input className="ppt-input" type="number" min={1} max={120} value={seconds} onChange={(e) => setSeconds(Math.max(1, Number(e.target.value)))} />
+        <SlideNumberInput className="ppt-input" min={1} max={120} value={seconds} onCommit={(next) => setSeconds(Math.round(next))} />
       </Field>
       <div className="ppx-muted">Khi bấm Tạo video, chọn thẻ này trong hộp thoại chia sẻ. Bài sẽ tự chạy và tự lưu tệp video khi hết.</div>
     </Dialog>
@@ -139,12 +146,13 @@ function useAiTask() {
     setBusy(true);
     setError('');
     try {
-      return await task(controller.signal);
+      const result = await task(controller.signal);
+      return controller.signal.aborted ? null : result;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Không gọi được AI');
+      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'Không gọi được AI');
       return null;
     } finally {
-      setBusy(false);
+      if (abortRef.current === controller) setBusy(false);
     }
   };
   return { busy, error, run };
@@ -159,11 +167,18 @@ export function ThesaurusDialog({ onClose }: CloseProps) {
   const ai = useAiTask();
   const lookup = async () => {
     const text = await ai.run((signal) => askSlideAi(`Give synonyms and antonyms for the word or phrase "${word}" in the same language as the word. Reply ONLY JSON: {"synonyms": [...up to 12], "antonyms": [...up to 6]}`, el?.text ?? word, signal));
-    if (text) setResult(parseJsonBlock(text) ?? { synonyms: [], antonyms: [] });
+    if (!text) return;
+    const parsed = parseJsonBlock<{ synonyms?: unknown; antonyms?: unknown }>(text);
+    setResult({ synonyms: asStringList(parsed?.synonyms, 12), antonyms: asStringList(parsed?.antonyms, 6) });
   };
   const replace = (next: string) => {
     if (!el?.text || !word) return;
-    x.updateElement(el.id, { text: el.text.split(word).join(next) });
+    const replaced = replaceWholeWord(el.text, word, next);
+    if (replaced.count === 0) {
+      x.toast(`Không tìm thấy "${word}" trong ô đang chọn`, true);
+      return;
+    }
+    x.updateElement(el.id, { text: replaced.text });
     x.toast(`Đã thay "${word}" bằng "${next}"`);
     setWord(next);
   };
@@ -195,15 +210,16 @@ export function TranslateDialog({ onClose }: CloseProps) {
   const [target, setTarget] = useState(x.presentation.language?.startsWith('vi') ? 'English' : 'Vietnamese');
   const [scope, setScope] = useState<'selection' | 'slide' | 'all'>(x.selectedElement?.text ? 'selection' : 'slide');
   const [done, setDone] = useState('');
+  const [failed, setFailed] = useState(false);
   const ai = useAiTask();
   const collect = () => {
-    const list: { slideIndex: number; id: string; text: string }[] = [];
+    const list: { slideId: string; id: string; text: string }[] = [];
     x.presentation.slides.forEach((slide, slideIndex) => {
       if (scope !== 'all' && slideIndex !== x.activeSlideIndex) return;
       slide.elements.forEach((el) => {
         if (!el.text?.trim() || el.field) return;
         if (scope === 'selection' && el.id !== x.selectedElement?.id) return;
-        list.push({ slideIndex, id: el.id, text: el.text });
+        list.push({ slideId: slide.id, id: el.id, text: el.text });
       });
     });
     return list;
@@ -212,12 +228,22 @@ export function TranslateDialog({ onClose }: CloseProps) {
     const items = collect();
     if (items.length === 0) return;
     const payload = items.map((item, i) => ({ i, text: item.text }));
+    setDone('');
+    setFailed(false);
     const text = await ai.run((signal) => askSlideAi(`Translate every "text" into ${target}. Keep line breaks, numbers and proper nouns. Reply ONLY JSON array [{"i": number, "text": string}].`, JSON.stringify(payload), signal));
-    const parsed = text ? parseJsonBlock<{ i: number; text: string }[]>(text) : null;
-    if (!parsed) return;
-    const map = new Map(parsed.map((row) => [items[row.i]?.id, row.text]));
-    x.commit((p: PresentationData) => ({ ...p, slides: p.slides.map((s) => ({ ...s, elements: s.elements.map((el) => (map.has(el.id) ? { ...el, text: map.get(el.id) } : el)) })) }));
-    setDone(`Đã dịch ${map.size} ô chữ. Bấm Hoàn tác (Ctrl+Z) để trả về bản gốc.`);
+    if (text === null) return;
+    const rows = parseTranslationRows(parseJsonBlock<unknown>(text), items.length);
+    const bySlide = new Map<string, Map<string, string>>();
+    rows.forEach((translated, index) => {
+      const { slideId, id } = items[index];
+      bySlide.set(slideId, (bySlide.get(slideId) ?? new Map<string, string>()).set(id, translated));
+    });
+    if (rows.size === 0) {
+      setFailed(true);
+      return;
+    }
+    x.commit((p: PresentationData) => ({ ...p, slides: applyTranslations(p.slides, bySlide, applyPatch) }));
+    setDone(`Đã dịch ${rows.size} ô chữ. Bấm Hoàn tác (Ctrl+Z) để trả về bản gốc.`);
   };
   return (
     <Dialog title="Dịch" onClose={onClose} width={440} footer={<DialogButtons onCancel={onClose} okLabel={ai.busy ? 'Đang dịch…' : 'Dịch'} okDisabled={ai.busy} onOk={() => void translate()} />}>
@@ -234,6 +260,7 @@ export function TranslateDialog({ onClose }: CloseProps) {
         </select>
       </Field>
       {ai.error && <div className="ppx-warn">{ai.error}</div>}
+      {failed && <div className="ppx-warn">Không đọc được bản dịch trả về. Hãy thử lại.</div>}
       {done && <div className="ppx-ok">{done}</div>}
     </Dialog>
   );
@@ -279,7 +306,7 @@ export function NotesMasterDialog({ onClose }: CloseProps) {
   const x = useSlideExtras();
   const [m, setM] = useState({ orientation: 'portrait' as 'portrait' | 'landscape', header: '', footer: '', showSlideImage: true, showPageNumber: true, bodyFontSize: 12, ...x.presentation.notesMaster });
   return (
-    <Dialog title="Bản cái ghi chú" onClose={onClose} width={460} footer={<DialogButtons onCancel={onClose} okLabel="Đóng dạng xem cái" onOk={() => { x.commit((p) => ({ ...p, notesMaster: m })); onClose(); }} />}>
+    <Dialog title="Bản cái ghi chú" onClose={onClose} width={460} footer={<DialogButtons onCancel={onClose} okLabel="Đóng dạng xem cái" onOk={() => { x.commit((p) => ({ ...p, notesMaster: { ...m, bodyFontSize: clampInt(m.bodyFontSize, 8, 28, 12) } })); onClose(); }} />}>
       <div className="ppx-grid-2">
         <Field label="Hướng trang">
           <select className="ppt-select" value={m.orientation} onChange={(e) => setM({ ...m, orientation: e.target.value as 'portrait' | 'landscape' })}>
@@ -333,10 +360,17 @@ export function runMacro(p: PresentationData, macro: SlideMacro): PresentationDa
       case 'font': return mapText((el) => ({ ...el, fontFamily: step.fontFamily }));
       case 'font-size': return mapText((el) => ({ ...el, fontSize: Math.max(6, (el.fontSize ?? 18) + step.delta) }));
       case 'color': return mapText((el) => ({ ...el, color: step.color }));
-      case 'replace': return step.find ? mapText((el) => ({ ...el, text: el.text?.split(step.find).join(step.replace) })) : acc;
+      case 'replace': return step.find ? mapText((el) => {
+        const text = (el.text ?? '').split(step.find).join(step.replace);
+        return text === el.text ? el : { ...el, text, ...(el.textLinks?.length ? { textLinks: updateTextLinks(el.text ?? '', text, el.textLinks) } : {}) };
+      }) : acc;
       case 'transition': return { ...acc, slides: acc.slides.map((s) => ({ ...s, transition: { ...s.transition, type: step.transition } })) };
       case 'background': return { ...acc, slides: acc.slides.map((s) => ({ ...s, background: { type: 'solid' as const, value: step.value } })) };
-      case 'slide-numbers': return { ...acc, headerFooter: { ...(acc.headerFooter ?? {}), showSlideNumber: step.enabled } };
+      case 'slide-numbers': return {
+        ...acc,
+        headerFooter: { ...(acc.headerFooter ?? {}), showSlideNumber: step.enabled },
+        slides: acc.slides.map((s) => (s.headerFooter ? { ...s, headerFooter: { ...s.headerFooter, showSlideNumber: step.enabled } } : s)),
+      };
       default: return mapText((el) => ({ ...el, textAlign: step.textAlign }));
     }
   }, p);
@@ -442,6 +476,11 @@ export function CompressDialog({ onClose }: CloseProps) {
   const [scope, setScope] = useState<'one' | 'all'>(x.selectedElement?.type === 'image' ? 'one' : 'all');
   const [maxDim, setMaxDim] = useState(1600);
   const [busy, setBusy] = useState(false);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => { aliveRef.current = false; };
+  }, []);
   const run = async () => {
     setBusy(true);
     let before = 0;
@@ -455,11 +494,17 @@ export function CompressDialog({ onClose }: CloseProps) {
         if (!out) continue;
         before += out.before;
         after += out.after;
-        results.set(el.id, out.src);
+        if (out.src !== el.src) results.set(el.id, out.src);
       }
     }
-    x.commit((p) => ({ ...p, slides: p.slides.map((s) => ({ ...s, elements: s.elements.map((el) => (results.has(el.id) ? { ...el, src: results.get(el.id) } : el)) })) }));
+    if (!aliveRef.current) return;
     setBusy(false);
+    if (results.size === 0) {
+      x.toast('Không có ảnh nào nhỏ đi sau khi nén.');
+      onClose();
+      return;
+    }
+    x.commit((p) => ({ ...p, slides: p.slides.map((s) => ({ ...s, elements: s.elements.map((el) => (results.has(el.id) ? { ...el, src: results.get(el.id) } : el)) })) }));
     x.toast(`Đã nén ${results.size} ảnh: ${formatBytes(before * 0.75)} → ${formatBytes(after * 0.75)}`);
     onClose();
   };
@@ -492,17 +537,30 @@ function useMediaRecorder(kind: 'audio' | 'screen') {
     const timer = setInterval(() => setElapsed((v) => v + 1000), 1000);
     return () => clearInterval(timer);
   }, [state]);
-  useEffect(() => () => streamRef.current?.getTracks().forEach((t) => t.stop()), []);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
   const start = async () => {
     setError('');
+    let opened: MediaStream | null = null;
     try {
       const stream = kind === 'audio'
         ? await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
         : await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-      if (kind === 'screen') {
+      opened = stream;
+      if (kind === 'screen' && aliveRef.current) {
         const mic = await navigator.mediaDevices.getUserMedia({ audio: true }).catch(() => null);
         mic?.getAudioTracks().forEach((t) => stream.addTrack(t));
         stream.getVideoTracks()[0]?.addEventListener('ended', () => recorderRef.current?.state !== 'inactive' && recorderRef.current?.stop());
+      }
+      if (!aliveRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
       }
       streamRef.current = stream;
       const mime = kind === 'audio' ? (MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : '') : pickRecordingMime();
@@ -519,6 +577,7 @@ function useMediaRecorder(kind: 'audio' | 'screen') {
       setElapsed(0);
       setState('recording');
     } catch (err) {
+      opened?.getTracks().forEach((t) => t.stop());
       if (err instanceof DOMException && err.name === 'NotAllowedError') setError('Bạn chưa cho phép truy cập.');
       else setError(err instanceof Error ? err.message : 'Không bắt đầu ghi được');
     }
@@ -535,11 +594,15 @@ function useMediaRecorder(kind: 'audio' | 'screen') {
 export function RecordMediaDialog({ onClose, kind }: CloseProps & { kind: 'audio' | 'screen' }) {
   const x = useSlideExtras();
   const rec = useMediaRecorder(kind);
-  const previewUrl = rec.blob ? URL.createObjectURL(rec.blob) : '';
+  const previewUrl = useMemo(() => (rec.blob ? URL.createObjectURL(rec.blob) : ''), [rec.blob]);
   useEffect(() => () => { if (previewUrl) URL.revokeObjectURL(previewUrl); }, [previewUrl]);
   const insert = async () => {
     if (!rec.blob) return;
-    const url = await readAsDataUrl(rec.blob);
+    const url = await readAsDataUrl(rec.blob).catch(() => null);
+    if (!url) {
+      x.toast('Không đọc được bản ghi. Hãy ghi lại.', true);
+      return;
+    }
     const name = kind === 'audio' ? `Ghi âm ${new Date().toLocaleTimeString('vi-VN')}` : `Quay màn hình ${new Date().toLocaleTimeString('vi-VN')}`;
     if (kind === 'audio') x.addElement({ id: newElementId('audio'), type: 'audio', x: 42, y: 44, width: 22, height: 12, name, audioData: { url, name, volume: 1 } });
     else x.addElement({ id: newElementId('video'), type: 'video', x: 10, y: 10, width: 80, height: 80, name, videoData: { url, autoplay: false, loop: false, shape: 'rect' }, altText: name });

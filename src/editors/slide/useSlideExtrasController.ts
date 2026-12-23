@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PresentationData, SlideAspect, SlideElement } from '../../lib/slideTypes';
 import { resolveTheme } from '../../lib/slideThemeOps';
 import { changeCase, extractFormat, formatPatchFor, type ElementFormat, type TextCase } from '../../lib/slideTextOps';
-import { isEditableKeyTarget } from './slideKeyTarget';
+import { applyPatch } from '../../lib/slideArrange';
+import { isEditableKeyTarget, isInsideDialog } from './slideKeyTarget';
 import { imageAspect } from '../../lib/slideImageOps';
 import { slideBaseWidth } from '../../lib/settings/slideOptions';
 import { imageEl } from './ribbonInsert';
@@ -99,20 +100,33 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
     d.setPresentation(updater);
   }, []);
 
-  const mapSlideElements = useCallback((fn: (el: SlideElement) => SlideElement) => {
+  const commitQuietly = useCallback((updater: (current: PresentationData) => PresentationData) => depsRef.current.setPresentation(updater), []);
+
+  const patchSlideElements = useCallback((patchFor: (el: SlideElement) => Partial<SlideElement> | null) => {
     const index = depsRef.current.activeSlideIndex;
-    commit((p) => ({ ...p, slides: p.slides.map((s, i) => (i === index ? { ...s, elements: s.elements.map(fn) } : s)) }));
+    commit((p) => ({
+      ...p,
+      slides: p.slides.map((s, i) => {
+        if (i !== index) return s;
+        const patch: Record<string, Partial<SlideElement>> = {};
+        for (const el of s.elements) {
+          const changes = patchFor(el);
+          if (changes) patch[el.id] = changes;
+        }
+        return { ...s, elements: applyPatch(s.elements, patch) };
+      }),
+    }));
   }, [commit]);
 
   const updateElement = useCallback((id: string, patch: Partial<SlideElement>) => {
-    mapSlideElements((el) => (el.id === id ? { ...el, ...patch } : el));
-  }, [mapSlideElements]);
+    patchSlideElements((el) => (el.id === id ? patch : null));
+  }, [patchSlideElements]);
 
   const updateSelected = useCallback((patch: Partial<SlideElement> | ((el: SlideElement) => Partial<SlideElement>)) => {
     const ids = depsRef.current.selectedIds;
     if (ids.length === 0) return;
-    mapSlideElements((el) => (ids.includes(el.id) ? { ...el, ...(typeof patch === 'function' ? patch(el) : patch) } : el));
-  }, [mapSlideElements]);
+    patchSlideElements((el) => (ids.includes(el.id) ? (typeof patch === 'function' ? patch(el) : patch) : null));
+  }, [patchSlideElements]);
 
   const addElements = useCallback((els: SlideElement[]) => {
     if (els.length === 0) return;
@@ -171,13 +185,13 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
   const interceptSelect = useCallback((elId: string | null) => {
     if (formatPainter === 'off' || !elId || !painterFormat.current) return false;
     const format = painterFormat.current;
-    mapSlideElements((el) => (el.id === elId ? { ...el, ...formatPatchFor(el, format) } : el));
+    patchSlideElements((el) => (el.id === elId ? formatPatchFor(el, format) : null));
     if (formatPainter === 'once') {
       setFormatPainter('off');
       painterFormat.current = null;
     }
     return true;
-  }, [formatPainter, mapSlideElements]);
+  }, [formatPainter, patchSlideElements]);
 
   useEffect(() => {
     if (formatPainter === 'off') return;
@@ -232,10 +246,16 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
       if (heard.trim()) updateSelected((el) => ({ text: `${el.text ?? ''}${el.text ? ' ' : ''}${heard.trim()}` }));
     };
     recognition.onend = () => {
+      if (recognitionRef.current !== recognition) return;
       recognitionRef.current = null;
       setDictating(false);
     };
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {
+      d.toast('Chưa bật được đọc chính tả. Hãy thử lại.', true);
+      return;
+    }
     recognitionRef.current = recognition;
     setDictating(true);
   }, [updateSelected]);
@@ -271,14 +291,14 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
   }, []);
 
   const focusSplit = useCallback(() => {
-    document.querySelector<HTMLElement>('.ppt-thumbnails, .ppx-outline')?.focus();
+    document.querySelector<HTMLElement>('.ppt-thumbnails-pane, .ppx-outline textarea')?.focus();
     depsRef.current.toast('Dùng Tab để chuyển giữa ngăn trang chiếu, trang soạn và ghi chú');
   }, []);
 
   const caseStep = useRef(0);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (isEditableKeyTarget(event.target)) return;
+      if (event.defaultPrevented || dialog || isEditableKeyTarget(event.target) || isInsideDialog(event.target)) return;
       const key = event.key.toLowerCase();
       const ctrl = event.ctrlKey || event.metaKey;
       const run = (action: () => void) => {
@@ -314,7 +334,7 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedElements, updateSelected]);
+  }, [dialog, selectedElements, updateSelected]);
 
   const changeAspect = useCallback((aspect: SlideAspect) => commit((p) => ({ ...p, aspectRatio: aspect })), [commit]);
 
@@ -331,6 +351,7 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
     addElement,
     addElements,
     commit,
+    commitQuietly,
     selectElements: (ids, primary) => deps.selectElements(ids, primary ?? null),
     goToSlide: deps.setActiveSlideIndex,
     cut: deps.cut,

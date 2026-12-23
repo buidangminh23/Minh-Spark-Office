@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { DomScrollBar } from '../sheet/SheetScrollBar';
 import {
   ArrowLeft,
@@ -39,9 +39,10 @@ import { createSlideFromLayout } from '../../lib/slideTemplates';
 import { playTransitionSound } from '../../lib/slideAudio';
 import { SlideCanvas } from './SlideCanvas';
 import { SlidePrintDialog } from './SlidePrintDialog';
-import { SlideThumbnails } from './SlideThumbnails';
+import { SlideThumbnails, ThumbPreview } from './SlideThumbnails';
 import { SlideRibbon, type RibbonTab } from './SlideRibbon';
 import { SlideShow } from './SlideShow';
+import { buildShowPlan } from '../../lib/slideShowPlan';
 import { SlideBackstage } from './SlideBackstage';
 import { SlideFormatPane } from './SlideFormatPane';
 import { SlideAnimationPane } from './SlideAnimationPane';
@@ -64,6 +65,8 @@ import {
   canGroup,
   canUngroup,
   distributeElements,
+  arrangeZOrder,
+  type ZOrderMode,
   expandSelection,
   groupElements,
   ungroupElements,
@@ -71,13 +74,18 @@ import {
   type DistributeMode,
   type ElementPatch,
 } from '../../lib/slideArrange';
-import { isEditableKeyTarget } from './slideKeyTarget';
+import { buildSelectionStylePatch } from '../../lib/slideSelectionStyle';
+import { applyBrandColors, applyDeckTheme, changeSlideLayout, replaceInSlides } from '../../lib/slideEditOps';
+import { baseTheme, remapSlideTheme, resolveTheme } from '../../lib/slideThemeOps';
+import { blocksBehindDialog, isDialogOpen, isEditableKeyTarget, isFindShortcut, isInsideDialog } from './slideKeyTarget';
 import { playSlideTransition, previewSlideAnimations } from './slideFx';
 import {
   animationLabel,
   collectSlideAnimations,
   elementAnimations,
   getAnimationDef,
+  moveAnimationOrder,
+  remapAnimationTriggers,
 } from '../../lib/slideEffects';
 import { getSettings, setSettings, useSettings } from '../../lib/appSettings';
 import { AutoSaveToggle } from '../../components/AutoSaveToggle';
@@ -134,7 +142,10 @@ export default function SlideEditor({
 }: SlideEditorProps) {
   const ui = useUi();
   const [presentation, setPresentation] = useState<PresentationData>(content.presentation);
-  const [activeSlideIndex, setActiveSlideIndex] = useState(0);
+  const [requestedSlideIndex, setActiveSlideIndex] = useState(0);
+  const activeSlideIndex = Math.max(0, Math.min(requestedSlideIndex, presentation.slides.length - 1));
+  const [openedPresentation] = useState(content.presentation);
+  const notesEditRef = useRef<{ presentation: PresentationData; index: number } | null>(null);
   const [selection, setSelection] = useState<{ primary: string | null; ids: string[] }>({ primary: null, ids: [] });
   const selectedElementId = selection.primary;
   const selectedIds = selection.ids;
@@ -145,6 +156,7 @@ export default function SlideEditor({
     setSelection({ primary: primary ?? ids[ids.length - 1] ?? null, ids });
   }, []);
   const historyHoldRef = useRef(false);
+  const historyPendingRef = useRef<PresentationData | null>(null);
   const [activeTab, setActiveTab] = useState<RibbonTab>('home');
   const settings = useSettings();
   const [zoomSetting, setZoomSetting] = useState<number | null>(() => zoomFromSetting(getSettings().slideZoom));
@@ -201,6 +213,7 @@ export default function SlideEditor({
   const [isPrintOpen, setIsPrintOpen] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
   const [isSlideShowActive, setIsSlideShowActive] = useState(false);
+  const [showFromTop, setShowFromTop] = useState(false);
   const [isPresenterMode, setIsPresenterMode] = useState(false);
   const [isBackstageOpen, setIsBackstageOpen] = useState(false);
   const [isAnimationPaneOpen, setIsAnimationPaneOpen] = useState(false);
@@ -394,6 +407,10 @@ export default function SlideEditor({
   useEffect(() => {
     const handleGlobalKeys = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
+      if (key !== 's' && (isInsideDialog(e.target) || isDialogOpen())) {
+        if (blocksBehindDialog(e)) e.preventDefault();
+        return;
+      }
       const isTextEditingShortcut = (e.ctrlKey || e.metaKey) && (key === 'z' || key === 'y' || key === 'd');
       if (isTextEditingShortcut && isEditableKeyTarget(e.target)) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
@@ -411,7 +428,7 @@ export default function SlideEditor({
       ) {
         e.preventDefault();
         handleRedo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      } else if (isFindShortcut(e)) {
         e.preventDefault();
         setIsFindReplaceOpen(true);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
@@ -426,12 +443,9 @@ export default function SlideEditor({
         groupShortcutRef.current(e.shiftKey);
       } else if (e.key === 'F5') {
         e.preventDefault();
-        if (e.shiftKey) {
-          setIsSlideShowActive(true);
-        } else {
-          setActiveSlideIndex(0);
-          setIsSlideShowActive(true);
-        }
+        setShowFromTop(!e.shiftKey);
+        if (!e.shiftKey) setActiveSlideIndex(0);
+        setIsSlideShowActive(true);
       }
     };
 
@@ -442,17 +456,29 @@ export default function SlideEditor({
   // Update elements
   const beginInteraction = () => {
     if (historyHoldRef.current) return;
-    pushHistory(presentation);
+    historyPendingRef.current = presentation;
     historyHoldRef.current = true;
   };
 
   const endInteraction = () => {
     historyHoldRef.current = false;
+    historyPendingRef.current = null;
+  };
+
+  const recordEditHistory = () => {
+    if (!historyHoldRef.current) {
+      pushHistory(presentation);
+      return;
+    }
+    const pending = historyPendingRef.current;
+    if (!pending) return;
+    historyPendingRef.current = null;
+    pushHistory(pending);
   };
 
   const updateSlideElements = (patch: ElementPatch) => {
     if (Object.keys(patch).length === 0) return;
-    if (!historyHoldRef.current) pushHistory(presentation);
+    recordEditHistory();
     setPresentation((current) => ({
       ...current,
       slides: current.slides.map((s, idx) =>
@@ -474,7 +500,7 @@ export default function SlideEditor({
   };
 
   const updateSlideElement = (elementId: string, updates: Partial<SlideElement>) => {
-    if (!historyHoldRef.current) pushHistory(presentation);
+    recordEditHistory();
     setPresentation((current) => ({
       ...current,
       slides: current.slides.map((s, idx) => {
@@ -506,20 +532,25 @@ export default function SlideEditor({
   const cloneElements = (source: SlideElement[], offset: number): SlideElement[] => {
     const stamp = Date.now();
     const groupIds = new Map<string, string>();
-    return source.map((el, index) => {
+    const idMap = new Map<string, string>();
+    const cloned = source.map((el, index) => {
       let groupId = el.groupId;
       if (groupId) {
         if (!groupIds.has(groupId)) groupIds.set(groupId, `grp-${stamp}-${groupIds.size}`);
         groupId = groupIds.get(groupId);
       }
+      const id = `el-${stamp}-${index}-${Math.random().toString(36).slice(2, 6)}`;
+      idMap.set(el.id, id);
       return {
         ...el,
-        id: `el-${stamp}-${index}-${Math.random().toString(36).slice(2, 6)}`,
+        id,
+        animations: el.animations?.map((anim, animIndex) => ({ ...anim, id: `${id}-fx${animIndex}` })),
         groupId,
         x: Math.min(100 - el.width, el.x + offset),
         y: Math.min(100 - el.height, el.y + offset),
       };
     });
+    return remapAnimationTriggers(cloned, idMap);
   };
 
   const insertClones = (clones: SlideElement[]) => {
@@ -593,27 +624,15 @@ export default function SlideEditor({
   };
 
   // Layers Arrangement
-  const handleBringToFront = () => {
-    if (!selectedElement) return;
-    const maxZ = Math.max(...currentSlide.elements.map((e) => e.zIndex || 10), 10);
-    updateSlideElement(selectedElement.id, { zIndex: maxZ + 1 });
+  const handleArrangeZ = (mode: ZOrderMode) => {
+    if (!currentSlide || selectedIds.length === 0) return;
+    const patch = arrangeZOrder(currentSlide.elements, selectedIds, mode);
+    if (Object.keys(patch).length > 0) updateSlideElements(patch);
   };
-
-  const handleSendToBack = () => {
-    if (!selectedElement) return;
-    const minZ = Math.min(...currentSlide.elements.map((e) => e.zIndex || 10), 10);
-    updateSlideElement(selectedElement.id, { zIndex: Math.max(1, minZ - 1) });
-  };
-
-  const handleBringForward = () => {
-    if (!selectedElement) return;
-    updateSlideElement(selectedElement.id, { zIndex: (selectedElement.zIndex || 10) + 1 });
-  };
-
-  const handleSendBackward = () => {
-    if (!selectedElement) return;
-    updateSlideElement(selectedElement.id, { zIndex: Math.max(1, (selectedElement.zIndex || 10) - 1) });
-  };
+  const handleBringToFront = () => handleArrangeZ('front');
+  const handleSendToBack = () => handleArrangeZ('back');
+  const handleBringForward = () => handleArrangeZ('forward');
+  const handleSendBackward = () => handleArrangeZ('backward');
 
   // Element Alignment
   const handleAlignElement = (align: AlignMode) => {
@@ -664,13 +683,19 @@ export default function SlideEditor({
   };
 
   // Add Slide
+  const themedLayout = (layout: SlideLayout, index: number) =>
+    remapSlideTheme(createSlideFromLayout(layout, index, presentation.themeId), baseTheme(presentation.themeId), resolveTheme(presentation));
+
+  const handleChangeLayout = (layout: SlideLayout) => {
+    pushHistory(presentation);
+    const changed = changeSlideLayout(currentSlide, themedLayout(layout, activeSlideIndex), themedLayout(currentSlide.layout, activeSlideIndex));
+    setPresentation({ ...presentation, slides: presentation.slides.map((s, idx) => (idx === activeSlideIndex ? changed : s)) });
+    setSelectedElementId(null);
+  };
+
   const handleAddSlide = (layout: SlideLayout) => {
     pushHistory(presentation);
-    const newSlide = createSlideFromLayout(
-      layout,
-      presentation.slides.length,
-      presentation.themeId
-    );
+    const newSlide = themedLayout(layout, presentation.slides.length);
     const newSlides = [...presentation.slides];
     newSlides.splice(activeSlideIndex + 1, 0, newSlide);
 
@@ -685,13 +710,18 @@ export default function SlideEditor({
   const handleDuplicateSlide = (index: number) => {
     pushHistory(presentation);
     const sourceSlide = presentation.slides[index];
+    const duplicateIds = new Map<string, string>();
     const duplicated: SlideData = {
       ...sourceSlide,
       id: `slide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      elements: sourceSlide.elements.map((el) => ({
-        ...el,
-        id: `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      })),
+      elements: remapAnimationTriggers(
+        sourceSlide.elements.map((el) => {
+          const id = `el-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          duplicateIds.set(el.id, id);
+          return { ...el, id };
+        }),
+        duplicateIds,
+      ),
     };
 
     const newSlides = [...presentation.slides];
@@ -736,7 +766,7 @@ export default function SlideEditor({
   // Add Elements
   const handleAddText = () => {
     pushHistory(presentation);
-    const theme = SLIDE_THEMES[presentation.themeId] || SLIDE_THEMES['office-classic'];
+    const theme = resolveTheme(presentation);
     const newEl: SlideElement = {
       id: `el-text-${Date.now()}`,
       type: 'text',
@@ -761,7 +791,7 @@ export default function SlideEditor({
 
   const handleAddShape = (shapeType: ShapeType) => {
     pushHistory(presentation);
-    const theme = SLIDE_THEMES[presentation.themeId] || SLIDE_THEMES['office-classic'];
+    const theme = resolveTheme(presentation);
     const newEl: SlideElement = {
       id: `el-shape-${Date.now()}`,
       type: 'shape',
@@ -923,7 +953,7 @@ export default function SlideEditor({
       width: 70,
       height: 50,
       codeLang: lang,
-      codeContent: '// Minh Spark Code Snippet\\nexport function calculateGrowth(rate: number, years: number) {\\n  return Math.pow(1 + rate, years);\\n}',
+      codeContent: '// Minh Spark Code Snippet\nexport function calculateGrowth(rate: number, years: number) {\n  return Math.pow(1 + rate, years);\n}',
       placeholder: 'Khối mã nguồn',
     };
     const updatedSlides = presentation.slides.map((s, idx) =>
@@ -944,7 +974,7 @@ export default function SlideEditor({
       y: 35,
       width: 60,
       height: 25,
-      mathFormula: 'f(x) = \\\\int_{-\\\\infty}^\\\\infty \\\\hat{f}(\\\\xi) e^{2\\\\pi i \\\\xi x} d\\\\xi',
+      mathFormula: 'f(x) = \\int_{-\\infty}^\\infty \\hat{f}(\\xi) e^{2\\pi i \\xi x} d\\xi',
     };
     const updatedSlides = presentation.slides.map((s, idx) =>
       idx === activeSlideIndex ? { ...s, elements: [...s.elements, newEl] } : s
@@ -1102,15 +1132,7 @@ export default function SlideEditor({
 
   const handleApplyBrandTheme = (themeUpdates: Partial<SlideTheme>) => {
     pushHistory(presentation);
-    setPresentation((prev) => ({
-      ...prev,
-      slides: prev.slides.map((s) => ({
-        ...s,
-        background: themeUpdates.backgroundColor
-          ? { type: 'solid', value: themeUpdates.backgroundColor }
-          : s.background,
-      })),
-    }));
+    setPresentation((prev) => applyBrandColors(prev, themeUpdates));
   };
 
   const handleSaveSlideMaster = (master: {
@@ -1129,10 +1151,15 @@ export default function SlideEditor({
 
   const handleSaveCustomShows = (shows: { id: string; name: string; slideIds: string[] }[]) => {
     pushHistory(presentation);
-    setPresentation((prev) => ({
-      ...prev,
-      customShows: shows,
-    }));
+    setPresentation((prev) => {
+      const savedId = prev.showSettings?.customShowId;
+      const dropped = savedId !== undefined && !shows.some((show) => show.id === savedId);
+      return {
+        ...prev,
+        customShows: shows,
+        ...(dropped ? { showSettings: { ...prev.showSettings, customShowId: undefined } } : {}),
+      };
+    });
   };
 
   const handleStartCustomShow = (slideIds: string[]) => {
@@ -1164,30 +1191,16 @@ export default function SlideEditor({
 
   // Change Theme
   const handleApplyTheme = (themeId: string) => {
+    const themed = applyDeckTheme(presentation, themeId);
+    if (!themed) return;
     pushHistory(presentation);
-    const theme = SLIDE_THEMES[themeId];
-    if (!theme) return;
-
-    const updatedSlides = presentation.slides.map((s) => ({
-      ...s,
-      background: {
-        type: 'solid' as const,
-        value: theme.backgroundColor,
-      },
-    }));
-
-    const newPres: PresentationData = {
-      ...presentation,
-      themeId,
-      slides: updatedSlides,
-    };
-
-    setPresentation(newPres);
-    ui.toast(`Đã áp dụng chủ đề "${theme.name}"`);
+    setPresentation(themed);
+    ui.toast(`Đã áp dụng chủ đề "${SLIDE_THEMES[themeId].name}"`);
   };
 
   // Transitions & Animations Handlers
   const handleChangeTransition = (type: TransitionType) => {
+    pushHistory(presentation);
     const prevTrans = currentSlide?.transition || { type: 'none', duration: 0.5 };
     const updatedSlides = presentation.slides.map((s, idx) =>
       idx === activeSlideIndex ? { ...s, transition: { ...prevTrans, type } } : s
@@ -1197,6 +1210,7 @@ export default function SlideEditor({
   };
 
   const handleChangeTransitionDuration = (duration: number) => {
+    pushHistory(presentation);
     const prevTrans = currentSlide?.transition || { type: 'none', duration: 0.5 };
     const updatedSlides = presentation.slides.map((s, idx) =>
       idx === activeSlideIndex ? { ...s, transition: { ...prevTrans, duration } } : s
@@ -1206,6 +1220,7 @@ export default function SlideEditor({
   };
 
   const handleChangeTransitionDirection = (direction: TransitionDirection) => {
+    pushHistory(presentation);
     const prevTrans = currentSlide?.transition || { type: 'none', duration: 0.5 };
     const updatedSlides = presentation.slides.map((s, idx) =>
       idx === activeSlideIndex ? { ...s, transition: { ...prevTrans, direction } } : s
@@ -1215,6 +1230,7 @@ export default function SlideEditor({
   };
 
   const handleChangeTransitionSound = (sound: TransitionSound) => {
+    pushHistory(presentation);
     const prevTrans = currentSlide?.transition || { type: 'none', duration: 0.5 };
     const updatedSlides = presentation.slides.map((s, idx) =>
       idx === activeSlideIndex ? { ...s, transition: { ...prevTrans, sound } } : s
@@ -1225,6 +1241,7 @@ export default function SlideEditor({
   };
 
   const handleChangeAdvanceOnClick = (advanceOnClick: boolean) => {
+    pushHistory(presentation);
     const prevTrans = currentSlide?.transition || { type: 'none', duration: 0.5 };
     const updatedSlides = presentation.slides.map((s, idx) =>
       idx === activeSlideIndex ? { ...s, transition: { ...prevTrans, advanceOnClick } } : s
@@ -1234,6 +1251,7 @@ export default function SlideEditor({
   };
 
   const handleChangeAdvanceAfterSeconds = (advanceAfterSeconds: number) => {
+    pushHistory(presentation);
     const prevTrans = currentSlide?.transition || { type: 'none', duration: 0.5 };
     const updatedSlides = presentation.slides.map((s, idx) =>
       idx === activeSlideIndex ? { ...s, transition: { ...prevTrans, advanceAfterSeconds } } : s
@@ -1243,6 +1261,7 @@ export default function SlideEditor({
   };
 
   const handleChangeTransitionMorphMode = (morphMode: 'objects' | 'words' | 'characters') => {
+    pushHistory(presentation);
     const prevTrans = currentSlide?.transition || { type: 'none', duration: 0.5 };
     const updatedSlides = presentation.slides.map((s, idx) =>
       idx === activeSlideIndex ? { ...s, transition: { ...prevTrans, morphMode } } : s
@@ -1252,6 +1271,7 @@ export default function SlideEditor({
   };
 
   const handleChangeTransitionLoopSound = (loopSound: boolean) => {
+    pushHistory(presentation);
     const prevTrans = currentSlide?.transition || { type: 'none', duration: 0.5 };
     const updatedSlides = presentation.slides.map((s, idx) =>
       idx === activeSlideIndex ? { ...s, transition: { ...prevTrans, loopSound } } : s
@@ -1262,22 +1282,16 @@ export default function SlideEditor({
 
   const handleSetTriggerElementId = (triggerElementId: string) => {
     if (!selectedElement) return;
-    const curAnim = selectedElement.animation;
-    if (curAnim) {
-      updateSlideElement(selectedElement.id, {
-        animation: { ...curAnim, trigger: 'on-click' },
-      });
-    }
-    if (selectedElement.animations && selectedElement.animations.length > 0) {
-      const updatedAnims = selectedElement.animations.map((a) => ({
-        ...a,
-        triggerElementId: triggerElementId || undefined,
-      }));
-      updateSlideElement(selectedElement.id, { animations: updatedAnims });
-    }
+    const animations = elementAnimations(selectedElement);
+    if (animations.length === 0) return;
+    updateSlideElement(selectedElement.id, {
+      animations: animations.map((a) => ({ ...a, triggerElementId: triggerElementId || undefined })),
+      ...(selectedElement.animation ? { animation: { ...selectedElement.animation, trigger: 'on-click' } } : {}),
+    });
   };
 
   const handleToggleHideSlide = () => {
+    pushHistory(presentation);
     const isCurHidden = !!currentSlide?.hidden;
     const updatedSlides = presentation.slides.map((s, idx) =>
       idx === activeSlideIndex ? { ...s, hidden: !isCurHidden } : s
@@ -1370,38 +1384,24 @@ export default function SlideEditor({
     direction?: AnimationDirection;
   }) => {
     if (!selectedElement) return;
-    const currentAnim = selectedElement.animation || {
-      type: 'fade-in',
-      duration: 0.5,
-      delay: 0,
-      direction: 'bottom',
-      trigger: 'on-click',
-    };
-    const updatedAnim = { ...currentAnim, ...timing };
-
-    let updatedAnims = selectedElement.animations;
-    if (updatedAnims && updatedAnims.length > 0) {
-      updatedAnims = updatedAnims.map((a, i) => (i === 0 ? { ...a, ...timing } : a));
+    const animations = elementAnimations(selectedElement);
+    const last = animations[animations.length - 1];
+    if (!last) {
+      ui.toast('Đối tượng này chưa có hoạt hình');
+      return;
     }
-
+    const updated = { ...last, ...timing };
     updateSlideElement(selectedElement.id, {
-      animation: updatedAnim,
-      animations: updatedAnims,
+      animations: [...animations.slice(0, -1), updated],
+      animation: { type: updated.type, duration: updated.duration, delay: updated.delay, direction: updated.direction, trigger: updated.trigger },
     });
   };
 
   const handleReorderAnimation = (direction: 'earlier' | 'later') => {
-    if (!selectedElement || !selectedElement.animations || selectedElement.animations.length <= 1) return;
-    const list = [...selectedElement.animations];
-    if (direction === 'earlier') {
-      const first = list.shift()!;
-      list.push(first);
-    } else {
-      const last = list.pop()!;
-      list.unshift(last);
-    }
-    const reordered = list.map((a, idx) => ({ ...a, order: idx + 1 }));
-    updateSlideElement(selectedElement.id, { animations: reordered });
+    if (!selectedElement || !currentSlide) return;
+    const moved = moveAnimationOrder(currentSlide.elements, selectedElement.id, direction);
+    if (!moved) return;
+    updateSlideElements(Object.fromEntries(Object.entries(moved).map(([id, animations]) => [id, { animations }])));
     ui.toast(direction === 'earlier' ? 'Đã di chuyển hoạt hình sớm hơn' : 'Đã di chuyển hoạt hình muộn hơn');
   };
 
@@ -1412,16 +1412,7 @@ export default function SlideEditor({
       setCopiedAnimation(null);
       ui.toast('Đã tắt sao chép hoạt hình');
     } else {
-      const anim = selectedElement.animations?.[0] || (selectedElement.animation?.type !== 'none' ? {
-        id: `anim-copy-${Date.now()}`,
-        type: selectedElement.animation!.type,
-        category: 'entrance' as const,
-        duration: selectedElement.animation!.duration || 0.5,
-        delay: selectedElement.animation!.delay || 0,
-        trigger: selectedElement.animation!.trigger || 'on-click',
-        direction: selectedElement.animation!.direction || 'bottom',
-        order: 1,
-      } : null);
+      const anim = elementAnimations(selectedElement)[0];
 
       if (!anim) {
         ui.toast('Đối tượng này chưa có hoạt hình để sao chép');
@@ -1436,8 +1427,10 @@ export default function SlideEditor({
   const handleSelectElementWithPainter = (elId: string | null) => {
     if (extrasCtl.interceptSelect(elId)) return;
     if (animationPainterActive && copiedAnimation && elId && elId !== selectedElementId) {
+      const others = currentSlide.elements.filter((el) => el.id !== elId);
+      const lastOrder = Math.max(0, ...collectSlideAnimations(others).map(({ anim }) => anim.order || 0));
       updateSlideElement(elId, {
-        animations: [{ ...copiedAnimation, id: `anim-${Date.now()}` }],
+        animations: [{ ...copiedAnimation, id: `anim-${Date.now()}`, order: lastOrder + 1 }],
         animation: {
           type: copiedAnimation.type,
           duration: copiedAnimation.duration,
@@ -1454,6 +1447,7 @@ export default function SlideEditor({
   };
 
   const handleApplyTransitionToAll = () => {
+    pushHistory(presentation);
     const trans = currentSlide.transition;
     const updatedSlides = presentation.slides.map((s) => ({
       ...s,
@@ -1466,31 +1460,22 @@ export default function SlideEditor({
 
   // Speaker notes change
   const handleNotesChange = (text: string) => {
+    const lastEdit = notesEditRef.current;
+    if (lastEdit?.presentation !== presentation || lastEdit.index !== activeSlideIndex) pushHistory(presentation);
     const updatedSlides = presentation.slides.map((s, idx) =>
       idx === activeSlideIndex ? { ...s, notes: text } : s
     );
     const newPres = { ...presentation, slides: updatedSlides };
+    notesEditRef.current = { presentation: newPres, index: activeSlideIndex };
     setPresentation(newPres);
   };
 
   // Find & Replace All
   const handleReplaceAll = (find: string, replaceWith: string, matchCase: boolean) => {
+    const { slides, count } = replaceInSlides(presentation.slides, find, replaceWith, matchCase);
+    if (count === 0) return 0;
     pushHistory(presentation);
-    let count = 0;
-    const updatedSlides = presentation.slides.map((s) => ({
-      ...s,
-      elements: s.elements.map((el) => {
-        if (!el.text) return el;
-        const flags = matchCase ? 'g' : 'gi';
-        const regex = new RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags);
-        const matches = el.text.match(regex);
-        if (matches) count += matches.length;
-        return { ...el, text: el.text.replace(regex, replaceWith) };
-      }),
-    }));
-
-    const newPres = { ...presentation, slides: updatedSlides };
-    setPresentation(newPres);
+    setPresentation({ ...presentation, slides });
     return count;
   };
 
@@ -1513,7 +1498,7 @@ export default function SlideEditor({
     pushHistory,
     activeSlideIndex,
     setActiveSlideIndex: (index) => {
-      setActiveSlideIndex(Math.max(0, Math.min(presentation.slides.length - 1, index)));
+      setActiveSlideIndex(Math.max(0, index));
       setSelectedElementId(null);
     },
     selectedIds,
@@ -1533,10 +1518,35 @@ export default function SlideEditor({
   const startShow = (fromCurrent: boolean) => {
     if (!fromCurrent) setActiveSlideIndex(0);
     setCustomShowSlideIds(null);
+    setShowFromTop(!fromCurrent);
     setIsSlideShowActive(true);
   };
+  const showLaunch = showSession.show?.launch;
+  const showPlan = useMemo(
+    () =>
+      isSlideShowActive || showLaunch
+        ? buildShowPlan(presentation, {
+            activeIndex: activeSlideIndex,
+            customSlideIds: showLaunch ? null : customShowSlideIds,
+            wholeDeck: Boolean(showLaunch?.exportVideo),
+            dropNarrations: Boolean(showLaunch?.recording && !showLaunch.exportVideo),
+            fromTop: showLaunch ? !showLaunch.fromCurrent : showFromTop || Boolean(customShowSlideIds),
+          })
+        : null,
+    [isSlideShowActive, showLaunch, presentation, activeSlideIndex, customShowSlideIds, showFromTop]
+  );
   const extrasViewMode = extrasCtl.api.viewMode;
-  const currentMaster = currentSlide ? masterForSlide(presentation, currentSlide) : undefined;
+  const { slides: deckSlides, slideMaster, headerFooter } = presentation;
+  const [known] = useState(() => new Map<string, ReturnType<typeof masterForSlide>>());
+  const slideMasters = useMemo(() => {
+    return deckSlides.map((slide) => {
+      const master = masterForSlide({ slideMaster, headerFooter } as PresentationData, slide);
+      const key = JSON.stringify(master) ?? '';
+      if (!known.has(key)) known.set(key, master);
+      return known.get(key);
+    });
+  }, [known, deckSlides, slideMaster, headerFooter]);
+  const currentMaster = slideMasters[activeSlideIndex];
   const editorClass = `ppt-editor ${extrasCtl.api.colorView === 'grayscale' ? 'is-grayscale' : extrasCtl.api.colorView === 'black-white' ? 'is-black-white' : ''} ${extrasCtl.api.hideInk ? 'is-ink-hidden' : ''}`;
   const qatAbove = settings.slideQatShow && settings.slideQatPosition === 'above' && settings.slideQatCommands.length > 0;
   const qatActions: Record<SlideQatCommand, SlideQatAction> = {
@@ -1599,7 +1609,7 @@ export default function SlideEditor({
           {live?.people}
           <button
             className="ppt-present-top-btn"
-            onClick={() => setIsSlideShowActive(true)}
+            onClick={() => startShow(false)}
             title="Bắt đầu Trình chiếu từ đầu (F5)"
           >
             <Play size={14} fill="#FFFFFF" /> Trình chiếu (F5)
@@ -1613,7 +1623,10 @@ export default function SlideEditor({
         onTabChange={setActiveTab}
         onOpenFileMenu={() => setIsBackstageOpen(true)}
         selectedElement={selectedElement}
-        onUpdateSelectedElement={(updates) => selectedElementId && updateSlideElement(selectedElementId, updates)}
+        onUpdateSelectedElement={(updates) => {
+          if (!currentSlide) return;
+          updateSlideElements(buildSelectionStylePatch(currentSlide.elements, selectedIds, selectedElementId, updates));
+        }}
         onDeleteSelectedElement={() => deleteSlideElements(selectedIds)}
         selectionCount={selectedIds.length}
         canGroup={Boolean(currentSlide) && canGroup(currentSlide.elements, selectedIds)}
@@ -1664,12 +1677,10 @@ export default function SlideEditor({
         onToggleAnimationPainter={handleToggleAnimationPainter}
         onUpdateAnimationTiming={handleUpdateAnimationTiming}
         onReorderAnimation={handleReorderAnimation}
-        onStartSlideShow={(fromCurrent) => {
-          if (!fromCurrent) setActiveSlideIndex(0);
-          setIsSlideShowActive(true);
-        }}
+        onStartSlideShow={(fromCurrent) => startShow(Boolean(fromCurrent))}
         onStartPresenterMode={() => {
           setIsPresenterMode(true);
+          setShowFromTop(false);
           setIsSlideShowActive(true);
         }}
         canUndo={undoStack.length > 0}
@@ -1749,7 +1760,7 @@ export default function SlideEditor({
           peerMarks={livePresence.marks}
           aspectRatio={presentation.aspectRatio}
           watermark={presentation.watermark}
-          slideMaster={presentation.slideMaster}
+          masters={slideMasters}
         />
         )}
 
@@ -1860,16 +1871,8 @@ export default function SlideEditor({
                     <div style={{ padding: '8px 12px', background: '#F8FAFC', borderBottom: '1px solid #E2E8F0', fontWeight: 600, fontSize: '13px' }}>
                       Trang chiếu {idx + 1}
                     </div>
-                    <div style={{ aspectRatio: '16/9', position: 'relative', overflow: 'hidden' }}>
-                      <SlideCanvas
-                        slide={s}
-                        aspectRatio={presentation.aspectRatio}
-                        zoom={32}
-                        selectedElementId={null}
-                        onSelectElement={() => {}}
-                        onUpdateElement={() => {}}
-                        readOnly
-                      />
+                    <div style={{ aspectRatio: `${slideBaseWidth} / ${SLIDE_BASE_HEIGHT}`, position: 'relative', overflow: 'hidden' }}>
+                      <ThumbPreview slide={s} index={idx} aspectRatio={presentation.aspectRatio} watermark={presentation.watermark} slideMaster={slideMasters[idx]} />
                     </div>
                   </div>
                 ))}
@@ -1902,6 +1905,7 @@ export default function SlideEditor({
             selectedElementId={selectedElementId}
             onSelectElement={setSelectedElementId}
             onUpdateElement={updateSlideElement}
+            onUpdateElements={updateSlideElements}
             onClose={() => setIsAnimationPaneOpen(false)}
             onPlayPreview={handlePreviewAnimation}
             isPlayingPreview={isPreviewPlaying}
@@ -1994,7 +1998,7 @@ export default function SlideEditor({
           </button>
           <button
             className="ppt-status-btn"
-            onClick={() => setIsSlideShowActive(true)}
+            onClick={() => startShow(true)}
             title="Bắt đầu Trình chiếu (F5)"
           >
             Chiếu
@@ -2047,18 +2051,22 @@ export default function SlideEditor({
           else if (contextMenuElementId) deleteSlideElement(contextMenuElementId);
         }}
         onEditText={() => {
-          // Double click triggers edit
+          if (!contextMenuElementId) return;
+          canvasContainer
+            ?.querySelector(`[data-el-id="${CSS.escape(contextMenuElementId)}"]`)
+            ?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
         }}
         onBringToFront={handleBringToFront}
         onSendToBack={handleSendToBack}
         onBringForward={handleBringForward}
         onSendBackward={handleSendBackward}
         onChangeShape={(shape) => {
-          if (contextMenuElementId) updateSlideElement(contextMenuElementId, { shapeType: shape });
+          if (contextMenuElementId) updateSlideElement(contextMenuElementId, { shapeType: shape, customPath: undefined, geometry: undefined });
         }}
         onOpenFormat={() => setIsFormatPaneOpen(true)}
         onOpenAnimation={() => { setActiveTab('animations'); setIsAnimationPaneOpen(true); }}
         onAddSlide={handleAddSlide}
+        onChangeLayout={handleChangeLayout}
         onDuplicateSlide={() => handleDuplicateSlide(activeSlideIndex)}
       />
 
@@ -2166,6 +2174,8 @@ export default function SlideEditor({
         onClose={() => setIsSlideDiffOpen(false)}
         slides={presentation.slides}
         currentSlideIndex={activeSlideIndex}
+        previousSlides={openedPresentation === presentation ? undefined : openedPresentation.slides}
+        aspectRatio={presentation.aspectRatio}
       />
 
       {/* Slide Master Modal */}
@@ -2195,14 +2205,19 @@ export default function SlideEditor({
       />
 
       {/* Fullscreen Slide Show Mode */}
-      {(isSlideShowActive || showSession.show) && (
+      {showPlan && (
         <SlideShow
-          slides={customShowSlideIds && !showSession.show ? presentation.slides.filter((sl) => customShowSlideIds.includes(sl.id)) : presentation.slides}
-          initialIndex={customShowSlideIds && !showSession.show ? 0 : activeSlideIndex}
+          slides={showPlan.slides}
+          initialIndex={showPlan.startIndex}
           aspectRatio={presentation.aspectRatio}
           isPresenterMode={isPresenterMode}
           overlay={showSession.overlay}
-          onIndexChange={showSession.onIndexChange}
+          onIndexChange={(index) => showSession.onIndexChange(showPlan.indices[index] ?? index)}
+          deckSettings={presentation.showSettings}
+          watermark={presentation.watermark}
+          masterOf={(slide) => masterForSlide(presentation, slide)}
+          deckIndices={showPlan.indices}
+          ignoreTimings={Boolean(showLaunch?.rehearse || (showLaunch?.recording && !showLaunch.exportVideo))}
           autoAdvanceSeconds={showSession.show?.autoAdvanceSeconds}
           useTimings={showSession.show?.useTimings}
           onFinished={() => void showSession.stopRecording()}

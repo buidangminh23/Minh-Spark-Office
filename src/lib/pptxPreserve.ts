@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { PartCopier, attribute, mergeContentTypes, readRelationships, relationshipsXml, relsPathOf, resolveTarget, type Relationship } from './xlsxPreserve';
+import { planSections, readSectionList, withSectionList, type SectionPlan } from './pptxSections';
 
 const PRESENTATION = 'ppt/presentation.xml';
 const RELATIONSHIP = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -26,6 +27,53 @@ export function planSlides(sourceSignatures: string[], currentSignatures: string
 }
 
 const text = (zip: JSZip, path: string) => zip.file(path)?.async('string');
+
+function slideSize(xml: string): { cx: number; cy: number } | null {
+  const tag = /<p:sldSz\b[^>]*>/.exec(xml)?.[0];
+  if (!tag) return null;
+  const cx = Number(attribute(tag, 'cx'));
+  const cy = Number(attribute(tag, 'cy'));
+  return cx > 0 && cy > 0 ? { cx, cy } : null;
+}
+
+const baseName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+async function relinkGeneratedSlides(output: JSZip, added: string[], built: string[], plan: SlidePlan[], sourcePaths: string[]) {
+  const stray = new Set<string>();
+  for (const path of added) {
+    const relsPath = relsPathOf(path);
+    const relationships = readRelationships(await text(output, relsPath));
+    let changed = false;
+    const next = relationships.map((item) => {
+      if (item.external || !item.type.endsWith('/slide')) return item;
+      const target = resolveTarget(path, item.target);
+      if (added.includes(target)) return item;
+      const index = built.findIndex((name) => new RegExp(`(^|/)(kept\\d+_)?${escapePattern(baseName(name))}$`).test(target));
+      const step = plan[index];
+      if (index < 0 || step?.from !== 'source' || !sourcePaths[step.index]) return item;
+      stray.add(target);
+      changed = true;
+      return { ...item, target: `/${sourcePaths[step.index]}` };
+    });
+    if (changed) output.file(relsPath, relationshipsXml(next));
+  }
+  return [...stray];
+}
+
+const scaled = (value: string, factor: number) => String(Math.round(Number(value) * factor));
+
+export function scaleSlideXml(xml: string, fx: number, fy: number): string {
+  const uniform = Math.min(fx, fy);
+  return xml
+    .replace(/<a:(off|chOff)\b([^>]*?)\bx="(-?\d+)"([^>]*?)\by="(-?\d+)"/g, (_, tag: string, a: string, x: string, b: string, y: string) => `<a:${tag}${a}x="${scaled(x, fx)}"${b}y="${scaled(y, fy)}"`)
+    .replace(/<a:(ext|chExt)\b([^>]*?)\bcx="(\d+)"([^>]*?)\bcy="(\d+)"/g, (_, tag: string, a: string, cx: string, b: string, cy: string) => `<a:${tag}${a}cx="${scaled(cx, fx)}"${b}cy="${scaled(cy, fy)}"`)
+    .replace(/<a:gridCol\b([^>]*?)\bw="(\d+)"/g, (_, a: string, w: string) => `<a:gridCol${a}w="${scaled(w, fx)}"`)
+    .replace(/<a:tr\b([^>]*?)\bh="(\d+)"/g, (_, a: string, h: string) => `<a:tr${a}h="${scaled(h, fy)}"`)
+    .replace(/<a:(rPr|endParaRPr|defRPr)\b([^>]*?)\bsz="(\d+)"/g, (_, tag: string, a: string, size: string) => `<a:${tag}${a}sz="${Math.max(100, Math.round(Number(size) * uniform))}"`)
+    .replace(/<a:(ln|lnL|lnR|lnT|lnB)\b([^>]*?)\bw="(\d+)"/g, (_, tag: string, a: string, w: string) => `<a:${tag}${a}w="${scaled(w, uniform)}"`)
+    .replace(/<a:bodyPr\b[^>]*>/g, (tag) => tag.replace(/\b([lrtb]Ins)="(\d+)"/g, (_, name: string, value: string) => `${name}="${scaled(value, uniform)}"`))
+    .replace(/<a:tcPr\b[^>]*>/g, (tag) => tag.replace(/\b(mar[LRTB])="(\d+)"/g, (_, name: string, value: string) => `${name}="${scaled(value, uniform)}"`));
+}
 const escapePattern = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 async function slideEntries(zip: JSZip) {
@@ -76,13 +124,19 @@ async function registerMasters(output: JSZip, masters: string[], state: Presenta
     : state.xml.replace(/(<p:presentation\b[^>]*>)/, `$1<p:sldMasterIdLst>${added.join('')}</p:sldMasterIdLst>`);
 }
 
-function syncSections(xml: string, removedIds: number[], addedIds: number[]) {
-  let result = xml;
-  for (const id of removedIds) result = result.replace(new RegExp(`<p14:sldId\\b[^>]*\\bid="${id}"[^>]*/>`, 'g'), '');
-  if (!addedIds.length || !/<p14:sectionLst\b/.test(result)) return result;
-  const extra = addedIds.map((id) => `<p14:sldId id="${id}"/>`).join('');
-  const last = result.lastIndexOf('</p14:sldIdLst>');
-  return last < 0 ? result : result.slice(0, last) + extra + result.slice(last);
+function mergedSections(base: { xml: string; ids: number[] }, built: { xml: string; ids: number[] }, plan: SlidePlan[]): SectionPlan[] {
+  const original = readSectionList(base.xml);
+  const generated = readSectionList(built.xml);
+  if (generated.length) {
+    const guids = new Map<string, string[]>();
+    for (const section of original) guids.set(section.name, [...(guids.get(section.name) ?? []), section.id]);
+    return generated.map((section) => ({ name: section.name, id: guids.get(section.name)?.shift(), slides: section.slideIds.map((id) => built.ids.indexOf(id)).filter((index) => index >= 0) }));
+  }
+  const sectionOf = (index: number) => {
+    const found = original.findIndex((section) => section.slideIds.includes(base.ids[index]));
+    return found < 0 ? undefined : found;
+  };
+  return planSections(original.map(({ name, id }) => ({ name, id })), plan.map((step) => (step.from === 'source' ? sectionOf(step.index) : undefined)));
 }
 
 async function notesMasterPath(zip: JSZip) {
@@ -127,7 +181,8 @@ export async function mergePresentation(original: Uint8Array, generated: Uint8Ar
   let nextSlideId = base.entries.reduce((highest, entry) => Math.max(highest, entry.id), FIRST_SLIDE_ID - 1) + 1;
   const kept = new Set<number>();
   const tags: string[] = [];
-  const addedIds: number[] = [];
+  let hasGenerated = false;
+  const addedSlides: string[] = [];
   for (const step of plan) {
     if (step.from === 'source') {
       const entry = base.entries[step.index];
@@ -143,24 +198,35 @@ export async function mergePresentation(original: Uint8Array, generated: Uint8Ar
     if (!copied) throw new Error('Generated slide is missing');
     const relId = nextRelId([...state.relationships, ...slideRelationships]);
     state.relationships.push({ id: relId, type: `${RELATIONSHIP}/slide`, target: `/${copied}`, external: false });
-    addedIds.push(nextSlideId);
+    hasGenerated = true;
+    addedSlides.push(copied);
     tags.push(`<p:sldId id="${nextSlideId++}" r:id="${relId}"/>`);
   }
+  const baseSize = slideSize(base.xml);
+  const builtSize = slideSize(built.xml);
+  if (baseSize && builtSize && (baseSize.cx !== builtSize.cx || baseSize.cy !== builtSize.cy)) {
+    for (const path of addedSlides) {
+      const xml = await text(output, path);
+      if (xml) output.file(path, scaleSlideXml(xml, baseSize.cx / builtSize.cx, baseSize.cy / builtSize.cy));
+    }
+  }
+  const strays = await relinkGeneratedSlides(output, addedSlides, built.entries.map((entry) => entry.path), plan, base.entries.map((entry) => entry.path));
   const removed = base.entries.filter((_, index) => !kept.has(index));
   const removedParts: string[] = [];
-  for (const entry of removed) {
-    const notes = readRelationships(await text(output, relsPathOf(entry.path))).filter((item) => item.type.endsWith('/notesSlide'));
-    removedParts.push(entry.path, ...notes.map((item) => resolveTarget(entry.path, item.target)));
+  for (const path of [...removed.map((entry) => entry.path), ...strays]) {
+    const notes = readRelationships(await text(output, relsPathOf(path))).filter((item) => item.type.endsWith('/notesSlide'));
+    removedParts.push(path, ...notes.map((item) => resolveTarget(path, item.target)));
   }
   for (const path of removedParts) {
     output.remove(path);
     output.remove(relsPathOf(path));
   }
   await registerMasters(output, Object.keys(output.files).filter((path) => MASTER_PART.test(path) && !mastersBefore.has(path)), state);
-  if (!baseNotes && freshNotes && addedIds.length) await registerNotesMaster(output, copier, freshNotes, state);
+  if (!baseNotes && freshNotes && hasGenerated) await registerNotesMaster(output, copier, freshNotes, state);
   const list = `<p:sldIdLst>${tags.join('')}</p:sldIdLst>`;
   state.xml = /<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>/.test(state.xml) ? state.xml.replace(/<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>/, list) : state.xml.replace(/<p:sldIdLst\/>/, list);
-  output.file(PRESENTATION, syncSections(state.xml, removed.map((entry) => entry.id), addedIds));
+  const sections = mergedSections({ xml: base.xml, ids: base.entries.map((entry) => entry.id) }, { xml: built.xml, ids: built.entries.map((entry) => entry.id) }, plan);
+  output.file(PRESENTATION, withSectionList(state.xml, sections, tags.map((tag) => Number(attribute(tag, 'id')))));
   output.file(relsPathOf(PRESENTATION), relationshipsXml(state.relationships));
   let types = mergeContentTypes((await text(output, '[Content_Types].xml')) ?? '', copier);
   for (const path of removedParts) types = types.replace(new RegExp(`<Override\\b[^>]*PartName="/${escapePattern(path)}"[^>]*/>`), '');

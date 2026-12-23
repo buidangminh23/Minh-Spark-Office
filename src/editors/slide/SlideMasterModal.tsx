@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useCloseDelay } from './useCloseDelay';
 import { LayoutTemplate, Check, X, ShieldCheck } from 'lucide-react';
 
 interface SlideMasterModalProps {
@@ -20,8 +21,11 @@ interface SlideMasterModalProps {
   }) => void;
 }
 
-export function SlideMasterModal({
-  isOpen,
+export function SlideMasterModal(props: SlideMasterModalProps) {
+  return props.isOpen ? <SlideMasterForm {...props} /> : null;
+}
+
+function SlideMasterForm({
   onClose,
   slideMaster,
   onSaveSlideMaster,
@@ -31,11 +35,10 @@ export function SlideMasterModal({
   const [footerText, setFooterText] = useState(slideMaster?.footerText ?? 'Tài liệu mật lưu hành nội bộ • Bản quyền © 2026');
   const [logoUrl, setLogoUrl] = useState(slideMaster?.logoUrl ?? '');
   const [showSlideNumber, setShowSlideNumber] = useState(slideMaster?.showSlideNumber ?? true);
-  const [isSaved, setIsSaved] = useState(false);
-
-  if (!isOpen) return null;
+  const [isSaved, closeSoon] = useCloseDelay(true, onClose, 1000);
 
   const handleSave = () => {
+    if (isSaved) return;
     onSaveSlideMaster({
       enabled,
       headerText,
@@ -43,11 +46,7 @@ export function SlideMasterModal({
       logoUrl,
       showSlideNumber,
     });
-    setIsSaved(true);
-    setTimeout(() => {
-      setIsSaved(false);
-      onClose();
-    }, 1000);
+    closeSoon();
   };
 
   return (

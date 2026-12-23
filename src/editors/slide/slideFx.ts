@@ -5,11 +5,15 @@ import {
   animationEasing,
   animationIterations,
   buildAnimationPlan,
-  buildAnimationTimeline,
+  buildFullAnimationTimeline,
   buildTransitionPlan,
+  splitTextUnits,
+  textUnitDelay,
+  textUnitMode,
   transitionDurationOf,
   type FxContext,
   type FxFrame,
+  type TextUnitMode,
   type TimelineItem,
   type TimelineStep,
 } from '../../lib/slideEffects';
@@ -60,23 +64,113 @@ function contextFor(element: SlideElement, size: SlideSize): FxContext {
 const isEndless = (anim: ElementAnimation) =>
   anim.repeat === 'until-next-click' || anim.repeat === 'until-end-of-slide';
 
+export interface ElementPlayback {
+  readonly finished: Promise<unknown>;
+  readonly playState: AnimationPlayState;
+  cancel: () => void;
+  finish: () => void;
+}
+
+interface TextUnits {
+  nodes: HTMLElement[];
+  restore: () => void;
+}
+
+function inlineSpan(text: string): HTMLSpanElement {
+  const span = document.createElement('span');
+  span.style.display = 'inline-block';
+  span.textContent = text;
+  return span;
+}
+
+function wordSpan(word: string, mode: TextUnitMode, units: HTMLElement[]): HTMLSpanElement {
+  if (mode === 'word') {
+    const span = inlineSpan(word);
+    units.push(span);
+    return span;
+  }
+  const holder = inlineSpan('');
+  for (const letter of splitTextUnits(word, 'letter')) {
+    const span = inlineSpan(letter);
+    units.push(span);
+    holder.append(span);
+  }
+  return holder;
+}
+
+function collectTextUnits(node: HTMLElement, mode: TextUnitMode): TextUnits {
+  const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+  const texts: Text[] = [];
+  while (walker.nextNode()) {
+    const text = walker.currentNode as Text;
+    if (text.data.trim() !== '') texts.push(text);
+  }
+  const lineOf = (text: Text) => {
+    let current = text.parentElement;
+    while (current && current !== node && getComputedStyle(current).display !== 'block') current = current.parentElement;
+    return current;
+  };
+  if (mode === 'paragraph') {
+    const lines = [...new Set(texts.map(lineOf))].filter((line): line is HTMLElement => line !== null && line !== node);
+    return { nodes: lines, restore: () => {} };
+  }
+  const units: HTMLElement[] = [];
+  const undo: (() => void)[] = [];
+  for (const text of texts) {
+    const original = text.data;
+    const parts = splitTextUnits(original, 'word').map((part) => (part.trim() === '' ? document.createTextNode(part) : wordSpan(part, mode, units)));
+    text.before(...parts);
+    text.data = '';
+    undo.push(() => {
+      for (const part of parts) part.remove();
+      if (text.data === '') text.data = original;
+    });
+  }
+  return { nodes: units, restore: () => undo.forEach((run) => run()) };
+}
+
+function groupPlayback(animations: Animation[], restore: () => void): ElementPlayback {
+  return {
+    get finished() {
+      return Promise.all(animations.map((animation) => animation.finished));
+    },
+    get playState() {
+      return animations.every((animation) => animation.playState === 'finished') ? 'finished' : 'running';
+    },
+    cancel: () => {
+      for (const animation of animations) animation.cancel();
+      restore();
+    },
+    finish: () => {
+      for (const animation of animations) animation.finish();
+    },
+  };
+}
+
 export function playElementAnimation(
   node: HTMLElement,
   element: SlideElement,
   anim: ElementAnimation,
   size: SlideSize
-): { animation: Animation; persist: boolean } | null {
+): { animation: ElementPlayback; persist: boolean } | null {
   ensureFxProperties();
   const plan = buildAnimationPlan(anim, contextFor(element, size));
   if (!plan) return null;
-  const animation = node.animate(plan.frames as Keyframe[], {
+  const timing: KeyframeAnimationOptions = {
     duration: Math.max(MIN_DURATION_MS, (anim.duration || 0.5) * 1000),
     iterations: isEndless(anim) ? Infinity : animationIterations(anim),
     direction: anim.autoReverse ? 'alternate' : 'normal',
     easing: animationEasing(anim, plan.easing ?? 'linear'),
     fill: 'both',
-  });
-  return { animation, persist: Boolean(plan.persist) };
+  };
+  const mode = textUnitMode(anim, element);
+  const units = mode ? collectTextUnits(node, mode) : null;
+  if (mode && units && units.nodes.length > 0) {
+    const stagger = textUnitDelay(anim, mode) * 1000;
+    const animations = units.nodes.map((unit, index) => unit.animate(plan.frames as Keyframe[], { ...timing, delay: index * stagger }));
+    return { animation: groupPlayback(animations, units.restore), persist: Boolean(plan.persist) };
+  }
+  return { animation: node.animate(plan.frames as Keyframe[], timing), persist: Boolean(plan.persist) };
 }
 
 export interface FxStepHooks {
@@ -90,9 +184,12 @@ interface PendingStart {
   fire: () => void;
 }
 
+const fxKey = (item: TimelineItem) => `${item.elementId}:${item.anim.id}`;
+
 export class SlideFxPlayer {
-  private readonly running = new Map<string, Animation>();
-  private readonly endless = new Set<string>();
+  private readonly running = new Map<string, ElementPlayback>();
+  private readonly endless = new Map<string, ElementAnimation['repeat']>();
+  private readonly departed = new Map<string, string>();
   private pending: PendingStart[] = [];
   private stepToken = 0;
 
@@ -136,6 +233,7 @@ export class SlideFxPlayer {
   private startItem(item: TimelineItem, elements: SlideElement[], hooks: FxStepHooks, settle: () => void) {
     const element = elements.find((candidate) => candidate.id === item.elementId);
     const node = findElementNode(this.getRoot(), item.elementId);
+    this.clearDeparture(item.elementId);
     hooks.onStart?.(item);
     const played = element && node ? playElementAnimation(node, element, item.anim, this.getSize()) : null;
     if (!played) {
@@ -144,10 +242,11 @@ export class SlideFxPlayer {
       return;
     }
     const { animation, persist } = played;
-    this.running.get(item.anim.id)?.cancel();
-    this.running.set(item.anim.id, animation);
+    this.running.get(fxKey(item))?.cancel();
+    this.running.set(fxKey(item), animation);
+    if (item.anim.category === 'exit') this.departed.set(item.elementId, fxKey(item));
     if (isEndless(item.anim)) {
-      this.endless.add(item.anim.id);
+      this.endless.set(fxKey(item), item.anim.repeat);
       settle();
       return;
     }
@@ -156,11 +255,19 @@ export class SlideFxPlayer {
         hooks.onFinish?.(item);
         if (!persist && item.anim.category !== 'exit') {
           animation.cancel();
-          this.running.delete(item.anim.id);
+          if (this.running.get(fxKey(item)) === animation) this.running.delete(fxKey(item));
         }
         settle();
       })
       .catch(() => settle());
+  }
+
+  private clearDeparture(elementId: string) {
+    const key = this.departed.get(elementId);
+    if (!key || this.running.get(key)?.playState !== 'finished') return;
+    this.departed.delete(elementId);
+    this.running.get(key)?.cancel();
+    this.running.delete(key);
   }
 
   flush() {
@@ -171,6 +278,7 @@ export class SlideFxPlayer {
       entry.fire();
     }
     for (const [id, animation] of this.running) {
+      if (this.endless.get(id) === 'until-end-of-slide') continue;
       if (this.endless.has(id)) {
         animation.cancel();
         this.running.delete(id);
@@ -185,15 +293,20 @@ export class SlideFxPlayer {
     for (const item of items) {
       const element = elements.find((candidate) => candidate.id === item.elementId);
       const node = findElementNode(this.getRoot(), item.elementId);
-      if (!element || !node || isEndless(item.anim)) continue;
+      if (!element || !node || item.anim.repeat === 'until-next-click') continue;
       const played = playElementAnimation(node, element, item.anim, this.getSize());
       if (!played) continue;
+      if (isEndless(item.anim)) {
+        this.endless.set(fxKey(item), item.anim.repeat);
+        this.running.set(fxKey(item), played.animation);
+        continue;
+      }
       if (!played.persist) {
         played.animation.cancel();
         continue;
       }
       played.animation.finish();
-      this.running.set(item.anim.id, played.animation);
+      this.running.set(fxKey(item), played.animation);
     }
   }
 
@@ -204,6 +317,7 @@ export class SlideFxPlayer {
     for (const animation of this.running.values()) animation.cancel();
     this.running.clear();
     this.endless.clear();
+    this.departed.clear();
   }
 }
 
@@ -220,17 +334,23 @@ interface TransitionOptions {
   onDone: () => void;
 }
 
-export function playSlideTransition({ outgoing, incoming, transition, onDone }: TransitionOptions): () => void {
+export interface TransitionRun {
+  finish: () => void;
+  cancel: () => void;
+}
+
+export function playSlideTransition({ outgoing, incoming, transition, onDone }: TransitionOptions): TransitionRun {
   ensureFxProperties();
   const plan = buildTransitionPlan(transition);
   const duration = transitionDurationOf(transition) * 1000;
   if (!plan || duration <= 0) {
     onDone();
-    return () => {};
+    return { finish: () => {}, cancel: () => {} };
   }
   const timing: KeyframeAnimationOptions = { duration, easing: plan.easing, fill: 'both' };
   const animations: Animation[] = [];
   if (outgoing) {
+    outgoing.style.visibility = '';
     outgoing.style.zIndex = plan.outgoingOnTop ? '2' : '1';
     incoming.style.zIndex = plan.outgoingOnTop ? '1' : '2';
     if (plan.outgoing.length > 0) animations.push(outgoing.animate(plan.outgoing as Keyframe[], timing));
@@ -240,17 +360,17 @@ export function playSlideTransition({ outgoing, incoming, transition, onDone }: 
     animations.push(incoming.animate(frames as Keyframe[], timing));
   }
   let settled = false;
-  const finish = () => {
+  const settle = (completed: boolean) => {
     if (settled) return;
     settled = true;
     window.clearTimeout(timer);
-    if (outgoing) outgoing.style.visibility = 'hidden';
+    if (outgoing && completed) outgoing.style.visibility = 'hidden';
     for (const animation of animations) animation.cancel();
     incoming.style.zIndex = '';
-    onDone();
+    if (completed) onDone();
   };
-  const timer = window.setTimeout(finish, duration + 60);
-  return finish;
+  const timer = window.setTimeout(() => settle(true), duration + 60);
+  return { finish: () => settle(true), cancel: () => settle(false) };
 }
 
 interface PreviewOptions {
@@ -272,10 +392,10 @@ export function previewSlideAnimations({
 }: PreviewOptions): () => void {
   const keep = (item: TimelineItem) =>
     (!onlyElementId || item.elementId === onlyElementId) && (!onlyAnimationId || item.anim.id === onlyAnimationId);
-  const steps = buildAnimationTimeline(elements)
+  const steps = buildFullAnimationTimeline(elements)
     .map((step) => ({ ...step, items: step.items.filter(keep) }))
     .filter((step) => step.items.length > 0);
-  const animations: Animation[] = [];
+  const animations: ElementPlayback[] = [];
   const timers: number[] = [];
   let cursor = 0;
   for (const step of steps) {
@@ -287,7 +407,8 @@ export function previewSlideAnimations({
       if (!element || !node) continue;
       const anim = isEndless(item.anim) ? { ...item.anim, repeat: 2 } : item.anim;
       const startMs = cursor + (item.start - base) * 1000;
-      stepEnd = Math.max(stepEnd, (item.start - base + (anim.duration || 0.5) * animationIterations(anim)) * 1000);
+      const span = item.end - item.start + (anim.duration || 0.5) * (animationIterations(anim) - animationIterations(item.anim));
+      stepEnd = Math.max(stepEnd, (item.start - base + span) * 1000);
       timers.push(
         window.setTimeout(() => {
           const played = playElementAnimation(node, element, anim, size);

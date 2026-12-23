@@ -971,6 +971,30 @@ export function collectSlideAnimations(elements: SlideElement[]): SlideAnimation
   return entries.map(({ element, anim }) => ({ element, anim }));
 }
 
+export function moveAnimationOrder(
+  elements: SlideElement[],
+  elementId: string,
+  direction: 'earlier' | 'later'
+): Record<string, ElementAnimation[]> | null {
+  const sequence = collectSlideAnimations(elements);
+  const own = sequence.map((entry, index) => ({ entry, index })).filter(({ entry }) => entry.element.id === elementId);
+  if (own.length === 0) return null;
+  const from = direction === 'earlier' ? own[0].index : own[own.length - 1].index;
+  const to = direction === 'earlier' ? from - 1 : from + 1;
+  if (to < 0 || to >= sequence.length) return null;
+  const moved = [...sequence];
+  [moved[from], moved[to]] = [moved[to], moved[from]];
+  const orderByKey = new Map(moved.map(({ element, anim }, index) => [`${element.id}:${anim.id}`, index + 1]));
+  const result: Record<string, ElementAnimation[]> = {};
+  for (const element of elements) {
+    const list = elementAnimations(element);
+    if (list.length === 0) continue;
+    const next = list.map((anim) => ({ ...anim, order: orderByKey.get(`${element.id}:${anim.id}`) ?? anim.order }));
+    if (next.some((anim, index) => anim.order !== list[index].order)) result[element.id] = next;
+  }
+  return result;
+}
+
 export interface TimelineItem {
   elementId: string;
   anim: ElementAnimation;
@@ -989,14 +1013,76 @@ export function animationIterations(anim: ElementAnimation): number {
   return anim.autoReverse ? base * 2 : base;
 }
 
-function animationSpan(anim: ElementAnimation): number {
+export type TextUnitMode = 'word' | 'letter' | 'paragraph';
+
+const TEXT_UNIT_DELAY: Record<TextUnitMode, number> = { word: 0.1, letter: 0.1, paragraph: 1 };
+
+export function textUnitMode(anim: ElementAnimation, element: SlideElement): TextUnitMode | null {
+  const mode = anim.animateText;
+  if (!mode || mode === 'all' || element.type !== 'text' || anim.category === 'motion-path') return null;
+  if (!element.text?.trim() || element.textGradient || element.wordArt) return null;
+  return mode;
+}
+
+export function textUnitDelay(anim: ElementAnimation, mode: TextUnitMode): number {
+  return Math.max(0.01, anim.duration || DEFAULT_ANIMATION_DURATION) * TEXT_UNIT_DELAY[mode];
+}
+
+export function splitTextUnits(text: string, mode: TextUnitMode): string[] {
+  if (mode === 'paragraph') return text.split('\n');
+  const words = text.match(/\s+|\S+/g) ?? [];
+  if (mode === 'word') return words;
+  const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('vi', { granularity: 'grapheme' }) : null;
+  return words.flatMap((word) => (word.trim() === '' ? [word] : segmenter ? [...segmenter.segment(word)].map(({ segment }) => segment) : [...word]));
+}
+
+function animationSpan(anim: ElementAnimation, element: SlideElement): number {
   const duration = Math.max(0.01, anim.duration || DEFAULT_ANIMATION_DURATION);
-  return duration * animationIterations(anim);
+  const mode = textUnitMode(anim, element);
+  const units = mode ? splitTextUnits(element.text ?? '', mode).filter((unit) => unit.trim() !== '').length : 1;
+  const stagger = mode ? (Math.max(1, units) - 1) * textUnitDelay(anim, mode) : 0;
+  return duration * animationIterations(anim) + stagger;
+}
+
+export interface TriggerStep {
+  triggerElementId: string;
+  step: TimelineStep;
+}
+
+function isTriggeredAnimation(anim: ElementAnimation, elementIds: ReadonlySet<string>): boolean {
+  return Boolean(anim.triggerElementId) && elementIds.has(anim.triggerElementId as string);
 }
 
 export function buildAnimationTimeline(elements: SlideElement[]): TimelineStep[] {
+  const ids = new Set(elements.map((element) => element.id));
+  return layoutTimeline(collectSlideAnimations(elements).filter(({ anim }) => !isTriggeredAnimation(anim, ids)));
+}
+
+export function buildFullAnimationTimeline(elements: SlideElement[]): TimelineStep[] {
+  return layoutTimeline(collectSlideAnimations(elements));
+}
+
+export function buildTriggerSteps(elements: SlideElement[]): TriggerStep[] {
+  const ids = new Set(elements.map((element) => element.id));
+  const groups = new Map<string, SlideAnimationEntry[]>();
+  for (const entry of collectSlideAnimations(elements)) {
+    if (!isTriggeredAnimation(entry.anim, ids)) continue;
+    const key = entry.anim.triggerElementId as string;
+    groups.set(key, [...(groups.get(key) ?? []), entry]);
+  }
+  return [...groups.entries()].map(([triggerElementId, entries]) => {
+    const together = entries.map(({ element, anim }) => ({
+      element,
+      anim: anim.trigger === 'after-previous' ? anim : { ...anim, trigger: 'with-previous' as const },
+    }));
+    const [first] = layoutTimeline(together);
+    return { triggerElementId, step: { ...first, auto: false } };
+  });
+}
+
+function layoutTimeline(entries: SlideAnimationEntry[]): TimelineStep[] {
   const steps: TimelineStep[] = [{ auto: true, items: [], duration: 0 }];
-  for (const { element, anim } of collectSlideAnimations(elements)) {
+  for (const { element, anim } of entries) {
     let step = steps[steps.length - 1];
     const previous = step.items[step.items.length - 1];
     if (anim.trigger === 'on-click' || !anim.trigger) {
@@ -1009,7 +1095,7 @@ export function buildAnimationTimeline(elements: SlideElement[]): TimelineStep[]
       ? previous.end
       : previous.start - (previous.anim.delay || 0);
     const start = anchor + (anim.delay || 0);
-    const end = start + animationSpan(anim);
+    const end = start + animationSpan(anim, element);
     step.items.push({ elementId: element.id, anim, start, end });
     step.duration = Math.max(step.duration, end);
   }
@@ -1037,14 +1123,21 @@ export function playedItems(steps: TimelineStep[], completedClicks: number, auto
 
 const isVisibilityAnimation = (anim: ElementAnimation) => anim.category === 'entrance' || anim.category === 'exit';
 
-export function hiddenElementIds(steps: TimelineStep[], completedClicks: number, autoPlayed: boolean): string[] {
-  const playedIds = new Set(playedItems(steps, completedClicks, autoPlayed).map((item) => item.anim.id));
+export interface TriggerPlayback {
+  step: TimelineStep;
+  fired: boolean;
+}
+
+export function hiddenElementIds(steps: TimelineStep[], completedClicks: number, autoPlayed: boolean, triggers: readonly TriggerPlayback[] = []): string[] {
+  const playedIds = new Set(playedItems(steps, completedClicks, autoPlayed));
+  const pastIds = new Set(playedItems(steps, completedClicks - 1, autoPlayed && completedClicks > 0));
+  for (const trigger of triggers) if (trigger.fired) for (const item of trigger.step.items) playedIds.add(item);
   const state = new Map<string, boolean>();
   const seen = new Set<string>();
-  for (const step of steps) {
+  for (const step of [...steps, ...triggers.map((trigger) => trigger.step)]) {
     for (const item of step.items) {
       const { anim, elementId } = item;
-      const played = playedIds.has(anim.id);
+      const played = playedIds.has(item);
       if (isVisibilityAnimation(anim)) {
         if (!seen.has(elementId)) {
           seen.add(elementId);
@@ -1053,9 +1146,26 @@ export function hiddenElementIds(steps: TimelineStep[], completedClicks: number,
         if (played) state.set(elementId, anim.category === 'exit');
       }
       if (played && anim.afterAnimation === 'hide') state.set(elementId, true);
+      if (anim.afterAnimation === 'hide-on-next-click' && pastIds.has(item)) state.set(elementId, true);
     }
   }
   return [...state.entries()].filter(([, hidden]) => hidden).map(([id]) => id);
+}
+
+export function dimPlayedElements(elements: SlideElement[], steps: TimelineStep[], completedClicks: number, autoPlayed: boolean): SlideElement[] {
+  const colors = new Map<string, string>();
+  for (const { anim, elementId } of playedItems(steps, completedClicks - 1, autoPlayed && completedClicks > 0)) {
+    if (anim.afterAnimation === 'dim' && anim.dimColor) colors.set(elementId, anim.dimColor);
+    else colors.delete(elementId);
+  }
+  const dimmed = elements.map((element) => {
+    const color = colors.get(element.id);
+    if (!color) return element;
+    if (element.type === 'text') return { ...element, color, textGradient: undefined };
+    if (element.type === 'shape' && element.fillType !== 'none') return { ...element, fill: color, fillType: 'solid' as const };
+    return element;
+  });
+  return dimmed.some((element, index) => element !== elements[index]) ? dimmed : elements;
 }
 
 export function animationEasing(anim: ElementAnimation, fallback: string | undefined): string {
@@ -1538,6 +1648,18 @@ export function buildTransitionPlan(
   const direction = transition.direction ?? getTransitionDef(type)?.direction;
   const plan = builder(direction);
   return { ...plan, easing: plan.easing ?? 'ease-in-out' };
+}
+
+export function remapAnimationTriggers(elements: SlideElement[], idMap: ReadonlyMap<string, string>): SlideElement[] {
+  return elements.map((el) => {
+    if (!el.animations?.some((anim) => anim.triggerElementId && idMap.has(anim.triggerElementId))) return el;
+    return {
+      ...el,
+      animations: el.animations.map((anim) =>
+        anim.triggerElementId && idMap.has(anim.triggerElementId) ? { ...anim, triggerElementId: idMap.get(anim.triggerElementId) } : anim,
+      ),
+    };
+  });
 }
 
 export function transitionDurationOf(transition: Pick<SlideTransition, 'type' | 'duration'> | undefined): number {

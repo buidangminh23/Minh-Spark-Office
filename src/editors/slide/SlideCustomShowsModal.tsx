@@ -19,27 +19,22 @@ export function SlideCustomShowsModal({
   onSaveCustomShows,
   onStartCustomShow,
 }: SlideCustomShowsModalProps) {
-  const [shows, setShows] = useState<{ id: string; name: string; slideIds: string[] }[]>(
-    customShows.length > 0
-      ? customShows
-      : [
-          {
-            id: 'cs_1',
-            name: 'Bản 5 phút cho Ban Giám Đốc (Executive Summary)',
-            slideIds: slides.slice(0, Math.min(3, slides.length)).map((s) => s.id),
-          },
-          {
-            id: 'cs_2',
-            name: 'Bản 20 phút cho Đội Ngũ Kỹ Thuật (Deep-dive Deck)',
-            slideIds: slides.map((s) => s.id),
-          },
-        ]
-  );
+  const shows = customShows;
   const [selectedShowId, setSelectedShowId] = useState<string>(shows[0]?.id || '');
+  const [nameDraft, setNameDraft] = useState<{ id: string; value: string } | null>(null);
 
   if (!isOpen) return null;
 
   const currentShow = shows.find((s) => s.id === selectedShowId) || shows[0];
+  const knownSlideIds = new Set(slides.map((s) => s.id));
+  const existingIds = (show: { slideIds: string[] }) => show.slideIds.filter((id) => knownSlideIds.has(id));
+  const commitName = () => {
+    if (!nameDraft || !currentShow || nameDraft.id !== currentShow.id) return;
+    const name = nameDraft.value.trim();
+    setNameDraft(null);
+    if (!name || name === currentShow.name) return;
+    onSaveCustomShows(shows.map((s) => (s.id === currentShow.id ? { ...s, name } : s)));
+  };
 
   const handleToggleSlideInShow = (slideId: string) => {
     if (!currentShow) return;
@@ -49,7 +44,6 @@ export function SlideCustomShowsModal({
       : [...currentShow.slideIds, slideId];
 
     const updatedShows = shows.map((s) => (s.id === currentShow.id ? { ...s, slideIds: updatedIds } : s));
-    setShows(updatedShows);
     onSaveCustomShows(updatedShows);
   };
 
@@ -60,17 +54,13 @@ export function SlideCustomShowsModal({
       slideIds: slides.slice(0, 2).map((s) => s.id),
     };
     const updated = [...shows, newShow];
-    setShows(updated);
     setSelectedShowId(newShow.id);
     onSaveCustomShows(updated);
   };
 
   const handleDeleteShow = (id: string) => {
     const updated = shows.filter((s) => s.id !== id);
-    setShows(updated);
-    if (selectedShowId === id && updated.length > 0) {
-      setSelectedShowId(updated[0].id);
-    }
+    if (currentShow?.id === id) setSelectedShowId(updated[0]?.id ?? '');
     onSaveCustomShows(updated);
   };
 
@@ -108,6 +98,7 @@ export function SlideCustomShowsModal({
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1, overflowY: 'auto' }}>
+              {shows.length === 0 && <span style={{ fontSize: '12px', color: '#64748B' }}>Chưa có bài chiếu tùy biến. Bấm Thêm để tạo.</span>}
               {shows.map((s) => {
                 const isSelected = s.id === currentShow?.id;
                 return (
@@ -129,9 +120,9 @@ export function SlideCustomShowsModal({
                       <strong style={{ fontSize: '12px', color: '#1E293B', display: 'block', textOverflow: 'ellipsis', whiteSpace: 'nowrap', overflow: 'hidden' }}>
                         {s.name}
                       </strong>
-                      <span style={{ fontSize: '11px', color: '#64748B' }}>{s.slideIds.length} trang chiếu</span>
+                      <span style={{ fontSize: '11px', color: '#64748B' }}>{existingIds(s).length} trang chiếu</span>
                     </div>
-                    {shows.length > 1 && (
+                    {shows.length > 0 && (
                       <button
                         type="button"
                         style={{ border: 'none', background: 'transparent', color: '#94A3B8', cursor: 'pointer', padding: '2px' }}
@@ -160,12 +151,12 @@ export function SlideCustomShowsModal({
                   type="text"
                   className="ppt-input"
                   style={{ width: '100%' }}
-                  value={currentShow.name}
-                  onChange={(e) => {
-                    const newName = e.target.value;
-                    const updated = shows.map((s) => (s.id === currentShow.id ? { ...s, name: newName } : s));
-                    setShows(updated);
-                    onSaveCustomShows(updated);
+                  value={nameDraft?.id === currentShow.id ? nameDraft.value : currentShow.name}
+                  onChange={(e) => setNameDraft({ id: currentShow.id, value: e.target.value })}
+                  onBlur={commitName}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitName();
+                    else if (e.key === 'Escape') setNameDraft(null);
                   }}
                 />
               </div>
@@ -217,12 +208,13 @@ export function SlideCustomShowsModal({
           {currentShow && (
             <button
               className="ppt-primary-action-btn"
+              disabled={existingIds(currentShow).length === 0}
               onClick={() => {
                 onClose();
-                onStartCustomShow(currentShow.slideIds);
+                onStartCustomShow(existingIds(currentShow));
               }}
             >
-              <Presentation size={16} /> Bắt đầu chiếu bài này ({currentShow.slideIds.length} trang)
+              <Presentation size={16} /> Bắt đầu chiếu bài này ({existingIds(currentShow).length} trang)
             </button>
           )}
         </div>

@@ -29,17 +29,7 @@ export async function askSlideAi(instruction: string, context: string, signal: A
   return text.trim();
 }
 
-export function parseJsonBlock<T>(text: string): T | null {
-  const match = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
-  const body = (match ? match[1] : text).trim();
-  const start = body.search(/[[{]/);
-  if (start < 0) return null;
-  try {
-    return JSON.parse(body.slice(start)) as T;
-  } catch {
-    return null;
-  }
-}
+export { parseJsonBlock } from './slideAiJson';
 
 export const TRANSLATE_LANGUAGES: ReadonlyArray<readonly [string, string]> = [
   ['English', 'Tiếng Anh'],

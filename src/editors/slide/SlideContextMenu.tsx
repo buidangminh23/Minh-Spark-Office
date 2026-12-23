@@ -63,6 +63,7 @@ interface SlideContextMenuProps {
   onOpenFormat: () => void;
   onOpenAnimation?: () => void;
   onAddSlide: (layout: SlideLayout) => void;
+  onChangeLayout: (layout: SlideLayout) => void;
   onDuplicateSlide: () => void;
 }
 
@@ -92,6 +93,7 @@ export function SlideContextMenu({
   onOpenFormat,
   onOpenAnimation,
   onAddSlide,
+  onChangeLayout,
   onDuplicateSlide,
 }: SlideContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -342,16 +344,16 @@ export function SlideContextMenu({
 
           <div className="ppt-ctx-group-label">Đổi bố cục trang:</div>
           <div className="ppt-ctx-layout-list">
-            <button onClick={() => { onAddSlide('title'); onClose(); }}>
+            <button onClick={() => { onChangeLayout('title'); onClose(); }}>
               <Layout size={14} /> Trang tiêu đề
             </button>
-            <button onClick={() => { onAddSlide('title-content'); onClose(); }}>
+            <button onClick={() => { onChangeLayout('title-content'); onClose(); }}>
               <Layout size={14} /> Tiêu đề & Nội dung
             </button>
-            <button onClick={() => { onAddSlide('two-content'); onClose(); }}>
+            <button onClick={() => { onChangeLayout('two-content'); onClose(); }}>
               <Layout size={14} /> Hai nội dung
             </button>
-            <button onClick={() => { onAddSlide('blank'); onClose(); }}>
+            <button onClick={() => { onChangeLayout('blank'); onClose(); }}>
               <Layout size={14} /> Trang trống
             </button>
           </div>

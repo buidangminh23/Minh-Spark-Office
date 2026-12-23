@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import type { PresentationData, SlideAspect, SlideElement } from '../../lib/slideTypes';
-import { PresentationRecorder, timelineToSlideSeconds, type RecordingResult } from '../../lib/slideRecorder';
+import { PresentationRecorder, mediaErrorText, timelineToSlideSeconds, type RecordingResult } from '../../lib/slideRecorder';
+import { createRehearsal, enterRehearsalSlide, finishRehearsal, type Rehearsal } from '../../lib/slideShowPlan';
 import { downloadBlob } from '../../lib/download';
 import { newElementId, type ShowLaunch, type SlideDialog } from './slideExtrasContext';
 import {
@@ -103,7 +104,6 @@ interface SessionDeps {
 interface RecordingState {
   recorder: PresentationRecorder;
   prefs: RecordingPrefs;
-  preview: MediaStream | null;
   exportOnly: boolean;
 }
 
@@ -144,14 +144,13 @@ export function useShowSession(deps: SessionDeps) {
   const [show, setShow] = useState<ActiveShow | null>(null);
   const [pendingRecord, setPendingRecord] = useState<ShowLaunch | null>(null);
   const [recording, setRecording] = useState<RecordingState | null>(null);
-  const rehearsal = useRef<{ index: number; enteredAt: number; totals: Map<number, number> } | null>(null);
+  const rehearsal = useRef<Rehearsal | null>(null);
   const stopping = useRef(false);
 
   const beginShow = useCallback((active: ActiveShow) => {
     const d = depsRef.current;
     if (!active.launch.fromCurrent) d.setActiveSlideIndex(0);
-    const start = active.launch.fromCurrent ? d.activeSlideIndex : 0;
-    rehearsal.current = active.launch.rehearse ? { index: start, enteredAt: performance.now(), totals: new Map() } : null;
+    rehearsal.current = active.launch.rehearse ? createRehearsal() : null;
     setShow(active);
   }, []);
 
@@ -165,13 +164,7 @@ export function useShowSession(deps: SessionDeps) {
 
   const onIndexChange = useCallback((index: number) => {
     recording?.recorder.markSlide(index);
-    const r = rehearsal.current;
-    if (r && r.index !== index) {
-      const now = performance.now();
-      r.totals.set(r.index, (r.totals.get(r.index) ?? 0) + (now - r.enteredAt));
-      r.index = index;
-      r.enteredAt = now;
-    }
+    if (rehearsal.current) enterRehearsalSlide(rehearsal.current, index, performance.now());
   }, [recording]);
 
   const saveRecordingResult = useCallback(async (result: RecordingResult, prefs: RecordingPrefs, exportOnly: boolean) => {
@@ -212,11 +205,18 @@ export function useShowSession(deps: SessionDeps) {
       setRecording(null);
       if (result && result.blob.size > 0) await saveRecordingResult(result, prefs, exportOnly);
       else depsRef.current.toast('Bản ghi trống, chưa có gì được lưu', true);
+    } catch {
+      setShow(null);
+      setRecording(null);
+      depsRef.current.toast('Không lưu được bản ghi.', true);
     } finally {
       recorder.dispose();
       stopping.current = false;
     }
   }, [recording, saveRecordingResult]);
+
+  const stopRecordingRef = useRef(stopRecording);
+  stopRecordingRef.current = stopRecording;
 
   const startRecording = useCallback((prefs: RecordingPrefs, preview: MediaStream | null, base: ShowLaunch, exportOptions?: { seconds: number; useTimings: boolean }) => {
     const recorder = new PresentationRecorder(prefs.setup);
@@ -225,23 +225,26 @@ export function useShowSession(deps: SessionDeps) {
     recorder
       .acquire(preview)
       .then(() => {
-        setRecording({ recorder, prefs, preview, exportOnly: Boolean(exportOptions) });
+        setRecording({ recorder, prefs, exportOnly: Boolean(exportOptions) });
         if (exportOptions) {
+          recorder.onScreenEnded(() => void stopRecordingRef.current());
           window.setTimeout(() => {
             try {
               recorder.start();
-              recorder.markSlide(0);
             } catch {
+              recorder.dispose();
+              setShow(null);
+              setRecording(null);
               depsRef.current.toast('Trình duyệt này không hỗ trợ ghi video.', true);
             }
           }, EXPORT_START_DELAY_MS);
         }
         beginShow({ launch: { ...base, recording: true }, autoAdvanceSeconds: exportOptions?.seconds, useTimings: exportOptions?.useTimings });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         recorder.dispose();
         preview?.getTracks().forEach((t) => t.stop());
-        depsRef.current.toast('Chưa ghi được: bạn cần cho phép chia sẻ thẻ này.', true);
+        depsRef.current.toast(mediaErrorText(error, 'Chưa ghi được: bạn cần cho phép chia sẻ thẻ này.'), true);
       });
   }, [beginShow]);
 
@@ -265,15 +268,16 @@ export function useShowSession(deps: SessionDeps) {
     setShow(null);
     if (!r) return;
     rehearsal.current = null;
-    r.totals.set(r.index, (r.totals.get(r.index) ?? 0) + (performance.now() - r.enteredAt));
-    const total = Math.round([...r.totals.values()].reduce((a, b) => a + b, 0) / 1000);
+    const totals = finishRehearsal(r, performance.now());
+    if (totals.size === 0) return;
+    const total = Math.round([...totals.values()].reduce((a, b) => a + b, 0) / 1000);
     const d = depsRef.current;
     const keep = await d.confirm('Lưu thời gian diễn tập?', `Tổng thời lượng: ${Math.floor(total / 60)} phút ${total % 60} giây. Lưu để trang chiếu tự chuyển theo thời gian này khi trình chiếu.`);
     if (!keep) return;
     d.commit((p) => ({
       ...p,
       slides: p.slides.map((s, i) => {
-        const ms = r.totals.get(i);
+        const ms = totals.get(i);
         if (ms === undefined) return s;
         const sec = Math.max(1, Math.round(ms / 1000));
         return { ...s, rehearsedSeconds: sec, transition: { ...s.transition, advanceAfterSeconds: sec } };
@@ -285,10 +289,9 @@ export function useShowSession(deps: SessionDeps) {
   const overlay = recording && !recording.exportOnly ? (
     <RecordingOverlay
       recorder={recording.recorder}
-      preview={recording.preview}
+      preview={recording.recorder.camera}
       prefs={recording.prefs}
-      onStarted={() => recording.recorder.markSlide(depsRef.current.activeSlideIndex)}
-      onStop={() => void stopRecording()}
+      onStop={stopRecording}
     />
   ) : null;
 

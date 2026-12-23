@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Search, Replace, X, ChevronRight, CheckCircle2 } from 'lucide-react';
 import type { PresentationData } from '../../lib/slideTypes';
+import { findInSlides } from '../../lib/slideFindText';
 
 interface SlideFindReplaceModalProps {
   isOpen: boolean;
@@ -24,21 +25,8 @@ export function SlideFindReplaceModal({
 
   if (!isOpen) return null;
 
-  // Search matches across slides
-  const matches: { slideIndex: number; text: string }[] = [];
-  if (findText.trim()) {
-    presentation.slides.forEach((slide, sIdx) => {
-      slide.elements.forEach((el) => {
-        if (el.text) {
-          const hay = matchCase ? el.text : el.text.toLowerCase();
-          const needle = matchCase ? findText : findText.toLowerCase();
-          if (hay.includes(needle)) {
-            matches.push({ slideIndex: sIdx, text: el.text });
-          }
-        }
-      });
-    });
-  }
+  const matches = findInSlides(presentation.slides, findText, matchCase);
+  const matchCount = matches.reduce((total, match) => total + match.count, 0);
 
   const handleExecuteReplaceAll = () => {
     if (!findText) return;
@@ -103,7 +91,7 @@ export function SlideFindReplaceModal({
           {findText && (
             <div className="ppt-search-results">
               <div style={{ fontSize: '12px', fontWeight: 600, color: '#475569', marginBottom: '6px' }}>
-                Tìm thấy {matches.length} kết quả:
+                Tìm thấy {matchCount} kết quả:
               </div>
               <div style={{ maxHeight: '130px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '4px' }}>
                 {matches.map((m, idx) => (
@@ -137,7 +125,7 @@ export function SlideFindReplaceModal({
             disabled={!findText || matches.length === 0}
             onClick={handleExecuteReplaceAll}
           >
-            Thay thế tất cả ({matches.length})
+            Thay thế tất cả ({matchCount})
           </button>
         </div>
       </div>

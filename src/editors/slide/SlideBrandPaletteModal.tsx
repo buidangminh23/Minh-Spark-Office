@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { brandTheme } from './slidePaneLogic';
+import { useCloseDelay } from './useCloseDelay';
 import { Palette, Sparkles, Check, X } from 'lucide-react';
 import type { SlideTheme } from '../../lib/slideTypes';
 
@@ -68,7 +70,7 @@ export function SlideBrandPaletteModal({
   const [customAccent, setCustomAccent] = useState(PRESET_PALETTES[0].accent);
   const [customDark, setCustomDark] = useState(PRESET_PALETTES[0].darkNeutral);
   const [customLight, setCustomLight] = useState(PRESET_PALETTES[0].lightNeutral);
-  const [isSuccess, setIsSuccess] = useState(false);
+  const [isSuccess, closeSoon] = useCloseDelay(isOpen, onClose, 1000);
 
   if (!isOpen) return null;
 
@@ -82,20 +84,9 @@ export function SlideBrandPaletteModal({
   };
 
   const handleApply = () => {
-    onApplyBrandTheme({
-      primaryColor: customPrimary,
-      secondaryColor: customSecondary,
-      accentColor: customAccent,
-      backgroundColor: customLight,
-      cardBackground: customLight === '#F8FAFC' ? '#FFFFFF' : customLight,
-      titleColor: customDark,
-      textColor: customDark,
-    });
-    setIsSuccess(true);
-    setTimeout(() => {
-      setIsSuccess(false);
-      onClose();
-    }, 1000);
+    if (isSuccess) return;
+    onApplyBrandTheme(brandTheme({ primary: customPrimary, secondary: customSecondary, accent: customAccent, dark: customDark, light: customLight }));
+    closeSoon();
   };
 
   return (

@@ -1,4 +1,4 @@
-import type { SlideAspect } from '../../lib/slideTypes';
+import type { PresentationData, ShowSettings, SlideAspect, SlideElement } from '../../lib/slideTypes';
 import { markPresenting } from '../../lib/userActivity';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
 import {
@@ -44,7 +44,9 @@ import {
 import type { SlideData } from '../../lib/slideTypes';
 import {
   buildAnimationTimeline,
+  buildTriggerSteps,
   countClickSteps,
+  dimPlayedElements,
   hiddenElementIds as computeHiddenElementIds,
   matchMorphElements,
   playedItems,
@@ -53,15 +55,20 @@ import {
   type TimelineItem,
   type TimelineStep,
 } from '../../lib/slideEffects';
-import { SlideFxPlayer, playSlideTransition } from './slideFx';
+import { SlideFxPlayer, playSlideTransition, type TransitionRun } from './slideFx';
 import { SlideCanvas } from './SlideCanvas';
 import { useUi } from '../../components/ui';
 import { downloadBlob } from '../../lib/download';
+import { openExternalLink } from '../../lib/externalLinks';
+import type { EffectiveMaster } from '../../lib/slideHeaderFooter';
+import { extensionForMime } from '../../lib/slideRecorder';
 import { isEditableKeyTarget } from './slideKeyTarget';
 import { getSettings, useSettings } from '../../lib/appSettings';
-import { LASER_COLORS, PEN_COLORS, resolveAdvance, slideBaseWidth } from '../../lib/settings/slideOptions';
+import { LASER_COLORS, PEN_COLORS, nextShowIndex, resolveAdvance, slideBaseWidth } from '../../lib/settings/slideOptions';
+import { isFinalShowSlide, keepsShowDock, previousShowIndex, resolveShowBehavior, resolveSlideLink } from '../../lib/slideShowPlan';
 import {
   playTransitionSound,
+  stopLoopingTransitionSound,
   playPresenterSound,
   startPresentationBgm,
   stopPresentationBgm,
@@ -70,6 +77,11 @@ import {
 
 const COACH_MIN_MINUTES = 0.25;
 const FILLER_PATTERN = /(?<!\p{L})(ờm|ờ|ừm|kiểu như|thì là mà|như là)(?!\p{L})/giu;
+
+const speechRecognitionSupported = () =>
+  typeof window !== 'undefined' && Boolean((window as unknown as Record<string, unknown>).SpeechRecognition || (window as unknown as Record<string, unknown>).webkitSpeechRecognition);
+
+const INTERACTIVE_CONTENT = 'a[href], button, input, select, textarea, video, audio, [contenteditable="true"]';
 
 const countWords = (text: string) => text.trim().split(/\s+/).filter(Boolean).length;
 const countFillers = (text: string) => text.match(FILLER_PATTERN)?.length ?? 0;
@@ -87,6 +99,11 @@ interface SlideShowProps {
   onFinished?: () => void;
   initialCoach?: boolean;
   windowed?: boolean;
+  deckSettings?: ShowSettings;
+  ignoreTimings?: boolean;
+  watermark?: PresentationData['watermark'];
+  masterOf?: (slide: SlideData) => EffectiveMaster | undefined;
+  deckIndices?: readonly number[];
 }
 
 const SLIDE_BASE_HEIGHT = 540;
@@ -127,11 +144,20 @@ export function SlideShow({
   onFinished,
   initialCoach = false,
   windowed = false,
+  deckSettings,
+  ignoreTimings = false,
+  watermark,
+  masterOf,
+  deckIndices,
 }: SlideShowProps) {
   const ui = useUi();
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
-  const [isPresenterMode, setIsPresenterMode] = useState(() => !windowed && !autoAdvanceSeconds && (defaultPresenter || getSettings().slidePresenterView));
   const showSettings = useSettings();
+  const behavior = useMemo(() => resolveShowBehavior(deckSettings, showSettings.slideLoop), [deckSettings, showSettings.slideLoop]);
+  const isWindowed = windowed || behavior.windowed;
+  const [isPresenterMode, setIsPresenterMode] = useState(
+    () => !isWindowed && !behavior.kiosk && !autoAdvanceSeconds && (defaultPresenter || behavior.presenterView || getSettings().slidePresenterView)
+  );
   const [atEnd, setAtEnd] = useState(false);
   const [menuPos, setMenuPos] = useState<{ x: number; y: number } | null>(null);
 
@@ -177,7 +203,7 @@ export function SlideShow({
   const [isPhoneClickerOpen, setIsPhoneClickerOpen] = useState(false);
 
   // Live Vietnamese Subtitles
-  const [isSubtitlesActive, setIsSubtitlesActive] = useState(false);
+  const [isSubtitlesActive, setIsSubtitlesActive] = useState(() => behavior.subtitles && speechRecognitionSupported());
   const [liveTranscript, setLiveTranscript] = useState('');
   const recognitionRef = useRef<any>(null);
 
@@ -204,7 +230,7 @@ export function SlideShow({
 
   // AI Speaker Coach (Pace & Filler word analyzer)
   const [isCoachActive, setIsCoachActive] = useState(initialCoach);
-  const [coachWpm, setCoachWpm] = useState(135);
+  const [coachWpm, setCoachWpm] = useState<number | null>(null);
   const [fillerCount, setFillerCount] = useState(0);
 
   // Voice-Activated Teleprompter
@@ -217,6 +243,7 @@ export function SlideShow({
   // Animation step-by-step state
   const [animStep, setAnimStep] = useState(0);
   const [autoPlayed, setAutoPlayed] = useState(false);
+  const [firedTriggers, setFiredTriggers] = useState<string[]>([]);
   const [visibilityOverrides, setVisibilityOverrides] = useState<Record<string, 'show' | 'hide'>>({});
   const [outgoingSlide, setOutgoingSlide] = useState<SlideData | null>(null);
   const [morph, setMorph] = useState<{ overrides: Record<string, MorphGeometry>; duration: number } | null>(null);
@@ -226,7 +253,9 @@ export function SlideShow({
   const enterAtEndRef = useRef(false);
   const applyPlayedRef = useRef(false);
   const previousIndexRef = useRef(initialIndex);
-  const cancelTransitionRef = useRef<(() => void) | null>(null);
+  const transitionRef = useRef<TransitionRun | null>(null);
+  const stepRunRef = useRef(0);
+  const [showPass, setShowPass] = useState(0);
   const [fxPlayer] = useState(
     () =>
       new SlideFxPlayer(
@@ -238,7 +267,8 @@ export function SlideShow({
   const containerRef = useRef<HTMLDivElement>(null);
 
   const currentSlide = slides[currentIndex] || slides[0];
-  const nextSlide = currentIndex < slides.length - 1 ? slides[currentIndex + 1] : null;
+  const nextVisibleIndex = nextShowIndex(slides, currentIndex, false);
+  const nextSlide = nextVisibleIndex === null ? null : slides[nextVisibleIndex];
 
   // Sync to dual-screen via BroadcastChannel
   useEffect(() => {
@@ -260,23 +290,34 @@ export function SlideShow({
   const timeline = useMemo(() => buildAnimationTimeline(currentElements), [currentElements]);
   const clickSteps = useMemo(() => timeline.filter((step) => !step.auto), [timeline]);
   const clickCount = clickSteps.length;
+  const triggerSteps = useMemo(() => buildTriggerSteps(currentElements), [currentElements]);
+  const triggerPlayback = useMemo(
+    () => triggerSteps.map(({ triggerElementId, step }) => ({ step, fired: firedTriggers.includes(triggerElementId) })),
+    [triggerSteps, firedTriggers]
+  );
 
   const hiddenElementIds = useMemo(() => {
-    const computed = new Set(computeHiddenElementIds(timeline, animStep, autoPlayed));
+    const computed = new Set(computeHiddenElementIds(timeline, animStep, autoPlayed, triggerPlayback));
     for (const [id, visibility] of Object.entries(visibilityOverrides)) {
       if (visibility === 'hide') computed.add(id);
       else computed.delete(id);
     }
     return [...computed];
-  }, [timeline, animStep, autoPlayed, visibilityOverrides]);
+  }, [timeline, animStep, autoPlayed, triggerPlayback, visibilityOverrides]);
+
+  const displaySlide = useMemo(() => {
+    const elements = dimPlayedElements(currentElements, timeline, animStep, autoPlayed);
+    return elements === currentElements ? currentSlide : { ...currentSlide, elements };
+  }, [currentSlide, currentElements, timeline, animStep, autoPlayed]);
 
   const beginStep = useCallback(
     (step: TimelineStep) => {
+      const run = ++stepRunRef.current;
       const overrides: Record<string, 'show' | 'hide'> = {};
       for (const item of step.items) {
         if (overrides[item.elementId]) continue;
         if (item.anim.category === 'entrance') overrides[item.elementId] = 'hide';
-        if (item.anim.category === 'exit') overrides[item.elementId] = 'show';
+        else if (item.anim.category === 'exit' || item.anim.afterAnimation === 'hide') overrides[item.elementId] = 'show';
       }
       setVisibilityOverrides(overrides);
       const hasLaterExit = (item: TimelineItem) =>
@@ -294,14 +335,15 @@ export function SlideShow({
         onStart: (item) => {
           if (item.anim.sound && item.anim.sound !== 'none') playTransitionSound(item.anim.sound);
           if (item.anim.category !== 'entrance') return;
-          if (hasLaterExit(item)) {
+          if (hasLaterExit(item) || item.anim.afterAnimation === 'hide') {
             setVisibilityOverrides((current) => ({ ...current, [item.elementId]: 'show' }));
           } else {
             release(item.elementId);
           }
         },
         onFinish: (item) => {
-          if (item.anim.category === 'exit') release(item.elementId);
+          if (run !== stepRunRef.current) return;
+          if (item.anim.category === 'exit' || (item.anim.afterAnimation === 'hide' && !hasLaterExit(item))) release(item.elementId);
         },
       });
     },
@@ -325,9 +367,11 @@ export function SlideShow({
     const previousIndex = previousIndexRef.current;
     previousIndexRef.current = currentIndex;
     fxPlayer.reset();
-    cancelTransitionRef.current?.();
-    cancelTransitionRef.current = null;
+    transitionRef.current?.cancel();
+    transitionRef.current = null;
+    stepRunRef.current++;
     setVisibilityOverrides({});
+    setFiredTriggers([]);
     setMorph(null);
     if (enterAtEndRef.current) {
       enterAtEndRef.current = false;
@@ -348,7 +392,7 @@ export function SlideShow({
     }
     setOutgoingSlide(previousSlide);
     setTransitionRun((run) => run + 1);
-  }, [currentIndex]);
+  }, [currentIndex, showPass]);
 
   useLayoutEffect(() => {
     if (transitionRun === 0) return;
@@ -365,12 +409,12 @@ export function SlideShow({
         })
       );
     }
-    cancelTransitionRef.current = playSlideTransition({
+    transitionRef.current = playSlideTransition({
       outgoing: outLayerRef.current,
       incoming,
       transition: transitionRun === 1 ? undefined : currentSlide.transition,
       onDone: () => {
-        cancelTransitionRef.current = null;
+        transitionRef.current = null;
         setOutgoingSlide(null);
         setMorph(null);
         startAutoStep();
@@ -382,20 +426,56 @@ export function SlideShow({
   useLayoutEffect(() => {
     if (!applyPlayedRef.current) return;
     applyPlayedRef.current = false;
-    fxPlayer.applyPlayed(playedItems(timeline, animStep, autoPlayed), currentElements);
-  }, [fxPlayer, timeline, animStep, autoPlayed, currentElements]);
+    const played = [...playedItems(timeline, animStep, autoPlayed), ...triggerPlayback.filter((trigger) => trigger.fired).flatMap((trigger) => trigger.step.items)];
+    fxPlayer.applyPlayed(played, currentElements);
+  }, [fxPlayer, timeline, animStep, autoPlayed, triggerPlayback, currentElements]);
 
-  useEffect(() => () => fxPlayer.reset(), [fxPlayer]);
+  const stageModeRef = useRef(isPresenterMode);
+  useLayoutEffect(() => {
+    if (stageModeRef.current === isPresenterMode) return;
+    stageModeRef.current = isPresenterMode;
+    fxPlayer.reset();
+    transitionRef.current?.cancel();
+    transitionRef.current = null;
+    stepRunRef.current++;
+    setOutgoingSlide(null);
+    setMorph(null);
+    setVisibilityOverrides({});
+    setAutoPlayed(true);
+    applyPlayedRef.current = true;
+  }, [fxPlayer, isPresenterMode]);
+
+  useEffect(
+    () => () => {
+      fxPlayer.reset();
+      transitionRef.current?.cancel();
+    },
+    [fxPlayer]
+  );
+
+  const flushEffects = useCallback(() => {
+    transitionRef.current?.finish();
+    fxPlayer.flush();
+  }, [fxPlayer]);
+
+  const goToIndex = (index: number) => {
+    if (index === currentIndex) setShowPass((pass) => pass + 1);
+    else setCurrentIndex(index);
+  };
+  const goToIndexRef = useRef(goToIndex);
+  goToIndexRef.current = goToIndex;
 
   // Play transition sound on slide change
   useEffect(() => {
-    playTransitionSound(currentSlide.transition?.sound || 'none');
+    playTransitionSound(currentSlide.transition?.sound || 'none', Boolean(currentSlide.transition?.loopSound));
     // Clear drawing canvas on slide change
     if (drawCanvasRef.current) {
       const ctx = drawCanvasRef.current.getContext('2d');
       if (ctx) ctx.clearRect(0, 0, drawCanvasRef.current.width, drawCanvasRef.current.height);
     }
-  }, [currentIndex, currentSlide.transition?.sound]);
+  }, [currentIndex, currentSlide.transition?.sound, currentSlide.transition?.loopSound]);
+
+  useEffect(() => stopLoopingTransitionSound, []);
 
   // Advance presentation
   const handleAdvance = useCallback(() => {
@@ -404,16 +484,16 @@ export function SlideShow({
       return;
     }
     if (!atEnd && animStep < clickCount) {
-      fxPlayer.flush();
+      flushEffects();
       setAnimStep((s) => s + 1);
       beginStep(clickSteps[animStep]);
       return;
     }
-    const step = resolveAdvance({ slides, current: currentIndex, loop: showSettings.slideLoop, endWithBlack: showSettings.slideEndWithBlack, atEnd });
-    if (step.type === 'goto') setCurrentIndex(step.index);
+    const step = resolveAdvance({ slides, current: currentIndex, loop: behavior.loop, endWithBlack: showSettings.slideEndWithBlack, atEnd });
+    if (step.type === 'goto') goToIndexRef.current(step.index);
     else if (step.type === 'end') setAtEnd(true);
     else if (step.type === 'exit') onClose();
-  }, [blankMode, atEnd, animStep, clickCount, clickSteps, beginStep, fxPlayer, currentIndex, slides, showSettings.slideLoop, showSettings.slideEndWithBlack, onClose]);
+  }, [blankMode, atEnd, animStep, clickCount, clickSteps, beginStep, flushEffects, currentIndex, slides, behavior.loop, showSettings.slideEndWithBlack, onClose]);
 
   // Step back presentation
   const handleStepBack = useCallback(() => {
@@ -426,21 +506,22 @@ export function SlideShow({
       return;
     }
     if (animStep > 0) {
+      flushEffects();
       fxPlayer.reset();
+      stepRunRef.current++;
       setVisibilityOverrides({});
       applyPlayedRef.current = true;
       setAnimStep((s) => s - 1);
       return;
     }
-    let prevIdx = currentIndex - 1;
-    while (prevIdx >= 0 && slides[prevIdx].hidden) {
-      prevIdx--;
-    }
-    if (prevIdx < 0) return;
+    const prevIdx = previousShowIndex(slides, currentIndex);
+    if (prevIdx === null) return;
     enterAtEndRef.current = true;
     setAnimStep(countClickSteps(buildAnimationTimeline(slides[prevIdx].elements)));
     setCurrentIndex(prevIdx);
-  }, [blankMode, atEnd, animStep, fxPlayer, currentIndex, slides]);
+  }, [blankMode, atEnd, animStep, fxPlayer, flushEffects, currentIndex, slides]);
+
+  const touchOnly = useMemo(() => window.matchMedia?.('(hover: none) and (pointer: coarse)').matches ?? false, []);
 
   const handleAdvanceRef = useRef(handleAdvance);
   useLayoutEffect(() => {
@@ -448,18 +529,19 @@ export function SlideShow({
   });
 
   const slideSeconds = currentSlide.transition?.advanceAfterSeconds;
-  const advanceAfterSeconds = autoAdvanceSeconds ? (useTimings && slideSeconds ? slideSeconds : autoAdvanceSeconds) : slideSeconds;
-  const isLastSlide = currentIndex >= slides.length - 1;
+  const advanceAfterSeconds = autoAdvanceSeconds ? (useTimings && slideSeconds ? slideSeconds : autoAdvanceSeconds) : behavior.useTimings && !ignoreTimings ? slideSeconds : undefined;
+  const isLastSlide = isFinalShowSlide(slides, currentIndex);
   const onFinishedRef = useRef(onFinished);
   onFinishedRef.current = onFinished;
   useEffect(() => {
-    if (!advanceAfterSeconds || advanceAfterSeconds <= 0 || (!autoAdvanceSeconds && animStep < clickCount)) return;
+    if (blankMode !== 'none' || !advanceAfterSeconds || advanceAfterSeconds <= 0) return;
+    if (!autoAdvanceSeconds && !behavior.kiosk && animStep < clickCount) return;
     const timer = setTimeout(() => {
       if (autoAdvanceSeconds && isLastSlide && animStep >= clickCount) onFinishedRef.current?.();
       else handleAdvanceRef.current();
     }, advanceAfterSeconds * 1000);
     return () => clearTimeout(timer);
-  }, [currentIndex, advanceAfterSeconds, animStep, clickCount, autoAdvanceSeconds, isLastSlide]);
+  }, [currentIndex, showPass, blankMode, behavior.kiosk, advanceAfterSeconds, animStep, clickCount, autoAdvanceSeconds, isLastSlide]);
 
   const onIndexChangeRef = useRef(onIndexChange);
   onIndexChangeRef.current = onIndexChange;
@@ -473,6 +555,12 @@ export function SlideShow({
       if (e.key === 'Enter' && e.target instanceof Element && e.target.closest('a[href]')) return;
       if (isEditableKeyTarget(e.target) && e.key !== 'Escape') return;
       e.stopPropagation();
+      if (e.key === 'F5') {
+        e.preventDefault();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (behavior.kiosk && e.key !== 'Escape') return;
       if (menuPos) {
         setMenuPos(null);
         if (e.key === 'Escape') return;
@@ -534,15 +622,16 @@ export function SlideShow({
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [handleAdvance, handleStepBack, onClose, menuPos]);
+  }, [handleAdvance, handleStepBack, onClose, menuPos, behavior.kiosk]);
 
+  const isListening = isSubtitlesActive || isCoachActive;
   // Web Speech API for Vietnamese Subtitles
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
-    if (!isSubtitlesActive || !SpeechRecognition) {
+    if (!isListening || !SpeechRecognition) {
       setLiveTranscript('');
       return;
     }
@@ -555,7 +644,7 @@ export function SlideShow({
 
     try {
       recognition = new SpeechRecognition();
-      recognition.lang = 'vi-VN';
+      recognition.lang = behavior.subtitleLanguage;
       recognition.continuous = true;
       recognition.interimResults = true;
 
@@ -590,6 +679,10 @@ export function SlideShow({
         setFillerCount(finalFillers + countFillers(interimText));
       };
 
+      recognition.onerror = (event: { error?: string }) => {
+        if (event.error === 'not-allowed' || event.error === 'service-not-allowed' || event.error === 'audio-capture') stopped = true;
+      };
+
       recognition.onend = () => {
         if (stopped) return;
         try { recognition.start(); } catch {}
@@ -605,12 +698,13 @@ export function SlideShow({
       stopped = true;
       if (recognition) {
         recognition.onend = null;
+        recognition.onerror = null;
         recognition.onresult = null;
         try { recognition.stop(); } catch {}
       }
       if (recognitionRef.current === recognition) recognitionRef.current = null;
     };
-  }, [isSubtitlesActive]);
+  }, [isListening, behavior.subtitleLanguage]);
 
   // Countdown timer interval
   useEffect(() => {
@@ -684,7 +778,7 @@ export function SlideShow({
         const chunks = recordedChunksRef.current;
         recordedChunksRef.current = [];
         if (chunks.length === 0) return;
-        downloadBlob(new Blob(chunks, { type: recorder.mimeType || 'video/webm' }), `Minh-Presentation-Studio-${Date.now()}.webm`);
+        downloadBlob(new Blob(chunks, { type: recorder.mimeType || 'video/webm' }), `Minh-Presentation-Studio-${Date.now()}.${extensionForMime(recorder.mimeType)}`);
       };
       recorder.start(1000);
       mediaStreamRef.current = stream;
@@ -707,7 +801,7 @@ export function SlideShow({
   useEffect(() => {
     if (!isWebcamActive || !videoRef.current) return;
     videoRef.current.srcObject = mediaStreamRef.current;
-  }, [isWebcamActive]);
+  }, [isWebcamActive, isPresenterMode]);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -729,7 +823,7 @@ export function SlideShow({
     handleResize();
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, []);
+  }, [isPresenterMode]);
 
   // Drawing event handlers
   const handlePointerDown = (e: React.PointerEvent) => {
@@ -744,7 +838,7 @@ export function SlideShow({
     ctx.moveTo(e.clientX, e.clientY);
 
     if (drawTool === 'pen') {
-      ctx.strokeStyle = PEN_COLORS[getSettings().slidePenColor] ?? PEN_COLORS.red;
+      ctx.strokeStyle = behavior.penColor ?? PEN_COLORS[getSettings().slidePenColor] ?? PEN_COLORS.red;
       ctx.lineWidth = 3;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -798,13 +892,13 @@ export function SlideShow({
     height: `${(SLIDE_BASE_HEIGHT * stageFit.zoom) / 100}px`,
   };
 
-  const canAdvance = animStep < clickCount || resolveAdvance({ slides, current: currentIndex, loop: showSettings.slideLoop, endWithBlack: showSettings.slideEndWithBlack, atEnd }).type !== 'stay';
-  const canStepBack = atEnd || currentIndex !== 0 || animStep !== 0;
+  const canAdvance = animStep < clickCount || resolveAdvance({ slides, current: currentIndex, loop: behavior.loop, endWithBlack: showSettings.slideEndWithBlack, atEnd }).type !== 'stay';
+  const canStepBack = atEnd || animStep !== 0 || previousShowIndex(slides, currentIndex) !== null;
   const openLinkedSlide = (id: string) => {
     const index = slides.findIndex((slide) => slide.id === id);
     if (index >= 0) setCurrentIndex(index);
   };
-  const laserColor = LASER_COLORS[showSettings.slideLaserColor] ?? LASER_COLORS.red;
+  const laserColor = behavior.laserColor ?? LASER_COLORS[showSettings.slideLaserColor] ?? LASER_COLORS.red;
   const endScreen = atEnd ? (
     <div
       className="ppt-ss-end-screen"
@@ -816,6 +910,62 @@ export function SlideShow({
       Kết thúc trình chiếu. Bấm để thoát.
     </div>
   ) : null;
+  const deckProps = (slide: SlideData, index: number) => ({
+    watermark,
+    slideMaster: masterOf?.(slide),
+    slideIndex: deckIndices?.[index] ?? index,
+    showMediaControls: deckSettings?.showMediaControls !== false,
+  });
+  const followLink = (element: SlideElement | undefined) => {
+    const action = element?.link ? resolveSlideLink(element.link, slides, currentIndex) : null;
+    if (!action) return false;
+    if (element?.link?.sound && element.link.sound !== 'none') playTransitionSound(element.link.sound);
+    if (action.type === 'goto') setCurrentIndex(action.index);
+    else if (action.type === 'url') openExternalLink(action.url);
+    else onClose();
+    return true;
+  };
+  const handleHover = (e: React.MouseEvent) => {
+    if (!(e.target instanceof Element) || blankMode !== 'none' || drawTool !== 'none' || menuPos) return;
+    const holder = e.target.closest<HTMLElement>('[data-el-id]');
+    if (!holder || (e.relatedTarget instanceof Node && holder.contains(e.relatedTarget))) return;
+    const element = currentElements.find((item) => item.id === holder.dataset.elId);
+    if (element?.link?.trigger === 'hover') followLink(element);
+  };
+  const advanceFromClick = () => {
+    if (menuPos) {
+      setMenuPos(null);
+      return;
+    }
+    if (drawTool !== 'none' || behavior.kiosk) return;
+    if (currentSlide.transition?.advanceOnClick === false && animStep >= clickCount) return;
+    handleAdvance();
+  };
+  const handleClickCapture = (e: React.MouseEvent) => {
+    const target = e.target;
+    if (!(target instanceof Element) || blankMode !== 'none' || drawTool !== 'none' || menuPos) return;
+    const holder = target.closest<HTMLElement>('[data-el-id]');
+    if (!holder || target.closest(INTERACTIVE_CONTENT)) return;
+    const id = holder.dataset.elId;
+    const trigger = triggerSteps.find((item) => item.triggerElementId === id);
+    const linked = currentSlide.elements.find((item) => item.id === id && item.link && item.link.trigger !== 'hover');
+    const zoomTarget = currentSlide.elements.find((item) => item.id === id && item.type === 'zoom' && item.zoomSlideId);
+    if (trigger) {
+      e.stopPropagation();
+      flushEffects();
+      setFiredTriggers((fired) => (fired.includes(trigger.triggerElementId) ? fired : [...fired, trigger.triggerElementId]));
+      beginStep(trigger.step);
+    } else if (linked && followLink(linked)) {
+      e.stopPropagation();
+    } else if (zoomTarget) {
+      const targetIndex = slides.findIndex((slide) => slide.id === zoomTarget.zoomSlideId);
+      if (targetIndex === -1) return;
+      e.stopPropagation();
+      setZoomOriginIndex(currentIndex);
+      setCurrentIndex(targetIndex);
+      playTransitionSound('whoosh');
+    }
+  };
   const runMenu = (action: () => void) => () => {
     setMenuPos(null);
     action();
@@ -872,10 +1022,12 @@ export function SlideShow({
 
         <div className="ppt-presenter-body">
           {/* Main Current Slide */}
-          <div className="ppt-presenter-main-slide" ref={presenterMainFit.ref}>
+          <div className="ppt-presenter-main-slide" ref={presenterMainFit.ref} onClickCapture={handleClickCapture} onMouseOver={handleHover}>
             <div className="ppt-ss-inline-layer" ref={inLayerRef}>
               <SlideCanvas
-                slide={currentSlide}
+                slide={displaySlide}
+                {...deckProps(currentSlide, currentIndex)}
+                presenting
                 aspectRatio={aspectRatio}
                 zoom={presenterMainFit.zoom}
                 onLinkedSlide={openLinkedSlide}
@@ -898,6 +1050,7 @@ export function SlideShow({
               {nextSlide ? (
                 <SlideCanvas
                   slide={nextSlide}
+                  {...deckProps(nextSlide, nextVisibleIndex ?? currentIndex)}
                   aspectRatio={aspectRatio}
                   zoom={presenterNextFit.zoom}
                   selectedElementId={null}
@@ -962,18 +1115,21 @@ export function SlideShow({
   return (
     <div
       ref={containerRef}
-      className={`ppt-slideshow-overlay ${windowed ? 'is-windowed' : ''}`}
+      className={`ppt-slideshow-overlay ${isWindowed ? 'is-windowed' : ''}`}
+      onClickCapture={handleClickCapture}
+      onMouseOver={handleHover}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onClick={() => {
-        if (menuPos) {
-          setMenuPos(null);
-          return;
-        }
-        if (drawTool === 'none') handleAdvance();
+      onClick={(e) => {
+        if (e.target instanceof Element && e.target.closest('[data-el-id]') && e.target.closest(INTERACTIVE_CONTENT)) return;
+        advanceFromClick();
       }}
       onContextMenu={(e) => {
+        if (behavior.kiosk) {
+          e.preventDefault();
+          return;
+        }
         if (!showSettings.slideRightClickMenu) return;
         e.preventDefault();
         setMenuPos({ x: e.clientX, y: e.clientY });
@@ -1023,7 +1179,9 @@ export function SlideShow({
             gap: '8px',
             border: '1px solid #38BDF8',
           }}
-          onClick={() => {
+          onClick={(e) => {
+            e.stopPropagation();
+            setAtEnd(false);
             setCurrentIndex(zoomOriginIndex);
             setZoomOriginIndex(null);
             playTransitionSound('whoosh');
@@ -1053,6 +1211,7 @@ export function SlideShow({
             alignItems: 'center',
             gap: '14px',
           }}
+          onClick={(e) => e.stopPropagation()}
         >
           <div style={{ background: '#F59E0B', color: '#0F172A', fontWeight: 800, fontSize: '11px', padding: '3px 8px', borderRadius: '4px' }}>
             HỎI ĐÁP KHÁN GIẢ
@@ -1069,11 +1228,12 @@ export function SlideShow({
       )}
 
       {/* 2. Main Slide Canvas */}
-      <div className="ppt-slideshow-canvas" ref={stageFit.ref}>
+      <div className="ppt-slideshow-canvas" ref={stageFit.ref} style={isWindowed ? { width: '100%', height: '100%' } : undefined}>
         {outgoingSlide && (
           <div className="ppt-ss-layer" ref={outLayerRef} style={stageLayerStyle}>
             <SlideCanvas
               slide={outgoingSlide}
+              {...deckProps(outgoingSlide, slides.indexOf(outgoingSlide))}
               aspectRatio={aspectRatio}
               zoom={stageFit.zoom}
               selectedElementId={null}
@@ -1086,7 +1246,9 @@ export function SlideShow({
         )}
         <div className="ppt-ss-layer" ref={inLayerRef} style={stageLayerStyle}>
         <SlideCanvas
-          slide={currentSlide}
+          slide={displaySlide}
+          {...deckProps(currentSlide, currentIndex)}
+          presenting
           aspectRatio={aspectRatio}
           zoom={stageFit.zoom}
           selectedElementId={null}
@@ -1185,7 +1347,8 @@ export function SlideShow({
             }}
           >
             <SlideCanvas
-              slide={currentSlide}
+              slide={displaySlide}
+              {...deckProps(currentSlide, currentIndex)}
               aspectRatio={aspectRatio}
               zoom={stageFit.zoom}
               selectedElementId={null}
@@ -1204,7 +1367,7 @@ export function SlideShow({
         <div
           style={{
             position: 'fixed',
-            bottom: '76px',
+            ...(behavior.subtitlePosition === 'top' || behavior.subtitlePosition === 'overlay-top' ? { top: '24px' } : { bottom: '76px' }),
             left: '50%',
             transform: 'translateX(-50%)',
             maxWidth: '850px',
@@ -1438,9 +1601,9 @@ export function SlideShow({
           </div>
           <span style={{ color: '#475569' }}>|</span>
           <div>
-            Tốc độ: <strong style={{ color: coachWpm >= 120 && coachWpm <= 160 ? '#22C55E' : '#F59E0B' }}>{coachWpm} từ/phút</strong>
+            Tốc độ: <strong style={{ color: coachWpm !== null && coachWpm >= 120 && coachWpm <= 160 ? '#22C55E' : '#F59E0B' }}>{coachWpm ?? '–'} từ/phút</strong>
             <span style={{ fontSize: '10px', color: '#94A3B8', marginLeft: '4px' }}>
-              ({coachWpm >= 120 && coachWpm <= 160 ? 'Tốc độ vàng' : coachWpm > 160 ? 'Nói hơi nhanh' : 'Nói hơi chậm'})
+              ({coachWpm === null ? 'Đang đo' : coachWpm >= 120 && coachWpm <= 160 ? 'Tốc độ vàng' : coachWpm > 160 ? 'Nói hơi nhanh' : 'Nói hơi chậm'})
             </span>
           </div>
           <span style={{ color: '#475569' }}>|</span>
@@ -1470,6 +1633,7 @@ export function SlideShow({
             display: 'flex',
             flexDirection: 'column',
           }}
+          onClick={(e) => e.stopPropagation()}
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: '#818CF8' }}>
@@ -1529,6 +1693,7 @@ export function SlideShow({
             padding: '14px',
             color: '#FFFFFF',
           }}
+          onClick={(e) => e.stopPropagation()}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
             <span style={{ fontWeight: 700, fontSize: '13px', color: '#F59E0B', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -1612,7 +1777,10 @@ export function SlideShow({
             justifyContent: 'center',
             zIndex: 9999,
           }}
-          onClick={() => setIsPhoneClickerOpen(false)}
+          onClick={(e) => {
+            e.stopPropagation();
+            setIsPhoneClickerOpen(false);
+          }}
         >
           <div
             style={{
@@ -1678,7 +1846,7 @@ export function SlideShow({
       )}
 
       {/* 10. Sleek Floating Presenter Dock at Bottom */}
-      {showSettings.slideShowToolbar && (
+      {showSettings.slideShowToolbar && keepsShowDock(behavior, touchOnly) && (
       <div className="ppt-slideshow-bar" onClick={(e) => e.stopPropagation()}>
         <button
           className="ppt-ss-btn"

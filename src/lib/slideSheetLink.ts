@@ -135,13 +135,54 @@ export function cellToText(value: SheetCellResult): string {
   return String(value);
 }
 
+export function parseTextNumber(text: string): number | null {
+  const compact = text.replace(/[\s\u00A0\u202F]/g, '');
+  const match = /^([+-]?)(\d[\d.,]*|[.,]\d+)$/.exec(compact);
+  if (!match) return null;
+  const body = match[2];
+  const lastDot = body.lastIndexOf('.');
+  const lastComma = body.lastIndexOf(',');
+  let integer = body;
+  let fraction = '';
+  if (lastDot >= 0 && lastComma >= 0) {
+    const decimalAt = Math.max(lastDot, lastComma);
+    const groupChar = lastDot > lastComma ? ',' : '.';
+    integer = body.slice(0, decimalAt);
+    fraction = body.slice(decimalAt + 1);
+    const groups = integer.split(groupChar);
+    if (groups.some((group) => group === '' || /\D/.test(group)) || groups.slice(1).some((group) => group.length !== 3)) return null;
+    integer = integer.split(groupChar).join('');
+  } else if (lastComma >= 0) {
+    const parts = body.split(',');
+    if (parts.length > 2) {
+      if (parts.slice(1).some((part) => part.length !== 3)) return null;
+      integer = parts.join('');
+    } else if (/^[1-9]\d{0,2},\d{3}$/.test(body)) {
+      integer = parts.join('');
+    } else {
+      integer = parts[0];
+      fraction = parts[1];
+    }
+  } else if (lastDot >= 0) {
+    const parts = body.split('.');
+    if (parts.length > 2) {
+      if (parts.slice(1).some((part) => part.length !== 3)) return null;
+      integer = parts.join('');
+    } else {
+      integer = parts[0];
+      fraction = parts[1];
+    }
+  }
+  const parsed = Number(`${match[1]}${integer || '0'}${fraction ? `.${fraction}` : ''}`);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
 function cellToNumber(value: SheetCellResult, ref: string): number {
   if (value === null) return 0;
   if (typeof value === 'number') return value;
   if (typeof value === 'string') {
-    const normalized = value.replace(/[\s,]/g, '');
-    const parsed = Number(normalized);
-    if (normalized !== '' && Number.isFinite(parsed)) return parsed;
+    const parsed = parseTextNumber(value);
+    if (parsed !== null) return parsed;
   }
   throw new SheetLinkError(`Ô ${ref} chứa "${cellToText(value)}" không phải là số, không thể vẽ biểu đồ.`);
 }

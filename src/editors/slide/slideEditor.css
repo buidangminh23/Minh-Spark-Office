@@ -920,6 +920,12 @@
   cursor: pointer;
 }
 
+.ppt-slideshow-overlay.is-windowed {
+  inset: 5vh 5vw;
+  border-radius: 8px;
+  box-shadow: 0 0 0 100vmax rgba(15, 23, 42, 0.78);
+}
+
 /* Fullscreen Slide Show */
 .ppt-slideshow-overlay {
   position: fixed;

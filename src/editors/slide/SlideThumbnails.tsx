@@ -26,13 +26,14 @@ interface SlideThumbnailsProps {
   aspectRatio: SlideAspect;
   watermark?: CanvasProps['watermark'];
   slideMaster?: CanvasProps['slideMaster'];
+  masters?: Array<CanvasProps['slideMaster']>;
 }
 
 type CanvasProps = ComponentProps<typeof SlideCanvas>;
 
 const noop = () => undefined;
 
-const ThumbPreview = memo(function ThumbPreview({
+export const ThumbPreview = memo(function ThumbPreview({
   slide,
   index,
   aspectRatio,
@@ -107,20 +108,37 @@ export function SlideThumbnails({
   aspectRatio,
   watermark,
   slideMaster,
+  masters,
 }: SlideThumbnailsProps) {
   const draft = useSlideDraftText();
-  const liveSlides = useMemo(() => slides.map((slide) => withDraftText(slide, draft)), [slides, draft]);
+  const liveSlides = useMemo(() => slides.map((slide, index) => (index === activeSlideIndex ? withDraftText(slide, draft) : slide)), [slides, draft, activeSlideIndex]);
   const cardAspect = `${slideBaseWidth(aspectRatio)} / ${SLIDE_BASE_HEIGHT}`;
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!layoutMenuOpen) return;
+    const closeOutside = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setLayoutMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setLayoutMenuOpen(false);
+    };
+    window.addEventListener('pointerdown', closeOutside, true);
+    window.addEventListener('keydown', closeOnEscape);
+    return () => {
+      window.removeEventListener('pointerdown', closeOutside, true);
+      window.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [layoutMenuOpen]);
   const listRef = useRef<HTMLDivElement>(null);
   const { drag, onPointerDown, consumeClick } = useThumbReorder(listRef, onMoveSlide);
   const dropAt = drag && finalSlideIndex(drag.from, drag.insertBefore) !== drag.from ? drag.insertBefore : -1;
 
   return (
-    <aside className="ppt-thumbnails-pane">
+    <aside className="ppt-thumbnails-pane" tabIndex={-1}>
       <div className="ppt-thumb-header">
         <span>Trang chiếu ({slides.length})</span>
-        <div style={{ position: 'relative' }}>
+        <div ref={menuRef} style={{ position: 'relative' }}>
           <button
             className="ppt-add-slide-btn"
             onClick={() => setLayoutMenuOpen(!layoutMenuOpen)}
@@ -204,7 +222,7 @@ export function SlideThumbnails({
               </div>
 
               <div className="ppt-thumb-card" style={{ aspectRatio: cardAspect, background: slide.background.value || '#FFFFFF', opacity: slide.hidden ? 0.6 : 1 }}>
-                <ThumbPreview slide={liveSlides[idx]} index={idx} aspectRatio={aspectRatio} watermark={watermark} slideMaster={slideMaster} />
+                <ThumbPreview slide={liveSlides[idx]} index={idx} aspectRatio={aspectRatio} watermark={watermark} slideMaster={masters ? masters[idx] : slideMaster} />
 
                 {/* Hover action buttons */}
                 <div className="ppt-thumb-actions" onClick={(e) => e.stopPropagation()}>

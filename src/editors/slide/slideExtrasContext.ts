@@ -66,6 +66,7 @@ export interface SlideExtrasApi {
   addElement: (el: SlideElement) => void;
   addElements: (els: SlideElement[]) => void;
   commit: (updater: (current: PresentationData) => PresentationData) => void;
+  commitQuietly: (updater: (current: PresentationData) => PresentationData) => void;
   selectElements: (ids: string[], primary?: string | null) => void;
   goToSlide: (index: number) => void;
   cut: () => void;
