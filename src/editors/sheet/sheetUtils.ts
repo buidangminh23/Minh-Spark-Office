@@ -163,7 +163,7 @@ export const parseA1Range = (input: string): ParsedA1Range | null => {
 };
 
 const VI_DIGITS = ['không', 'một', 'hai', 'ba', 'bốn', 'năm', 'sáu', 'bảy', 'tám', 'chín'];
-const VI_SCALES = ['', 'nghìn', 'triệu', 'tỷ', 'nghìn tỷ', 'triệu tỷ'];
+const VI_SCALES = ['', 'nghìn', 'triệu'];
 
 const readThreeDigitsVi = (num: number, showZeroHundred: boolean): string => {
   const hundreds = Math.floor(num / 100);
@@ -200,19 +200,15 @@ export const readVietnameseMoneyWords = (amount: number): string => {
   const rounded = Math.round(amount);
   if (rounded === 0) return 'Không đồng chẵn';
   const isNegative = rounded < 0;
-  let remaining = Math.abs(rounded);
   const groups: number[] = [];
-  while (remaining > 0) {
-    groups.push(remaining % 1000);
-    remaining = Math.floor(remaining / 1000);
-  }
+  for (let remaining = BigInt(Math.abs(rounded).toLocaleString('en-US', { useGrouping: false })); remaining > 0n; remaining /= 1000n) groups.push(Number(remaining % 1000n));
   const chunks: string[] = [];
   for (let idx = groups.length - 1; idx >= 0; idx--) {
     const val = groups[idx];
     if (val === 0) continue;
     const hasHigherNonZero = idx < groups.length - 1;
     const text = readThreeDigitsVi(val, hasHigherNonZero);
-    const scale = VI_SCALES[idx] ?? '';
+    const scale = `${VI_SCALES[idx % 3]}${' tỷ'.repeat(Math.floor(idx / 3))}`.trim();
     chunks.push(scale ? `${text} ${scale}` : text);
   }
   const joined = `${isNegative ? 'Âm ' : ''}${chunks.join(' ')} đồng chẵn`.replace(/\s+/g, ' ').trim();
@@ -488,7 +484,7 @@ export const extractChartDataset = (
     };
   }
 
-  const colCount = Math.max(...nonEmptyRows.map((r) => r.length));
+  const colCount = nonEmptyRows.reduce((widest, r) => Math.max(widest, r.length), 0);
   if (colCount === 1) {
     const firstNum = coerceNumeric(nonEmptyRows[0][0]);
     const hasHeader = firstNum === null && nonEmptyRows.length > 1;
@@ -836,7 +832,7 @@ export const extractTableRecords = (rawGrid: unknown[][]): { headers: string[]; 
       break;
     }
   }
-  const colCount = Math.max(...nonEmpty.slice(headerIdx).map((r) => r.length));
+  const colCount = nonEmpty.slice(headerIdx).reduce((widest, r) => Math.max(widest, r.length), 0);
   const headers: string[] = [];
   for (let c = 0; c < colCount; c++) {
     const raw = String(nonEmpty[headerIdx]?.[c] ?? '').trim();
@@ -853,8 +849,8 @@ const computeAgg = (nums: number[], countAll: number, aggFn: PivotAggFn): number
   if (nums.length === 0) return 0;
   if (aggFn === 'SUM') return nums.reduce((a, b) => a + b, 0);
   if (aggFn === 'AVERAGE') return nums.reduce((a, b) => a + b, 0) / nums.length;
-  if (aggFn === 'MAX') return Math.max(...nums);
-  return Math.min(...nums);
+  if (aggFn === 'MAX') return nums.reduce((best, value) => (value > best ? value : best));
+  return nums.reduce((best, value) => (value < best ? value : best));
 };
 
 export const buildPivotSheetData = (
@@ -954,11 +950,13 @@ export const buildPivotSheetData = (
       const b = buckets.get(`${rk}|||${ck}`) ?? { nums: [], count: 0 };
       const val = computeAgg(b.nums, b.count, aggFn);
       rowCells[cIdx + 1] = { v: Math.round(val * 100) / 100, t: 2, s: isStripe ? 'pvStripeNum' : 'pvNum' };
-      rowBucket.nums.push(...b.nums);
+      for (const num of b.nums) {
+        rowBucket.nums.push(num);
+        allNumsByCol[cIdx].nums.push(num);
+        grandBucket.nums.push(num);
+      }
       rowBucket.count += b.count;
-      allNumsByCol[cIdx].nums.push(...b.nums);
       allNumsByCol[cIdx].count += b.count;
-      grandBucket.nums.push(...b.nums);
       grandBucket.count += b.count;
     });
 
@@ -1020,7 +1018,7 @@ export const analyzeSheetData = (
   let duplicateRowCount = 0;
 
   const rowCount = rawGrid.length;
-  const colCount = Math.max(0, ...rawGrid.map((r) => r.length));
+  const colCount = rawGrid.reduce((widest, r) => Math.max(widest, r.length), 0);
 
   for (let r = 0; r < rowCount; r++) {
     const rowVals = rawGrid[r] ?? [];
@@ -1082,8 +1080,8 @@ export const analyzeSheetData = (
     });
     if (nums.length >= 2) {
       const colSum = nums.reduce((acc, item) => acc + item.value, 0);
-      const colMin = Math.min(...nums.map((i) => i.value));
-      const colMax = Math.max(...nums.map((i) => i.value));
+      const colMin = nums.reduce((best, item) => (item.value < best ? item.value : best), Infinity);
+      const colMax = nums.reduce((best, item) => (item.value > best ? item.value : best), -Infinity);
       const topItem = nums.reduce((best, cur) => (cur.value > best.value ? cur : best), nums[0]);
       columnSummaries.push({
         colIndex: startCol + c,

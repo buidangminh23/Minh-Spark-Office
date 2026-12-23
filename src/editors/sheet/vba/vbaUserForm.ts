@@ -1,11 +1,12 @@
 import type { VbaFormControlDef, VbaFormControlType, VbaUserFormDef } from '../../../lib/vbaForms';
 import { Box, type VbaWait } from './vbaInterpreter';
-import { VbaArray, VbaError, VbaObject, arg, isMissing, noArgs, scalar, toBool, toInteger, toNumber, toStr, type VbaArgs, type VbaValue } from './vbaRuntime';
+import { VbaArray, VbaError, VbaObject, VbaSuspend, arg, isMissing, noArgs, scalar, toBool, toInteger, toNumber, toStr, type VbaArgs, type VbaValue } from './vbaRuntime';
 
 export interface UserFormCallbacks {
   hasHandler(module: string, proc: string): boolean;
   fire(module: string, proc: string, args: Array<VbaValue | Box>): Promise<unknown>;
   wait(promise: VbaWait): void;
+  settle?(): void;
   resetModule(module: string): void;
   readRange?(address: string): VbaValue[][];
   report?(error: unknown): void;
@@ -184,7 +185,14 @@ export class FormControl extends VbaObject {
     this.passwordChar = def.passwordChar ?? '';
     this.multiLine = !!def.multiLine;
     this.rowSource = def.rowSource ?? '';
-    if (def.type === 'scrollbar' || def.type === 'spinbutton') this.max = 100;
+    this.min = def.min ?? 0;
+    this.max = def.max ?? (def.type === 'scrollbar' ? 32767 : 100);
+    this.smallChange = def.smallChange ?? 1;
+    this.largeChange = def.largeChange ?? 1;
+    this.maxLength = def.maxLength ?? 0;
+    this.columnCount = Math.max(1, def.columnCount ?? 1);
+    this.boundColumn = def.boundColumn ?? 1;
+    this.multiSelect = def.multiSelect ?? 0;
   }
 
   get isList(): boolean {
@@ -196,6 +204,7 @@ export class FormControl extends VbaObject {
   }
 
   private columnValue(row: number, column: number): VbaValue {
+    if (column < 0) return row;
     const values = this.rows[row];
     if (!values) throw new VbaError(381, `Không có dòng ${row} trong danh sách`);
     const value = values[column];
@@ -230,7 +239,7 @@ export class FormControl extends VbaObject {
       return;
     }
     if (this.type === 'spinbutton' || this.type === 'scrollbar') {
-      const next = Math.min(this.max, Math.max(this.min, toInteger(value ?? 0)));
+      const next = Math.min(Math.max(this.min, this.max), Math.max(Math.min(this.min, this.max), toInteger(value ?? 0)));
       if (next === this.number) return;
       this.number = next;
       this.form.session.touch();
@@ -240,6 +249,10 @@ export class FormControl extends VbaObject {
     const text = value === null || value === undefined ? '' : toStr(value);
     if (this.isList) {
       const column = this.type === 'listbox' ? this.boundColumn - 1 : 0;
+      if (column < 0) {
+        this.setListIndex(toInteger(value ?? -1), fromUser);
+        return;
+      }
       const index = this.rows.findIndex((row) => (row[column] ?? '') === text);
       this.setListIndex(index, fromUser, text);
       return;
@@ -325,6 +338,7 @@ export class FormControl extends VbaObject {
       this.rows = read(this.rowSource).map((row) => row.map((cell) => (cell === undefined || cell === null ? '' : toStr(cell))));
       this.selected = this.rows.map(() => false);
     } catch (error) {
+      if (error instanceof VbaSuspend) throw error;
       this.form.session.callbacks.report?.(error);
     }
   }
@@ -365,9 +379,9 @@ export class FormControl extends VbaObject {
       case 'controltiptext':
         return this.tip;
       case 'forecolor':
-        return this.foreColor ?? 0;
+        return (this.foreColor ?? 0) | 0;
       case 'backcolor':
-        return this.backColor ?? 0xffffff;
+        return (this.backColor ?? 0xffffff) | 0;
       case 'font':
         return new FontObject(this);
       case 'parent':
@@ -712,6 +726,7 @@ export class UserFormInstance extends VbaObject {
 
   unload(query = true) {
     if (!this.loaded) return;
+    if (query) this.session.callbacks.settle?.();
     if (query && this.session.callbacks.hasHandler(this.name, 'UserForm_QueryClose')) {
       const cancel = new Box(0, 'integer');
       this.session.fireSync(this.name, 'UserForm_QueryClose', [cancel, CLOSE_MODE_CODE]);
@@ -730,6 +745,7 @@ export class UserFormInstance extends VbaObject {
   get(name: string, args: VbaArgs): VbaValue {
     switch (name) {
       case 'show': {
+        this.session.callbacks.settle?.();
         const style = args.values.length && !isMissing(args.values[0]) ? toInteger(args.values[0]) : 1;
         this.show(style !== VB_MODELESS);
         return undefined;
@@ -758,7 +774,7 @@ export class UserFormInstance extends VbaObject {
       case 'visible':
         return this.visible;
       case 'backcolor':
-        return this.backColor ?? 0x8000000f;
+        return (this.backColor ?? 0x8000000f) | 0;
       case 'startupposition':
         return this.def.startUpPosition ?? 1;
       case 'controls':
@@ -843,6 +859,7 @@ export class UserFormSession {
     if (existing) return existing;
     const def = this.defs.get(key);
     if (!def) return null;
+    this.callbacks.settle?.();
     const created = new UserFormInstance(this, def);
     this.instances.set(key, created);
     this.fireSync(def.name, 'UserForm_Initialize', []);

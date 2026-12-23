@@ -17,8 +17,9 @@ import {
 import { ProDialog } from './SheetProModals';
 import { VietQrPanel } from '../../components/VietQrPanel';
 import type { VietQrCard } from '../../lib/vietQrCard';
+import { columnLetter } from '../../lib/sheetDiff';
+import { cleanTitleCase, createReconciler, dedupKey, matchPercent, quoteSqlColumn, reconcileStatus, splitColumn } from './biz/bizHelpers';
 import {
-  fuzzyMatch,
   runSheetSql,
   type SheetSqlResult,
 } from '../../lib/vietnamUtils';
@@ -92,21 +93,17 @@ export function DataCleaningModal({
     const seen = new Set<string>();
     let dupCount = 0;
     rows.forEach((r) => {
-      const key = headers
-        .map((_, i) => (selectedCols[i] ? String(r[i] ?? '') : ''))
-        .join('|#|');
+      const key = dedupKey(r, selectedCols);
       if (seen.has(key)) dupCount++;
       else seen.add(key);
     });
     return { dupCount, uniqueCount: rows.length - dupCount };
-  }, [headers, rows, selectedCols]);
+  }, [rows, selectedCols]);
 
   const handleApplyDedup = () => {
     const seen = new Set<string>();
     const newRows = rows.filter((r) => {
-      const key = headers
-        .map((_, i) => (selectedCols[i] ? String(r[i] ?? '') : ''))
-        .join('|#|');
+      const key = dedupKey(r, selectedCols);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -115,11 +112,6 @@ export function DataCleaningModal({
   };
 
   const handleApplyNormalize = () => {
-    const toTitle = (s: string) =>
-      s
-        .toLowerCase()
-        .replace(/(?:^|\s)\S/g, (a) => a.toUpperCase());
-
     const removeAcc = (s: string) =>
       s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D');
 
@@ -130,7 +122,7 @@ export function DataCleaningModal({
         if (trimSpaces) s = s.trim().replace(/\s+/g, ' ');
         if (caseMode === 'upper') s = s.toUpperCase();
         else if (caseMode === 'lower') s = s.toLowerCase();
-        else if (caseMode === 'title') s = toTitle(s);
+        else if (caseMode === 'title') s = cleanTitleCase(s);
         if (stripAccents) s = removeAcc(s);
         return s;
       })
@@ -138,39 +130,13 @@ export function DataCleaningModal({
     onApplyCleaned(headers, newRows, headers.map((_, i) => i));
   };
 
+  const splitResult = useMemo(
+    () => (activeTab === 'split' ? splitColumn(headers, rows, splitColIdx, delimiter === 'custom' ? customDelim : delimiter) : null),
+    [activeTab, headers, rows, splitColIdx, delimiter, customDelim]
+  );
+
   const handleApplySplit = () => {
-    const sep = delimiter === 'custom' ? customDelim : delimiter;
-    if (!sep) return;
-
-    let maxParts = 1;
-    const splitRows = rows.map((r) => {
-      const raw = String(r[splitColIdx] ?? '');
-      const parts = raw.split(sep).map((p) => p.trim());
-      if (parts.length > maxParts) maxParts = parts.length;
-      return { r, parts };
-    });
-
-    const newHeaders = [...headers];
-    const baseColName = headers[splitColIdx] ?? 'Col';
-    const insertHeaders: string[] = [];
-    for (let i = 1; i <= maxParts; i++) {
-      insertHeaders.push(`${baseColName}_${i}`);
-    }
-    newHeaders.splice(splitColIdx, 1, ...insertHeaders);
-
-    const newRows = splitRows.map(({ r, parts }) => {
-      const copy = [...r];
-      const filledParts = Array.from({ length: maxParts }, (_, i) => parts[i] ?? '');
-      copy.splice(splitColIdx, 1, ...filledParts);
-      return copy;
-    });
-
-    const sources = [
-      ...headers.slice(0, splitColIdx).map((_, i) => i),
-      ...insertHeaders.map(() => -1),
-      ...headers.slice(splitColIdx + 1).map((_, i) => splitColIdx + 1 + i),
-    ];
-    onApplyCleaned(newHeaders, newRows, sources);
+    if (splitResult) onApplyCleaned(splitResult.headers, splitResult.rows, splitResult.sources);
   };
 
   return (
@@ -195,7 +161,7 @@ export function DataCleaningModal({
             </button>
           )}
           {activeTab === 'split' && (
-            <button className="btn btn-primary" onClick={handleApplySplit}>
+            <button className="btn btn-primary" onClick={handleApplySplit} disabled={!splitResult} title={splitResult ? undefined : 'Cột này không có ô nào chứa ký tự phân cách'}>
               Tách thành các cột
             </button>
           )}
@@ -283,7 +249,7 @@ export function DataCleaningModal({
 
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
             <input type="checkbox" checked={stripAccents} onChange={(e) => setStripAccents(e.target.checked)} />
-            <span>Chuyển tiếng Việt có dấu thành không dấu (Ví dụ: "Hà Nội" $\rightarrow$ "Ha Noi")</span>
+            <span>Chuyển tiếng Việt có dấu thành không dấu (Ví dụ: "Hà Nội" → "Ha Noi")</span>
           </label>
         </div>
       )}
@@ -355,38 +321,11 @@ export function FuzzyReconcileModal({
   const [colB, setColB] = useState(headers.length > 1 ? 1 : 0);
   const [threshold, setThreshold] = useState(70);
 
-  const reconcileResults = useMemo(() => {
-    if (colA === colB || !rows.length) return [];
-    const threshFrac = threshold / 100;
-    const listB = rows.map((r, idx) => ({ idx, val: String(r[colB] ?? '') })).filter((x) => x.val.trim());
-
-    return rows.map((r) => {
-      const valA = String(r[colA] ?? '').trim();
-      if (!valA) return { valA: '(Trống)', bestMatch: '', score: 0, status: 'missing' as const };
-
-      let bestScore = 0;
-      let bestVal = '';
-
-      for (const item of listB) {
-        const s = fuzzyMatch(valA, item.val);
-        if (s > bestScore) {
-          bestScore = s;
-          bestVal = item.val;
-        }
-      }
-
-      let status: 'exact' | 'partial' | 'missing' = 'missing';
-      if (bestScore >= 0.98) status = 'exact';
-      else if (bestScore >= threshFrac) status = 'partial';
-
-      return {
-        valA,
-        bestMatch: bestVal,
-        score: Math.round(bestScore * 100),
-        status,
-      };
-    });
-  }, [rows, colA, colB, threshold]);
+  const matches = useMemo(() => (colA === colB ? [] : createReconciler(rows, colA, colB)), [rows, colA, colB]);
+  const reconcileResults = useMemo(
+    () => matches.map((row) => ({ valA: row.valA || '(Trống)', bestMatch: row.bestMatch, score: matchPercent(row.score), status: reconcileStatus(row.score, threshold) })),
+    [matches, threshold]
+  );
 
   return (
     <ProDialog
@@ -486,7 +425,7 @@ export function SheetSqlModal({
   onExportQueryResults: (resHeaders: string[], resRows: (string | number | boolean | null)[][]) => void;
   onClose: () => void;
 }) {
-  const [query, setQuery] = useState(`SELECT * WHERE "${headers[0] ?? 'Col'}" IS NOT NULL LIMIT 20`);
+  const [query, setQuery] = useState(`SELECT * WHERE ${quoteSqlColumn(headers[0] ?? 'Col')} IS NOT NULL LIMIT 20`);
   const [result, setResult] = useState<SheetSqlResult | null>(null);
 
   const handleRun = () => {
@@ -497,7 +436,6 @@ export function SheetSqlModal({
   const handleExport = () => {
     if (!result || result.error || !result.rows.length) return;
     onExportQueryResults(result.headers, result.rows);
-    onClose();
   };
 
   return (
@@ -1364,7 +1302,6 @@ export function TableSlicerModal({
 
   const handleApply = () => {
     onApplyFilter(selectedCol, Array.from(selectedValues));
-    onClose();
   };
 
   return (
@@ -1405,7 +1342,7 @@ export function TableSlicerModal({
           >
             {headers.map((h, i) => (
               <option key={i} value={i}>
-                Cột {String.fromCharCode(65 + i)}: {h}
+                Cột {columnLetter(i)}: {h}
               </option>
             ))}
           </select>

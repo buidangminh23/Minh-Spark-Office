@@ -1,3 +1,5 @@
+import { numfmt } from '@univerjs/core';
+import { detachSheet, type SheetSpills } from './detachSheet';
 import type { CellValue, ImportTruncation, SheetData, WorkbookData } from './sheetTypes';
 import { columnLetter, emptySheet, emptyWorkbook, uid } from './workbookBasics';
 import { DEFAULT_SHEET_FONT_FAMILY, EXCEL_EPOCH, MAX_IMPORT_COLS, MAX_IMPORT_ROWS, resolveCellStyle, safeCssColor } from './xlsxShared';
@@ -117,7 +119,7 @@ export const formatSerialDateTime = (serial: number, pattern: string): string =>
   const fraction = totalUnits - totalSeconds * precision;
   const days = Math.floor(totalSeconds / 86400);
   const secondsOfDay = totalSeconds - days * 86400;
-  const date = new Date(EXCEL_EPOCH + days * 86400000);
+  const date = new Date(EXCEL_EPOCH + (days < 60 ? days + 1 : days) * 86400000);
   if (Number.isNaN(date.getTime())) return String(serial);
   const hour = Math.floor(secondsOfDay / 3600);
   const minute = Math.floor((secondsOfDay % 3600) / 60);
@@ -162,31 +164,12 @@ export const formatSerialDateTime = (serial: number, pattern: string): string =>
 
 export const formatCellDisplay = (workbook: WorkbookData | undefined, cell?: CellValue): string => {
   if (!cell) return '';
-  if (cell.p?.body?.dataStream) return cell.p.body.dataStream.replace(/\r\n$/, '');
+  if (cell.p?.body?.dataStream) return cell.p.body.dataStream.replace(/\r\n$/, '').replace(/\r/g, '\n');
   if (cell.v === undefined || cell.v === null) return '';
   const style = workbook ? resolveStyle(workbook, cell.s) : typeof cell.s === 'object' && cell.s ? cell.s : undefined;
   const pattern = style?.n?.pattern ?? '';
-  if (typeof cell.v === 'number' && Number.isFinite(cell.v) && pattern && pattern !== '@') {
-    if (pattern.includes('%')) {
-      const decMatch = /0\.(0+)%/.exec(pattern);
-      const decimals = decMatch ? decMatch[1].length : 0;
-      return `${(cell.v * 100).toFixed(decimals)}%`;
-    }
-    if (isDateTimePattern(pattern)) return formatSerialDateTime(cell.v, pattern);
-    const decMatch = /0\.(0+)/.exec(pattern);
-    const decimals = decMatch ? decMatch[1].length : 0;
-    const useGrouping = pattern.includes(',');
-    const formatted = cell.v.toLocaleString('en-US', {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
-      useGrouping,
-    });
-    if (pattern.includes('₫')) return `${formatted} ₫`;
-    if (pattern.includes('$')) return `$${formatted}`;
-    if (pattern.includes('€')) return `€${formatted}`;
-    return formatted;
-  }
   if (cell.t === 3) return cell.v ? 'TRUE' : 'FALSE';
+  if (typeof cell.v === 'number' && Number.isFinite(cell.v)) return numfmt.format(pattern && pattern !== '@' ? pattern : 'General', cell.v, { locale: 'vi', throws: false });
   return String(cell.v);
 };
 
@@ -234,7 +217,7 @@ const formatDelimitedCell = (workbook: WorkbookData | undefined, cell?: CellValu
   const style = workbook ? resolveStyle(workbook, cell.s) : typeof cell.s === 'object' && cell.s ? cell.s : undefined;
   const pattern = style?.n?.pattern ?? '';
   if (pattern === '@') return formatCellDisplay(workbook, cell);
-  if (pattern.includes('%')) return `${Number((cell.v * 100).toPrecision(15))}%`;
+  if (firstSection(pattern).replace(/"[^"]*"|\\./g, '').includes('%')) return `${Number((cell.v * 100).toPrecision(15))}%`;
   if (pattern && isDateTimePattern(pattern)) return formatSerialDateTime(cell.v, pattern);
   return String(cell.v);
 };
@@ -284,13 +267,17 @@ export function exportSheetToJson(sheet: SheetData, workbook?: WorkbookData): Bl
     }
   }
   const headers: string[] = [];
+  const usedHeaders = new Set<string>();
   for (let c = 0; c <= maxCol; c++) {
-    const rawHeader = formatCellDisplay(workbook, sheet.cellData[headerRow]?.[c]).trim();
-    headers.push(rawHeader || columnLetter(c));
+    const base = formatCellDisplay(workbook, sheet.cellData[headerRow]?.[c]).trim() || columnLetter(c);
+    let header = base;
+    for (let count = 2; usedHeaders.has(header); count++) header = `${base} (${count})`;
+    usedHeaders.add(header);
+    headers.push(header);
   }
   const records: Record<string, string | number | boolean | null>[] = [];
   for (let r = headerRow + 1; r <= maxRow; r++) {
-    const rowObj: Record<string, string | number | boolean | null> = {};
+    const rowObj: Record<string, string | number | boolean | null> = Object.create(null);
     let hasContent = false;
     for (let c = 0; c <= maxCol; c++) {
       const cell = sheet.cellData[r]?.[c];
@@ -303,17 +290,8 @@ export function exportSheetToJson(sheet: SheetData, workbook?: WorkbookData): Bl
   return new Blob([JSON.stringify(records, null, 2)], { type: 'application/json;charset=utf-8' });
 }
 
-export async function exportSingleSheetToXlsx(workbook: WorkbookData, sheetId: string): Promise<Blob> {
-  const target = workbook.sheets[sheetId];
-  if (!target) return exportWorkbookToXlsx(workbook);
-  const single: WorkbookData = {
-    ...workbook,
-    id: uid('wb'),
-    name: target.name,
-    sheetOrder: [sheetId],
-    sheets: { [sheetId]: target },
-  };
-  return exportWorkbookToXlsx(single);
+export async function exportSingleSheetToXlsx(workbook: WorkbookData, sheetId: string, spills?: SheetSpills): Promise<Blob> {
+  return exportWorkbookToXlsx(workbook.sheets[sheetId] ? detachSheet(workbook, sheetId, spills) : workbook);
 }
 
 const decodeCellAddress = (address: string) => {
@@ -354,6 +332,32 @@ export type StyledHtmlOptions = {
   showHeadings?: boolean;
 };
 
+type VisibleMerge = { r: number; c: number; rowSpan: number; colSpan: number; er: number; ec: number };
+
+function visibleMerges(sheet: SheetData, bounds: { startRow: number; endRow: number; startCol: number; endCol: number }) {
+  const shown = (from: number, to: number, hidden: (index: number) => unknown) => {
+    const list: number[] = [];
+    for (let index = from; index <= to; index++) if (!hidden(index)) list.push(index);
+    return list;
+  };
+  const masters = new Map<string, VisibleMerge>();
+  const covered = new Set<string>();
+  for (const m of sheet.mergeData ?? []) {
+    const r = Math.max(m.startRow, bounds.startRow);
+    const c = Math.max(m.startColumn, bounds.startCol);
+    const er = Math.min(m.endRow, bounds.endRow);
+    const ec = Math.min(m.endColumn, bounds.endCol);
+    const rows = shown(r, er, (row) => sheet.rowData?.[row]?.hd);
+    const columns = shown(c, ec, (column) => sheet.columnData?.[column]?.hd);
+    if (!rows.length || !columns.length) continue;
+    for (const row of rows) for (const column of columns) covered.add(`${row}:${column}`);
+    const master = `${rows[0]}:${columns[0]}`;
+    covered.delete(master);
+    masters.set(master, { r, c, rowSpan: rows.length, colSpan: columns.length, er, ec });
+  }
+  return { masters, covered };
+}
+
 const HEADING_CELL_CSS = 'padding:2px 6px;background:#f1f5f9;color:#475569;font:600 9pt Arial,sans-serif;text-align:center;border:1px solid #cbd5e1';
 
 const columnLetters = (index: number) => {
@@ -388,21 +392,7 @@ export function exportSheetToStyledHtml(workbook: WorkbookData, sheet: SheetData
   const endCol = area ? area.endCol : Math.max(detected.maxCol, 0);
   const showGrid = options.showGridlines ?? sheet.showGridlines !== 0;
 
-  const mergeMaster = new Map<string, { rowSpan: number; colSpan: number }>();
-  const mergeCovered = new Set<string>();
-  for (const m of sheet.mergeData ?? []) {
-    if (m.endRow < startRow || m.startRow > endRow || m.endColumn < startCol || m.startColumn > endCol) continue;
-    const sr = Math.max(m.startRow, startRow);
-    const er = Math.min(m.endRow, endRow);
-    const sc = Math.max(m.startColumn, startCol);
-    const ec = Math.min(m.endColumn, endCol);
-    mergeMaster.set(`${sr}:${sc}`, { rowSpan: er - sr + 1, colSpan: ec - sc + 1 });
-    for (let r = sr; r <= er; r++) {
-      for (let c = sc; c <= ec; c++) {
-        if (r !== sr || c !== sc) mergeCovered.add(`${r}:${c}`);
-      }
-    }
-  }
+  const { masters: mergeMaster, covered: mergeCovered } = visibleMerges(sheet, { startRow, endRow, startCol, endCol });
 
   const colGroup: string[] = [];
   if (options.showHeadings) colGroup.push('<col style="width:40px" />');
@@ -430,7 +420,7 @@ export function exportSheetToStyledHtml(workbook: WorkbookData, sheet: SheetData
       const key = `${r}:${c}`;
       if (mergeCovered.has(key)) continue;
       const span = mergeMaster.get(key);
-      const cell = sheet.cellData?.[r]?.[c];
+      const cell = sheet.cellData?.[span?.r ?? r]?.[span?.c ?? c];
       const style = resolveStyle(workbook, cell?.s);
       const css: string[] = [];
       css.push(`padding:6px 10px`);
@@ -554,19 +544,7 @@ export async function renderSheetToPngBlob(
   const rowOffsets: number[] = [pad + headerBarHeight];
   for (let r = 0; r <= endRow; r++) rowOffsets.push(rowOffsets[r] + rowHeights[r]);
 
-  const mergeMaster = new Map<string, { er: number; ec: number }>();
-  const mergeCovered = new Set<string>();
-  for (const m of sheet.mergeData ?? []) {
-    if (m.startRow > endRow || m.startColumn > endCol) continue;
-    const er = Math.min(m.endRow, endRow);
-    const ec = Math.min(m.endColumn, endCol);
-    mergeMaster.set(`${m.startRow}:${m.startColumn}`, { er, ec });
-    for (let r = m.startRow; r <= er; r++) {
-      for (let c = m.startColumn; c <= ec; c++) {
-        if (r !== m.startRow || c !== m.startColumn) mergeCovered.add(`${r}:${c}`);
-      }
-    }
-  }
+  const { masters: mergeMaster, covered: mergeCovered } = visibleMerges(sheet, { startRow: 0, endRow, startCol: 0, endCol });
 
   const showGrid = options.showGridlines ?? sheet.showGridlines !== 0;
 
@@ -582,7 +560,7 @@ export async function renderSheetToPngBlob(
       const w = colOffsets[(span ? span.ec : c) + 1] - x;
       const h = rowOffsets[(span ? span.er : r) + 1] - y;
       if (w <= 0 || h <= 0) continue;
-      const cell = sheet.cellData?.[r]?.[c];
+      const cell = sheet.cellData?.[span?.r ?? r]?.[span?.c ?? c];
       const style = resolveStyle(workbook, cell?.s);
 
       if (style?.bg?.rgb) {

@@ -303,7 +303,7 @@ const MIN_TRIANGULATION_PRECISION = 3;
 
 const roundTo = (value: number, decimals: number) => {
   const factor = 10 ** decimals;
-  return Math.round((value + Number.EPSILON * Math.sign(value)) * factor) / factor;
+  return (Math.sign(value) * Math.round(Number((Math.abs(value) * factor).toPrecision(15)))) / factor;
 };
 
 export function euroConvert(amount: number, source: string, target: string, fullPrecision: boolean, triangulationPrecision: number | null): number | null {

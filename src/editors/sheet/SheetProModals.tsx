@@ -38,6 +38,10 @@ import {
 } from './sheetPro';
 import ComboBox from '../../components/ComboBox';
 import { SHEET_FONT_SIZES } from '../../lib/fontSizeStep';
+import { columnLetter } from '../../lib/sheetDiff';
+import { DialogBackdrop } from './SheetDialogBackdrop';
+import { effectiveSubtotalColumns, parseClamped } from './sheetDialogHelpers';
+import { parseUserNumber } from './sheetUiHelpers';
 
 export function ProDialog({
   title,
@@ -55,7 +59,7 @@ export function ProDialog({
   actions: ReactNode;
 }) {
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog pro-dialog" role="dialog" aria-modal="true" aria-label={title} style={{ width }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -65,13 +69,14 @@ export function ProDialog({
         <div className="pro-dialog-body">{children}</div>
         <div className="dialog-actions">{actions}</div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
 const COMPACT_SWATCHES = ['#000000', '#334155', '#94a3b8', '#ffffff', '#dc2626', '#ea580c', '#ca8a04', '#16a34a', '#107c41', '#0284c7', '#2563eb', '#7c3aed', '#fee2e2', '#fef9c3', '#dcfce7', '#dbeafe'];
 
-function SwatchRow({ value, onPick, allowNone, compact }: { value: string; onPick: (c: string) => void; allowNone?: boolean; compact?: boolean }) {
+function SwatchRow({ value: rawValue, onPick, allowNone, compact }: { value: string; onPick: (c: string) => void; allowNone?: boolean; compact?: boolean }) {
+  const value = rawValue === 'none' ? '' : rawValue;
   return (
     <div className="pro-swatches">
       {allowNone && (
@@ -94,9 +99,33 @@ function SwatchRow({ value, onPick, allowNone, compact }: { value: string; onPic
   );
 }
 
+function ClampedNumberInput({ value, min, max, integer, onCommit }: { value: number; min: number; max: number; integer?: boolean; onCommit: (next: number) => void }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const normalize = (n: number) => (integer ? Math.round(n) : n);
+  return (
+    <input
+      className="text-field"
+      type="number"
+      min={min}
+      max={max}
+      value={draft ?? value}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        const n = parseUserNumber(e.target.value, Number.NaN);
+        if (Number.isFinite(n) && n >= min && n <= max) onCommit(normalize(n));
+      }}
+      onBlur={(e) => {
+        const n = parseClamped(e.target.value, min, max);
+        if (n !== null) onCommit(normalize(n));
+        setDraft(null);
+      }}
+    />
+  );
+}
+
 export interface FormatCellsState {
   numberFormat: string;
-  hAlign: 'left' | 'center' | 'normal';
+  hAlign: 'general' | 'left' | 'center' | 'normal';
   vAlign: 'top' | 'middle' | 'bottom';
   wrap: boolean;
   rotation: number;
@@ -210,6 +239,7 @@ export function FormatCellsModal({
           <label className="field">
             <span className="field-label">Căn ngang</span>
             <select className="text-field" value={st.hAlign} onChange={(e) => set('hAlign', e.target.value as FormatCellsState['hAlign'])}>
+              <option value="general">Chung</option>
               <option value="left">Trái</option>
               <option value="center">Giữa</option>
               <option value="normal">Phải</option>
@@ -334,7 +364,7 @@ export function CustomSortModal({
 }) {
   const [hasHeader, setHasHeader] = useState(true);
   const [levels, setLevels] = useState<SortLevel[]>([{ column: 0, ascending: true }]);
-  const label = (i: number) => (hasHeader ? headers[i] || `Cột ${i + 1}` : `Cột ${String.fromCharCode(65 + (i % 26))}`);
+  const label = (i: number) => (hasHeader ? headers[i] || `Cột ${i + 1}` : `Cột ${columnLetter(i)}`);
   const update = (idx: number, patch: Partial<SortLevel>) => setLevels((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
   return (
     <ProDialog
@@ -396,6 +426,7 @@ export function SubtotalModal({
   const [groupCol, setGroupCol] = useState(0);
   const [fn, setFn] = useState<SubtotalFn>('SUM');
   const [valueCols, setValueCols] = useState<number[]>(numericColumns.filter((c) => c !== 0));
+  const appliedCols = effectiveSubtotalColumns(groupCol, valueCols);
   const toggle = (c: number) => setValueCols((prev) => (prev.includes(c) ? prev.filter((x) => x !== c) : [...prev, c].sort((a, b) => a - b)));
   return (
     <ProDialog
@@ -405,7 +436,7 @@ export function SubtotalModal({
       actions={
         <>
           <button className="btn" onClick={onClose}>Hủy</button>
-          <button className="btn btn-sheet" disabled={!valueCols.length} onClick={() => onApply(groupCol, fn, valueCols)}>
+          <button className="btn btn-sheet" disabled={!appliedCols.length} onClick={() => onApply(groupCol, fn, appliedCols)}>
             <Sigma size={15} /> <span>Tạo tổng phụ</span>
           </button>
         </>
@@ -535,6 +566,8 @@ export function DataTableModal({
     setRunning(true);
     try {
       setMsg(await onRun(inputCell.trim(), outputCell.trim(), values));
+    } catch {
+      setMsg('Không chạy được bảng dữ liệu. Hãy kiểm tra lại địa chỉ ô.');
     } finally {
       setRunning(false);
     }
@@ -676,11 +709,11 @@ export function ShapeInsertModal({
           <div className="pro-grid-2">
             <label className="field">
               <span className="field-label">Rộng (px)</span>
-              <input className="text-field" type="number" min={40} max={900} value={spec.width} onChange={(e) => set('width', Math.max(40, Math.min(900, Number(e.target.value) || 40)))} />
+              <ClampedNumberInput value={spec.width} min={40} max={900} integer onCommit={(next) => set('width', next)} />
             </label>
             <label className="field">
               <span className="field-label">Cao (px)</span>
-              <input className="text-field" type="number" min={30} max={700} value={spec.height} onChange={(e) => set('height', Math.max(30, Math.min(700, Number(e.target.value) || 30)))} />
+              <ClampedNumberInput value={spec.height} min={30} max={700} integer onCommit={(next) => set('height', next)} />
             </label>
             <div className="field">
               <span className="field-label">Cỡ chữ</span>
@@ -688,7 +721,7 @@ export function ShapeInsertModal({
             </div>
             <label className="field">
               <span className="field-label">Độ dày viền</span>
-              <input className="text-field" type="number" min={0} max={12} value={spec.strokeWidth} onChange={(e) => set('strokeWidth', Math.max(0, Math.min(12, Number(e.target.value) || 0)))} />
+              <ClampedNumberInput value={spec.strokeWidth} min={0} max={12} onCommit={(next) => set('strokeWidth', next)} />
             </label>
           </div>
           <label className="check-field">

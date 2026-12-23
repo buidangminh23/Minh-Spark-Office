@@ -1,4 +1,5 @@
 import { tokenize, VbaSyntaxError, type Token } from './vbaLexer';
+import { binaryOp, toBool, unaryOp, type VbaValue } from './vbaRuntime';
 
 export type Arg = { expr: Expr | null; name?: string };
 
@@ -31,7 +32,7 @@ export type Stmt = { line: number } & (
   | { k: 'select'; expr: Expr; cases: Array<{ tests: CaseTest[]; body: Stmt[] }>; elseBody: Stmt[] | null }
   | { k: 'with'; obj: Expr; body: Stmt[] }
   | { k: 'exit'; what: string }
-  | { k: 'onerror'; mode: 'resume' | 'goto0' | 'label'; label?: string }
+  | { k: 'onerror'; mode: 'resume' | 'goto0' | 'reset' | 'label'; label?: string }
   | { k: 'goto'; label: string }
   | { k: 'label'; name: string }
   | { k: 'resume'; mode: 'next' | 'here' | 'label'; label?: string }
@@ -42,7 +43,7 @@ export type Stmt = { line: number } & (
   | { k: 'nop' }
 );
 
-export type Param = { name: string; byVal: boolean; optional: boolean; defaultExpr: Expr | null; isArray: boolean; paramArray: boolean };
+export type Param = { name: string; byVal: boolean; optional: boolean; defaultExpr: Expr | null; isArray: boolean; paramArray: boolean; typeName: string };
 
 export interface Proc {
   kind: 'sub' | 'function' | 'get' | 'let' | 'set';
@@ -51,6 +52,7 @@ export interface Proc {
   body: Stmt[];
   isPrivate: boolean;
   line: number;
+  returnType: string;
 }
 
 export interface ParsedModule {
@@ -64,11 +66,15 @@ export interface ParsedModule {
 
 const BINARY_LEVELS: string[][] = [['imp'], ['eqv'], ['xor'], ['or', 'orelse'], ['and', 'andalso']];
 const COMPARISON_OPS = ['=', '<>', '<', '>', '<=', '>=', 'like', 'is'];
+const SUFFIX_TYPES: Record<string, string> = { '%': 'integer', '&': 'long', '!': 'single', '#': 'double', '@': 'currency', $: 'string' };
+const suffixType = (token: Token): string => SUFFIX_TYPES[token.suffix ?? ''] ?? 'variant';
+const NEVER_LABELS = new Set(['do', 'stop', 'beep', 'doevents', 'randomize']);
 const BLOCK_ENDERS = new Set(['else', 'elseif', 'end', 'next', 'loop', 'wend', 'case']);
 
 class Parser {
   private pos = 0;
   private readonly tokens: Token[];
+  private lastCall: { callee: Expr; pos: number } | null = null;
 
   constructor(tokens: Token[]) {
     this.tokens = tokens;
@@ -92,6 +98,11 @@ class Parser {
   private isOp(op: string, offset = 0): boolean {
     const token = this.peek(offset);
     return token.kind === 'op' && token.text === op;
+  }
+
+  private atLineStart(): boolean {
+    const previous = this.pos > 0 ? this.tokens[this.pos - 1] : null;
+    return !previous || (previous.kind === 'nl' && (!previous.colon || !!previous.endsLine));
   }
 
   private atLineEnd(): boolean {
@@ -230,6 +241,7 @@ class Parser {
     const word = this.next().text.toLowerCase();
     let kind: Proc['kind'] = word === 'sub' ? 'sub' : 'function';
     if (word === 'property') kind = this.next().text.toLowerCase() as Proc['kind'];
+    const nameToken = this.peek();
     const name = this.identifier();
     const params: Param[] = [];
     if (this.isOp('(')) {
@@ -241,9 +253,15 @@ class Parser {
       }
       this.expectOp(')');
     }
+    let returnType = suffixType(nameToken);
     if (this.isWord('as')) {
       this.next();
-      this.parseTypeName();
+      returnType = this.parseTypeName().toLowerCase();
+      if (this.isOp('(') && this.isOp(')', 1)) {
+        this.next();
+        this.next();
+        returnType = 'variant';
+      }
     }
     this.endLine();
     const endWord = kind === 'sub' ? 'sub' : kind === 'function' ? 'function' : 'property';
@@ -251,11 +269,11 @@ class Parser {
     this.next();
     this.next();
     this.endLine();
-    return { kind, name, params, body, isPrivate, line };
+    return { kind, name, params, body, isPrivate, line, returnType };
   }
 
   private parseParam(): Param {
-    const param: Param = { name: '', byVal: false, optional: false, defaultExpr: null, isArray: false, paramArray: false };
+    const param: Param = { name: '', byVal: false, optional: false, defaultExpr: null, isArray: false, paramArray: false, typeName: 'variant' };
     while (true) {
       if (this.isWord('optional')) param.optional = true;
       else if (this.isWord('byval')) param.byVal = true;
@@ -264,6 +282,7 @@ class Parser {
       else break;
       this.next();
     }
+    param.typeName = suffixType(this.peek());
     param.name = this.identifier();
     if (this.isOp('(') && this.isOp(')', 1)) {
       this.next();
@@ -272,7 +291,7 @@ class Parser {
     }
     if (this.isWord('as')) {
       this.next();
-      this.parseTypeName();
+      param.typeName = this.parseTypeName().toLowerCase();
     }
     if (this.isOp('=')) {
       this.next();
@@ -310,12 +329,12 @@ class Parser {
   private parseStatement(): Stmt {
     const token = this.peek();
     const line = token.line;
-    if (token.kind === 'id' && this.peek(1).kind === 'nl' && this.peek(1).colon && !BLOCK_ENDERS.has(token.text.toLowerCase())) {
+    if (token.kind === 'id' && this.peek(1).kind === 'nl' && this.peek(1).colon && this.atLineStart() && !BLOCK_ENDERS.has(token.text.toLowerCase()) && !NEVER_LABELS.has(token.text.toLowerCase())) {
       this.next();
       this.next();
       return { k: 'label', name: token.text.toLowerCase(), line };
     }
-    if (token.kind === 'num' && this.pos > 0 && this.tokens[this.pos - 1].kind === 'nl' && !this.tokens[this.pos - 1].colon) {
+    if (token.kind === 'num' && this.pos > 0 && this.atLineStart()) {
       this.next();
       return { k: 'label', name: String(token.value), line };
     }
@@ -464,13 +483,10 @@ class Parser {
       return this.finish({ k: 'assign', target, expr: this.parseExpr(), isSet: false, line });
     }
     if (this.atLineEnd()) return this.finish({ k: 'call', expr: target, line });
-    if (target.t === 'call' && this.isOp(',') && target.args.length === 1 && !target.args[0].name) {
-      this.next();
-      const rest = this.parseArgList(() => this.atLineEnd());
-      return this.finish({ k: 'call', expr: { t: 'call', callee: target.callee, args: [target.args[0], ...rest], line }, line });
-    }
+    const reopened = target.t === 'call' ? this.lastCall : null;
+    if (reopened) this.pos = reopened.pos;
     const args = this.parseArgList(() => this.atLineEnd());
-    return this.finish({ k: 'call', expr: { t: 'call', callee: target, args, line }, line });
+    return this.finish({ k: 'call', expr: { t: 'call', callee: reopened ? reopened.callee : target, args, line }, line });
   }
 
   private parseDimItems(): DimItem[] {
@@ -478,6 +494,7 @@ class Parser {
     do {
       if (this.isOp(',')) this.next();
       if (this.isWord('withevents')) this.next();
+      const nameToken = this.peek();
       const name = this.identifier();
       let bounds: DimItem['bounds'] = null;
       let isArray = false;
@@ -498,7 +515,7 @@ class Parser {
         this.expectOp(')');
       }
       let isNew = false;
-      let typeName = 'variant';
+      let typeName = suffixType(nameToken);
       if (this.isWord('as')) {
         this.next();
         if (this.isWord('new')) {
@@ -581,12 +598,24 @@ class Parser {
       const saved = this.tokens;
       const startPos = this.pos;
       let stopIndex = startPos;
-      while (stopIndex < saved.length && saved[stopIndex].kind !== 'nl' && saved[stopIndex].kind !== 'eof' && !(saved[stopIndex].kind === 'id' && saved[stopIndex].text.toLowerCase() === 'else' && stopIndex > startPos)) stopIndex += 1;
+      const startsWithIf = this.isWord('if');
+      let openIfs = 0;
+      while (stopIndex < saved.length && saved[stopIndex].kind !== 'eof') {
+        const token = saved[stopIndex];
+        if (token.kind === 'nl' && !(startsWithIf && token.colon && !token.endsLine)) break;
+        const word = token.kind === 'id' ? token.text.toLowerCase() : '';
+        if (word === 'if' && saved[stopIndex - 1]?.text.toLowerCase() !== 'end') openIfs += 1;
+        if (word === 'else' && stopIndex > startPos) {
+          if (openIfs === 0) break;
+          openIfs -= 1;
+        }
+        stopIndex += 1;
+      }
       const slice = [...saved.slice(startPos, stopIndex), { kind: 'nl' as const, text: '\n', line }, { kind: 'eof' as const, text: '', line }];
       const inner = new Parser(slice);
       statements.push(inner.parseStatement());
       this.pos = stopIndex;
-      if (this.peek().kind === 'nl' && this.peek().colon) {
+      if (this.peek().kind === 'nl' && this.peek().colon && !this.peek().endsLine) {
         const after = this.peek(1);
         if (after.kind === 'nl' || after.kind === 'eof') break;
         this.next();
@@ -607,7 +636,7 @@ class Parser {
       const body = this.parseBlock(() => this.isWord('next'));
       this.next();
       if (!this.atLineEnd()) this.next();
-      this.endLine();
+      this.endNext();
       return { k: 'foreach', varName, coll, body, line };
     }
     const varName = this.identifier();
@@ -625,10 +654,14 @@ class Parser {
     this.next();
     if (!this.atLineEnd()) {
       this.next();
-      if (this.isOp(',')) this.fail('Next nhiều biến chưa được hỗ trợ, viết mỗi vòng một Next');
     }
-    this.endLine();
+    this.endNext();
     return { k: 'for', varName, from, to, step, body, line };
+  }
+
+  private endNext() {
+    if (this.isOp(',')) this.tokens[this.pos] = { kind: 'id', text: 'Next', line: this.peek().line };
+    else this.endLine();
   }
 
   private parseDo(): Stmt {
@@ -707,7 +740,7 @@ class Parser {
     if (target.kind === 'num' && target.value === 0) return this.finish({ k: 'onerror', mode: 'goto0', line });
     if (target.kind === 'op' && target.text === '-') {
       this.next();
-      return this.finish({ k: 'onerror', mode: 'goto0', line });
+      return this.finish({ k: 'onerror', mode: 'reset', line });
     }
     return this.finish({ k: 'onerror', mode: 'label', label: String(target.kind === 'num' ? target.value : target.text).toLowerCase(), line });
   }
@@ -848,13 +881,16 @@ class Parser {
     let expr = this.parsePrimary();
     while (true) {
       if (this.isOp('(')) {
+        const pos = this.pos;
         const line = this.next().line;
         const args = this.parseArgList(() => this.isOp(')'));
         this.expectOp(')');
+        this.lastCall = { callee: expr, pos };
         expr = { t: 'call', callee: expr, args, line };
-      } else if (this.isOp('.') && (this.peek(1).kind === 'id')) {
+      } else if (this.isOp('.') && !this.peek().isSpaced && this.peek(1).kind === 'id') {
         const line = this.next().line;
-        expr = { t: 'member', obj: expr, name: this.next().text.toLowerCase(), line };
+        const name = this.next().text.toLowerCase();
+        expr = expr.t === 'id' && expr.name === 'vba' ? { t: 'id', name, line } : { t: 'member', obj: expr, name, line };
       } else if (this.isOp('!') && (this.peek(1).kind === 'id' || this.peek(1).kind === 'bracket')) {
         const line = this.next().line;
         const token = this.next();
@@ -911,8 +947,62 @@ class Parser {
   }
 }
 
+const COMPILER_CONSTANTS: Record<string, VbaValue> = { vba6: true, vba7: true, win64: true, win32: true, win16: false, mac: false };
+
+function evaluateCompilerExpr(expr: Expr, constants: Map<string, VbaValue>): VbaValue {
+  switch (expr.t) {
+    case 'num':
+    case 'str':
+      return expr.v;
+    case 'id':
+      if (expr.name === 'true') return true;
+      if (expr.name === 'false') return false;
+      return constants.get(expr.name);
+    case 'un':
+      return unaryOp(expr.op, evaluateCompilerExpr(expr.e, constants));
+    case 'bin':
+      return binaryOp(expr.op, evaluateCompilerExpr(expr.l, constants), evaluateCompilerExpr(expr.r, constants), false);
+    default:
+      return undefined;
+  }
+}
+
+function applyConditionalCompilation(source: string): string {
+  if (!/^[ \t]*#(?:If|Const)\b/im.test(source)) return source;
+  const constants = new Map(Object.entries(COMPILER_CONSTANTS));
+  const stack: Array<{ isActive: boolean; wasTaken: boolean; isParentActive: boolean }> = [];
+  const isActive = () => stack.every((entry) => entry.isActive);
+  return source
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((text) => {
+      const directive = /^[ \t]*#(If|ElseIf|Else|End[ \t]+If|Const)\b(.*)$/i.exec(text);
+      if (!directive) return isActive() ? text : '';
+      const word = directive[1].toLowerCase();
+      const current = stack[stack.length - 1];
+      const condition = () => toBool(evaluateCompilerExpr(parseExpression(directive[2].replace(/\bThen\b.*$/i, '')), constants) ?? false);
+      if (word === 'const') {
+        const definition = /^\s*(\w+)\s*=(.*)$/.exec(directive[2]);
+        if (definition && isActive()) constants.set(definition[1].toLowerCase(), evaluateCompilerExpr(parseExpression(definition[2]), constants));
+      } else if (word === 'if') {
+        const isParentActive = isActive();
+        const isTaken = isParentActive && condition();
+        stack.push({ isActive: isTaken, wasTaken: isTaken, isParentActive });
+      } else if (!current) return text;
+      else if (word === 'elseif') {
+        current.isActive = current.isParentActive && !current.wasTaken && condition();
+        current.wasTaken ||= current.isActive;
+      } else if (word === 'else') {
+        current.isActive = current.isParentActive && !current.wasTaken;
+        current.wasTaken = true;
+      } else stack.pop();
+      return '';
+    })
+    .join('\n');
+}
+
 export function parseModule(name: string, source: string): ParsedModule {
-  return new Parser(tokenize(source)).parseModule(name);
+  return new Parser(tokenize(applyConditionalCompilation(source))).parseModule(name);
 }
 
 export function parseExpression(source: string): Expr {

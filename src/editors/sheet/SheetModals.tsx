@@ -39,6 +39,12 @@ import {
   type SheetAnalysisResult,
 } from './sheetUtils';
 import { currentAuthorName } from '../../lib/currentAuthor';
+import { DialogBackdrop } from './SheetDialogBackdrop';
+import { conditionalInputReady, defaultNameRef, definedNameProblem, normalizeValidationRule, validationSourceReady } from './sheetDialogHelpers';
+import { parseUserNumber } from './sheetUiHelpers';
+
+const formatStat = (value: number): string =>
+  Number.isFinite(value) ? value.toLocaleString('vi-VN', { maximumFractionDigits: 2 }) : '—';
 
 export interface DefinedNameEntry {
   id: string;
@@ -91,7 +97,7 @@ export function FormulaLibraryModal({
   };
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog wide" style={{ width: 760, maxHeight: '86vh', display: 'flex', flexDirection: 'column' }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -172,7 +178,7 @@ export function FormulaLibraryModal({
           })}
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -197,6 +203,7 @@ export function ChartStudioModal({
   const [title, setTitle] = useState(`Biểu đồ phân tích — ${sheetName}`);
   const [includeTotals, setIncludeTotals] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
 
   const dataset = useMemo(() => {
     const raw = readRangeValues(rangeText);
@@ -210,10 +217,13 @@ export function ChartStudioModal({
 
   const handleEmbed = async () => {
     setBusy(true);
+    setError('');
     try {
       const png = await renderChartPngDataUrl(dataset, chartType, title, 680, 380);
       await onEmbedToSheet(png, title);
       onClose();
+    } catch {
+      setError('Không nhúng được biểu đồ vào bảng tính. Hãy thử lại.');
     } finally {
       setBusy(false);
     }
@@ -221,16 +231,19 @@ export function ChartStudioModal({
 
   const handleDownload = async () => {
     setBusy(true);
+    setError('');
     try {
       const png = await renderChartPngDataUrl(dataset, chartType, title, 880, 480);
       onDownloadPng(png, title);
+    } catch {
+      setError('Không tải được ảnh biểu đồ. Hãy thử lại.');
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog wide" style={{ width: 760 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -316,6 +329,8 @@ export function ChartStudioModal({
           dangerouslySetInnerHTML={{ __html: svgMarkup }}
         />
 
+        {error && <div className="form-error">{error}</div>}
+
         <div className="dialog-actions">
           <button className="btn" onClick={onClose}>
             Đóng
@@ -330,7 +345,7 @@ export function ChartStudioModal({
           </button>
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -370,7 +385,7 @@ export function PivotBuilderModal({
   const [targetSheetName, setTargetSheetName] = useState(defaultSheetName);
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog" style={{ width: 520 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -459,7 +474,7 @@ export function PivotBuilderModal({
           </button>
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -496,6 +511,7 @@ export function ConditionalFormatModal({
 }) {
   const [ruleType, setRuleType] = useState<ConditionalRuleInput['ruleType']>('gt');
   const [val1, setVal1] = useState('50000000');
+  const [phrase, setPhrase] = useState('');
   const [val2, setVal2] = useState('150000000');
   const [preset, setPreset] = useState<'green' | 'red' | 'amber' | 'blue'>('green');
 
@@ -508,10 +524,12 @@ export function ConditionalFormatModal({
 
   const needsVal1 = ['gt', 'lt', 'between', 'eq', 'textContains'].includes(ruleType);
   const needsVal2 = ruleType === 'between';
+  const isPhrase = ruleType === 'textContains';
+  const firstValue = isPhrase ? phrase : val1;
   const needsColors = ruleType !== 'dataBar' && ruleType !== 'colorScale';
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog" style={{ width: 500 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -545,7 +563,7 @@ export function ConditionalFormatModal({
           <div style={{ display: 'grid', gridTemplateColumns: needsVal2 ? '1fr 1fr' : '1fr', gap: 10 }}>
             <label className="field">
               <span className="field-label">{needsVal2 ? 'Từ giá trị' : 'Giá trị so sánh'}</span>
-              <input className="text-field" value={val1} onChange={(e) => setVal1(e.target.value)} />
+              <input className="text-field" value={firstValue} onChange={(e) => (isPhrase ? setPhrase : setVal1)(e.target.value)} />
             </label>
             {needsVal2 && (
               <label className="field">
@@ -589,10 +607,11 @@ export function ConditionalFormatModal({
             </button>
             <button
               className="btn btn-sheet"
+              disabled={!conditionalInputReady(ruleType, firstValue, val2)}
               onClick={() => {
                 onApply({
                   ruleType,
-                  val1,
+                  val1: firstValue,
                   val2,
                   bg: presetMap[preset].bg,
                   fg: presetMap[preset].fg,
@@ -605,7 +624,7 @@ export function ConditionalFormatModal({
           </div>
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -632,7 +651,9 @@ export function DataValidationModal({
   onClose: () => void;
 }) {
   const [kind, setKind] = useState<ValidationRuleInput['kind']>('list');
-  const [listText, setListText] = useState('Hoàn thành, Đang chạy, Chuẩn bị, Tạm dừng');
+  const [sourceTexts, setSourceTexts] = useState<Partial<Record<ValidationRuleInput['kind'], string>>>({ list: 'Hoàn thành, Đang chạy, Chuẩn bị, Tạm dừng' });
+  const listText = sourceTexts[kind] ?? '';
+  const setListText = (text: string) => setSourceTexts((previous) => ({ ...previous, [kind]: text }));
   const [minVal, setMinVal] = useState('0');
   const [maxVal, setMaxVal] = useState('1000000000');
   const [integerOnly, setIntegerOnly] = useState(false);
@@ -641,7 +662,7 @@ export function DataValidationModal({
   const [errorMessage, setErrorMessage] = useState('Giá trị nhập vào không hợp lệ theo quy tắc kiểm soát dữ liệu.');
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog" style={{ width: 520 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -757,8 +778,9 @@ export function DataValidationModal({
             </button>
             <button
               className="btn btn-sheet"
+              disabled={!validationSourceReady(kind, listText)}
               onClick={() => {
-                onApply({
+                onApply(normalizeValidationRule({
                   kind,
                   listText,
                   minVal,
@@ -767,7 +789,7 @@ export function DataValidationModal({
                   allowBlank,
                   strictStop,
                   errorMessage,
-                });
+                }));
                 onClose();
               }}
             >
@@ -776,7 +798,7 @@ export function DataValidationModal({
           </div>
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -792,7 +814,7 @@ export function FindReplaceGoToModal({
   initialMode: 'find' | 'goto';
   definedNames: DefinedNameEntry[];
   onFindAll: (query: string, matchCase: boolean, wholeCell: boolean) => Promise<FindMatchItem[]>;
-  onReplaceOne: (query: string, replacement: string, matchCase: boolean, wholeCell: boolean) => Promise<number>;
+  onReplaceOne: (query: string, replacement: string, matchCase: boolean, wholeCell: boolean, target: FindMatchItem | null) => Promise<number>;
   onReplaceAll: (query: string, replacement: string, matchCase: boolean, wholeCell: boolean) => Promise<number>;
   onGoToRef: (a1Ref: string) => boolean;
   onClose: () => void;
@@ -805,23 +827,32 @@ export function FindReplaceGoToModal({
   const [matches, setMatches] = useState<FindMatchItem[]>([]);
   const [activeIdx, setActiveIdx] = useState(0);
   const [statusMsg, setStatusMsg] = useState('');
+  const [replacedMsg, setReplacedMsg] = useState('');
   const [goToInput, setGoToInput] = useState('A1');
 
-  const runSearch = async () => {
+  const searchId = useRef(0);
+  const dropMatches = () => {
+    searchId.current += 1;
+    setMatches([]);
+    setStatusMsg('');
+    setReplacedMsg('');
+  };
+
+  const runSearch = async (replaced = '', from = 0) => {
+    setReplacedMsg(replaced);
     if (!query.trim()) {
       setMatches([]);
       setStatusMsg('Nhập từ khoá cần tìm trên Sheet.');
       return;
     }
+    const id = ++searchId.current;
     const found = await onFindAll(query, matchCase, wholeCell);
+    if (id !== searchId.current) return;
     setMatches(found);
-    setActiveIdx(0);
-    if (found.length > 0) {
-      onGoToRef(found[0].a1);
-      setStatusMsg(`Tìm thấy ${found.length} ô khớp.`);
-    } else {
-      setStatusMsg('Không tìm thấy ô nào khớp từ khoá.');
-    }
+    const next = from < found.length ? from : 0;
+    setActiveIdx(next);
+    if (found.length > 0) onGoToRef(found[next].a1);
+    setStatusMsg(found.length > 0 ? `Tìm thấy ${found.length} ô khớp.` : 'Không tìm thấy ô nào khớp từ khoá.');
   };
 
   const stepMatch = (delta: number) => {
@@ -832,7 +863,7 @@ export function FindReplaceGoToModal({
   };
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog" style={{ width: 540 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -855,7 +886,10 @@ export function FindReplaceGoToModal({
               <input
                 className="text-field"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  dropMatches();
+                  setQuery(e.target.value);
+                }}
                 onKeyDown={(e) => e.key === 'Enter' && void runSearch()}
                 placeholder="Nhập văn bản hoặc con số…"
                 autoFocus
@@ -874,17 +908,18 @@ export function FindReplaceGoToModal({
 
             <div style={{ display: 'flex', gap: 16 }}>
               <label className="check-field">
-                <input type="checkbox" checked={matchCase} onChange={(e) => setMatchCase(e.target.checked)} />
+                <input type="checkbox" checked={matchCase} onChange={(e) => { dropMatches(); setMatchCase(e.target.checked); }} />
                 <span>Phân biệt chữ HOA/thường</span>
               </label>
               <label className="check-field">
-                <input type="checkbox" checked={wholeCell} onChange={(e) => setWholeCell(e.target.checked)} />
+                <input type="checkbox" checked={wholeCell} onChange={(e) => { dropMatches(); setWholeCell(e.target.checked); }} />
                 <span>Khớp toàn bộ nội dung ô</span>
               </label>
             </div>
 
             {statusMsg && (
               <div style={{ fontSize: 12, color: '#065f46', background: '#ecfdf5', padding: '6px 10px', borderRadius: 6, marginBottom: 10 }}>
+                {replacedMsg && <span>{replacedMsg} </span>}
                 {statusMsg}
               </div>
             )}
@@ -921,9 +956,8 @@ export function FindReplaceGoToModal({
                 className="btn"
                 disabled={!query.trim()}
                 onClick={async () => {
-                  const count = await onReplaceOne(query, replacement, matchCase, wholeCell);
-                  setStatusMsg(`Đã thay thế ${count} vị trí.`);
-                  void runSearch();
+                  const count = await onReplaceOne(query, replacement, matchCase, wholeCell, matches[activeIdx] ?? null);
+                  void runSearch(`Đã thay thế ${count} vị trí.`, activeIdx);
                 }}
               >
                 Thay thế 1 ô
@@ -933,6 +967,7 @@ export function FindReplaceGoToModal({
                 disabled={!query.trim()}
                 onClick={async () => {
                   const count = await onReplaceAll(query, replacement, matchCase, wholeCell);
+                  setReplacedMsg('');
                   setStatusMsg(`Đã thay thế đồng loạt ${count} ô.`);
                   setMatches([]);
                 }}
@@ -992,7 +1027,7 @@ export function FindReplaceGoToModal({
           </>
         )}
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -1005,7 +1040,7 @@ export function SignatureStampModal({
 }: {
   defaultSigner: string;
   defaultRole: string;
-  onEmbedSignature: (pngDataUrl: string, signer: string, role: string) => Promise<void>;
+  onEmbedSignature: (pngDataUrl: string, signer: string, role: string) => Promise<unknown>;
   onSignAndSavePdf: (pngDataUrl: string, signer: string, role: string) => Promise<void>;
   onClose: () => void;
 }) {
@@ -1016,6 +1051,20 @@ export function SignatureStampModal({
   const [inkColor, setInkColor] = useState('#b91c1c');
   const [includeStampBox, setIncludeStampBox] = useState(true);
   const [hasStrokes, setHasStrokes] = useState(false);
+  const pending = useRef(false);
+  const [failure, setFailure] = useState('');
+  const runOnce = async (job: () => Promise<void>) => {
+    if (pending.current) return;
+    pending.current = true;
+    setFailure('');
+    try {
+      await job();
+    } catch {
+      setFailure('Không thực hiện được. Hãy thử lại.');
+    } finally {
+      pending.current = false;
+    }
+  };
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -1044,7 +1093,6 @@ export function SignatureStampModal({
     ctx.lineWidth = 2.8;
     ctx.beginPath();
     ctx.moveTo(pos.x, pos.y);
-    setHasStrokes(true);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1054,6 +1102,7 @@ export function SignatureStampModal({
     const pos = getPos(e);
     ctx.lineTo(pos.x, pos.y);
     ctx.stroke();
+    setHasStrokes(true);
   };
 
   const handlePointerUp = () => {
@@ -1113,7 +1162,7 @@ export function SignatureStampModal({
   };
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog" style={{ width: 540 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -1176,34 +1225,33 @@ export function SignatureStampModal({
           <span>Đóng khung mộc đỏ quanh chữ ký</span>
         </label>
 
+        {failure && <div className="form-error">{failure}</div>}
+
         <div className="dialog-actions">
           <button className="btn" onClick={onClose}>
             Huỷ
           </button>
           <button
             className="btn"
-            onClick={async () => {
-              const png = buildCompositeSealPng();
-              await onEmbedSignature(png, signer, role);
-              onClose();
-            }}
+            onClick={() =>
+              void runOnce(async () => {
+                await onEmbedSignature(buildCompositeSealPng(), signer, role);
+                onClose();
+              })
+            }
           >
             <FileSignature size={15} />
             <span>Chèn dấu vào Sheet</span>
           </button>
           <button
             className="btn btn-danger"
-            onClick={async () => {
-              const png = buildCompositeSealPng();
-              await onSignAndSavePdf(png, signer, role);
-              onClose();
-            }}
+            onClick={() => void runOnce(() => onSignAndSavePdf(buildCompositeSealPng(), signer, role))}
           >
             <span>Ký & Xuất sang 23 PDF</span>
           </button>
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -1225,13 +1273,26 @@ export function NameManagerModal({
   onClose: () => void;
 }) {
   const [name, setName] = useState('');
-  const [ref, setRef] = useState(`'${sheetName}'!${activeRangeA1}`);
+  const [ref, setRef] = useState(() => defaultNameRef(sheetName, activeRangeA1));
   const [err, setErr] = useState('');
 
   const handleCreate = () => {
     const clean = name.trim();
-    if (!/^[A-Za-z_][A-Za-z0-9_.]*$/.test(clean)) {
+    const problem = definedNameProblem(clean, definedNames.map((item) => item.name));
+    if (problem === 'invalid') {
       setErr('Tên vùng phải bắt đầu bằng chữ cái hoặc dấu _ và không chứa khoảng trắng.');
+      return;
+    }
+    if (problem === 'cellLike') {
+      setErr('Tên vùng không được trùng địa chỉ ô (ví dụ A1, Q1, R1C1).');
+      return;
+    }
+    if (problem === 'duplicate') {
+      setErr(`Tên vùng "${clean}" đã tồn tại.`);
+      return;
+    }
+    if (!ref.trim()) {
+      setErr('Nhập tham chiếu hoặc công thức cho tên vùng.');
       return;
     }
     setErr('');
@@ -1240,7 +1301,7 @@ export function NameManagerModal({
   };
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog" style={{ width: 540 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -1314,7 +1375,7 @@ export function NameManagerModal({
           )}
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -1327,29 +1388,35 @@ export function GoalSeekModal({
   onRunGoalSeek: (formulaCell: string, targetValue: number, variableCell: string) => Promise<string>;
   onClose: () => void;
 }) {
-  const [formulaCell, setFormulaCell] = useState(activeCellA1 || 'E8');
-  const [targetValue, setTargetValue] = useState('650000000');
-  const [variableCell, setVariableCell] = useState('D3');
+  const [formulaCell, setFormulaCell] = useState(activeCellA1 || '');
+  const [targetValue, setTargetValue] = useState('');
+  const [variableCell, setVariableCell] = useState('');
   const [resultMsg, setResultMsg] = useState('');
   const [running, setRunning] = useState(false);
 
   const handleSolve = async () => {
-    const num = Number(targetValue.replaceAll(',', '').trim());
+    const num = parseUserNumber(targetValue, Number.NaN);
     if (!Number.isFinite(num)) {
       setResultMsg('Vui lòng nhập giá trị mục tiêu hợp lệ.');
+      return;
+    }
+    if (!formulaCell.trim() || !variableCell.trim()) {
+      setResultMsg('Vui lòng nhập ô công thức và ô biến số (ví dụ: E8 và D3).');
       return;
     }
     setRunning(true);
     try {
       const msg = await onRunGoalSeek(formulaCell.trim(), num, variableCell.trim());
       setResultMsg(msg);
+    } catch {
+      setResultMsg('Không chạy được Goal Seek. Hãy kiểm tra lại địa chỉ ô.');
     } finally {
       setRunning(false);
     }
   };
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog" style={{ width: 460 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -1366,12 +1433,12 @@ export function GoalSeekModal({
 
         <label className="field">
           <span className="field-label">Giá trị mục tiêu cần đạt (To Value)</span>
-          <input className="text-field" value={targetValue} onChange={(e) => setTargetValue(e.target.value)} />
+          <input className="text-field" value={targetValue} placeholder="Ví dụ: 650000000" onChange={(e) => setTargetValue(e.target.value)} />
         </label>
 
         <label className="field">
           <span className="field-label">Ô biến số đầu vào cần thay đổi (By Changing Cell)</span>
-          <input className="text-field" value={variableCell} onChange={(e) => setVariableCell(e.target.value)} />
+          <input className="text-field" value={variableCell} placeholder="Ví dụ: D3" onChange={(e) => setVariableCell(e.target.value)} />
         </label>
 
         {resultMsg && (
@@ -1390,7 +1457,7 @@ export function GoalSeekModal({
           </button>
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -1420,7 +1487,7 @@ export function AiAuditModal({
   const [answer, setAnswer] = useState(() => answerSpreadsheetPrompt('phân tích tổng quan', analysis, activeRangeA1));
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog wide" style={{ width: 760, maxHeight: '88vh', display: 'flex', flexDirection: 'column' }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -1449,13 +1516,13 @@ export function AiAuditModal({
                 <div style={{ padding: 12, borderRadius: 8, background: '#f0fdf4', border: '1px solid #bbf7d0' }}>
                   <div style={{ fontSize: 11, color: '#166534' }}>Tổng giá trị số</div>
                   <div style={{ fontSize: 17, fontWeight: 800, color: '#065f46', marginTop: 2 }}>
-                    {analysis.sum.toLocaleString('en-US')}
+                    {formatStat(analysis.sum)}
                   </div>
                 </div>
                 <div style={{ padding: 12, borderRadius: 8, background: '#eff6ff', border: '1px solid #bfdbfe' }}>
                   <div style={{ fontSize: 11, color: '#1e40af' }}>Trung bình ô số</div>
                   <div style={{ fontSize: 17, fontWeight: 800, color: '#1e3a8a', marginTop: 2 }}>
-                    {Math.round(analysis.avg).toLocaleString('en-US')}
+                    {formatStat(analysis.avg)}
                   </div>
                 </div>
                 <div style={{ padding: 12, borderRadius: 8, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
@@ -1491,14 +1558,14 @@ export function AiAuditModal({
                             <strong>{col.header}</strong> <span style={{ color: '#64748b' }}>({col.colLetter})</span>
                           </td>
                           <td style={{ textAlign: 'right', fontWeight: 700, color: '#107c41' }}>
-                            {col.sum.toLocaleString('en-US')}
+                            {formatStat(col.sum)}
                           </td>
-                          <td style={{ textAlign: 'right' }}>{Math.round(col.avg).toLocaleString('en-US')}</td>
+                          <td style={{ textAlign: 'right' }}>{formatStat(col.avg)}</td>
                           <td style={{ textAlign: 'right', color: '#475569' }}>
-                            {col.min.toLocaleString('en-US')} → {col.max.toLocaleString('en-US')}
+                            {formatStat(col.min)} → {formatStat(col.max)}
                           </td>
                           <td>
-                            {col.topLabel} (<strong>{col.topValue.toLocaleString('en-US')}</strong>)
+                            {col.topLabel} (<strong>{formatStat(col.topValue)}</strong>)
                           </td>
                         </tr>
                       ))}
@@ -1662,7 +1729,7 @@ export function AiAuditModal({
           )}
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -1689,13 +1756,28 @@ export function SplitMergeImageModal({
 }) {
   const [scale, setScale] = useState(2);
   const [showGrid, setShowGrid] = useState(true);
+  const pending = useRef(false);
+  const [failure, setFailure] = useState('');
+  const runOnce = async (job: () => Promise<void>) => {
+    if (pending.current) return;
+    pending.current = true;
+    setFailure('');
+    try {
+      await job();
+    } catch {
+      setFailure('Không thực hiện được. Hãy thử lại.');
+    } finally {
+      pending.current = false;
+    }
+  };
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog" style={{ width: 540 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
         </button>
+        {failure && <div className="form-error">{failure}</div>}
 
         {mode === 'split' && (
           <>
@@ -1728,7 +1810,7 @@ export function SplitMergeImageModal({
                     <button
                       className="btn"
                       style={{ minHeight: 30, padding: '4px 10px', fontSize: 12 }}
-                      onClick={() => void onSplitSingle(sid)}
+                      onClick={() => void runOnce(() => onSplitSingle(sid))}
                     >
                       <Split size={13} />
                       <span>Tách .xlsx</span>
@@ -1743,10 +1825,12 @@ export function SplitMergeImageModal({
               </button>
               <button
                 className="btn btn-sheet"
-                onClick={async () => {
-                  await onSplitAll();
-                  onClose();
-                }}
+                onClick={() =>
+                  void runOnce(async () => {
+                    await onSplitAll();
+                    onClose();
+                  })
+                }
               >
                 Tách tải xuống tất cả ({workbook.sheetOrder.length} tệp)
               </button>
@@ -1783,11 +1867,13 @@ export function SplitMergeImageModal({
                 accept=".xlsx,.xlsm,.xls,.csv,.tsv"
                 multiple
                 hidden
-                onChange={async (e) => {
-                  if (e.target.files && e.target.files.length > 0) {
-                    await onMergeFiles(e.target.files);
+                onChange={(e) => {
+                  const { files } = e.target;
+                  if (!files?.length) return;
+                  void runOnce(async () => {
+                    await onMergeFiles(files);
                     onClose();
-                  }
+                  });
                 }}
               />
             </label>
@@ -1811,10 +1897,12 @@ export function SplitMergeImageModal({
                       <button
                         className="btn"
                         style={{ minHeight: 28, padding: '2px 10px', fontSize: 11.5 }}
-                        onClick={async () => {
-                          await onMergeWorkspaceSheet(f.id);
-                          onClose();
-                        }}
+                        onClick={() =>
+                          void runOnce(async () => {
+                            await onMergeWorkspaceSheet(f.id);
+                            onClose();
+                          })
+                        }
                       >
                         <Layers size={13} />
                         <span>Gộp vào đây</span>
@@ -1854,10 +1942,12 @@ export function SplitMergeImageModal({
               </button>
               <button
                 className="btn btn-sheet"
-                onClick={async () => {
-                  await onExportPng(scale, showGrid);
-                  onClose();
-                }}
+                onClick={() =>
+                  void runOnce(async () => {
+                    await onExportPng(scale, showGrid);
+                    onClose();
+                  })
+                }
               >
                 <Image size={15} />
                 <span>Tải ảnh PNG</span>
@@ -1866,7 +1956,7 @@ export function SplitMergeImageModal({
           </>
         )}
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -1897,7 +1987,7 @@ export function TemplatesGalleryModal({
   ];
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog wide" style={{ width: 700 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -1929,7 +2019,7 @@ export function TemplatesGalleryModal({
           ))}
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -1949,7 +2039,7 @@ export function VersionHistoryModal({
   const [label, setLabel] = useState('');
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog" style={{ width: 520 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -2015,7 +2105,7 @@ export function VersionHistoryModal({
           )}
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -2039,7 +2129,7 @@ export function ShareAndProtectModal({
   onClose: () => void;
 }) {
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog" style={{ width: 480 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -2084,7 +2174,7 @@ export function ShareAndProtectModal({
           </button>
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -2092,7 +2182,7 @@ export function HelpShortcutsModal({ onClose }: { onClose: () => void }) {
   const shortcuts = SHEET_SHORTCUT_HELP;
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog wide" style={{ width: 600 }}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -2127,6 +2217,6 @@ export function HelpShortcutsModal({ onClose }: { onClose: () => void }) {
           </button>
         </div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }

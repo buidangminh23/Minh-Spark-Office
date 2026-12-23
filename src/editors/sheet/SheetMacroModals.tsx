@@ -318,6 +318,7 @@ export function MacroButtonModal({
   rangeA1,
   initialLabel,
   initialTarget,
+  initialColorId = null,
   onInsert,
   onRemove,
   onClose,
@@ -327,6 +328,7 @@ export function MacroButtonModal({
   rangeA1: string;
   initialLabel: string;
   initialTarget: MacroTarget | null;
+  initialColorId?: MacroButtonColor['id'] | null;
   onInsert: (label: string, target: MacroTarget, color: MacroButtonColor) => void;
   onRemove: (() => void) | null;
   onClose: () => void;
@@ -334,7 +336,7 @@ export function MacroButtonModal({
   const fallback: MacroTarget = macros[0] ? { kind: 'macro', id: macros[0].id } : { kind: 'builtin', id: BUILTIN_MACROS[0][0] };
   const [target, setTarget] = useState(encodeTarget(initialTarget ?? fallback));
   const [label, setLabel] = useState(initialLabel);
-  const [colorId, setColorId] = useState<MacroButtonColor['id']>('green');
+  const [colorId, setColorId] = useState<MacroButtonColor['id']>(initialColorId ?? 'green');
   const color = MACRO_BUTTON_COLORS.find((item) => item.id === colorId) ?? MACRO_BUTTON_COLORS[0];
   const decoded = decodeTarget(target);
   return (

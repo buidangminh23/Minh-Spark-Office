@@ -1,6 +1,8 @@
 export const AUTOCOMPLETE_MIN_CHARS = 2;
 export const AUTOCOMPLETE_SCAN_ROWS = 5000;
 export const THOUSANDS_MIN_ABS = 1000;
+const YEAR_MIN = 1900;
+const YEAR_MAX = 2100;
 
 const GENERAL_FORMATS = new Set(['', 'general', 'General', 'G/通用格式']);
 const EN_US_MONEY = /^\s*\$\s?(\d{1,3}(?:,\d{3})+)(\.\d+)?\s*$/;
@@ -28,9 +30,11 @@ export const parseEnUsMoney = (raw: string): number | null => {
   return Number(`${match[1].replace(/,/g, '')}${match[2] ?? ''}`);
 };
 
-export const thousandsFormatFor = (value: unknown, currentFormat: string | null | undefined): string | null => {
+export const thousandsFormatFor = (value: unknown, currentFormat: string | null | undefined, typed: string | null = null): string | null => {
   if (typeof value !== 'number' || !Number.isFinite(value) || Math.abs(value) < THOUSANDS_MIN_ABS) return null;
   if (!GENERAL_FORMATS.has(currentFormat ?? '')) return null;
+  if (typed !== null && /^\s*0\d/.test(typed)) return null;
+  if (Number.isInteger(value) && value >= YEAR_MIN && value <= YEAR_MAX) return null;
   return Number.isInteger(value) ? '#,##0' : '#,##0.00';
 };
 

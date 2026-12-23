@@ -3,6 +3,9 @@ import { Play, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { ParityDialog } from './SheetParityModals';
 import { WORDART_FONTS, WORDART_PRESETS, WORDART_TRANSFORMS, wordArtDataUrl, type WordArtTransform } from '../doc/insertWordArt';
 import type { SheetAllowRange, SheetCustomView, SheetQuery } from '../../lib/storage';
+import { inkPointsOnRelease, pickDefaultDateColumn, serialToLocalDate, upperRangeText } from './sheetDialogHelpers';
+import { createDraftStore } from './dialogDrafts';
+import { tabFrameId } from '../../lib/documentTabs';
 
 export type ImagePayload = { url: string; width: number; height: number };
 
@@ -173,6 +176,7 @@ export function renderSmartArt(layout: SmartArtLayout, items: string[], width = 
 export function SmartArtModal({ onInsert, onClose }: { onInsert: (image: ImagePayload) => Promise<void>; onClose: () => void }) {
   const [layout, setLayout] = useState<SmartArtLayout>('process');
   const [text, setText] = useState('Tiếp nhận\nKhảo sát\nThi công\nNghiệm thu');
+  const [error, setError] = useState('');
   const items = useMemo(() => text.split('\n').map((s) => s.trim()).filter(Boolean).slice(0, 12), [text]);
   const preview = useMemo(() => renderSmartArt(layout, items), [layout, items]);
   return (
@@ -184,7 +188,7 @@ export function SmartArtModal({ onInsert, onClose }: { onInsert: (image: ImagePa
       actions={
         <>
           <button className="btn" onClick={onClose}>Đóng</button>
-          <button className="btn btn-sheet" onClick={() => void onInsert({ ...preview, width: 480, height: 240 }).then(onClose)}><Plus size={14} /><span>Chèn</span></button>
+          <button className="btn btn-sheet" onClick={() => void onInsert({ ...preview, width: 480, height: 240 }).then(() => onClose(), () => setError('Không chèn được SmartArt. Hãy thử lại.'))}><Plus size={14} /><span>Chèn</span></button>
         </>
       }
     >
@@ -195,6 +199,7 @@ export function SmartArtModal({ onInsert, onClose }: { onInsert: (image: ImagePa
         <textarea className="text-field" style={{ minHeight: 240 }} value={text} onChange={(e) => setText(e.target.value)} aria-label="Nội dung SmartArt" />
         <img src={preview.url} alt="Xem trước SmartArt" style={{ width: '100%', border: '1px solid #e2e8f0', borderRadius: 8 }} />
       </div>
+      {error && <div className="form-error">{error}</div>}
     </ParityDialog>
   );
 }
@@ -245,12 +250,18 @@ export function WordArtModal({ onInsert, onClose }: { onInsert: (image: ImagePay
   const [preset, setPreset] = useState(WORDART_PRESETS[1].id);
   const [font, setFont] = useState(WORDART_FONTS[0]);
   const [transform, setTransform] = useState<WordArtTransform>('none');
+  const [error, setError] = useState('');
   const url = useMemo(() => wordArtDataUrl({ text, preset, font, size: 64, transform }), [text, preset, font, transform]);
   const insert = async () => {
-    const png = await svgToPng(url);
-    const scale = Math.min(1, 480 / png.width);
-    await onInsert({ url: png.url, width: Math.round(png.width * scale), height: Math.round(png.height * scale) });
-    onClose();
+    setError('');
+    try {
+      const png = await svgToPng(url);
+      const scale = Math.min(1, 480 / png.width);
+      await onInsert({ url: png.url, width: Math.round(png.width * scale), height: Math.round(png.height * scale) });
+      onClose();
+    } catch {
+      setError('Không chèn được WordArt. Hãy thử lại.');
+    }
   };
   return (
     <ParityDialog
@@ -273,12 +284,13 @@ export function WordArtModal({ onInsert, onClose }: { onInsert: (image: ImagePay
         {WORDART_PRESETS.map((item) => <button key={item.id} className={`btn ${preset === item.id ? 'btn-sheet' : ''}`} onClick={() => setPreset(item.id)}>{item.label}</button>)}
       </div>
       <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, padding: 10, textAlign: 'center', background: '#fff' }}><img src={url} alt="Xem trước WordArt" style={{ maxWidth: '100%', maxHeight: 160 }} /></div>
+      {error && <div className="form-error">{error}</div>}
     </ParityDialog>
   );
 }
 
 const toDate = (value: unknown): Date | null => {
-  if (typeof value === 'number' && value > 20000 && value < 80000) return new Date(Math.round((value - 25569) * 86400000));
+  if (typeof value === 'number' && value > 20000 && value < 80000) return serialToLocalDate(value);
   if (typeof value === 'string') {
     const vn = value.trim().match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
     if (vn) return new Date(Number(vn[3]), Number(vn[2]) - 1, Number(vn[1]));
@@ -295,7 +307,7 @@ export const periodKey = (date: Date, level: TimelineLevel) =>
 
 export function TimelineModal({ headers, rows, onApply, onClose }: { headers: string[]; rows: unknown[][]; onApply: (visibleRowIndexes: number[] | null, caption: string) => void; onClose: () => void }) {
   const dateColumns = headers.map((_, i) => i).filter((i) => rows.filter((row) => toDate(row[i])).length >= Math.max(1, rows.length / 2));
-  const [column, setColumn] = useState(dateColumns[0] ?? 0);
+  const [column, setColumn] = useState(() => pickDefaultDateColumn(headers, dateColumns));
   const [level, setLevel] = useState<TimelineLevel>('month');
   const [active, setActive] = useState<string | null>(null);
   const periods = useMemo(() => {
@@ -306,6 +318,11 @@ export function TimelineModal({ headers, rows, onApply, onClose }: { headers: st
     });
     return [...seen.entries()].sort((a, b) => a[1] - b[1]).map(([key]) => key);
   }, [rows, column, level]);
+  const resetPeriod = () => {
+    if (active === null) return;
+    setActive(null);
+    onApply(null, 'Tất cả thời gian');
+  };
   const choose = (key: string | null) => {
     setActive(key);
     if (!key) return onApply(null, 'Tất cả thời gian');
@@ -319,8 +336,8 @@ export function TimelineModal({ headers, rows, onApply, onClose }: { headers: st
     <ParityDialog title="Timeline: lọc theo thời gian" subtitle="Bấm một mốc để chỉ hiện các dòng thuộc mốc đó." width={640} onClose={onClose}>
       {!dateColumns.length && <div className="parity-note">Vùng đang chọn chưa có cột ngày tháng.</div>}
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-        <label className="field"><span className="field-label">Cột ngày</span><select className="text-field" value={column} onChange={(e) => setColumn(Number(e.target.value))}>{headers.map((h, i) => <option key={i} value={i}>{h}</option>)}</select></label>
-        <label className="field"><span className="field-label">Mức</span><select className="text-field" value={level} onChange={(e) => setLevel(e.target.value as TimelineLevel)}><option value="year">Năm</option><option value="quarter">Quý</option><option value="month">Tháng</option></select></label>
+        <label className="field"><span className="field-label">Cột ngày</span><select className="text-field" value={column} onChange={(e) => { resetPeriod(); setColumn(Number(e.target.value)); }}>{headers.map((h, i) => <option key={i} value={i}>{h}</option>)}</select></label>
+        <label className="field"><span className="field-label">Mức</span><select className="text-field" value={level} onChange={(e) => { resetPeriod(); setLevel(e.target.value as TimelineLevel); }}><option value="year">Năm</option><option value="quarter">Quý</option><option value="month">Tháng</option></select></label>
       </div>
       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
         <button className={`btn ${active === null ? 'btn-sheet' : ''}`} onClick={() => choose(null)}>Tất cả</button>
@@ -416,7 +433,7 @@ export function AllowRangesModal({ ranges, activeRange, onSave, onClose }: { ran
     <ParityDialog title="Cho phép sửa vùng (Allow Edit Ranges)" subtitle="Khi trang tính bị khoá, người dùng vẫn sửa được các vùng dưới đây." width={500} onClose={onClose}>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr auto', gap: 6 }}>
         <input className="text-field" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Tên vùng" />
-        <input className="text-field" value={range} onChange={(e) => setRange(e.target.value.toUpperCase())} aria-label="Vùng ô" />
+        <input className="text-field" value={range} onChange={(e) => setRange(upperRangeText(e.target.value))} aria-label="Vùng ô" />
         <button className="btn btn-sheet" disabled={!range.trim()} onClick={() => commit([...list, { id: crypto.randomUUID(), title: title.trim() || 'Vùng', range: range.trim() }])}><Plus size={14} /><span>Thêm</span></button>
       </div>
       <div style={{ marginTop: 8 }}>
@@ -440,9 +457,26 @@ const values = range.getValues();
 log('Vùng chọn có', values.length, 'dòng');
 `;
 
+type ScriptDraft = OfficeScript & { owner?: string };
+
+const scriptDrafts = createDraftStore<ScriptDraft>();
+
 export function OfficeScriptsModal({ scripts, initialId, onSave, onDelete, onRun, onClose }: { scripts: OfficeScript[]; initialId: string | null; onSave: (script: OfficeScript) => void; onDelete: (id: string) => void; onRun: (code: string) => Promise<string[]>; onClose: () => void }) {
+  const [owner] = useState(() => tabFrameId() ?? crypto.randomUUID());
+  const withDraft = (script: OfficeScript): OfficeScript => scriptDrafts.read(script.id, script) ?? script;
   const first = scripts.find((s) => s.id === initialId) ?? null;
-  const [current, setCurrent] = useState<OfficeScript>(first ?? { id: crypto.randomUUID(), name: `Script ${scripts.length + 1}`, code: SCRIPT_TEMPLATE });
+  const [current, setCurrent] = useState<OfficeScript>(first ? withDraft(first) : { id: crypto.randomUUID(), name: `Script ${scripts.length + 1}`, code: SCRIPT_TEMPLATE });
+  const unsaved = scriptDrafts.entries().flatMap(({ draft }) => (draft.owner === owner && !scripts.some((s) => s.id === draft.id) ? [draft] : []));
+  const editCurrent = (patch: Partial<OfficeScript>) => {
+    const next = { ...current, ...patch };
+    const saved = scripts.find((s) => s.id === next.id) ?? null;
+    scriptDrafts.write(next.id, saved, saved ? next : { ...next, owner });
+    setCurrent(next);
+  };
+  const save = () => {
+    scriptDrafts.clear(current.id);
+    onSave({ id: current.id, name: current.name, code: current.code });
+  };
   const [output, setOutput] = useState<string[]>([]);
   const [running, setRunning] = useState(false);
   const run = async () => {
@@ -462,7 +496,7 @@ export function OfficeScriptsModal({ scripts, initialId, onSave, onDelete, onRun
       actions={
         <>
           <button className="btn" onClick={onClose}>Đóng</button>
-          <button className="btn" onClick={() => onSave(current)}><Save size={14} /><span>Lưu</span></button>
+          <button className="btn" onClick={save}><Save size={14} /><span>Lưu</span></button>
           <button className="btn btn-sheet" disabled={running} onClick={() => void run()}><Play size={14} /><span>{running ? 'Đang chạy…' : 'Chạy'}</span></button>
         </>
       }
@@ -470,16 +504,16 @@ export function OfficeScriptsModal({ scripts, initialId, onSave, onDelete, onRun
       <div style={{ display: 'grid', gridTemplateColumns: '200px 1fr', gap: 10 }}>
         <div style={{ borderRight: '1px solid #e2e8f0', paddingRight: 8 }}>
           <button className="btn" style={{ width: '100%', marginBottom: 6 }} onClick={() => setCurrent({ id: crypto.randomUUID(), name: `Script ${scripts.length + 1}`, code: SCRIPT_TEMPLATE })}><Plus size={14} /><span>Script mới</span></button>
-          {scripts.map((script) => (
+          {[...scripts, ...unsaved].map((script) => (
             <div key={script.id} style={{ display: 'flex', alignItems: 'center' }}>
-              <button className="sheet-popover-item" style={{ background: script.id === current.id ? '#e8f5ee' : undefined }} onClick={() => setCurrent(script)}><span>{script.name}</span></button>
-              <button className="icon-btn" aria-label="Xoá script" onClick={() => onDelete(script.id)}><Trash2 size={13} /></button>
+              <button className="sheet-popover-item" style={{ background: script.id === current.id ? '#e8f5ee' : undefined }} onClick={() => setCurrent(withDraft(script))}><span>{script.name}</span></button>
+              <button className="icon-btn" aria-label="Xoá script" onClick={() => { scriptDrafts.clear(script.id); onDelete(script.id); }}><Trash2 size={13} /></button>
             </div>
           ))}
         </div>
         <div>
-          <input className="text-field" value={current.name} onChange={(e) => setCurrent({ ...current, name: e.target.value })} aria-label="Tên script" />
-          <textarea className="text-field" spellCheck={false} style={{ marginTop: 6, minHeight: 280, fontFamily: 'Consolas, monospace', fontSize: 12.5 }} value={current.code} onChange={(e) => setCurrent({ ...current, code: e.target.value })} aria-label="Mã script" />
+          <input className="text-field" value={current.name} onChange={(e) => editCurrent({ name: e.target.value })} aria-label="Tên script" />
+          <textarea className="text-field" spellCheck={false} style={{ marginTop: 6, minHeight: 280, fontFamily: 'Consolas, monospace', fontSize: 12.5 }} value={current.code} onChange={(e) => editCurrent({ code: e.target.value })} aria-label="Mã script" />
           <pre style={{ marginTop: 6, maxHeight: 120, overflow: 'auto', background: '#0f172a', color: '#e2e8f0', padding: 8, borderRadius: 6, fontSize: 12 }}>{output.join('\n') || 'Kết quả chạy hiện ở đây.'}</pre>
         </div>
       </div>
@@ -539,7 +573,7 @@ export function InkLayer({ tool, strokes, onChange }: { tool: InkTool; strokes: 
   const up = () => {
     const stroke = drawing.current;
     drawing.current = null;
-    if (stroke && stroke.points.length >= 4) onChange([...strokes, stroke]);
+    if (stroke) onChange([...strokes, { ...stroke, points: inkPointsOnRelease(stroke.points) }]);
   };
   return <canvas ref={canvasRef} className={`sheet-ink-layer ${tool.kind === 'eraser' ? 'is-eraser' : ''}`} style={{ width: size.w, height: size.h }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />;
 }

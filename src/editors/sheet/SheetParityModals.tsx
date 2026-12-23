@@ -15,6 +15,8 @@ import {
   type SpellingIssue,
 } from './excelParity';
 import type { SheetHeaderFooter } from '../../lib/storage';
+import { DialogBackdrop } from './SheetDialogBackdrop';
+import { alignTranslations, parseClamped, parseScenarioDraft, sparklineScale, spellingGroup, spellingPending, upperRangeText } from './sheetDialogHelpers';
 
 const CHART_PIXEL_RATIO = 2;
 const CHART_WIDTH = 720;
@@ -22,7 +24,7 @@ const CHART_HEIGHT = 420;
 
 export function ParityDialog({ title, subtitle, width = 560, onClose, children, actions }: { title: string; subtitle?: string; width?: number; onClose: () => void; children: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <DialogBackdrop onClose={onClose}>
       <section className="dialog wide" style={{ width, maxWidth: 'calc(100vw - 32px)' }} role="dialog" aria-label={title}>
         <button className="dialog-close icon-btn" onClick={onClose} aria-label="Đóng">
           <X size={18} />
@@ -32,7 +34,7 @@ export function ParityDialog({ title, subtitle, width = 560, onClose, children, 
         {children}
         <div className="dialog-actions">{actions ?? <button className="btn" onClick={onClose}>Đóng</button>}</div>
       </section>
-    </div>
+    </DialogBackdrop>
   );
 }
 
@@ -78,6 +80,7 @@ export function ChartGalleryModal({
   const [pivotValue, setPivotValue] = useState(Math.min(1, Math.max(0, headers.length - 1)));
   const [pivotAgg, setPivotAgg] = useState<PivotAgg>('sum');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const raw = useMemo(
     () => (mode === 'pivot' ? pivotChartRaw(values, pivotCategory, [pivotValue], pivotAgg) : valuesToChartRaw(values)),
     [mode, values, pivotCategory, pivotValue, pivotAgg]
@@ -95,9 +98,12 @@ export function ChartGalleryModal({
 
   const embed = async () => {
     setBusy(true);
+    setError('');
     try {
       await onEmbed(toPng(), title, 520, 304);
       onClose();
+    } catch {
+      setError('Không nhúng được biểu đồ vào bảng tính. Hãy thử lại.');
     } finally {
       setBusy(false);
     }
@@ -135,7 +141,7 @@ export function ChartGalleryModal({
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr 1fr', gap: 8, marginBottom: 10 }}>
             <label className="field" style={{ marginBottom: 0 }}>
               <span className="field-label">Vùng dữ liệu</span>
-              <input className="text-field" value={rangeText} onChange={(e) => setRangeText(e.target.value.toUpperCase())} />
+              <input className="text-field" value={rangeText} onChange={(e) => setRangeText(upperRangeText(e.target.value))} />
             </label>
             <label className="field" style={{ marginBottom: 0 }}>
               <span className="field-label">Tiêu đề</span>
@@ -177,6 +183,7 @@ export function ChartGalleryModal({
           <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, background: '#fff', display: 'flex', justifyContent: 'center', padding: 6 }}>
             {raw ? <ChartCanvas kind={kind} raw={raw} title={title} palette={palette} /> : <div style={{ padding: 60, color: '#64748b' }}>Vùng dữ liệu chưa có số liệu để vẽ.</div>}
           </div>
+          {error && <div className="form-error">{error}</div>}
           <div style={{ fontSize: 11.5, color: '#64748b', marginTop: 6 }}>Dạng dữ liệu: {CHART_KINDS.find((item) => item.id === kind)?.hint}</div>
         </div>
       </div>
@@ -194,8 +201,7 @@ export function renderSparkline(values: number[], kind: SparklineKind, color: st
   if (!ctx || !values.length) return canvas.toDataURL('image/png');
   ctx.scale(2, 2);
   const pad = 3;
-  const min = Math.min(0, ...values);
-  const max = Math.max(...values, min + 1e-9);
+  const { min, max } = sparklineScale(values, kind);
   const y = (v: number) => height - pad - ((v - min) / (max - min)) * (height - pad * 2);
   const step = (width - pad * 2) / Math.max(1, kind === 'line' ? values.length - 1 : values.length);
   if (kind === 'line') {
@@ -219,6 +225,7 @@ export function renderSparkline(values: number[], kind: SparklineKind, color: st
     const x = pad + i * step + step * 0.15;
     const w = step * 0.7;
     if (kind === 'winloss') {
+      if (v === 0) return;
       ctx.fillStyle = v >= 0 ? color : '#dc2626';
       ctx.fillRect(x, v >= 0 ? pad : mid, w, mid - pad);
       return;
@@ -245,7 +252,7 @@ export function SparklineModal({ initialKind, initialData, initialLocation, onIn
       actions={
         <>
           <button className="btn" onClick={onClose}>Đóng</button>
-          <button className="btn btn-sheet" onClick={() => void onInsert(kind, data, location, color).then(setMessage)}><Check size={14} /><span>Tạo</span></button>
+          <button className="btn btn-sheet" onClick={() => void onInsert(kind, data, location, color).then(setMessage, () => setMessage('Không tạo được sparkline. Hãy kiểm tra lại vùng dữ liệu.'))}><Check size={14} /><span>Tạo</span></button>
         </>
       }
     >
@@ -257,8 +264,8 @@ export function SparklineModal({ initialKind, initialData, initialLocation, onIn
           ))}
         </div>
       </div>
-      <label className="field"><span className="field-label">Vùng dữ liệu</span><input className="text-field" value={data} onChange={(e) => setData(e.target.value.toUpperCase())} /></label>
-      <label className="field"><span className="field-label">Vùng đặt sparkline (một cột)</span><input className="text-field" value={location} onChange={(e) => setLocation(e.target.value.toUpperCase())} /></label>
+      <label className="field"><span className="field-label">Vùng dữ liệu</span><input className="text-field" value={data} onChange={(e) => setData(upperRangeText(e.target.value))} /></label>
+      <label className="field"><span className="field-label">Vùng đặt sparkline (một cột)</span><input className="text-field" value={location} onChange={(e) => setLocation(upperRangeText(e.target.value))} /></label>
       <label className="field"><span className="field-label">Màu</span><input type="color" value={color} onChange={(e) => setColor(e.target.value)} /></label>
       {message && <div className="parity-note">{message}</div>}
     </ParityDialog>
@@ -286,19 +293,31 @@ export function ScenarioManagerModal({
   const [selected, setSelected] = useState<string | null>(scenarios[0]?.id ?? null);
   const [draft, setDraft] = useState<{ name: string; cells: string; values: string; comment: string } | null>(null);
   const [resultCells, setResultCells] = useState('');
+  const [draftError, setDraftError] = useState('');
   const commit = (next: Scenario[]) => {
     setList(next);
     onSave(next);
   };
   const startAdd = () => {
     const cells = activeRange.includes(':') ? expandRange(activeRange) : [activeRange];
+    setDraftError('');
     setDraft({ name: `Kịch bản ${list.length + 1}`, cells: cells.join(','), values: cells.map(readCell).join(';'), comment: '' });
   };
   const saveDraft = () => {
     if (!draft) return;
-    const cells = draft.cells.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
-    const values = draft.values.split(';');
-    const scenario: Scenario = { id: crypto.randomUUID(), name: draft.name.trim() || 'Kịch bản', comment: draft.comment, cells: cells.map((a1, i) => ({ a1, value: (values[i] ?? '').trim() })) };
+    const parsed = parseScenarioDraft(draft.cells, draft.values);
+    if (!parsed.ok) {
+      setDraftError(
+        parsed.reason === 'noCells'
+          ? 'Nhập ít nhất một ô thay đổi (ví dụ B3,B4).'
+          : parsed.reason === 'badCell'
+            ? `Ô "${parsed.cell}" không hợp lệ (ví dụ B3).`
+            : `Có ${parsed.values} giá trị cho ${parsed.cells} ô thay đổi. Số giá trị phải bằng số ô.`
+      );
+      return;
+    }
+    setDraftError('');
+    const scenario: Scenario = { id: crypto.randomUUID(), name: draft.name.trim() || 'Kịch bản', comment: draft.comment, cells: parsed.cells };
     commit([...list, scenario]);
     setSelected(scenario.id);
     setDraft(null);
@@ -322,9 +341,10 @@ export function ScenarioManagerModal({
               <label className="field"><span className="field-label">Ô thay đổi (cách nhau dấu phẩy)</span><input className="text-field" value={draft.cells} onChange={(e) => setDraft({ ...draft, cells: e.target.value })} /></label>
               <label className="field"><span className="field-label">Giá trị (cách nhau dấu chấm phẩy)</span><input className="text-field" value={draft.values} onChange={(e) => setDraft({ ...draft, values: e.target.value })} /></label>
               <label className="field"><span className="field-label">Ghi chú</span><input className="text-field" value={draft.comment} onChange={(e) => setDraft({ ...draft, comment: e.target.value })} /></label>
+              {draftError && <div className="form-error">{draftError}</div>}
               <div style={{ display: 'flex', gap: 6 }}>
                 <button className="btn btn-sheet" onClick={saveDraft}>Lưu kịch bản</button>
-                <button className="btn" onClick={() => setDraft(null)}>Huỷ</button>
+                <button className="btn" onClick={() => { setDraftError(''); setDraft(null); }}>Huỷ</button>
               </div>
             </>
           ) : (
@@ -342,7 +362,7 @@ export function ScenarioManagerModal({
               </div>
               <label className="field" style={{ marginTop: 12 }}>
                 <span className="field-label">Ô kết quả cho bảng tóm tắt (vd: E8,E9)</span>
-                <input className="text-field" value={resultCells} onChange={(e) => setResultCells(e.target.value.toUpperCase())} />
+                <input className="text-field" value={resultCells} onChange={(e) => setResultCells(upperRangeText(e.target.value))} />
               </label>
               <button className="btn btn-sheet" disabled={!list.length || !resultCells.trim()} onClick={() => onSummary(resultCells.split(',').map((s) => s.trim()).filter(Boolean))}>Lập bảng tóm tắt</button>
             </>
@@ -376,8 +396,10 @@ export function expandRange(a1: string): string[] {
 
 export function ForecastSheetModal({ initialRange, onCreate, onClose }: { initialRange: string; onCreate: (options: { range: string; periods: number; confidence: number; seasonality: number }) => Promise<string>; onClose: () => void }) {
   const [range, setRange] = useState(initialRange);
-  const [periods, setPeriods] = useState(6);
-  const [confidence, setConfidence] = useState(95);
+  const [periodsText, setPeriodsText] = useState('6');
+  const [confidenceText, setConfidenceText] = useState('95');
+  const periods = Math.round(parseClamped(periodsText, 1, 500) ?? 6);
+  const confidence = Math.round(parseClamped(confidenceText, 50, 99) ?? 95);
   const [seasonality, setSeasonality] = useState(1);
   const [message, setMessage] = useState('');
   return (
@@ -389,13 +411,13 @@ export function ForecastSheetModal({ initialRange, onCreate, onClose }: { initia
       actions={
         <>
           <button className="btn" onClick={onClose}>Đóng</button>
-          <button className="btn btn-sheet" onClick={() => void onCreate({ range, periods, confidence: confidence / 100, seasonality }).then(setMessage)}><Sparkles size={14} /><span>Tạo</span></button>
+          <button className="btn btn-sheet" onClick={() => void onCreate({ range, periods, confidence: confidence / 100, seasonality }).then(setMessage, () => setMessage('Không tạo được trang dự báo. Hãy kiểm tra lại vùng dữ liệu.'))}><Sparkles size={14} /><span>Tạo</span></button>
         </>
       }
     >
-      <label className="field"><span className="field-label">Vùng dữ liệu (có dòng tiêu đề)</span><input className="text-field" value={range} onChange={(e) => setRange(e.target.value.toUpperCase())} /></label>
-      <label className="field"><span className="field-label">Số kỳ dự báo</span><input className="text-field" type="number" min={1} max={500} value={periods} onChange={(e) => setPeriods(Math.max(1, Number(e.target.value) || 1))} /></label>
-      <label className="field"><span className="field-label">Khoảng tin cậy (%)</span><input className="text-field" type="number" min={50} max={99} value={confidence} onChange={(e) => setConfidence(Math.min(99, Math.max(50, Number(e.target.value) || 95)))} /></label>
+      <label className="field"><span className="field-label">Vùng dữ liệu (có dòng tiêu đề)</span><input className="text-field" value={range} onChange={(e) => setRange(upperRangeText(e.target.value))} /></label>
+      <label className="field"><span className="field-label">Số kỳ dự báo</span><input className="text-field" type="number" min={1} max={500} value={periodsText} onChange={(e) => setPeriodsText(e.target.value)} onBlur={() => setPeriodsText(String(periods))} /></label>
+      <label className="field"><span className="field-label">Khoảng tin cậy (%)</span><input className="text-field" type="number" min={50} max={99} value={confidenceText} onChange={(e) => setConfidenceText(e.target.value)} onBlur={() => setConfidenceText(String(confidence))} /></label>
       <label className="field">
         <span className="field-label">Tính mùa vụ</span>
         <select className="text-field" value={seasonality} onChange={(e) => setSeasonality(Number(e.target.value))}>
@@ -448,8 +470,9 @@ const ERROR_KIND_LABEL: Record<ErrorCheckIssue['kind'], string> = {
 export function ErrorCheckingModal({ issues, onGoTo, onConvertNumber, onEvaluate, onClose }: { issues: ErrorCheckIssue[]; onGoTo: (issue: ErrorCheckIssue) => void; onConvertNumber: (issue: ErrorCheckIssue) => void; onEvaluate: (issue: ErrorCheckIssue) => void; onClose: () => void }) {
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
   const visible = issues.filter((issue) => !ignored.has(`${issue.a1}:${issue.kind}`));
-  const [index, setIndex] = useState(0);
-  const issue = visible[Math.min(index, visible.length - 1)];
+  const [requested, setIndex] = useState(0);
+  const index = Math.max(0, Math.min(requested, visible.length - 1));
+  const issue = visible[index];
   useEffect(() => {
     if (issue) onGoTo(issue);
   }, [issue, onGoTo]);
@@ -475,34 +498,33 @@ export function ErrorCheckingModal({ issues, onGoTo, onConvertNumber, onEvaluate
 }
 
 export function SpellingModal({ issues, onGoTo, onApply, onClose }: { issues: SpellingIssue[]; onGoTo: (issue: SpellingIssue) => void; onApply: (issue: SpellingIssue, all: boolean) => void; onClose: () => void }) {
-  const [done, setDone] = useState<Set<number>>(new Set());
-  const pending = issues.map((issue, i) => ({ issue, i })).filter(({ i }) => !done.has(i));
+  const [done, setDone] = useState<Set<SpellingIssue>>(new Set());
+  const pending = spellingPending(issues, done);
   const head = pending[0];
   useEffect(() => {
-    if (head) onGoTo(head.issue);
+    if (head) onGoTo(head);
   }, [head, onGoTo]);
   const finish = (all: boolean) => {
     if (!head) return;
-    if (head.issue.fixed !== null) onApply(head.issue, all);
-    const same = all ? pending.filter(({ issue }) => issue.text.toLowerCase() === head.issue.text.toLowerCase()).map(({ i }) => i) : [head.i];
-    setDone(new Set([...done, ...same]));
+    const applied = head.fixed !== null;
+    if (applied) onApply(head, all);
+    setDone(new Set([...done, ...spellingGroup(pending, head, all, applied)]));
   };
   const skip = (all: boolean) => {
     if (!head) return;
-    const same = all ? pending.filter(({ issue }) => issue.text.toLowerCase() === head.issue.text.toLowerCase()).map(({ i }) => i) : [head.i];
-    setDone(new Set([...done, ...same]));
+    setDone(new Set([...done, ...spellingGroup(pending, head, all, false)]));
   };
   return (
     <ParityDialog title="Chính tả (Spelling)" subtitle="Kiểm tra lỗi chính tả, lặp từ và dấu câu trong các ô chữ của trang tính." width={520} onClose={onClose}>
       {!head && <div className="parity-note">Đã kiểm tra xong chính tả của toàn trang tính.</div>}
       {head && (
         <>
-          <div style={{ fontSize: 12, color: '#64748b' }}>Ô {head.issue.a1} · còn {pending.length} mục</div>
-          <div style={{ margin: '6px 0', fontSize: 14 }}><strong style={{ color: '#dc2626' }}>{head.issue.text}</strong> — {head.issue.message}</div>
-          {head.issue.suggestion !== null && <div style={{ marginBottom: 10 }}>Gợi ý: <strong>{head.issue.suggestion || '(xoá)'}</strong></div>}
+          <div style={{ fontSize: 12, color: '#64748b' }}>Ô {head.a1} · còn {pending.length} mục</div>
+          <div style={{ margin: '6px 0', fontSize: 14 }}><strong style={{ color: '#dc2626' }}>{head.text}</strong> — {head.message}</div>
+          {head.suggestion !== null && <div style={{ marginBottom: 10 }}>Gợi ý: <strong>{head.suggestion || '(xoá)'}</strong></div>}
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button className="btn btn-sheet" disabled={head.issue.fixed === null} onClick={() => finish(false)}>Sửa</button>
-            <button className="btn" disabled={head.issue.fixed === null} onClick={() => finish(true)}>Sửa tất cả</button>
+            <button className="btn btn-sheet" disabled={head.fixed === null} onClick={() => finish(false)}>Sửa</button>
+            <button className="btn" disabled={head.fixed === null} onClick={() => finish(true)}>Sửa tất cả</button>
             <button className="btn" onClick={() => skip(false)}>Bỏ qua một lần</button>
             <button className="btn" onClick={() => skip(true)}>Bỏ qua tất cả</button>
           </div>
@@ -533,18 +555,22 @@ export function ThesaurusModal({ initialWord, onReplace, onClose }: { initialWor
   const [word, setWord] = useState(initialWord);
   const [results, setResults] = useState<string[]>(LOCAL_SYNONYMS[initialWord.trim().toLowerCase()] ?? []);
   const [status, setStatus] = useState('');
+  const lookupId = useRef(0);
   const lookup = async () => {
     const key = word.trim().toLowerCase();
     if (!key) return;
+    const id = ++lookupId.current;
     const local = LOCAL_SYNONYMS[key] ?? [];
     setResults(local);
     setStatus('Đang tra từ đồng nghĩa…');
     try {
       const text = await runAi('custom', key, 'List up to 12 synonyms of this word or phrase in the same language. One per line, no numbering, no explanation.', () => undefined, new AbortController().signal);
+      if (id !== lookupId.current) return;
       const extra = text.split('\n').map((s) => s.replace(/^[-*\d.\s]+/, '').trim()).filter(Boolean);
       setResults([...new Set([...local, ...extra])].slice(0, 16));
       setStatus('');
     } catch (error) {
+      if (id !== lookupId.current) return;
       setStatus(local.length ? '' : error instanceof Error ? error.message : 'Không tra được.');
     }
   };
@@ -567,15 +593,24 @@ export function TranslateModal({ cells, onWrite, onClose }: { cells: { a1: strin
   const [mode, setMode] = useState<'replace' | 'right'>('right');
   const [results, setResults] = useState<{ a1: string; text: string }[]>([]);
   const [status, setStatus] = useState('');
+  const runId = useRef(0);
   const run = async () => {
+    const id = ++runId.current;
     setStatus('Đang dịch…');
     try {
       const joined = cells.map((cell) => cell.text.replace(/\n/g, ' ')).join('\n');
       const output = await translateText(joined, target, () => undefined, new AbortController().signal);
-      const lines = output.split('\n');
-      setResults(cells.map((cell, i) => ({ a1: cell.a1, text: (lines[i] ?? '').trim() })));
+      if (id !== runId.current) return;
+      const lines = alignTranslations(output, cells.length);
+      if (!lines) {
+        setResults([]);
+        setStatus('Kết quả dịch không khớp số ô đã chọn. Hãy dịch lại hoặc chọn ít ô hơn.');
+        return;
+      }
+      setResults(cells.map((cell, i) => ({ a1: cell.a1, text: lines[i] })));
       setStatus('');
     } catch (error) {
+      if (id !== runId.current) return;
       setStatus(error instanceof Error ? error.message : 'Không dịch được.');
     }
   };
@@ -595,7 +630,7 @@ export function TranslateModal({ cells, onWrite, onClose }: { cells: { a1: strin
     >
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
         <label className="field"><span className="field-label">Dịch sang</span>
-          <select className="text-field" value={target} onChange={(e) => setTarget(e.target.value)}>{LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}</select>
+          <select className="text-field" value={target} onChange={(e) => { runId.current += 1; setResults([]); setStatus(''); setTarget(e.target.value); }}>{LANGUAGES.map((l) => <option key={l.code} value={l.code}>{l.label}</option>)}</select>
         </label>
         <label className="field"><span className="field-label">Ghi kết quả</span>
           <select className="text-field" value={mode} onChange={(e) => setMode(e.target.value as 'replace' | 'right')}>

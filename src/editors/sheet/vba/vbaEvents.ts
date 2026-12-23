@@ -29,3 +29,6 @@ export function changedValueBox(cellValue: Record<string, Record<string, unknown
   }
   return box;
 }
+
+export const editedValueBox = (params: { cellValue?: Record<string, Record<string, unknown>> } | undefined): Box4 | null =>
+  params && !('sourceFormulaData' in params) ? changedValueBox(params.cellValue) : null;

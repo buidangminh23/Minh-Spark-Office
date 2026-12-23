@@ -34,6 +34,9 @@ export interface EtsModel {
 export type EtsResult<T> = { ok: true; value: T } | { ok: false; error: EtsErrorCode };
 
 export const MAX_ETS_SEASONALITY = 8760;
+const MAX_ETS_POINTS = 1_000_000;
+const MIN_SPARSE_POINTS = 10_000;
+const MAX_GAP_RATIO = 10;
 
 const EPSILON = 1e-9;
 const MS_PER_DAY = 86400000;
@@ -56,14 +59,14 @@ function aggregate(values: number[], aggregation: EtsAggregation): number {
     case 3:
       return values.length;
     case 4:
-      return Math.max(...values);
+      return values.reduce((best, value) => (value > best ? value : best));
     case 5: {
       const sorted = [...values].sort((a, b) => a - b);
       const mid = Math.floor(sorted.length / 2);
       return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
     }
     case 6:
-      return Math.min(...values);
+      return values.reduce((best, value) => (value < best ? value : best));
     case 7:
       return values.reduce((sum, value) => sum + value, 0);
     default:
@@ -139,23 +142,22 @@ export function prepareEtsSeries(
 
   const start = positions[0];
   const count = Math.round((positions[positions.length - 1] - start) / step) + 1;
-  if (count > 1_000_000) return fail('#NUM!');
+  if (count > MAX_ETS_POINTS || (count > MIN_SPARSE_POINTS && count > points.length * MAX_GAP_RATIO)) return fail('#NUM!');
   const grid: Array<number | null> = new Array(count).fill(null);
   points.forEach((point, index) => {
     grid[Math.round((positions[index] - start) / step)] = point.y;
   });
 
-  const filled = grid.map((value, index) => {
-    if (value !== null) return value;
-    if (options.dataCompletion === 0) return 0;
-    let before = index - 1;
-    while (before >= 0 && grid[before] === null) before--;
-    let after = index + 1;
-    while (after < count && grid[after] === null) after++;
-    const left = grid[before] as number;
-    const right = grid[after] as number;
-    return left + ((right - left) * (index - before)) / (after - before);
-  });
+  const filled = grid.map((value) => value ?? 0);
+  if (options.dataCompletion !== 0) {
+    let before = 0;
+    for (let index = 1; index < count; index++) {
+      if (grid[index] === null) continue;
+      const slope = (filled[index] - filled[before]) / (index - before);
+      for (let gap = before + 1; gap < index; gap++) filled[gap] = filled[before] + slope * (gap - before);
+      before = index;
+    }
+  }
 
   return done({ values: filled, start, step, monthly, anchorDay, monthEnd });
 }
@@ -175,7 +177,7 @@ export function detectSeasonality(values: number[]): number {
   const count = values.length;
   let best = 1;
   let bestError = Infinity;
-  for (let period = Math.floor(count / 2); period >= 1; period--) {
+  for (let period = Math.min(Math.floor(count / 2), MAX_ETS_SEASONALITY); period >= 1; period--) {
     const periods = Math.floor(count / period);
     const first = count - periods * period + 1;
     const denominator = (periods - 1) * period - 1;
@@ -190,7 +192,7 @@ export function detectSeasonality(values: number[]): number {
       bestError = meanError;
     }
   }
-  return Math.min(best, MAX_ETS_SEASONALITY);
+  return best;
 }
 
 interface FitState {

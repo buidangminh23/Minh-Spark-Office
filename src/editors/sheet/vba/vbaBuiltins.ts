@@ -1,9 +1,11 @@
+import { signedRadixValue } from './vbaLexer';
 import {
   MISSING,
   NOTHING,
   VbaArray,
   VbaDate,
   VbaError,
+  VbaErrorValue,
   VbaObject,
   arg,
   bankersRound,
@@ -16,6 +18,7 @@ import {
   serialToParts,
   toBool,
   toInteger,
+  toWholeNumber,
   toNumber,
   toStr,
   tryNumber,
@@ -28,6 +31,7 @@ export interface BuiltinContext {
   msgBox(prompt: string, buttons: number, title: string): number;
   inputBox(prompt: string, title: string, defaultValue: string): string;
   textCompare: boolean;
+  optionBase?: number;
   random(): number;
 }
 
@@ -58,10 +62,16 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 
 function formatDatePattern(serial: number, pattern: string): string {
   const p = serialToParts(serial);
-  const hasHour = /h/i.test(pattern);
-  return pattern.replace(/yyyy|yy|mmmm|mmm|mm|m|dddd|ddd|dd|d|hh|h|nn|n|ss|s|AM\/PM|am\/pm/gi, (token, offset: number) => {
+  const literals: string[] = [];
+  const masked = pattern.replace(/"([^"]*)"|\\(.)/g, (_all, quoted: string | undefined, escaped: string | undefined) => {
+    literals.push(quoted ?? escaped ?? '');
+    return `\u0001${literals.length - 1}\u0002`;
+  });
+  const hasHour = /h/i.test(masked);
+  const formatted = masked.replace(/yyyy|yy|mmmm|mmm|mm|m|dddd|ddd|dd|d|hh|h|nn|n|ss|s|AM\/PM|am\/pm|\u0001\d+\u0002/gi, (token, offset: number) => {
+    if (token.charCodeAt(0) === 1) return token;
     const lower = token.toLowerCase();
-    const before = pattern.slice(0, offset);
+    const before = masked.slice(0, offset);
     const minuteContext = hasHour && /h[^dmy]*$/i.test(before);
     switch (lower) {
       case 'yyyy':
@@ -85,9 +95,9 @@ function formatDatePattern(serial: number, pattern: string): string {
       case 'd':
         return String(p.day);
       case 'hh':
-        return pad(/am\/pm/i.test(pattern) ? ((p.hour + 11) % 12) + 1 : p.hour);
+        return pad(/am\/pm/i.test(masked) ? ((p.hour + 11) % 12) + 1 : p.hour);
       case 'h':
-        return String(/am\/pm/i.test(pattern) ? ((p.hour + 11) % 12) + 1 : p.hour);
+        return String(/am\/pm/i.test(masked) ? ((p.hour + 11) % 12) + 1 : p.hour);
       case 'nn':
         return pad(p.minute);
       case 'n':
@@ -100,59 +110,135 @@ function formatDatePattern(serial: number, pattern: string): string {
         return p.hour < 12 ? (token[0] === 'A' ? 'AM' : 'am') : token[0] === 'A' ? 'PM' : 'pm';
     }
   });
+  return formatted.replace(/\u0001(\d+)\u0002/g, (_all, index: string) => literals[Number(index)]);
+}
+
+const LITERAL_BASE = 0xe000;
+
+function maskLiterals(pattern: string): { masked: string; unmask: (text: string) => string } {
+  const literals: string[] = [];
+  const masked = pattern.replace(/"([^"]*)"|\\(.)/g, (_all, quoted: string | undefined, escaped: string | undefined) => {
+    literals.push(quoted ?? escaped ?? '');
+    return String.fromCharCode(LITERAL_BASE + literals.length - 1);
+  });
+  return { masked, unmask: (text) => text.replace(/[\ue000-\uf8ff]/g, (char) => literals[char.charCodeAt(0) - LITERAL_BASE] ?? char) };
+}
+
+function roundedDigits(value: number, decimals: number): [string, string] {
+  const scaled = Math.round(Number((value * 10 ** decimals).toPrecision(15)));
+  const text = Number.isSafeInteger(scaled) && decimals <= 15 ? (scaled / 10 ** decimals).toFixed(decimals) : value.toFixed(Math.min(decimals, 100));
+  const [whole, fraction = ''] = text.split('.');
+  return [whole, fraction];
+}
+
+function fillInteger(spec: string, whole: string): string {
+  const placeholders = (spec.match(/[#0]/g) ?? []).length;
+  const digits = (whole === '0' ? '' : whole).padStart((spec.match(/0/g) ?? []).length, '0');
+  if (spec.includes(',')) return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + spec.replace(/[#0,]/g, '');
+  let used = 0;
+  let seen = 0;
+  let output = '';
+  for (let i = spec.length - 1; i >= 0; i--) {
+    if (!/[#0]/.test(spec[i])) {
+      output = spec[i] + output;
+      continue;
+    }
+    seen += 1;
+    const from = seen === placeholders ? 0 : Math.max(0, digits.length - used - 1);
+    const to = digits.length - used;
+    if (to <= 0) continue;
+    output = digits.slice(from, to) + output;
+    used += to - from;
+  }
+  return output;
+}
+
+function fillFraction(spec: string, fraction: string): string {
+  const required = spec.lastIndexOf('0') < 0 ? 0 : (spec.slice(0, spec.lastIndexOf('0') + 1).match(/[#0]/g) ?? []).length;
+  let digits = fraction;
+  while (digits.length > required && digits.endsWith('0')) digits = digits.slice(0, -1);
+  let used = 0;
+  const filled = [...spec].map((char) => (/[#0]/.test(char) ? (digits[used++] ?? '') : char)).join('');
+  return digits ? `.${filled}` : filled;
+}
+
+function formatScientific(value: number, match: RegExpExecArray): string {
+  const [, prefix, mantissaSpec, marker, sign, exponentSpec, suffix] = match;
+  const [integerSpec, fractionSpec = ''] = mantissaSpec.split('.');
+  const decimals = (fractionSpec.match(/[#0]/g) ?? []).length;
+  const [mantissa, exponentText] = value.toExponential(Math.min(decimals, 100)).split('e');
+  const exponent = Number(exponentText);
+  const exponentSign = exponent < 0 ? '-' : sign === '+' ? '+' : '';
+  const [whole, fraction = ''] = mantissa.split('.');
+  return `${prefix}${fillInteger(integerSpec, whole)}${fillFraction(fractionSpec, fraction)}${marker}${exponentSign}${String(Math.abs(exponent)).padStart(exponentSpec.length, '0')}${suffix}`;
 }
 
 function formatNumberPattern(value: number, pattern: string): string {
-  const sections = pattern.split(';');
+  const { masked, unmask } = maskLiterals(pattern);
+  const sections = masked.split(';');
   let section = sections[0];
   let number = value;
   if (value < 0 && sections[1]) {
     section = sections[1];
     number = Math.abs(value);
   } else if (value === 0 && sections[2]) section = sections[2];
-  if (section.includes('%')) number *= 100;
-  const first = section.search(/[#0]/);
-  const last = Math.max(section.lastIndexOf('#'), section.lastIndexOf('0'));
-  if (first < 0) return section.replace(/["\\]/g, '');
-  const spec = section.slice(first, last + 1);
-  const [integerPart, decimals = ''] = spec.split('.');
-  const minDecimals = (decimals.match(/0/g) ?? []).length;
-  const maxDecimals = decimals.length;
-  const grouping = integerPart.includes(',');
-  const minInteger = (integerPart.match(/0/g) ?? []).length;
-  let text = Math.abs(number).toFixed(maxDecimals);
-  if (maxDecimals > minDecimals) text = text.replace(new RegExp(`0{1,${maxDecimals - minDecimals}}$`), '').replace(/\.$/, '');
-  let [whole, fraction] = text.split('.');
-  if (whole === '0' && minInteger === 0) whole = '';
-  whole = whole.padStart(minInteger, '0');
-  if (grouping) whole = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  const body = `${number < 0 ? '-' : ''}${whole || (fraction ? '' : '0')}${fraction ? `.${fraction}` : ''}`;
-  return `${section.slice(0, first).replace(/["\\]/g, '')}${body}${section.slice(last + 1).replace(/["\\]/g, '')}`;
+  number *= 100 ** (section.match(/%/g) ?? []).length;
+  const sign = number < 0 ? '-' : '';
+  const size = Math.abs(number);
+  const scientific = /^([^#0]*)([#0][#0.]*)(E)([+-])(0+)(.*)$/i.exec(section);
+  if (scientific) return unmask(sign + formatScientific(size, scientific));
+  const spec = /[#0.](?:.*[#0])?(?:[,.](?![^#0]*[#0]))*/.exec(section);
+  if (!spec || !/[#0]/.test(spec[0])) return unmask(section);
+  const dot = spec[0].indexOf('.');
+  const integerSpec = dot < 0 ? spec[0] : spec[0].slice(0, dot);
+  const fractionSpec = dot < 0 ? '' : spec[0].slice(dot + 1);
+  const scaleCommas = /,*$/.exec(integerSpec)![0].length + (/,*$/.exec(fractionSpec)?.[0].length ?? 0);
+  const [whole, fraction] = roundedDigits(size / 1000 ** scaleCommas, (fractionSpec.match(/[#0]/g) ?? []).length);
+  const body = fillInteger(integerSpec.replace(/,+$/, ''), whole) + fillFraction(fractionSpec.replace(/,+$/, ''), fraction);
+  return unmask(`${sign}${section.slice(0, spec.index)}${body}${section.slice(spec.index + spec[0].length)}`);
 }
+
+function formatTextPattern(text: string, pattern: string): string {
+  const cased = pattern.includes('>') ? text.toUpperCase() : pattern.includes('<') ? text.toLowerCase() : text;
+  const width = (pattern.match(/@/g) ?? []).length;
+  return pattern.includes('!') ? cased.padEnd(width) : cased.padStart(width);
+}
+
+const NAMED_DATE_FORMATS: Record<string, string> = {
+  'short date': 'dd/mm/yyyy',
+  'long date': 'dddd, d mmmm yyyy',
+  'medium date': 'dd-mmm-yy',
+  'short time': 'hh:nn',
+  'medium time': 'hh:nn AM/PM',
+  'long time': 'hh:nn:ss',
+};
 
 export function vbaFormat(value: VbaValue, pattern: string | undefined): string {
   const v = scalar(value);
   if (!pattern) return toStr(v);
   const named = pattern.toLowerCase();
-  if (v instanceof VbaDate || (typeof v === 'string' && parseDateText(v) !== null && Number.isNaN(Number(v)))) {
+  if (/^[@&<>!]+$/.test(pattern)) return formatTextPattern(toStr(v), pattern);
+  const { masked } = maskLiterals(pattern);
+  const isNumberPattern = /[#0]/.test(masked) && !/[dmyhns]/i.test(masked);
+  if (!isNumberPattern && (v instanceof VbaDate || (typeof v === 'string' && parseDateText(v) !== null && Number.isNaN(Number(v))))) {
     const serial = toSerial(v);
     if (named === 'general date') return formatDate(serial);
-    if (named === 'short date') return formatDatePattern(serial, 'dd/mm/yyyy');
-    if (named === 'long date') return formatDatePattern(serial, 'dddd, d mmmm yyyy');
-    if (named === 'short time') return formatDatePattern(serial, 'hh:nn');
-    if (named === 'long time') return formatDatePattern(serial, 'hh:nn:ss');
-    return formatDatePattern(serial, pattern);
+    return formatDatePattern(serial, NAMED_DATE_FORMATS[named] ?? pattern);
   }
   const number = tryNumber(v);
   if (number === null) return toStr(v);
+  if (named === 'general date') return formatDate(number);
+  if (Object.hasOwn(NAMED_DATE_FORMATS, named)) return formatDatePattern(number, NAMED_DATE_FORMATS[named]);
   if (named === 'general number') return toStr(number);
   if (named === 'fixed') return formatNumberPattern(number, '0.00');
   if (named === 'standard') return formatNumberPattern(number, '#,##0.00');
   if (named === 'percent') return formatNumberPattern(number, '0.00%');
   if (named === 'currency') return formatNumberPattern(number, '#,##0.00');
+  if (named === 'scientific') return formatNumberPattern(number, '0.00E+00');
   if (named === 'yes/no') return number !== 0 ? 'Yes' : 'No';
   if (named === 'true/false') return number !== 0 ? 'True' : 'False';
-  if (/[dmyhns]/i.test(pattern) && !/[#0]/.test(pattern)) return formatDatePattern(number, pattern);
+  if (named === 'on/off') return number !== 0 ? 'On' : 'Off';
+  if (/[dmyhns]/i.test(masked) && !/[#0]/.test(masked)) return formatDatePattern(number, pattern);
   return formatNumberPattern(number, pattern);
 }
 
@@ -165,22 +251,30 @@ const flatten = (value: VbaValue): VbaValue[] => {
   return [value];
 };
 
+const addMonthsClamped = (p: { year: number; month: number; day: number }, months: number): number => {
+  const total = p.year * 12 + (p.month - 1) + months;
+  const year = Math.floor(total / 12);
+  const month = total - year * 12 + 1;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return partsToSerial(year, month, Math.min(p.day, lastDay));
+};
+
 const dateAddUnit = (unit: string, amount: number, serial: number): number => {
   const p = serialToParts(serial);
   const time = serial - Math.floor(serial);
   switch (unit.toLowerCase()) {
     case 'yyyy':
-      return partsToSerial(p.year + amount, p.month, p.day) + time;
+      return addMonthsClamped(p, Math.round(amount) * 12) + time;
     case 'q':
-      return partsToSerial(p.year, p.month + amount * 3, p.day) + time;
+      return addMonthsClamped(p, Math.round(amount) * 3) + time;
     case 'm':
-      return partsToSerial(p.year, p.month + amount, p.day) + time;
+      return addMonthsClamped(p, Math.round(amount)) + time;
     case 'd':
     case 'y':
     case 'w':
-      return serial + amount;
+      return serial + Math.round(amount);
     case 'ww':
-      return serial + amount * 7;
+      return serial + Math.round(amount) * 7;
     case 'h':
       return serial + amount / 24;
     case 'n':
@@ -192,7 +286,30 @@ const dateAddUnit = (unit: string, amount: number, serial: number): number => {
   }
 };
 
-const dateDiffUnit = (unit: string, from: number, to: number): number => {
+const unitIndex = (serial: number, perDay: number): number => Math.floor(serial * perDay + 1e-6);
+
+const weekStart = (serial: number, firstDay: number): number => Math.floor(serial) - ((serialToParts(serial).weekday - firstDay + 7) % 7);
+
+const firstWeekStart = (year: number, firstDay: number, firstWeek: number): number => {
+  const january = partsToSerial(year, 1, 1);
+  const start = weekStart(january, firstDay);
+  const daysInYear = start + 7 - january;
+  const isCounted = firstWeek === 2 ? daysInYear >= 4 : firstWeek === 3 ? daysInYear === 7 : true;
+  return isCounted ? start : start + 7;
+};
+
+const weekOfYear = (serial: number, firstDay: number, firstWeek: number): number => {
+  const start = weekStart(serial, firstDay);
+  const { year } = serialToParts(serial);
+  if (firstWeek > 1 && start >= firstWeekStart(year + 1, firstDay, firstWeek)) return 1;
+  const first = firstWeekStart(year, firstDay, firstWeek);
+  return (start - (start < first ? firstWeekStart(year - 1, firstDay, firstWeek) : first)) / 7 + 1;
+};
+
+const firstDayArg = (args: VbaArgs, index: number): number => toInteger(optional(args, index, 'firstdayofweek') ?? 1) || 1;
+const firstWeekArg = (args: VbaArgs, index: number): number => toInteger(optional(args, index, 'firstweekofyear') ?? 1) || 1;
+
+const dateDiffUnit = (unit: string, from: number, to: number, firstDay: number): number => {
   const a = serialToParts(from);
   const b = serialToParts(to);
   switch (unit.toLowerCase()) {
@@ -206,14 +323,15 @@ const dateDiffUnit = (unit: string, from: number, to: number): number => {
     case 'y':
       return Math.floor(to) - Math.floor(from);
     case 'w':
-    case 'ww':
       return Math.trunc((Math.floor(to) - Math.floor(from)) / 7);
+    case 'ww':
+      return (weekStart(to, firstDay) - weekStart(from, firstDay)) / 7;
     case 'h':
-      return Math.trunc((to - from) * 24);
+      return unitIndex(to, 24) - unitIndex(from, 24);
     case 'n':
-      return Math.trunc((to - from) * 1440);
+      return unitIndex(to, 1440) - unitIndex(from, 1440);
     case 's':
-      return Math.round((to - from) * 86400);
+      return unitIndex(to, 86400) - unitIndex(from, 86400);
     default:
       throw new VbaError(5, `Đơn vị DateDiff "${unit}" không hợp lệ`);
   }
@@ -231,11 +349,13 @@ const instr = (args: VbaArgs, context: BuiltinContext): number => {
   const compare = optional(args, offset + 2, 'compare');
   const textMode = compare === undefined ? context.textCompare : toInteger(compare) === 1;
   if (start < 1) throw new VbaError(5, 'InStr: vị trí bắt đầu phải >= 1');
-  if (!needle) return start <= haystack.length + 1 ? start : 0;
+  if (!needle) return start <= haystack.length ? start : 0;
   const source = textMode ? haystack.toLowerCase() : haystack;
   const target = textMode ? needle.toLowerCase() : needle;
   return source.indexOf(target, start - 1) + 1;
 };
+
+const CP1252_HIGH = '\u20ac\u0081\u201a\u0192\u201e\u2026\u2020\u2021\u02c6\u2030\u0160\u2039\u0152\u008d\u017d\u008f\u0090\u2018\u2019\u201c\u201d\u2022\u2013\u2014\u02dc\u2122\u0161\u203a\u0153\u009d\u017e\u0178';
 
 export const BUILTINS: Record<string, Builtin> = {
   msgbox: (args, context) => context.msgBox(str(args, 0, 'prompt'), isMissing(arg(args, 1, 'buttons')) ? 0 : int(args, 1, 'buttons'), isMissing(arg(args, 2, 'title')) ? '23 Sheets' : str(args, 2, 'title')),
@@ -266,6 +386,8 @@ export const BUILTINS: Record<string, Builtin> = {
     const textMode = optional(args, 3) === undefined ? context.textCompare : toInteger(arg(args, 3)) === 1;
     const source = textMode ? haystack.toLowerCase() : haystack;
     const target = textMode ? needle.toLowerCase() : needle;
+    if (start === 0 || start < -1) throw new VbaError(5, 'InStrRev: vị trí bắt đầu phải là -1 hoặc từ 1 trở lên');
+    if (start > 0 && start < target.length) return 0;
     return source.lastIndexOf(target, start < 0 ? undefined : start - target.length) + 1;
   },
   ucase: (args) => str(args, 0).toUpperCase(),
@@ -331,19 +453,25 @@ export const BUILTINS: Record<string, Builtin> = {
     if (mode === 3) return text.toLowerCase().replace(/(^|\s)(\S)/g, (_, space: string, char: string) => space + char.toUpperCase());
     return text;
   },
-  chr: (args) => String.fromCharCode(int(args, 0)),
+  chr: (args) => {
+    const code = int(args, 0);
+    return code >= 128 && code < 160 ? CP1252_HIGH[code - 128] : String.fromCharCode(code);
+  },
   chrw: (args) => String.fromCharCode(int(args, 0)),
   asc: (args) => {
     const text = str(args, 0);
     if (!text) throw new VbaError(5, 'Asc: chuỗi rỗng');
-    return text.charCodeAt(0);
+    const high = CP1252_HIGH.indexOf(text[0]);
+    return high >= 0 ? high + 128 : text.charCodeAt(0);
   },
   ascw: (args) => str(args, 0).charCodeAt(0),
   cstr: (args) => str(args, 0),
-  cint: (args) => int(args, 0),
-  clng: (args) => int(args, 0),
+  cint: (args) => toWholeNumber(arg(args, 0)),
+  clng: (args) => toWholeNumber(arg(args, 0)),
   clnglng: (args) => int(args, 0),
-  cbyte: (args) => int(args, 0),
+  cbyte: (args) => toWholeNumber(arg(args, 0)),
+  clngptr: (args) => int(args, 0),
+  cverr: (args) => new VbaErrorValue(int(args, 0)),
   cdbl: (args) => num(args, 0),
   csng: (args) => num(args, 0),
   ccur: (args) => bankersRound(num(args, 0), 4),
@@ -352,7 +480,10 @@ export const BUILTINS: Record<string, Builtin> = {
   cdate: (args) => new VbaDate(toSerial(arg(args, 0))),
   cvar: (args) => scalar(arg(args, 0)),
   val: (args) => {
-    const match = /^\s*[+-]?(\d[\d\s]*)?(\.\d*)?([eE][+-]?\d+)?/.exec(str(args, 0));
+    const source = str(args, 0);
+    const radix = /^\s*&([HO])([0-9a-f]+)/i.exec(source);
+    if (radix) return signedRadixValue(radix[2], radix[1].toUpperCase() === 'H' ? 16 : 8);
+    const match = /^\s*[+-]?(\d[\d\s]*)?(\.\d*)?([eE][+-]?\d+)?/.exec(source);
     const text = (match?.[0] ?? '').replace(/\s/g, '');
     const number = Number(text);
     return Number.isFinite(number) ? number : 0;
@@ -383,10 +514,12 @@ export const BUILTINS: Record<string, Builtin> = {
   },
   isnumeric: (args) => {
     const value = scalar(arg(args, 0));
-    if (typeof value === 'number') return true;
+    if (value === undefined || typeof value === 'number') return true;
     if (typeof value === 'boolean') return true;
     if (typeof value !== 'string' || !value.trim()) return false;
-    return Number.isFinite(Number(value.trim().replace(/,(?=\d{3}(\D|$))/g, '')));
+    const trimmed = value.trim();
+    if (/^&[HO][0-9a-f]+&?$/i.test(trimmed)) return true;
+    return tryNumber(trimmed) !== null && parseDateText(trimmed) === null;
   },
   isempty: (args) => {
     const raw = arg(args, 0);
@@ -404,7 +537,10 @@ export const BUILTINS: Record<string, Builtin> = {
     return value instanceof VbaObject || value === NOTHING;
   },
   ismissing: (args) => args.values[0] === MISSING || args.values[0] === undefined,
-  iserror: () => false,
+  iserror: (args) => {
+    const value = arg(args, 0);
+    return (value instanceof VbaObject ? scalar(value) : value) instanceof VbaErrorValue;
+  },
   typename: (args) => typeNameOf(arg(args, 0)),
   vartype: (args) => {
     const value = arg(args, 0);
@@ -412,6 +548,7 @@ export const BUILTINS: Record<string, Builtin> = {
     if (value === null) return 1;
     if (typeof value === 'number') return Number.isInteger(value) ? 3 : 5;
     if (value instanceof VbaDate) return 7;
+    if (value instanceof VbaErrorValue) return 10;
     if (typeof value === 'string') return 8;
     if (typeof value === 'boolean') return 11;
     if (value instanceof VbaArray) return 8204;
@@ -427,7 +564,15 @@ export const BUILTINS: Record<string, Builtin> = {
     const now = new Date();
     return now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000;
   },
-  dateserial: (args) => new VbaDate(partsToSerial(int(args, 0), int(args, 1), int(args, 2))),
+  dateserial: (args) => {
+    let year = int(args, 0);
+    if (year >= 0 && year <= 99) year += year < 30 ? 2000 : 1900;
+    const month = int(args, 1);
+    const monthTotal = year * 12 + (month - 1);
+    const normalizedYear = Math.floor(monthTotal / 12);
+    const normalizedMonth = monthTotal - normalizedYear * 12 + 1;
+    return new VbaDate(partsToSerial(normalizedYear, normalizedMonth, int(args, 2)));
+  },
   timeserial: (args) => new VbaDate((int(args, 0) * 3600 + int(args, 1) * 60 + int(args, 2)) / 86400),
   datevalue: (args) => new VbaDate(Math.floor(toSerial(arg(args, 0)))),
   timevalue: (args) => {
@@ -451,16 +596,28 @@ export const BUILTINS: Record<string, Builtin> = {
     return toBool(optional(args, 1) ?? false) ? name.slice(0, 3) : name;
   },
   weekdayname: (args) => {
-    const name = DAY_NAMES[int(args, 0) - 1] ?? '';
+    const name = DAY_NAMES[(int(args, 0) + firstDayArg(args, 2) - 2) % 7] ?? '';
     return toBool(optional(args, 1) ?? false) ? name.slice(0, 3) : name;
   },
   dateadd: (args) => new VbaDate(dateAddUnit(str(args, 0), num(args, 1), toSerial(arg(args, 2)))),
-  datediff: (args) => dateDiffUnit(str(args, 0), toSerial(arg(args, 1)), toSerial(arg(args, 2))),
+  datediff: (args) => dateDiffUnit(str(args, 0), toSerial(arg(args, 1)), toSerial(arg(args, 2)), firstDayArg(args, 3)),
   datepart: (args) => {
     const unit = str(args, 0).toLowerCase();
     const parts = serialToParts(toSerial(arg(args, 1)));
-    const map: Record<string, number> = { yyyy: parts.year, m: parts.month, d: parts.day, h: parts.hour, n: parts.minute, s: parts.second, w: parts.weekday, q: Math.floor((parts.month - 1) / 3) + 1 };
-    if (!(unit in map)) throw new VbaError(5, `Đơn vị DatePart "${unit}" không hợp lệ`);
+    const dayOfYear = Math.floor(toSerial(arg(args, 1))) - partsToSerial(parts.year, 1, 1) + 1;
+    const map: Record<string, number> = {
+      yyyy: parts.year,
+      m: parts.month,
+      d: parts.day,
+      h: parts.hour,
+      n: parts.minute,
+      s: parts.second,
+      w: ((parts.weekday - firstDayArg(args, 2) + 7) % 7) + 1,
+      q: Math.floor((parts.month - 1) / 3) + 1,
+      y: dayOfYear,
+      ww: weekOfYear(toSerial(arg(args, 1)), firstDayArg(args, 2), firstWeekArg(args, 3)),
+    };
+    if (!Object.hasOwn(map, unit)) throw new VbaError(5, `Đơn vị DatePart "${unit}" không hợp lệ`);
     return map[unit];
   },
   abs: (args) => Math.abs(num(args, 0)),
@@ -476,7 +633,11 @@ export const BUILTINS: Record<string, Builtin> = {
     if (value < 0) throw new VbaError(5, 'Sqr: không lấy căn số âm');
     return Math.sqrt(value);
   },
-  exp: (args) => Math.exp(num(args, 0)),
+  exp: (args) => {
+    const result = Math.exp(num(args, 0));
+    if (!Number.isFinite(result)) throw new VbaError(6, 'Tràn số: Exp vượt giới hạn Double');
+    return result;
+  },
   log: (args) => {
     const value = num(args, 0);
     if (value <= 0) throw new VbaError(5, 'Log: đối số phải > 0');
@@ -490,7 +651,11 @@ export const BUILTINS: Record<string, Builtin> = {
   randomize: () => undefined,
   hex: (args) => (int(args, 0) >>> 0).toString(16).toUpperCase(),
   oct: (args) => (int(args, 0) >>> 0).toString(8),
-  rgb: (args) => (int(args, 0) & 0xff) + (int(args, 1) & 0xff) * 256 + (int(args, 2) & 0xff) * 65536,
+  rgb: (args) => {
+    const parts = [0, 1, 2].map((index) => int(args, index));
+    if (parts.some((part) => part < 0)) throw new VbaError(5, 'RGB: thành phần màu phải từ 0 trở lên');
+    return parts.reduce((total, part, index) => total + Math.min(part, 255) * 256 ** index, 0);
+  },
   qbcolor: (args) => [0, 0x800000, 0x008000, 0x808000, 0x000080, 0x800080, 0x008080, 0xc0c0c0, 0x808080, 0xff0000, 0x00ff00, 0xffff00, 0x0000ff, 0xff00ff, 0x00ffff, 0xffffff][int(args, 0)] ?? 0,
   iif: (args) => (toBool(arg(args, 0)) ? arg(args, 1) : arg(args, 2)),
   choose: (args) => {
@@ -505,7 +670,7 @@ export const BUILTINS: Record<string, Builtin> = {
     const value = scalar(arg(args, 0));
     return value === null || value === undefined ? (optional(args, 1) ?? '') : value;
   },
-  array: (args) => VbaArray.fromList(args.values.map((value) => (value === MISSING ? undefined : value))),
+  array: (args, context) => VbaArray.fromList(args.values.map((value) => (value === MISSING ? undefined : value instanceof VbaObject || !(value instanceof VbaArray) ? value : value.clone())), context.optionBase ?? 0),
   ubound: (args) => {
     const source = arg(args, 0);
     if (!(source instanceof VbaArray)) throw new VbaError(13, 'UBound cần một mảng');
@@ -560,6 +725,39 @@ export const CONSTANTS: Record<string, VbaValue> = {
   vbinformation: 64,
   vbdefaultbutton1: 0,
   vbdefaultbutton2: 256,
+  vbdefaultbutton3: 512,
+  vbusesystem: 0,
+  vbusesystemdayofweek: 0,
+  vbfirstjan1: 1,
+  vbfirstfourdays: 2,
+  vbfirstfullweek: 3,
+  vbgeneraldate: 0,
+  vblongdate: 1,
+  vbshortdate: 2,
+  vblongtime: 3,
+  vbshorttime: 4,
+  vbnull: 1,
+  vbsingle: 4,
+  vbcurrency: 6,
+  vbobject: 9,
+  vberror: 10,
+  vbvariant: 12,
+  vbdecimal: 14,
+  vbbyte: 17,
+  vbarray: 8192,
+  vbtrue: -1,
+  vbfalse: 0,
+  vbusedefault: -2,
+  vbback: '\b',
+  vbformfeed: '\f',
+  vbverticaltab: '\v',
+  xlerrnull: 2000,
+  xlerrdiv0: 2007,
+  xlerrvalue: 2015,
+  xlerrref: 2023,
+  xlerrname: 2029,
+  xlerrnum: 2036,
+  xlerrna: 2042,
   vbok: 1,
   vbcancel: 2,
   vbabort: 3,
@@ -607,6 +805,29 @@ export const CONSTANTS: Record<string, VbaValue> = {
   xlqualityminimum: 1,
   xlsolid: 1,
   xlsortnormal: 0,
+  xlsortonvalues: 0,
+  xlsortoncellcolor: 1,
+  xlsortonfontcolor: 2,
+  xlsortonicon: 3,
+  xlsorttextasnumbers: 1,
+  xlpinyin: 1,
+  xlstroke: 2,
+  xlsortcolumns: 1,
+  xlsortrows: 2,
+  xlthemefontnone: 0,
+  xlthemefontmajor: 1,
+  xlthemefontminor: 2,
+  xlthemecolordark1: 1,
+  xlthemecolorlight1: 2,
+  xlthemecolordark2: 3,
+  xlthemecolorlight2: 4,
+  xlthemecoloraccent1: 5,
+  xlthemecoloraccent2: 6,
+  xlthemecoloraccent3: 7,
+  xlthemecoloraccent4: 8,
+  xlthemecoloraccent5: 9,
+  xlthemecoloraccent6: 10,
+  xldone: 0,
   xltoptobottom: 1,
   xllefttoright: 2,
   xltypepdf: 0,
@@ -668,6 +889,16 @@ export const CONSTANTS: Record<string, VbaValue> = {
   xlpastevalues: -4163,
   xlpasteformats: -4122,
   xlpasteall: -4104,
+  xlpasteformulas: -4123,
+  xlpasteformulasandnumberformats: 11,
+  xlpastevaluesandnumberformats: 12,
+  xlpastespecialoperationnone: -4142,
+  xlfilldefault: 0,
+  xlfillcopy: 1,
+  xlfillseries: 2,
+  xlfillformats: 3,
+  xlfillvalues: 4,
+  xlfilldays: 5,
   xlwhole: 1,
   xlpart: 2,
   xlbyrows: 1,

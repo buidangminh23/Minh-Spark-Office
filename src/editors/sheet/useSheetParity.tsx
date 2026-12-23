@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
-import type { createUniver } from '@univerjs/presets';
+import type { createUniver, ICellData } from '@univerjs/presets';
 import {
   AlertTriangle,
   AreaChart,
@@ -61,6 +61,8 @@ import { PAPER_KEYS, paperLabel, type PaperKey } from '../../lib/paperSizes';
 import { MARGIN_PRESETS, type MarginPresetId } from '../../lib/print/printLayout';
 import type { CommentItem, SheetCustomView, SheetExcelState, SheetHeaderFooter, SheetPrintSettings, SheetQuery } from '../../lib/storage';
 import { formatA1Cell, formatA1Range, parseA1Range } from './sheetUtils';
+import { printScalePercent } from './sheetDialogHelpers';
+import { copiedCell, importedCell, literalCell, maxRowLength, quoteSheetName, type CellInput } from './sheetUiHelpers';
 import {
   CALC_RESULT_MUTATION,
   checkErrors,
@@ -153,7 +155,7 @@ export type SheetParityHost = {
   embedImage: (dataUrl: string, widthPx: number, heightPx: number) => Promise<void>;
   readRangeValues: (rangeA1: string) => unknown[][];
   getSmartRange: () => string;
-  writeGridToNewSheet: (baseName: string, grid: (string | number | boolean | null)[][]) => { getSheetName: () => string } | null;
+  writeGridToNewSheet: (baseName: string, grid: (CellInput | null)[][]) => { getSheetName: () => string } | null;
   beginFormula: (text: string, mode: 'replace' | 'append') => void;
   setZoom: (pct: number) => void;
   clearAuditArrows: () => void;
@@ -222,7 +224,7 @@ const sanitizeName = (text: string) => {
   if (!cleaned) return '';
   return /^[A-Za-z_]/.test(cleaned) ? cleaned : `_${cleaned}`;
 };
-const quoteSheet = (name: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`);
+const quoteSheet = quoteSheetName;
 const absoluteRange = (sr: number, sc: number, er: number, ec: number) => {
   const abs = (a1: string) => a1.replace(/^([A-Z]+)(\d+)$/, '$$$1$$$2');
   return `${abs(formatA1Cell(sr, sc))}:${abs(formatA1Cell(er, ec))}`;
@@ -279,6 +281,11 @@ export function useSheetParity(host: SheetParityHost) {
     hostRef.current.markDirty();
   }, []);
 
+  const replaceExcel = useCallback((next: SheetExcelState) => {
+    excelRef.current = next;
+    setExcel(next);
+  }, []);
+
   useEffect(() => {
     const api = host.univerAPIRef.current;
     if (!api) return;
@@ -331,6 +338,17 @@ export function useSheetParity(host: SheetParityHost) {
     hostRef.current.toast(mode === 'manual' ? 'Đã chuyển sang tính thủ công: bấm Tính ngay (F9) để cập nhật kết quả' : 'Đã chuyển sang tính tự động');
   };
 
+  const macroCalculation = {
+    isManual: () => excelRef.current.calcMode === 'manual',
+    setManual: (isManual: boolean) => patchExcel({ calcMode: isManual ? 'manual' : 'automatic' }),
+    beginForce: () => {
+      forcingRef.current = true;
+      return () => {
+        forcingRef.current = false;
+      };
+    },
+  };
+
   useEffect(() => {
     if (calcMode !== 'manual') return;
     const onKey = (event: KeyboardEvent) => {
@@ -360,12 +378,14 @@ export function useSheetParity(host: SheetParityHost) {
     return cells;
   };
 
-  const goToCell = (row: number, column: number, rows = 1, columns = 1) => {
+  const goToCell = useCallback((row: number, column: number, rows = 1, columns = 1) => {
     const ctx = hostRef.current.getActiveContext();
     if (!ctx) return;
     ctx.fWorksheet.getRange(row, column, rows, columns).activate();
     hostRef.current.syncUi();
-  };
+  }, []);
+
+  const goToIssue = useCallback((issue: { row: number; column: number }) => goToCell(issue.row, issue.column), [goToCell]);
 
   const openErrorChecking = () => {
     const ctx = hostRef.current.getActiveContext();
@@ -420,7 +440,7 @@ export function useSheetParity(host: SheetParityHost) {
     for (const target of targets) {
       const cell = ctx.fWorksheet.getRange(target.row, target.column, 1, 1);
       const current = cellString(cell.getRawValue());
-      cell.setValue(current.split(target.text).join(target.suggestion ?? target.text));
+      cell.setValue(literalCell(current.split(target.text).join(target.suggestion ?? target.text)));
     }
     hostRef.current.markDirty();
     const fixed = new Set(targets);
@@ -457,7 +477,7 @@ export function useSheetParity(host: SheetParityHost) {
     const width = raw.endColumn - raw.startColumn + 1;
     for (const result of results) {
       const parsed = parseA1Range(result.a1);
-      if (parsed) ctx.fWorksheet.getRange(parsed.startRow, parsed.startColumn + (mode === 'right' ? width : 0), 1, 1).setValue(result.text);
+      if (parsed) ctx.fWorksheet.getRange(parsed.startRow, parsed.startColumn + (mode === 'right' ? width : 0), 1, 1).setValue(literalCell(result.text));
     }
     hostRef.current.markDirty();
     hostRef.current.toast(`Đã ghi ${results.length} bản dịch`);
@@ -689,17 +709,17 @@ export function useSheetParity(host: SheetParityHost) {
     hostRef.current.toast(made ? `Đã tạo ${made} tên vùng` : 'Không tạo được tên mới (nhãn trống hoặc trùng tên đã có)', !made);
   };
 
-  const importedGrid = (grid: string[][]) => grid.map((row, r) => row.map((cell) => (r === 0 ? cell : coerceImportedCell(cell))));
+  const importedGrid = (grid: string[][]) => grid.map((row, r) => row.map((cell) => (r === 0 ? literalCell(cell) : importedCell(cell))));
 
   const writeQueryGrid = (ctx: ParityContext, sheetName: string, grid: string[][]) => {
     const sheet = ctx.fWorkbook.getSheetByName(sheetName);
     if (!sheet) return false;
-    const width = Math.max(...grid.map((row) => row.length));
+    const width = maxRowLength(grid);
     const lastRow = sheet.getLastRow();
     const lastColumn = sheet.getLastColumn();
     if (lastRow >= 0 && lastColumn >= 0) sheet.getRange(0, 0, lastRow + 1, lastColumn + 1).clear();
     const normalized = importedGrid(grid).map((row) => Array.from({ length: width }, (_, c) => row[c] ?? ''));
-    sheet.getRange(0, 0, normalized.length, width).setValues(normalized as GridCell[][]);
+    sheet.getRange(0, 0, normalized.length, width).setValues(normalized as ICellData[][]);
     sheet.getRange(0, 0, 1, width).setFontWeight('bold');
     return true;
   };
@@ -781,7 +801,7 @@ export function useSheetParity(host: SheetParityHost) {
   const writeScenarioCells = (ctx: ParityContext, scenario: Scenario) => {
     for (const cell of scenario.cells) {
       const parsed = parseA1Range(cell.a1);
-      if (parsed) ctx.fWorksheet.getRange(parsed.startRow, parsed.startColumn, 1, 1).setValue(coerceImportedCell(cell.value));
+      if (parsed) ctx.fWorksheet.getRange(parsed.startRow, parsed.startColumn, 1, 1).setValue(importedCell(cell.value));
     }
   };
 
@@ -801,7 +821,8 @@ export function useSheetParity(host: SheetParityHost) {
     const original = changing.map((a1) => {
       const parsed = parseA1Range(a1);
       const cell = parsed ? ctx.fWorksheet.getRange(parsed.startRow, parsed.startColumn, 1, 1) : null;
-      return { cell, formula: cell?.getFormula() || null, value: cell?.getRawValue() ?? null };
+      const content: CellInput = parsed && cell ? copiedCell(ctx.fWorksheet.getSheet().getCellRaw(parsed.startRow, parsed.startColumn), cell.getRawValue(), true) : '';
+      return { cell, formula: cell?.getFormula() || null, content };
     });
     const computed = new Map<string, Record<string, unknown>>();
     for (const scenario of scenarios) {
@@ -809,7 +830,7 @@ export function useSheetParity(host: SheetParityHost) {
       await recalc(ctx);
       computed.set(scenario.id, Object.fromEntries(resultCells.map((a1) => [a1, resolveRef(a1)])));
     }
-    for (const item of original) item.cell?.setValue((item.formula ?? item.value ?? '') as GridCell);
+    for (const item of original) item.cell?.setValue(item.formula ?? item.content);
     await recalc(ctx);
     const grid = scenarioSummary(scenarios, resultCells, (scenario) => computed.get(scenario.id) ?? {});
     hostRef.current.writeGridToNewSheet('Tóm tắt kịch bản', grid.map((row) => row.map((cell) => (cell === null || cell === undefined ? '' : (cell as GridCell)))));
@@ -1069,7 +1090,7 @@ export function useSheetParity(host: SheetParityHost) {
   };
 
   const askScale = async () => {
-    const answer = await hostRef.current.ask('Tỉ lệ in', [{ name: 'scale', label: 'Phần trăm (10–400)', type: 'number', value: Math.round((hostRef.current.printSettings.customScale ?? 1) * 100) }]);
+    const answer = await hostRef.current.ask('Tỉ lệ in', [{ name: 'scale', label: 'Phần trăm (10–400)', type: 'number', value: printScalePercent(hostRef.current.printSettings.customScale ?? 1) }]);
     if (!answer) return;
     const pct = Math.max(10, Math.min(400, Number(answer.scale) || 100));
     hostRef.current.updatePrintSettings({ scaleMode: 'custom', customScale: pct / 100 });
@@ -1186,7 +1207,7 @@ export function useSheetParity(host: SheetParityHost) {
           <CompactButton label="Vừa 1 trang" active={scaleMode === 'fit-page'} onClick={() => setScaleMode('fit-page', 'Bản in co cho vừa 1 trang')} />
           <CompactButton label="Cỡ thực 100%" active={scaleMode === 'actual'} onClick={() => setScaleMode('actual', 'Bản in giữ cỡ thực 100%')} />
         </div>
-        <RibbonButton icon={<SlidersHorizontal size={20} color="#0d9488" />} label={scaleMode === 'custom' ? `Tỉ lệ ${Math.round((ps.customScale ?? 1) * 100)}%` : 'Tỉ lệ %'} active={scaleMode === 'custom'} onClick={() => void askScale()} />
+        <RibbonButton icon={<SlidersHorizontal size={20} color="#0d9488" />} label={scaleMode === 'custom' ? `Tỉ lệ ${printScalePercent(ps.customScale ?? 1)}%` : 'Tỉ lệ %'} active={scaleMode === 'custom'} onClick={() => void askScale()} />
       </RibbonSection>
       <RibbonSection label="Tiêu đề hàng/cột">
         <RibbonButton icon={<View size={20} color="#475569" />} label="Xem" active={!headingsHidden} onClick={toggleHeadings} />
@@ -1449,12 +1470,19 @@ export function useSheetParity(host: SheetParityHost) {
         return (
           <ErrorCheckingModal
             issues={modal.issues}
-            onGoTo={(issue) => goToCell(issue.row, issue.column)}
+            onGoTo={goToIssue}
             onConvertNumber={(issue) => {
               const ctx = host.getEditableContext();
               if (!ctx) return;
               const cell = ctx.fWorksheet.getRange(issue.row, issue.column, 1, 1);
-              cell.setValue(Number(cellString(cell.getRawValue()).replace(/,/g, '')));
+              const raw = cellString(cell.getRawValue());
+              const parsed = coerceImportedCell(raw);
+              const converted = typeof parsed === 'number' ? parsed : Number(raw.replace(/,/g, ''));
+              if (!Number.isFinite(converted)) {
+                host.toast(`Không chuyển được "${raw}" thành số.`, true);
+                return;
+              }
+              cell.setValue(converted);
               host.markDirty();
               setModal({ kind: 'errors', issues: modal.issues.filter((item) => item !== issue) });
             }}
@@ -1463,7 +1491,7 @@ export function useSheetParity(host: SheetParityHost) {
           />
         );
       case 'spelling':
-        return <SpellingModal issues={modal.issues} onGoTo={(issue) => goToCell(issue.row, issue.column)} onApply={applySpelling} onClose={close} />;
+        return <SpellingModal issues={modal.issues} onGoTo={goToIssue} onApply={applySpelling} onClose={close} />;
       case 'thesaurus':
         return (
           <ThesaurusModal
@@ -1472,7 +1500,7 @@ export function useSheetParity(host: SheetParityHost) {
               const ctx = host.getEditableContext();
               if (!ctx) return;
               const current = cellString(ctx.fRange.getRawValue());
-              ctx.fRange.setValue(modal.word && current.includes(modal.word) ? current.replace(modal.word, word) : word);
+              ctx.fRange.setValue(literalCell(modal.word && current.includes(modal.word) ? current.replace(modal.word, word) : word));
               host.markDirty();
               close();
             }}
@@ -1578,6 +1606,7 @@ export function useSheetParity(host: SheetParityHost) {
 
   return {
     excel,
+    replaceExcel,
     chartSection,
     insertSections,
     drawSections,
@@ -1600,5 +1629,6 @@ export function useSheetParity(host: SheetParityHost) {
     overlay,
     statusBadge,
     openSpelling,
+    macroCalculation,
   };
 }

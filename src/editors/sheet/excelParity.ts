@@ -19,13 +19,13 @@ const cellText = (value: unknown): string => {
 const isNumeric = (value: unknown): boolean => {
   if (typeof value === 'number') return Number.isFinite(value);
   if (typeof value !== 'string' || !value.trim()) return false;
-  return Number.isFinite(Number(value.replace(/[\s,%]/g, '')));
+  return /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(value.replace(/[\s,%]/g, ''));
 };
 
 const trimEmptyEdges = (values: unknown[][]): unknown[][] => {
   const rows = values.filter((row) => row.some((cell) => cellText(cell) !== ''));
   if (!rows.length) return [];
-  const width = Math.max(...rows.map((row) => row.length));
+  const width = rows.reduce((widest, row) => Math.max(widest, row.length), 0);
   let last = width - 1;
   while (last > 0 && rows.every((row) => cellText(row[last]) === '')) last--;
   return rows.map((row) => Array.from({ length: last + 1 }, (_, i) => row[i] ?? null));
@@ -67,8 +67,8 @@ export type PivotAgg = 'sum' | 'count' | 'average' | 'max' | 'min';
 const aggregate = (items: number[], agg: PivotAgg): number => {
   if (agg === 'count') return items.length;
   if (!items.length) return 0;
-  if (agg === 'max') return Math.max(...items);
-  if (agg === 'min') return Math.min(...items);
+  if (agg === 'max') return items.reduce((best, value) => (value > best ? value : best));
+  if (agg === 'min') return items.reduce((best, value) => (value < best ? value : best));
   const sum = items.reduce((total, value) => total + value, 0);
   return agg === 'average' ? sum / items.length : sum;
 };
@@ -142,7 +142,7 @@ export function checkErrors(cells: ErrorCheckCell[]): ErrorCheckIssue[] {
       issues.push({ a1: cell.a1, row: cell.row, column: cell.column, kind: 'error-value', message: `${errorValue}: ${ERROR_HELP[errorValue]}`, formula: cell.formula });
       continue;
     }
-    if (!cell.formula && text && /^-?\d[\d.,]*$/.test(text) && Number.isFinite(Number(text.replace(/,/g, '')))) {
+    if (!cell.formula && text && typeof coerceImportedCell(text) === 'number') {
       issues.push({ a1: cell.a1, row: cell.row, column: cell.column, kind: 'number-as-text', message: 'Số được lưu dưới dạng văn bản', formula: null });
       continue;
     }
@@ -161,7 +161,17 @@ export function checkErrors(cells: ErrorCheckCell[]): ErrorCheckIssue[] {
 
 export type FormulaStep = { label: string; expression: string };
 
-const REF_PATTERN = /(?:'[^']+'|[A-Za-z_][\w.]*)?!?\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?/g;
+const REF_PATTERN = /(?<![\w.$])(?:(?:'[^']+'|[A-Za-z_][\w.]*)!)?\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?(?![\w(!])/g;
+
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const replaceReference = (expression: string, ref: string, value: string): string => {
+  const pattern = new RegExp(`(?<![A-Za-z0-9_$.!])${escapeRegExp(ref)}(?![A-Za-z0-9_(!])`, 'g');
+  return expression
+    .split(/("[^"]*")/)
+    .map((part, index) => (index % 2 ? part : part.replace(pattern, () => value)))
+    .join('');
+};
 
 const formatStepValue = (value: unknown): string => {
   if (Array.isArray(value)) {
@@ -181,7 +191,7 @@ export function evaluateFormulaSteps(formula: string, resolve: (ref: string) => 
   const refs = [...new Set(body.replace(/"[^"]*"/g, (m) => ' '.repeat(m.length)).match(REF_PATTERN) ?? [])];
   let current = body;
   for (const ref of refs) {
-    const replaced = current.split(ref).join(formatStepValue(resolve(ref)));
+    const replaced = replaceReference(current, ref, formatStepValue(resolve(ref)));
     if (replaced === current) continue;
     current = replaced;
     steps.push({ label: `Thay ${ref} bằng giá trị`, expression: current });
@@ -229,11 +239,15 @@ export function parseHtmlTables(html: string): string[][][] {
   return tables;
 }
 
+const MIN_UNSAFE_INTEGER = 1e15;
+
 export const coerceImportedCell = (text: string): string | number => {
   const trimmed = text.trim();
-  if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(trimmed)) return Number(trimmed.replace(/\./g, '').replace(',', '.'));
-  if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(trimmed)) return Number(trimmed.replace(/,/g, ''));
-  if (/^-?\d+([.,]\d+)?$/.test(trimmed)) return Number(trimmed.replace(',', '.'));
+  const keepDigits = (value: number) => (Math.abs(value) >= MIN_UNSAFE_INTEGER ? text : value);
+  if (/^-?0\d/.test(trimmed)) return text;
+  if (/^-?[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(trimmed)) return keepDigits(Number(trimmed.replace(/\./g, '').replace(',', '.')));
+  if (/^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(trimmed)) return keepDigits(Number(trimmed.replace(/,/g, '')));
+  if (/^-?\d+([.,]\d+)?$/.test(trimmed)) return keepDigits(Number(trimmed.replace(',', '.')));
   return text;
 };
 

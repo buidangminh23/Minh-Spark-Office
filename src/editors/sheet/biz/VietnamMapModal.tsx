@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { MapPin } from 'lucide-react';
 import { ProDialog } from '../SheetProModals';
+import { percentText } from './bizHelpers';
 import { detectProvinceColumn, REGION_LABELS, summarizeByProvince, type RegionId } from '../../../lib/vnProvinces';
 
 const REGION_COLOR: Record<RegionId, [number, number, number]> = { north: [2, 132, 199], central: [217, 119, 6], south: [16, 124, 65] };
@@ -18,7 +19,6 @@ const fill = (region: RegionId, share: number) => {
   return `rgba(${r}, ${g}, ${b}, ${(0.18 + 0.82 * share).toFixed(2)})`;
 };
 const fmt = (n: number) => n.toLocaleString('vi-VN', { maximumFractionDigits: 2 });
-const pct = (part: number, total: number) => (total ? `${((part / total) * 100).toFixed(1)}%` : '0%');
 
 export function VietnamMapModal({
   headers,
@@ -83,9 +83,9 @@ export function VietnamMapModal({
             {REGIONS.map((r) => (
               <g key={r}>
                 <path d={REGION_PATH[r]} fill={fill(r, maxRegion ? Math.abs(summary.regions[r]) / maxRegion : 0)} stroke="#ffffff" strokeWidth={2}>
-                  <title>{`${REGION_LABELS[r]}: ${fmt(summary.regions[r])} (${pct(summary.regions[r], summary.total)})`}</title>
+                  <title>{`${REGION_LABELS[r]}: ${fmt(summary.regions[r])} (${percentText(summary.regions[r], summary.total)})`}</title>
                 </path>
-                <text x={REGION_LABEL_AT[r][0]} y={REGION_LABEL_AT[r][1]} fontSize={10} fontWeight={700} fill="#0f172a" textAnchor="middle">{pct(summary.regions[r], summary.total)}</text>
+                <text x={REGION_LABEL_AT[r][0]} y={REGION_LABEL_AT[r][1]} fontSize={10} fontWeight={700} fill="#0f172a" textAnchor="middle">{percentText(summary.regions[r], summary.total)}</text>
               </g>
             ))}
             {[[180, 118], [186, 124], [178, 128]].map(([x, y], i) => <circle key={`hs${i}`} cx={x} cy={y} r={2} fill="#64748b" />)}
@@ -100,7 +100,7 @@ export function VietnamMapModal({
               <div key={r} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderLeft: `4px solid ${fill(r, 1)}`, borderRadius: 6, padding: 8 }}>
                 <div style={{ fontSize: 11, color: '#64748b' }}>{REGION_LABELS[r]}</div>
                 <div style={{ fontSize: 14, fontWeight: 700 }}>{fmt(summary.regions[r])}</div>
-                <div style={{ fontSize: 11, color: '#475569' }}>{pct(summary.regions[r], summary.total)}</div>
+                <div style={{ fontSize: 11, color: '#475569' }}>{percentText(summary.regions[r], summary.total)}</div>
               </div>
             ))}
           </div>

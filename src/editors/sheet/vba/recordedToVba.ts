@@ -18,6 +18,10 @@ const rgbOf = (hex: unknown) => {
 const H_ALIGN: Record<number, string> = { 0: 'xlGeneral', 1: 'xlLeft', 2: 'xlCenter', 3: 'xlRight', 4: 'xlJustify' };
 const V_ALIGN: Record<number, string> = { 1: 'xlTop', 2: 'xlCenter', 3: 'xlBottom' };
 
+const VBA_KEYWORDS = new Set(
+  'and as boolean byref byte byval call case const currency date debug declare dim do double each else elseif empty end enum erase error eqv exit explicit false for friend function get global gosub goto if imp implements in integer is let like long loop lset me mod new next not nothing null object on option optional or paramarray preserve print private property public raiseevent redim rem resume return rset select set single static step stop string sub then to true type until variant wend while with withevents write xor'.split(' '),
+);
+
 export function vbaIdentifier(name: string, taken: Set<string>): string {
   const ascii = name
     .normalize('NFD')
@@ -27,7 +31,7 @@ export function vbaIdentifier(name: string, taken: Set<string>): string {
     .replace(/[^A-Za-z0-9_]+/g, '_')
     .replace(/^_+|_+$/g, '');
   let base = ascii || 'Macro';
-  if (!/^[A-Za-z]/.test(base)) base = `M_${base}`;
+  if (!/^[A-Za-z]/.test(base) || VBA_KEYWORDS.has(base.toLowerCase())) base = `M_${base}`;
   base = base.slice(0, 60);
   let candidate = base;
   for (let index = 2; taken.has(candidate.toLowerCase()); index++) candidate = `${base}_${index}`;

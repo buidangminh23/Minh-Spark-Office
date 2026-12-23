@@ -8,7 +8,9 @@ import type { SheetContent } from '../../lib/storage';
 import { parseJson, readFlat, writeFlat } from '../../lib/live/flatSync';
 import { flattenWorkbook, onlyCellChanges, SHEET_MAP, unflattenWorkbook, type CellChange } from '../../lib/live/sheetSync';
 import { readRemotePresence, useLocalUser, type LiveUser } from '../../lib/live/presence';
+import { getLanguage } from '../../lib/i18n/language';
 import { restoreAuthoredRowHeights } from './fitWrappedRows';
+import { usesVietnameseNumbers, withLocalizedFilters } from './sheetUiHelpers';
 
 type UniverApi = ReturnType<typeof createUniver>['univerAPI'];
 type Disposable = { dispose: () => void };
@@ -67,11 +69,22 @@ function applyCells(api: UniverApi, map: Y.Map<unknown>, cells: CellChange[]) {
   return true;
 }
 
+export function reloadLiveWorkbook(api: Pick<UniverApi, 'getActiveWorkbook' | 'disposeUnit' | 'createWorkbook'>, workbook: WorkbookData, release: () => void) {
+  const current = api.getActiveWorkbook();
+  const activeSheet = current?.getActiveSheet()?.getSheetId();
+  release();
+  if (current) api.disposeUnit(current.getId());
+  const snapshot = workbook as Parameters<typeof withLocalizedFilters>[0];
+  api.createWorkbook(withLocalizedFilters(snapshot, usesVietnameseNumbers(snapshot.locale, getLanguage())) as never);
+  if (activeSheet && workbook.sheets[activeSheet]) api.getActiveWorkbook()?.getSheetBySheetId(activeSheet)?.activate();
+}
+
 export function useSheetLive(options: {
   live: SheetLiveBinding | undefined;
   apiRef: MutableRefObject<UniverApi | null>;
   epoch: number;
   editingRef: MutableRefObject<boolean>;
+  onBeforeReload: () => void;
   onReloaded: (api: UniverApi) => void;
 }) {
   const { live, apiRef, epoch, editingRef } = options;
@@ -81,6 +94,8 @@ export function useSheetLive(options: {
   const uid = live?.user.uid ?? '';
   const reloadedRef = useRef(options.onReloaded);
   reloadedRef.current = options.onReloaded;
+  const releaseRef = useRef(options.onBeforeReload);
+  releaseRef.current = options.onBeforeReload;
   const applying = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -129,14 +144,10 @@ export function useSheetLive(options: {
       retry = null;
       if (editingRef.current) { retry = setTimeout(reload, RELOAD_RETRY_MS); return; }
       const content = unflattenWorkbook(readFlat(map));
-      const current = api.getActiveWorkbook();
       if (!content) return;
-      const activeSheet = current?.getActiveSheet()?.getSheetId();
       applying.current = true;
       try {
-        if (current) api.disposeUnit(current.getId());
-        api.createWorkbook(content.workbook as never);
-        if (activeSheet && content.workbook.sheets[activeSheet]) api.getActiveWorkbook()?.getSheetBySheetId(activeSheet)?.activate();
+        reloadLiveWorkbook(api, content.workbook, releaseRef.current);
       } finally { applying.current = false; }
       reloadedRef.current(api);
     };

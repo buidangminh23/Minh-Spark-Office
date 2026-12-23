@@ -4,6 +4,7 @@ import {
   VbaArray,
   VbaDate,
   VbaError,
+  VbaErrorValue,
   VbaObject,
   arg,
   colorIndexToHex,
@@ -21,6 +22,10 @@ import {
   type VbaValue,
 } from './vbaRuntime';
 import { vbaFormat } from './vbaBuiltins';
+import { CalculationGate, type CalculationHooks } from './vbaCalculation';
+import { shiftFormulaReferences } from '../formulaShift';
+import { subtractRect, type CellRect } from '../sheetUtils';
+import { isDateTimePattern } from '../../../lib/xlsxConvert';
 import { cellFontCss, measureTextWithCanvas, CELL_TEXT_PADDING_PX, DEFAULT_CELL_FONT_FAMILY, DEFAULT_CELL_FONT_SIZE_PT } from '../autoFitColumn';
 
 type Facade = any;
@@ -39,6 +44,7 @@ export interface ExcelHostCallbacks {
   save(): void;
   printSheet?(): void;
   shapes?: ShapeStore;
+  calculation?: CalculationHooks;
 }
 
 export type ShapeInfo = { id: string; name: string; kind: 'button' | 'text' | 'picture'; visible: boolean };
@@ -49,6 +55,7 @@ export interface ShapeStore {
   remove(sheetId: string, id: string): void;
 }
 
+const XL_CALCULATION_MANUAL = -4135;
 const SHAPE_TYPE_CODES: Record<ShapeInfo['kind'], number> = { button: 8, picture: 13, text: 17 };
 
 const MAX_SCAN = 200_000;
@@ -101,29 +108,74 @@ export function boxAddress(box: Box4, rowAbsolute = true, columnAbsolute = true)
   return box.r0 === box.r1 && box.c0 === box.c1 ? start : `${start}:${cell(box.r1, box.c1)}`;
 }
 
+const ERROR_TEXTS: Record<number, string> = { 2000: '#NULL!', 2007: '#DIV/0!', 2015: '#VALUE!', 2023: '#REF!', 2029: '#NAME?', 2036: '#NUM!', 2042: '#N/A', 2045: '#SPILL!', 2050: '#CALC!' };
+const ERROR_CODES = new Map(Object.entries(ERROR_TEXTS).map(([code, text]) => [text, Number(code)]));
+const cellText = (value: VbaValue): string => (value instanceof VbaErrorValue ? (ERROR_TEXTS[value.code] ?? '#VALUE!') : toStr(value ?? ''));
+
+const worksheetError = (message: string, code = 2042): VbaError => {
+  const error = new VbaError(1004, message);
+  error.cellError = code;
+  return error;
+};
+
 const toCellInput = (value: VbaValue): unknown => {
   const v = scalar(value);
   if (v === undefined || v === null) return { v: null, f: null, p: null };
   if (v instanceof VbaDate) return v.serial;
+  if (v instanceof VbaErrorValue) return cellText(v);
   if (typeof v === 'string' && v.startsWith('=') && v.length > 1) return { f: v };
+  if (typeof v === 'string' && v[0] === "'") return { v: v.slice(1), t: 4, f: null, p: null };
   return v;
 };
 
 const fromCell = (value: unknown): VbaValue => {
   if (value === null || value === undefined || value === '') return undefined;
+  if (typeof value === 'string' && value[0] === '#') {
+    const code = ERROR_CODES.get(value);
+    if (code !== undefined) return new VbaErrorValue(code);
+  }
   if (typeof value === 'number' || typeof value === 'string' || typeof value === 'boolean') return value;
   return String(value);
 };
+
+const toRect = (box: Box4): CellRect => ({ startRow: box.r0, endRow: box.r1, startColumn: box.c0, endColumn: box.c1 });
+const fromRect = (rect: CellRect): Box4 => ({ r0: rect.startRow, r1: rect.endRow, c0: rect.startColumn, c1: rect.endColumn });
+
+export function mergeAreas(boxes: Box4[]): Box4[] {
+  const areas: Box4[] = [];
+  for (const box of boxes) {
+    let pieces = [toRect(box)];
+    for (const area of areas) {
+      if (!pieces.length) break;
+      if (area.r0 > box.r1 || area.r1 < box.r0 || area.c0 > box.c1 || area.c1 < box.c0) continue;
+      pieces = pieces.flatMap((piece) => subtractRect(piece, toRect(area)));
+    }
+    for (const piece of pieces.map(fromRect)) {
+      const last = areas[areas.length - 1];
+      if (last && last.c0 === piece.c0 && last.c1 === piece.c1 && last.r1 + 1 === piece.r0) last.r1 = piece.r1;
+      else if (last && last.r0 === piece.r0 && last.r1 === piece.r1 && last.c1 + 1 === piece.c0) last.c1 = piece.c1;
+      else areas.push({ ...piece });
+    }
+  }
+  return areas;
+}
+
+const fromRaw = (cell: any): VbaValue => (cell?.t === 3 ? cell.v === true || cell.v === 1 || cell.v === 'TRUE' : fromCell(cell?.v));
+
+type FindRequest = { matches: (text: string) => boolean; isFormula: boolean; isByColumns: boolean };
 
 export class ExcelModel {
   readonly api: Facade;
   readonly callbacks: ExcelHostCallbacks;
   readonly application: ApplicationObject;
-  clipboard: { ws: Facade; box: Box4 } | null = null;
+  readonly calculation: CalculationGate;
+  clipboard: { ws: Facade; box: Box4; isCut?: boolean } | null = null;
+  lastFind: FindRequest | null = null;
 
   constructor(api: Facade, callbacks: ExcelHostCallbacks) {
     this.api = api;
     this.callbacks = callbacks;
+    this.calculation = new CalculationGate(api, callbacks.calculation);
     this.application = new ApplicationObject(this);
   }
 
@@ -138,7 +190,7 @@ export class ExcelModel {
 
   isRowHidden(sheet: Facade, row: number): boolean {
     const pending = this.pendingRowVisibility.get(String(sheet.getSheetId()))?.rows.get(row);
-    return pending ?? this.isRowHiddenNow(sheet, row);
+    return pending ?? (this.isRowHiddenNow(sheet, row) || sheet.getSheet?.()?.getRowFiltered?.(row) === true);
   }
 
   private isRowHiddenNow(sheet: Facade, row: number): boolean {
@@ -161,6 +213,21 @@ export class ExcelModel {
         index += length;
       }
     }
+  }
+
+  private readonly windowSplits = new Map<string, { splitrow: number; splitcolumn: number }>();
+  private readonly sorts = new Map<string, SortObject>();
+
+  windowSplit(sheetId: string): { splitrow: number; splitcolumn: number } {
+    const split = this.windowSplits.get(sheetId) ?? { splitrow: 0, splitcolumn: 0 };
+    this.windowSplits.set(sheetId, split);
+    return split;
+  }
+
+  sortOf(sheetId: string): SortObject {
+    const sort = this.sorts.get(sheetId) ?? new SortObject();
+    this.sorts.set(sheetId, sort);
+    return sort;
   }
 
   workbook(): Facade {
@@ -200,6 +267,10 @@ export class ExcelModel {
 
   rangeFromAddress(text: string, fallback: WorksheetObject): RangeObject {
     const sheet = fallback.sheet;
+    if (text.includes(',') && !text.includes("'")) {
+      const parts = text.split(',').map((part) => this.rangeFromAddress(part, fallback));
+      return new RangeObject(this, parts[0].sheet, parts[0].box, 'cells', parts.flatMap((part) => part.areas));
+    }
     const parsed = parseAddress(text, sheet.getMaxRows(), sheet.getMaxColumns());
     if (!parsed) {
       const named = this.definedName(text);
@@ -251,7 +322,7 @@ export class ExcelModel {
     }
     const r = base.r0 + toInteger(rowValue) - 1;
     const columnScalar = scalar(columnValue);
-    const c = typeof columnScalar === 'string' && /^[a-z]+$/i.test(columnScalar) ? colIndex(columnScalar) : base.c0 + toInteger(columnScalar) - 1;
+    const c = typeof columnScalar === 'string' && /^[a-z]+$/i.test(columnScalar) ? base.c0 + colIndex(columnScalar) : base.c0 + toInteger(columnScalar) - 1;
     if (r < 0 || c < 0) throw new VbaError(1004, 'Chỉ số hàng hoặc cột phải từ 1 trở lên');
     return new RangeObject(this, sheet, { r0: r, r1: r, c0: c, c1: c });
   }
@@ -319,6 +390,27 @@ export function r1c1ToA1(formula: string, row: number, column: number): string {
     .join('"');
 }
 
+const A1_REFERENCE = /(?<![A-Za-z0-9_.$])(\$?)([A-Za-z]{1,3})(\$?)([1-9]\d{0,6})(?![A-Za-z0-9_(.!])/g;
+
+export function a1ToR1c1(formula: string, row: number, column: number): string {
+  const part = (letter: string, isAbsolute: boolean, index: number, origin: number) => (isAbsolute ? `${letter}${index + 1}` : index === origin ? letter : `${letter}[${index - origin}]`);
+  return formula
+    .split(/("[^"]*"|'[^']*')/)
+    .map((segment, index) =>
+      index % 2
+        ? segment
+        : segment.replace(A1_REFERENCE, (_whole, columnMark: string, letters: string, rowMark: string, digits: string) => `${part('R', !!rowMark, Number(digits) - 1, row)}${part('C', !!columnMark, colIndex(letters), column)}`),
+    )
+    .join('');
+}
+
+const THEME_COLORS = ['#FFFFFF', '#000000', '#E7E6E6', '#44546A', '#4472C4', '#ED7D31', '#A5A5A5', '#FFC000', '#5B9BD5', '#70AD47', '#0563C1', '#954F72'];
+
+const tintColor = (hex: string, tint: number): string => {
+  const mix = (channel: number) => Math.round(tint < 0 ? channel * (1 + tint) : channel + (255 - channel) * tint);
+  return `#${[1, 3, 5].map((at) => mix(parseInt(hex.slice(at, at + 2), 16)).toString(16).padStart(2, '0')).join('')}`;
+};
+
 class PropertyBag extends VbaObject {
   readonly typeName: string;
   private readonly values = new Map<string, VbaValue>();
@@ -345,16 +437,72 @@ const aggregateValues = (args: VbaArgs): VbaValue[] =>
     return [scalar(value)];
   });
 
-const numbersOf = (args: VbaArgs) => aggregateValues(args).filter((value): value is number => typeof value === 'number');
+const listedNumbers = (args: VbaArgs): number[] => aggregateValues(args).flatMap((value) => (typeof value === 'number' ? [value] : value instanceof VbaDate ? [value.serial] : []));
+
+const numbersOf = (args: VbaArgs): number[] => {
+  const failed = aggregateValues(args).find((value) => value instanceof VbaErrorValue);
+  if (failed instanceof VbaErrorValue) throw worksheetError(`Vùng tính có ô lỗi ${cellText(failed)}`, failed.code);
+  return listedNumbers(args);
+};
+
+const wildcardPattern = (text: string, isWhole = true, isCaseSensitive = false): RegExp => {
+  const source = text.replace(/~([*?~])|([*?])|([.+^${}()|[\]\\~])/g, (_all, escaped: string | undefined, wildcard: string | undefined, special: string | undefined) => {
+    if (wildcard) return wildcard === '*' ? '[\\s\\S]*' : '[\\s\\S]';
+    return `\\${escaped ?? special}`;
+  });
+  return new RegExp(isWhole ? `^${source}$` : source, isCaseSensitive ? '' : 'i');
+};
+
+const valueKind = (value: VbaValue): string => (value instanceof VbaDate ? 'number' : value instanceof VbaErrorValue ? 'error' : typeof value);
+
+const exactMatcher = (lookup: VbaValue): ((value: VbaValue) => boolean) => {
+  if (typeof lookup === 'string' && /[*?~]/.test(lookup)) {
+    const pattern = wildcardPattern(lookup);
+    return (value) => typeof value === 'string' && pattern.test(value);
+  }
+  return (value) => value !== undefined && valueKind(value) !== 'error' && compareValues(value, lookup, true) === 0;
+};
+
+const approximateIndex = (list: VbaValue[], lookup: VbaValue, isAscending: boolean): number => {
+  const kind = valueKind(lookup);
+  let index = -1;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i] === undefined || list[i] === '' || valueKind(list[i]) !== kind) continue;
+    const order = compareValues(list[i], lookup, true);
+    if (isAscending ? order > 0 : order < 0) break;
+    index = i;
+  }
+  return index;
+};
+
+const lookupValue = (value: VbaValue): VbaValue => {
+  const lookup = scalar(value);
+  if (lookup instanceof VbaErrorValue) throw worksheetError(`Giá trị tra cứu là lỗi ${cellText(lookup)}`, lookup.code);
+  return lookup;
+};
+
+const cleanNumber = (value: number): number => (Number.isFinite(value) ? Number(value.toPrecision(15)) : value);
+const roundHalfAway = (value: number): number => Math.sign(value) * Math.round(cleanNumber(Math.abs(value)));
+const scaleBy = (value: number, digits: number): number => cleanNumber(value * 10 ** digits);
+const extremum = (values: number[], pick: (a: number, b: number) => number, empty: number): number => (values.length ? values.reduce(pick) : empty);
 
 const criteriaMatcher = (criteria: VbaValue): ((value: VbaValue) => boolean) => {
-  const text = toStr(criteria);
+  const text = cellText(scalar(criteria));
   const match = /^(<=|>=|<>|=|<|>)(.*)$/.exec(text);
   if (match) {
     const operand = match[2];
+    if ((match[1] === '=' || match[1] === '<>') && /[*?~]/.test(operand)) {
+      const pattern = wildcardPattern(operand);
+      const isEqual = match[1] === '=';
+      return (value) => (typeof value === 'string' && pattern.test(value)) === isEqual;
+    }
     const numeric = tryNumber(operand);
     return (value) => {
-      const comparison = numeric !== null && typeof value === 'number' ? compareValues(value, numeric, true) : compareValues(toStr(value ?? ''), operand, true);
+      if (numeric !== null && typeof value !== 'number' && operand.trim() !== '') {
+        const isSame = typeof value === 'string' && tryNumber(value) === numeric;
+        return match[1] === '=' ? isSame : match[1] === '<>' && !isSame;
+      }
+      const comparison = numeric !== null && typeof value === 'number' ? compareValues(value, numeric, true) : compareValues(cellText(value), operand, true);
       switch (match[1]) {
         case '=':
           return comparison === 0;
@@ -371,14 +519,15 @@ const criteriaMatcher = (criteria: VbaValue): ((value: VbaValue) => boolean) => 
       }
     };
   }
-  if (/[*?]/.test(text)) {
-    const pattern = new RegExp(`^${text.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`, 'i');
-    return (value) => pattern.test(toStr(value ?? ''));
+  if (/[*?~]/.test(text)) {
+    const pattern = wildcardPattern(text);
+    return (value) => typeof value === 'string' && pattern.test(value);
   }
+  if (ERROR_CODES.has(text)) return (value) => value instanceof VbaErrorValue && cellText(value) === text;
   return (value) => compareValues(value ?? '', criteria, true) === 0;
 };
 
-class WorksheetFunctionObject extends VbaObject {
+export class WorksheetFunctionObject extends VbaObject {
   readonly typeName = 'WorksheetFunction';
   get(name: string, args: VbaArgs): VbaValue {
     switch (name) {
@@ -386,22 +535,22 @@ class WorksheetFunctionObject extends VbaObject {
         return numbersOf(args).reduce((total, value) => total + value, 0);
       case 'average': {
         const values = numbersOf(args);
-        if (!values.length) throw new VbaError(1004, 'Average: không có số nào');
+        if (!values.length) throw worksheetError('Average: không có số nào', 2007);
         return values.reduce((total, value) => total + value, 0) / values.length;
       }
       case 'max':
-        return numbersOf(args).reduce((best, value) => Math.max(best, value), -Infinity) === -Infinity ? 0 : Math.max(...numbersOf(args));
+        return extremum(numbersOf(args), (a, b) => Math.max(a, b), 0);
       case 'min':
-        return numbersOf(args).length ? Math.min(...numbersOf(args)) : 0;
+        return extremum(numbersOf(args), (a, b) => Math.min(a, b), 0);
       case 'count':
-        return numbersOf(args).length;
+        return listedNumbers(args).length;
       case 'counta':
         return aggregateValues(args).filter((value) => value !== undefined && value !== '').length;
       case 'countblank':
         return aggregateValues(args).filter((value) => value === undefined || value === '').length;
       case 'median': {
         const values = numbersOf(args).sort((a, b) => a - b);
-        if (!values.length) throw new VbaError(1004, 'Median: không có số nào');
+        if (!values.length) throw worksheetError('Median: không có số nào', 2036);
         const middle = Math.floor(values.length / 2);
         return values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
       }
@@ -409,7 +558,7 @@ class WorksheetFunctionObject extends VbaObject {
       case 'small': {
         const values = numbersOf({ values: [args.values[0]], names: [undefined] }).sort((a, b) => (name === 'large' ? b - a : a - b));
         const k = toInteger(arg(args, 1));
-        if (k < 1 || k > values.length) throw new VbaError(1004, `${name}: k ngoài phạm vi`);
+        if (k < 1 || k > values.length) throw worksheetError(`${name}: k ngoài phạm vi`, 2036);
         return values[k - 1];
       }
       case 'countif': {
@@ -423,51 +572,62 @@ class WorksheetFunctionObject extends VbaObject {
         return criteriaValues.reduce<number>((total, value, index) => total + (matcher(value) ? tryNumber(sumSource[index] ?? 0) ?? 0 : 0), 0);
       }
       case 'match': {
-        const lookup = scalar(arg(args, 0));
+        const lookup = lookupValue(arg(args, 0));
         const list = aggregateValues({ values: [args.values[1]], names: [undefined] });
-        const index = list.findIndex((value) => compareValues(value ?? '', lookup, true) === 0);
-        if (index < 0) throw new VbaError(1004, `Match: không tìm thấy "${toStr(lookup)}"`);
+        const matchType = isMissing(arg(args, 2)) ? 1 : toInteger(arg(args, 2));
+        const index = matchType === 0 ? list.findIndex(exactMatcher(lookup)) : approximateIndex(list, lookup, matchType > 0);
+        if (index < 0) throw worksheetError(`Match: không tìm thấy "${toStr(lookup)}"`);
         return index + 1;
       }
       case 'vlookup': {
-        const lookup = scalar(arg(args, 0));
+        const lookup = lookupValue(arg(args, 0));
         const table = arg(args, 1);
         const column = toInteger(arg(args, 2));
         const rows = table instanceof RangeObject ? table.valueRows() : table instanceof VbaArray ? table.rows() : [];
-        const row = rows.find((item) => compareValues(item[0] ?? '', lookup, true) === 0);
-        if (!row) throw new VbaError(1004, `VLookup: không tìm thấy "${toStr(lookup)}"`);
+        const approximate = isMissing(arg(args, 3)) ? true : toBool(arg(args, 3));
+        const keys = rows.map((item) => item[0]);
+        const row = rows[approximate ? approximateIndex(keys, lookup, true) : keys.findIndex(exactMatcher(lookup))];
+        if (!row) throw worksheetError(`VLookup: không tìm thấy "${toStr(lookup)}"`);
+        if (column < 1 || column > row.length) throw worksheetError('VLookup: chỉ số cột nằm ngoài bảng', 2023);
         return row[column - 1];
       }
       case 'index': {
         const source = arg(args, 0);
         const rows = source instanceof RangeObject ? source.valueRows() : source instanceof VbaArray ? source.rows() : [];
-        const r = toInteger(arg(args, 1));
-        const c = isMissing(arg(args, 2)) ? 1 : toInteger(arg(args, 2));
-        const value = rows[r - 1]?.[c - 1];
-        if (rows[r - 1] === undefined) throw new VbaError(1004, 'Index: vượt phạm vi');
-        return value;
+        const hasColumn = !isMissing(arg(args, 2));
+        const first = isMissing(arg(args, 1)) ? 0 : toInteger(arg(args, 1));
+        const isRowVector = rows.length === 1 && !hasColumn;
+        const r = isRowVector ? 1 : first;
+        const width = rows[0]?.length ?? 0;
+        const c = isRowVector ? first : hasColumn ? toInteger(arg(args, 2)) : width === 1 ? 1 : 0;
+        if (r < 0 || c < 0 || r > rows.length || c > width) throw worksheetError('Index: vượt phạm vi', 2023);
+        if (r && c) return rows[r - 1][c - 1];
+        const picked = (r ? [rows[r - 1]] : rows).map((item): VbaValue[] => (c ? [item[c - 1]] : item));
+        return r ? VbaArray.fromList(picked[0], 1) : VbaArray.fromGrid(picked);
       }
       case 'round':
-        return Math.round(toNumber(arg(args, 0)) * 10 ** toInteger(arg(args, 1))) / 10 ** toInteger(arg(args, 1));
+        return cleanNumber(roundHalfAway(scaleBy(toNumber(arg(args, 0)), toInteger(arg(args, 1)))) / 10 ** toInteger(arg(args, 1)));
       case 'roundup': {
-        const factor = 10 ** toInteger(arg(args, 1));
+        const digits = toInteger(arg(args, 1));
         const value = toNumber(arg(args, 0));
-        return (Math.sign(value) * Math.ceil(Math.abs(value) * factor)) / factor;
+        return cleanNumber((Math.sign(value) * Math.ceil(Math.abs(scaleBy(value, digits)))) / 10 ** digits);
       }
       case 'rounddown': {
-        const factor = 10 ** toInteger(arg(args, 1));
+        const digits = toInteger(arg(args, 1));
         const value = toNumber(arg(args, 0));
-        return (Math.sign(value) * Math.floor(Math.abs(value) * factor)) / factor;
+        return cleanNumber((Math.sign(value) * Math.floor(Math.abs(scaleBy(value, digits)))) / 10 ** digits);
       }
       case 'ceiling':
       case 'ceiling_math': {
         const step = isMissing(arg(args, 1)) ? 1 : toNumber(arg(args, 1));
-        return Math.ceil(toNumber(arg(args, 0)) / step) * step;
+        if (step === 0) return 0;
+        return cleanNumber(Math.ceil(cleanNumber(toNumber(arg(args, 0)) / step)) * step);
       }
       case 'floor':
       case 'floor_math': {
         const step = isMissing(arg(args, 1)) ? 1 : toNumber(arg(args, 1));
-        return Math.floor(toNumber(arg(args, 0)) / step) * step;
+        if (step === 0) throw worksheetError('Floor: bội số phải khác 0', 2007);
+        return cleanNumber(Math.floor(cleanNumber(toNumber(arg(args, 0)) / step)) * step);
       }
       case 'power':
         return toNumber(arg(args, 0)) ** toNumber(arg(args, 1));
@@ -487,7 +647,8 @@ class WorksheetFunctionObject extends VbaObject {
         return aggregateValues(args).some((value) => toBool(value ?? false));
       case 'mround': {
         const multiple = toNumber(arg(args, 1));
-        return Math.round(toNumber(arg(args, 0)) / multiple) * multiple;
+        if (multiple === 0) return 0;
+        return cleanNumber(roundHalfAway(toNumber(arg(args, 0)) / multiple) * multiple);
       }
       case 'transpose': {
         const source = arg(args, 0);
@@ -511,7 +672,7 @@ export class ApplicationObject extends VbaObject {
     ['calculation', -4105],
     ['statusbar', false],
     ['cutcopymode', false],
-    ['askToUpdateLinks', true],
+    ['asktoupdatelinks', true],
   ]);
   private readonly worksheetFunction = new WorksheetFunctionObject();
 
@@ -577,22 +738,26 @@ export class ApplicationObject extends VbaObject {
       case 'intersect': {
         const ranges = args.values.filter((value): value is RangeObject => value instanceof RangeObject);
         if (!ranges.length) return NOTHING;
-        const box = ranges.slice(1).reduce<Box4 | null>((current, range) => {
-          if (!current) return null;
-          const next = { r0: Math.max(current.r0, range.box.r0), c0: Math.max(current.c0, range.box.c0), r1: Math.min(current.r1, range.box.r1), c1: Math.min(current.c1, range.box.c1) };
-          return next.r0 > next.r1 || next.c0 > next.c1 ? null : next;
-        }, ranges[0].box);
-        return box ? new RangeObject(model, ranges[0].sheet, box) : NOTHING;
+        if (ranges.some((range) => range.sheet.getSheetId() !== ranges[0].sheet.getSheetId())) throw new VbaError(1004, 'Intersect chỉ nhận các vùng trên cùng một trang tính');
+        const boxes = ranges.slice(1).reduce<Box4[]>(
+          (current, range) =>
+            current.flatMap((left) =>
+              range.areas.flatMap((right) => {
+                const next = { r0: Math.max(left.r0, right.r0), c0: Math.max(left.c0, right.c0), r1: Math.min(left.r1, right.r1), c1: Math.min(left.c1, right.c1) };
+                return next.r0 > next.r1 || next.c0 > next.c1 ? [] : [next];
+              }),
+            ),
+          ranges[0].areas,
+        );
+        return boxes.length ? new RangeObject(model, ranges[0].sheet, boxes[0], 'cells', boxes) : NOTHING;
       }
       case 'union': {
         const ranges = args.values.filter((value): value is RangeObject => value instanceof RangeObject);
         if (!ranges.length) throw new VbaError(5, 'Union cần ít nhất một vùng');
-        return new RangeObject(model, ranges[0].sheet, {
-          r0: Math.min(...ranges.map((range) => range.box.r0)),
-          c0: Math.min(...ranges.map((range) => range.box.c0)),
-          r1: Math.max(...ranges.map((range) => range.box.r1)),
-          c1: Math.max(...ranges.map((range) => range.box.c1)),
-        });
+        if (ranges.some((range) => range.sheet.getSheetId() !== ranges[0].sheet.getSheetId())) throw new VbaError(1004, 'Union chỉ nhận các vùng trên cùng một trang tính');
+        const areas = mergeAreas(ranges.flatMap((range) => range.areas));
+        const iterateAs = ranges.every((range) => range.iterateAs === ranges[0].iterateAs) ? ranges[0].iterateAs : 'cells';
+        return new RangeObject(model, ranges[0].sheet, areas[0], iterateAs, areas);
       }
       case 'inputbox': {
         const answer = model.callbacks.inputBox(toStr(arg(args, 0, 'prompt')), isMissing(arg(args, 1, 'title')) ? '23 Sheets' : toStr(arg(args, 1, 'title')), isMissing(arg(args, 2, 'default')) ? '' : toStr(arg(args, 2, 'default')));
@@ -602,14 +767,25 @@ export class ApplicationObject extends VbaObject {
         return answer;
       }
       case 'calculate':
-        model.api.getFormula?.()?.executeCalculation?.();
+      case 'calculatefull':
+      case 'calculatefullrebuild':
+        model.calculation.force();
         return undefined;
+      case 'calculation':
+        return model.calculation.isManual ? XL_CALCULATION_MANUAL : this.settings.get(name);
+      case 'calculationstate':
+        model.calculation.require();
+        return 0;
       case 'wait':
       case 'ontime':
       case 'volatile':
       case 'quit':
       case 'goto':
         return undefined;
+      case 'inchestopoints':
+        return toNumber(arg(args, 0, 'inches')) * 72;
+      case 'centimeterstopoints':
+        return (toNumber(arg(args, 0, 'centimeters')) * 72) / 2.54;
       case 'username':
         return '23 Sheets';
       case 'version':
@@ -624,7 +800,14 @@ export class ApplicationObject extends VbaObject {
         return evaluateText(model, toStr(arg(args, 0)));
       default:
         if (this.settings.has(name)) return this.settings.get(name);
-        if (name in WORKSHEET_FUNCTION_NAMES) return this.worksheetFunction.get(name, args);
+        if (WORKSHEET_FUNCTION_NAMES.has(name)) {
+          try {
+            return this.worksheetFunction.get(name, args);
+          } catch (error) {
+            if (error instanceof VbaError && error.cellError !== null) return new VbaErrorValue(error.cellError);
+            throw error;
+          }
+        }
         return super.get(name, args);
     }
   }
@@ -633,6 +816,12 @@ export class ApplicationObject extends VbaObject {
     if (name === 'statusbar') {
       this.model.callbacks.statusBar(value === false ? '' : toStr(value));
       this.settings.set(name, value);
+      return true;
+    }
+    if (name === 'calculation') {
+      const mode = toInteger(value);
+      this.settings.set(name, mode === XL_CALCULATION_MANUAL ? -4105 : mode);
+      this.model.calculation.setManual(mode === XL_CALCULATION_MANUAL);
       return true;
     }
     if (name === 'cutcopymode') {
@@ -647,7 +836,10 @@ export class ApplicationObject extends VbaObject {
   }
 }
 
-const WORKSHEET_FUNCTION_NAMES: Record<string, true> = { sum: true, average: true, max: true, min: true, count: true, counta: true, countif: true, sumif: true, match: true, vlookup: true, index: true, transpose: true };
+const WORKSHEET_FUNCTION_NAMES = new Set([
+  'sum', 'average', 'max', 'min', 'count', 'counta', 'countblank', 'median', 'large', 'small', 'countif', 'sumif', 'match', 'vlookup', 'index', 'round', 'roundup', 'rounddown',
+  'ceiling', 'floor', 'power', 'text', 'trim', 'proper', 'isnumber', 'istext', 'and', 'or', 'mround', 'transpose',
+]);
 
 const GLOBAL_MEMBERS = new Set([
   'application', 'activeworkbook', 'thisworkbook', 'workbooks', 'activesheet', 'worksheets', 'sheets', 'range', 'cells', 'rows', 'columns',
@@ -678,6 +870,9 @@ class WindowObject extends VbaObject {
   get(name: string, args: VbaArgs): VbaValue {
     const sheet = this.model.workbook().getActiveSheet();
     switch (name) {
+      case 'splitrow':
+      case 'splitcolumn':
+        return this.model.windowSplit(String(sheet.getSheetId()))[name];
       case 'freezepanes': {
         const freeze = sheet.getFreeze?.();
         return !!freeze && (freeze.xSplit > 0 || freeze.ySplit > 0);
@@ -698,9 +893,15 @@ class WindowObject extends VbaObject {
     const sheet = this.model.workbook().getActiveSheet();
     if (name === 'freezepanes') {
       if (toBool(value ?? false)) {
-        const cell = this.model.activeCell().box;
+        const split = this.model.windowSplit(String(sheet.getSheetId()));
+        const active = this.model.activeCell().box;
+        const cell = split.splitrow || split.splitcolumn ? { r0: split.splitrow, c0: split.splitcolumn } : active;
         sheet.setFreeze({ startRow: cell.r0, startColumn: cell.c0, xSplit: cell.c0, ySplit: cell.r0 });
       } else sheet.cancelFreeze();
+      return true;
+    }
+    if (name === 'splitrow' || name === 'splitcolumn') {
+      this.model.windowSplit(String(sheet.getSheetId()))[name] = Math.max(0, toInteger(value));
       return true;
     }
     if (name === 'scrollrow' || name === 'scrollcolumn' || name === 'zoom' || name === 'displaygridlines' || name === 'windowstate') return true;
@@ -750,6 +951,7 @@ class WorkbookObject extends VbaObject {
       case 'activesheet':
         return this.model.activeSheet();
       case 'save':
+        this.model.calculation.require();
         this.model.callbacks.save();
         return undefined;
       case 'activate':
@@ -803,6 +1005,66 @@ class SheetsObject extends VbaObject {
   }
   items(): VbaValue[] {
     return (this.model.workbook().getSheets() as Facade[]).map((sheet) => new WorksheetObject(this.model, sheet));
+  }
+}
+
+class SortFieldsObject extends VbaObject {
+  readonly typeName = 'SortFields';
+  fields: Array<{ key: VbaValue; isDescending: boolean }> = [];
+  get(name: string, args: VbaArgs): VbaValue {
+    switch (name) {
+      case 'clear':
+        this.fields = [];
+        return undefined;
+      case 'count':
+        return this.fields.length;
+      case 'add':
+      case 'add2': {
+        const sortOn = arg(args, 1, 'sorton');
+        const order = arg(args, 2, 'order');
+        if (!isMissing(sortOn) && toInteger(sortOn) !== 0) throw new VbaError(1004, 'Chưa hỗ trợ sắp xếp theo màu ô, màu chữ hoặc biểu tượng');
+        if (!isMissing(arg(args, 3, 'customorder'))) throw new VbaError(1004, 'Chưa hỗ trợ sắp xếp theo danh sách tự chọn');
+        this.fields.push({ key: arg(args, 0, 'key'), isDescending: !isMissing(order) && toInteger(order) === 2 });
+        return new PropertyBag('SortField');
+      }
+      default:
+        return super.get(name, args);
+    }
+  }
+}
+
+class SortObject extends VbaObject {
+  readonly typeName = 'Sort';
+  private readonly sortFields = new SortFieldsObject();
+  private range: RangeObject | null = null;
+  private header = 2;
+  private isHorizontal = false;
+  get(name: string, args: VbaArgs): VbaValue {
+    switch (name) {
+      case 'sortfields':
+        return this.sortFields;
+      case 'header':
+        return this.header;
+      case 'setrange': {
+        const range = arg(args, 0, 'rng');
+        if (!(range instanceof RangeObject)) throw new VbaError(1004, 'SetRange cần một vùng ô');
+        this.range = range;
+        return undefined;
+      }
+      case 'apply':
+        if (!this.range || !this.sortFields.fields.length) throw new VbaError(1004, 'Cần SetRange và ít nhất một SortFields trước khi Apply');
+        if (this.isHorizontal) throw new VbaError(1004, 'Chưa hỗ trợ sắp xếp theo chiều ngang');
+        this.range.sortByFields(this.sortFields.fields, this.header);
+        return undefined;
+      default:
+        return super.get(name, args);
+    }
+  }
+  set(name: string, _args: VbaArgs, value: VbaValue): boolean {
+    if (name === 'header') this.header = toInteger(value);
+    else if (name === 'orientation') this.isHorizontal = toInteger(value) === 2;
+    else return name === 'matchcase' || name === 'sortmethod';
+    return true;
   }
 }
 
@@ -950,7 +1212,7 @@ export class WorksheetObject extends VbaObject {
       case 'parent':
         return new WorkbookObject(model);
       case 'calculate':
-        model.api.getFormula?.()?.executeCalculation?.();
+        model.calculation.force();
         return undefined;
       case 'protect':
       case 'unprotect':
@@ -972,6 +1234,8 @@ export class WorksheetObject extends VbaObject {
         return undefined;
       case 'pagesetup':
         return new PropertyBag('PageSetup');
+      case 'sort':
+        return model.sortOf(String(sheet.getSheetId()));
       case 'outline':
         return new PassiveObject('Outline');
       case 'autofilter': {
@@ -1050,11 +1314,16 @@ class FontObject extends VbaObject {
         return hexToVbaColor(style.cl?.rgb ?? '#000000');
       case 'colorindex':
         return 1;
+      case 'superscript':
+        return style.va === 3;
+      case 'subscript':
+        return style.va === 2;
       default:
         return super.get(name, args);
     }
   }
-  set(name: string, _args: VbaArgs, value: VbaValue): boolean {
+  set(name: string, args: VbaArgs, value: VbaValue): boolean {
+    if (this.range.areas.length > 1) return this.range.areaRanges().every((area) => new FontObject(area).set(name, args, value));
     const range = this.range.facade();
     switch (name) {
       case 'bold':
@@ -1065,11 +1334,33 @@ class FontObject extends VbaObject {
         return true;
       case 'underline': {
         const v = scalar(value);
-        range.setFontLine(typeof v === 'boolean' ? (v ? 'underline' : 'none') : toInteger(v) === -4142 ? 'none' : 'underline');
+        this.range.setStyle('ul', { s: (typeof v === 'boolean' ? v : toInteger(v) !== -4142) ? 1 : 0 });
         return true;
       }
       case 'strikethrough':
-        range.setFontLine(toBool(value ?? false) ? 'line-through' : 'none');
+        this.range.setStyle('st', { s: toBool(value ?? false) ? 1 : 0 });
+        return true;
+      case 'superscript':
+      case 'subscript': {
+        const offset = name === 'superscript' ? 3 : 2;
+        if (toBool(value ?? false)) this.range.setStyle('va', offset);
+        else if (this.range.style().va === offset) this.range.setStyle('va', 1);
+        return true;
+      }
+      case 'themecolor': {
+        const hex = THEME_COLORS[toInteger(value) - 1];
+        if (hex) range.setFontColor(hex);
+        return true;
+      }
+      case 'tintandshade': {
+        const tint = toNumber(value);
+        const hex = this.range.style().cl?.rgb;
+        if (tint && /^#[0-9a-f]{6}$/i.test(hex ?? '')) range.setFontColor(tintColor(hex, tint));
+        return true;
+      }
+      case 'themefont':
+      case 'outlinefont':
+      case 'shadow':
         return true;
       case 'size':
         range.setFontSize(toNumber(value));
@@ -1111,7 +1402,8 @@ class InteriorObject extends VbaObject {
         return super.get(name, args);
     }
   }
-  set(name: string, _args: VbaArgs, value: VbaValue): boolean {
+  set(name: string, args: VbaArgs, value: VbaValue): boolean {
+    if (this.range.areas.length > 1) return this.range.areaRanges().every((area) => new InteriorObject(area).set(name, args, value));
     switch (name) {
       case 'color':
         this.range.setBackground(vbaColorToHex(toNumber(value)));
@@ -1124,10 +1416,20 @@ class InteriorObject extends VbaObject {
       case 'pattern':
         if (toInteger(value) === -4142) this.range.setBackground(null);
         return true;
-      case 'tintandshade':
+      case 'themecolor': {
+        const hex = THEME_COLORS[toInteger(value) - 1];
+        if (hex) this.range.setBackground(hex);
+        return true;
+      }
+      case 'tintandshade': {
+        const tint = toNumber(value);
+        const hex = this.range.style().bg?.rgb;
+        if (tint && /^#[0-9a-f]{6}$/i.test(hex ?? '')) this.range.setBackground(tintColor(hex, tint));
+        return true;
+      }
       case 'patterntintandshade':
       case 'patterncolorindex':
-      case 'themecolor':
+      case 'patternthemecolor':
         return true;
       default:
         return false;
@@ -1171,7 +1473,8 @@ class BordersObject extends VbaObject {
     if (!args.values.length) return super.defaultGet(args);
     return new BordersObject(this.range, toInteger(arg(args, 0)));
   }
-  set(name: string, _args: VbaArgs, value: VbaValue): boolean {
+  set(name: string, args: VbaArgs, value: VbaValue): boolean {
+    if (this.range.areas.length > 1) return this.range.areaRanges().every((area) => new BordersObject(area, this.edge).set(name, args, value));
     const range = this.range.facade();
     if (name === 'linestyle' || name === 'weight') {
       const v = toInteger(value);
@@ -1188,20 +1491,91 @@ class BordersObject extends VbaObject {
   }
 }
 
+class AreasObject extends VbaObject {
+  readonly typeName = 'Areas';
+  private readonly ranges: RangeObject[];
+  constructor(ranges: RangeObject[]) {
+    super();
+    this.ranges = ranges;
+  }
+  get(name: string, args: VbaArgs): VbaValue {
+    if (name === 'count') return this.ranges.length;
+    if (name === 'item') return this.defaultGet(args);
+    return super.get(name, args);
+  }
+  defaultGet(args: VbaArgs): VbaValue {
+    if (!args.values.length) return this;
+    const range = this.ranges[toInteger(arg(args, 0)) - 1];
+    if (!range) throw new VbaError(9, 'Areas: chỉ số nằm ngoài danh sách vùng');
+    return range;
+  }
+  items(): VbaValue[] {
+    return this.ranges;
+  }
+}
+
+const pasteCell = (cell: any, formula: string | null, mode: CopyMode): Record<string, unknown> => {
+  if (mode === 'formats') return { s: cell?.s ?? null };
+  const content = { v: cell?.v ?? null, t: cell?.t ?? null, p: cell?.p ?? null, f: mode === 'values' ? null : formula, si: null };
+  return mode === 'all' ? { ...content, s: cell?.s ?? null } : content;
+};
+
+type CopyMode = 'all' | 'values' | 'formats' | 'formulas';
+const PASTE_MODES: Record<number, CopyMode> = { [-4163]: 'values', 12: 'values', [-4122]: 'formats', [-4123]: 'formulas', 11: 'formulas' };
+const EACH_AREA_METHODS = new Set(['clear', 'clearcontents', 'clearformats', 'merge', 'unmerge', 'autofit']);
+const SINGLE_AREA_METHODS = new Set(['copy', 'cut', 'autofill', 'sort', 'filldown', 'insert', 'autofilter']);
+const STYLE_FORMATS: Record<string, string> = {
+  percent: '0%',
+  comma: '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)',
+  'comma [0]': '_(* #,##0_);_(* (#,##0);_(* "-"_);_(@_)',
+};
+const TEXT_ORDER = new Intl.Collator('vi', { sensitivity: 'accent' });
+
+const sortRank = (value: VbaValue): number => (typeof value === 'number' ? 0 : typeof value === 'string' ? 1 : typeof value === 'boolean' ? 2 : value === undefined ? 4 : 3);
+
+const compareCells = (left: VbaValue, right: VbaValue): number => {
+  const rank = sortRank(left) - sortRank(right);
+  if (rank) return rank;
+  if (typeof left === 'string' && typeof right === 'string') return TEXT_ORDER.compare(left, right);
+  if (typeof left === 'number' && typeof right === 'number') return left - right;
+  return Number(left === true) - Number(right === true);
+};
+
+const linearSeries = (values: number[], step: number | null): ((position: number) => number) => {
+  const count = values.length;
+  if (count === 1) return (position) => cleanNumber(values[0] + (step ?? 1) * position);
+  const meanX = (count - 1) / 2;
+  const meanY = values.reduce((total, value) => total + value, 0) / count;
+  const covariance = values.reduce((total, value, x) => total + (x - meanX) * (value - meanY), 0);
+  const slope = covariance / values.reduce((total, _value, x) => total + (x - meanX) ** 2, 0);
+  return (position) => cleanNumber(meanY + slope * (position - meanX));
+};
+
 export class RangeObject extends VbaObject {
   readonly typeName = 'Range';
   readonly model: ExcelModel;
   readonly sheet: Facade;
   readonly box: Box4;
   readonly iterateAs: 'cells' | 'rows' | 'columns';
+  readonly areas: Box4[];
 
-  constructor(model: ExcelModel, sheet: Facade, box: Box4, iterateAs: 'cells' | 'rows' | 'columns' = 'cells') {
+  constructor(model: ExcelModel, sheet: Facade, box: Box4, iterateAs: 'cells' | 'rows' | 'columns' = 'cells', areas: Box4[] = [box]) {
     super();
     if (box.r0 < 0 || box.c0 < 0) throw new VbaError(1004, 'Vùng ô vượt ra ngoài trang tính (hàng hoặc cột < 1)');
     this.model = model;
     this.sheet = sheet;
     this.box = box;
     this.iterateAs = iterateAs;
+    this.areas = areas;
+  }
+
+  areaRanges(): RangeObject[] {
+    return this.areas.map((area) => this.at(area, this.iterateAs));
+  }
+
+  private mapAreas(change: (box: Box4) => Box4, iterateAs: 'cells' | 'rows' | 'columns' = 'cells'): RangeObject {
+    const areas = this.areas.map(change);
+    return new RangeObject(this.model, this.sheet, areas[0], iterateAs, areas);
   }
 
   get rows(): number {
@@ -1241,7 +1615,7 @@ export class RangeObject extends VbaObject {
     });
   }
 
-  private setStyle(type: string, value: unknown) {
+  setStyle(type: string, value: unknown) {
     this.ensureSize();
     const workbook = this.model.workbook();
     this.model.api.syncExecuteCommand('sheet.command.set-style', {
@@ -1259,22 +1633,54 @@ export class RangeObject extends VbaObject {
 
   private isBlank(r: number, c: number): boolean {
     const raw = this.rawCell(r, c);
-    if (raw === null || raw === undefined) return true;
-    return (raw.v === undefined || raw.v === null || raw.v === '') && !raw.f && !raw.p;
+    if (raw === null || raw === undefined) return !this.spill()?.[r]?.[c];
+    return (raw.v === undefined || raw.v === null || raw.v === '') && !raw.f && !raw.p && !this.spill()?.[r]?.[c];
+  }
+
+  private spill(): Record<number, Record<number, any>> | undefined {
+    return this.model.calculation.spillOf(this.model.workbook().getId(), this.sheet.getSheetId());
+  }
+
+  private requireCalculated(area?: Box4) {
+    const gate = this.model.calculation;
+    const cells = gate.isPending ? this.sheet.getSheet?.() : null;
+    if (!cells?.getCellRaw) return;
+    const box = area ?? (this.rows === 1 && this.columns === 1 ? this.box : this.clampedBox());
+    const hasSpill = Object.keys(this.spill() ?? {}).length > 0;
+    for (let r = box.r0; r <= box.r1; r++) {
+      for (let c = box.c0; c <= box.c1; c++) {
+        const cell = cells.getCellRaw(r, c);
+        if (cell?.f || cell?.si) gate.requireCell(this.sheet.getSheetId(), r, c);
+        if (fromCell(cell?.v) === undefined && (hasSpill || gate.isSpillPending)) gate.require();
+      }
+    }
   }
 
   cellValue(r: number, c: number): VbaValue {
-    return fromCell(this.sheet.getRange(r, c, 1, 1).getValue());
+    if (!this.sheet.getSheet?.()?.getCellRaw) return fromCell(this.sheet.getRange(r, c, 1, 1).getValue());
+    const value = fromRaw(this.rawCell(r, c));
+    return value === undefined ? fromRaw(this.spill()?.[r]?.[c]) : value;
   }
 
   valueRows(): VbaValue[][] {
     const box = this.clampedBox();
+    this.requireCalculated(box);
+    const cells = this.sheet.getSheet?.();
+    if (cells?.getCellRaw) {
+      const spill = this.spill();
+      return Array.from({ length: box.r1 - box.r0 + 1 }, (_, r) =>
+        Array.from({ length: box.c1 - box.c0 + 1 }, (_unused, c) => {
+          const value = fromRaw(cells.getCellRaw(box.r0 + r, box.c0 + c));
+          return value === undefined && spill ? fromRaw(spill[box.r0 + r]?.[box.c0 + c]) : value;
+        }),
+      );
+    }
     const values: unknown[][] = this.sheet.getRange(box.r0, box.c0, box.r1 - box.r0 + 1, box.c1 - box.c0 + 1).getValues();
     return values.map((row) => row.map(fromCell));
   }
 
   valueList(): VbaValue[] {
-    return this.valueRows().flat();
+    return this.areas.length > 1 ? this.areaRanges().flatMap((area) => area.valueRows().flat()) : this.valueRows().flat();
   }
 
   private clampedBox(): Box4 {
@@ -1284,26 +1690,69 @@ export class RangeObject extends VbaObject {
     return { r0: this.box.r0, c0: this.box.c0, r1: lastRow, c1: lastColumn };
   }
 
-  value(): VbaValue {
-    if (this.rows === 1 && this.columns === 1) return this.cellValue(this.box.r0, this.box.c0);
-    return VbaArray.fromGrid(this.valueRows());
+  private numberPattern(r: number, c: number): string | undefined {
+    const style = this.rawCell(r, c)?.s;
+    if (!style) return undefined;
+    if (typeof style === 'object') return style.n?.pattern;
+    return this.model.workbook().getWorkbook?.().getStyles?.().get?.(style)?.n?.pattern;
+  }
+
+  private datedValue(value: VbaValue, r: number, c: number): VbaValue {
+    if (typeof value !== 'number') return value;
+    const pattern = this.numberPattern(r, c);
+    return pattern && isDateTimePattern(pattern) ? new VbaDate(value) : value;
+  }
+
+  value(isRaw = false): VbaValue {
+    const { r0, c0 } = this.box;
+    if (this.rows === 1 && this.columns === 1) this.requireCalculated();
+    if (this.rows === 1 && this.columns === 1) return isRaw ? this.cellValue(r0, c0) : this.datedValue(this.cellValue(r0, c0), r0, c0);
+    const rows = this.valueRows();
+    return VbaArray.fromGrid(isRaw ? rows : rows.map((row, r) => row.map((value, c) => this.datedValue(value, r0 + r, c0 + c))));
+  }
+
+  private formatDates(grid: VbaValue[][]) {
+    for (let c = 0; c < this.columns; c++) {
+      let start = -1;
+      let current = '';
+      for (let r = 0; r <= grid.length; r++) {
+        const value = grid[r]?.[c];
+        let pattern = '';
+        if (value instanceof VbaDate) {
+          const existing = this.numberPattern(this.box.r0 + r, this.box.c0 + c);
+          const hasTime = Math.abs(value.serial - Math.floor(value.serial)) > 1e-9;
+          if (!existing || /^general$/i.test(existing)) pattern = hasTime ? (Math.floor(value.serial) ? 'dd/mm/yyyy hh:mm:ss' : 'hh:mm:ss') : 'dd/mm/yyyy';
+        }
+        if (pattern === current) continue;
+        if (current) this.sheet.getRange(this.box.r0 + start, this.box.c0 + c, r - start, 1).setNumberFormat?.(current);
+        start = r;
+        current = pattern;
+      }
+    }
   }
 
   setValue(value: VbaValue) {
+    if (this.areas.length > 1) {
+      for (const area of this.areaRanges()) area.setValue(value);
+      return;
+    }
     const v = value instanceof VbaObject ? scalar(value) : value;
     if (v instanceof VbaArray) {
       const rows = v.bounds.length === 1 ? [v.data] : v.rows();
-      const grid = Array.from({ length: this.rows }, (_, r) => Array.from({ length: this.columns }, (_, c) => toCellInput(rows[r % rows.length]?.[c % (rows[0]?.length || 1)])));
-      this.facade().setValues(grid);
+      const width = rows[0]?.length ?? 0;
+      const missing = new VbaErrorValue(2042);
+      const values = Array.from({ length: this.rows }, (_, r) => {
+        const row = rows.length === 1 ? rows[0] : rows[r];
+        return Array.from({ length: this.columns }, (_unused, c): VbaValue => (row && (width === 1 || c < width) ? row[width === 1 ? 0 : c] : missing));
+      });
+      this.facade().setValues(values.map((row) => row.map(toCellInput)));
+      this.formatDates(values);
       return;
     }
     const input = toCellInput(v);
     if (this.rows === 1 && this.columns === 1) this.facade().setValue(input);
     else this.facade().setValues(Array.from({ length: this.rows }, () => Array.from({ length: this.columns }, () => input)));
-    if (v instanceof VbaDate) {
-      const pattern = Math.abs(v.serial - Math.floor(v.serial)) > 1e-9 ? (Math.floor(v.serial) ? 'dd/mm/yyyy hh:mm:ss' : 'hh:mm:ss') : 'dd/mm/yyyy';
-      this.facade().setNumberFormat?.(pattern);
-    }
+    if (v instanceof VbaDate) this.formatDates(Array.from({ length: this.rows }, () => new Array<VbaValue>(this.columns).fill(v)));
   }
 
   formula(): VbaValue {
@@ -1311,29 +1760,58 @@ export class RangeObject extends VbaObject {
       const formula = this.sheet.getRange(r, c, 1, 1).getFormula?.();
       if (formula) return formula as string;
       const value = this.cellValue(r, c);
-      return value === undefined ? '' : toStr(value);
+      return value === undefined ? '' : cellText(value);
     };
     if (this.rows === 1 && this.columns === 1) return read(this.box.r0, this.box.c0);
     return VbaArray.fromGrid(Array.from({ length: this.rows }, (_, r) => Array.from({ length: this.columns }, (_, c) => read(this.box.r0 + r, this.box.c0 + c))));
   }
 
   eachCell(visit: (cell: RangeObject, row: number, column: number) => void) {
+    if (this.areas.length > 1) {
+      for (const area of this.areaRanges()) area.eachCell(visit);
+      return;
+    }
     for (let row = this.box.r0; row <= this.box.r1; row++) {
       for (let column = this.box.c0; column <= this.box.c1; column++) visit(this.at({ r0: row, r1: row, c0: column, c1: column }), row, column);
     }
   }
 
-  private autoFill(destination: VbaValue) {
+  private autoFill(destination: VbaValue, type: number) {
     if (!(destination instanceof RangeObject)) throw new VbaError(1004, 'AutoFill cần tham số Destination là một vùng ô');
     const source = this.box;
-    destination.eachCell((cell, row, column) => {
-      const isInsideSource = row >= source.r0 && row <= source.r1 && column >= source.c0 && column <= source.c1;
-      if (isInsideSource) return;
-      const fromRow = source.r0 + ((((row - source.r0) % this.rows) + this.rows) % this.rows);
-      const fromColumn = source.c0 + ((((column - source.c0) % this.columns) + this.columns) % this.columns);
-      const text = toStr(this.at({ r0: fromRow, r1: fromRow, c0: fromColumn, c1: fromColumn }).formula());
-      cell.setFormula(text.startsWith('=') ? shiftFormula(text, row - fromRow, column - fromColumn) : text);
-    });
+    const isVertical = destination.box.c0 === source.c0 && destination.box.c1 === source.c1;
+    const snapshot = this.snapshot();
+    const lines = Array.from({ length: isVertical ? this.columns : this.rows }, (_, line) => this.fillSeries(snapshot, line, isVertical, type));
+    const values = Array.from({ length: destination.rows }, (_, r) =>
+      Array.from({ length: destination.columns }, (_unused, c) => {
+        const row = destination.box.r0 + r;
+        const column = destination.box.c0 + c;
+        const rowIndex = (((row - source.r0) % this.rows) + this.rows) % this.rows;
+        const columnIndex = (((column - source.c0) % this.columns) + this.columns) % this.columns;
+        const formula = snapshot.formulas[rowIndex][columnIndex];
+        const cell = pasteCell(snapshot.cells[rowIndex][columnIndex], formula ? shiftFormula(formula, row - source.r0 - rowIndex, column - source.c0 - columnIndex) : null, 'all');
+        const position = isVertical ? row - source.r0 : column - source.c0;
+        const isInside = position >= 0 && position < (isVertical ? this.rows : this.columns);
+        const series = lines[isVertical ? columnIndex : rowIndex];
+        return series && !isInside ? { ...cell, v: series(position) } : cell;
+      }),
+    );
+    destination.writeCells(values);
+  }
+
+  private fillSeries(snapshot: { cells: any[][]; formulas: string[][] }, line: number, isVertical: boolean, type: number): ((position: number) => string | number) | null {
+    if (type === 1 || type === 3) return null;
+    const length = isVertical ? this.rows : this.columns;
+    const at = (index: number): [number, number] => (isVertical ? [index, line] : [line, index]);
+    const values = Array.from({ length }, (_, index) => fromCell(snapshot.cells[at(index)[0]][at(index)[1]]?.v));
+    if (Array.from({ length }, (_, index) => snapshot.formulas[at(index)[0]][at(index)[1]]).some(Boolean)) return null;
+    if (values.every((value): value is number => typeof value === 'number')) {
+      const [r, c] = at(0);
+      const isDate = this.datedValue(values[0], this.box.r0 + r, this.box.c0 + c) instanceof VbaDate;
+      return length > 1 || type === 2 || isDate ? linearSeries(values, null) : null;
+    }
+    const counted = length === 1 && typeof values[0] === 'string' ? /^(.*\D)(\d{1,9})$/.exec(values[0]) : null;
+    return counted ? (position) => `${counted[1]}${String(Math.abs(Number(counted[2]) + position)).padStart(counted[2].startsWith('0') ? counted[2].length : 0, '0')}` : null;
   }
 
   private autoFilter(args: VbaArgs) {
@@ -1354,6 +1832,7 @@ export class RangeObject extends VbaObject {
       return;
     }
     const matches = criteriaMatcher(criteria);
+    this.at({ r0: area.startRow, r1: area.endRow, c0: column, c1: column }).requireCalculated();
     const shown = new Set<string>();
     let isBlankShown = false;
     for (let row = area.startRow + 1; row <= area.endRow; row++) {
@@ -1371,6 +1850,10 @@ export class RangeObject extends VbaObject {
   }
 
   setFormula(value: VbaValue) {
+    if (this.areas.length > 1) {
+      for (const area of this.areaRanges()) area.setFormula(value);
+      return;
+    }
     const v = scalar(value);
     if (v instanceof VbaArray) {
       this.setValue(v);
@@ -1395,6 +1878,7 @@ export class RangeObject extends VbaObject {
   }
 
   private end(direction: number): RangeObject {
+    if (this.model.calculation.isSpillPending) this.model.calculation.require();
     let r = this.box.r0;
     let c = this.box.c0;
     const maxRow = this.sheet.getMaxRows() - 1;
@@ -1422,121 +1906,249 @@ export class RangeObject extends VbaObject {
   }
 
   private currentRegion(): RangeObject {
+    if (this.model.calculation.isSpillPending) this.model.calculation.require();
     const box = { ...this.box };
-    let grew = true;
     const maxRow = this.sheet.getMaxRows() - 1;
     const maxColumn = this.sheet.getMaxColumns() - 1;
     const anyFilled = (r0: number, r1: number, c0: number, c1: number) => {
       for (let r = Math.max(0, r0); r <= Math.min(maxRow, r1); r++) for (let c = Math.max(0, c0); c <= Math.min(maxColumn, c1); c++) if (!this.isBlank(r, c)) return true;
       return false;
     };
-    let guard = 0;
-    while (grew && guard++ < 5000) {
-      grew = false;
-      if (box.r0 > 0 && anyFilled(box.r0 - 1, box.r0 - 1, box.c0 - 1, box.c1 + 1)) {
+    let isGrowing = true;
+    while (isGrowing) {
+      isGrowing = false;
+      while (box.r0 > 0 && anyFilled(box.r0 - 1, box.r0 - 1, box.c0 - 1, box.c1 + 1)) {
         box.r0 -= 1;
-        grew = true;
+        isGrowing = true;
       }
-      if (box.r1 < maxRow && anyFilled(box.r1 + 1, box.r1 + 1, box.c0 - 1, box.c1 + 1)) {
+      while (box.r1 < maxRow && anyFilled(box.r1 + 1, box.r1 + 1, box.c0 - 1, box.c1 + 1)) {
         box.r1 += 1;
-        grew = true;
+        isGrowing = true;
       }
-      if (box.c0 > 0 && anyFilled(box.r0 - 1, box.r1 + 1, box.c0 - 1, box.c0 - 1)) {
+      while (box.c0 > 0 && anyFilled(box.r0 - 1, box.r1 + 1, box.c0 - 1, box.c0 - 1)) {
         box.c0 -= 1;
-        grew = true;
+        isGrowing = true;
       }
-      if (box.c1 < maxColumn && anyFilled(box.r0 - 1, box.r1 + 1, box.c1 + 1, box.c1 + 1)) {
+      while (box.c1 < maxColumn && anyFilled(box.r0 - 1, box.r1 + 1, box.c1 + 1, box.c1 + 1)) {
         box.c1 += 1;
-        grew = true;
+        isGrowing = true;
       }
     }
     return this.at(box);
   }
 
-  private copyTo(destination: RangeObject, mode: 'all' | 'values' | 'formats' = 'all') {
+  private snapshot(): { cells: any[][]; formulas: string[][] } {
+    this.ensureSize();
     const source = this.sheet.getRange(this.box.r0, this.box.c0, this.rows, this.columns);
-    const grid: any[][] = source.getCellDatas?.() ?? [];
-    const workbook = this.model.workbook();
-    const target = destination.box;
-    const value = grid.map((row) =>
-      row.map((cell: any) => {
-        const copy = { ...(cell ?? {}) };
-        if (mode === 'values') {
-          delete copy.f;
-          delete copy.si;
-          delete copy.s;
-        }
-        if (mode === 'formats') return { s: copy.s ?? null };
-        return copy;
-      })
-    );
-    destination.ensureSize();
+    const cells = Array.from({ length: this.rows }, (_, r) => Array.from({ length: this.columns }, (_unused, c) => this.rawCell(this.box.r0 + r, this.box.c0 + c)));
+    return { cells, formulas: source.getFormulas() };
+  }
+
+  private writeCells(value: unknown[][]) {
+    this.ensureSize();
     this.model.api.syncExecuteCommand('sheet.command.set-range-values', {
-      unitId: workbook.getId(),
-      subUnitId: destination.sheet.getSheetId(),
-      range: { startRow: target.r0, startColumn: target.c0, endRow: target.r0 + this.rows - 1, endColumn: target.c0 + this.columns - 1 },
+      unitId: this.model.workbook().getId(),
+      subUnitId: this.sheet.getSheetId(),
+      range: toRect(this.box),
       value,
     });
   }
 
-  pasteFromClipboard(mode: 'all' | 'values' | 'formats' = 'all') {
+  private innerMerges(): Box4[] {
+    const { r0, r1, c0, c1 } = this.box;
+    const merged: CellRect[] = this.sheet.getSheet?.()?.getMergeData?.() ?? [];
+    return merged.map(fromRect).filter((box) => box.r0 >= r0 && box.r1 <= r1 && box.c0 >= c0 && box.c1 <= c1);
+  }
+
+  private copyMerges(merges: Box4[], destination: RangeObject, r0: number, c0: number) {
+    for (const merge of merges) {
+      const target = destination.sheet.getRange(r0 + merge.r0 - this.box.r0, c0 + merge.c0 - this.box.c0, merge.r1 - merge.r0 + 1, merge.c1 - merge.c0 + 1);
+      if (!target.isMerged?.()) target.merge({ isForceMerge: true });
+    }
+  }
+
+  private copyTo(destination: RangeObject, mode: CopyMode = 'all', isTransposed = false) {
+    if (mode === 'values') this.requireCalculated(this.box);
+    const { cells, formulas } = this.snapshot();
+    if (isTransposed && (mode === 'all' || mode === 'formulas') && formulas.some((row) => row.some(Boolean))) throw new VbaError(1004, 'Chưa dán chuyển vị được vùng có công thức; dùng Paste:=xlPasteValues');
+    const merges = this.innerMerges();
+    const height = isTransposed ? this.columns : this.rows;
+    const width = isTransposed ? this.rows : this.columns;
+    for (const area of destination.areas) {
+      const rows = (area.r1 - area.r0 + 1) % height ? height : area.r1 - area.r0 + 1;
+      const columns = (area.c1 - area.c0 + 1) % width ? width : area.c1 - area.c0 + 1;
+      const value = Array.from({ length: rows }, (_, r) =>
+        Array.from({ length: columns }, (_unused, c) => {
+          const [fromRow, fromColumn] = isTransposed ? [c % width, r % height] : [r % height, c % width];
+          const formula = formulas[fromRow][fromColumn];
+          return pasteCell(cells[fromRow][fromColumn], formula ? shiftFormula(formula, area.r0 + r - this.box.r0 - fromRow, area.c0 + c - this.box.c0 - fromColumn) : null, mode);
+        }),
+      );
+      new RangeObject(this.model, destination.sheet, { r0: area.r0, c0: area.c0, r1: area.r0 + rows - 1, c1: area.c0 + columns - 1 }).writeCells(value);
+      if (mode === 'all' && !isTransposed) for (let r = 0; r < rows; r += height) for (let c = 0; c < columns; c += width) this.copyMerges(merges, destination, area.r0 + r, area.c0 + c);
+    }
+  }
+
+  private moveTo(destination: RangeObject) {
+    const { cells, formulas } = this.snapshot();
+    const merges = this.innerMerges();
+    if (merges.length) this.facade().breakApart();
+    this.facade().clear();
+    const { r0, c0 } = destination.box;
+    const target = new RangeObject(this.model, destination.sheet, { r0, c0, r1: r0 + this.rows - 1, c1: c0 + this.columns - 1 });
+    target.writeCells(cells.map((row, r) => row.map((cell, c) => pasteCell(cell, formulas[r][c] || null, 'all'))));
+    this.copyMerges(merges, destination, r0, c0);
+  }
+
+  pasteFromClipboard(mode: CopyMode = 'all', isTransposed = false) {
     const clipboard = this.model.clipboard;
     if (!clipboard) throw new VbaError(1004, 'Chưa có vùng nào được Copy để dán');
-    new RangeObject(this.model, clipboard.ws, clipboard.box).copyTo(this, mode);
+    const source = new RangeObject(this.model, clipboard.ws, clipboard.box);
+    if (!clipboard.isCut) {
+      source.copyTo(this, mode, isTransposed);
+      return;
+    }
+    if (mode !== 'all' || isTransposed) throw new VbaError(1004, 'Không dùng được PasteSpecial sau khi Cut');
+    source.moveTo(this);
+    this.model.clipboard = null;
   }
 
-  private sortRows(args: VbaArgs) {
-    const key = arg(args, 0, 'key1');
-    const order = arg(args, 1, 'order1');
-    const header = arg(args, 2, 'header');
-    const keyColumn = key instanceof RangeObject ? key.box.c0 : this.box.c0;
-    const descending = !isMissing(order) && toInteger(order) === 2;
-    const skipHeader = !isMissing(header) && toInteger(header) === 1;
-    const startRow = this.box.r0 + (skipHeader ? 1 : 0);
-    if (startRow > this.box.r1) return;
-    const source = this.sheet.getRange(startRow, this.box.c0, this.box.r1 - startRow + 1, this.columns);
-    const grid: any[][] = source.getCellDatas?.() ?? [];
-    const keyIndex = keyColumn - this.box.c0;
-    const sorted = grid
-      .map((row, index) => ({ row, index }))
-      .sort((a, b) => {
-        const left = fromCell(a.row[keyIndex]?.v);
-        const right = fromCell(b.row[keyIndex]?.v);
-        if (left === undefined && right !== undefined) return 1;
-        if (right === undefined && left !== undefined) return -1;
-        const result = compareValues(left ?? '', right ?? '', true);
-        return (descending ? -result : result) || a.index - b.index;
-      })
-      .map((item) => item.row.map((cell: any) => ({ ...(cell ?? {}) })));
-    const workbook = this.model.workbook();
-    this.model.api.syncExecuteCommand('sheet.command.set-range-values', {
-      unitId: workbook.getId(),
-      subUnitId: this.sheet.getSheetId(),
-      range: { startRow, startColumn: this.box.c0, endRow: this.box.r1, endColumn: this.box.c1 },
-      value: sorted,
-    });
+  private isWithinMerge(): boolean {
+    const merged = this.sheet.getSheet?.()?.getMergedCell?.(this.box.r0, this.box.c0);
+    if (merged) return merged.endRow >= this.box.r1 && merged.endColumn >= this.box.c1;
+    return !!this.facade().isMerged?.();
   }
 
-  private find(args: VbaArgs): VbaValue {
-    const what = toStr(arg(args, 0, 'what'));
-    const lookAt = arg(args, 3, 'lookat');
-    const whole = !isMissing(lookAt) && toInteger(lookAt) === 1;
-    const matchCase = toBool(arg(args, 7, 'matchcase') ?? false);
-    const box = this.clampedBox();
-    const needle = matchCase ? what : what.toLowerCase();
+  private formulaR1c1(): VbaValue {
+    const convert = (value: VbaValue, row: number, column: number): VbaValue => (typeof value === 'string' && value.startsWith('=') ? a1ToR1c1(value, row, column) : value);
+    const value = this.formula();
+    if (!(value instanceof VbaArray)) return convert(value, this.box.r0, this.box.c0);
+    return VbaArray.fromGrid(Array.from({ length: this.rows }, (_, r) => Array.from({ length: this.columns }, (_unused, c) => convert(value.get([r + 1, c + 1]), this.box.r0 + r, this.box.c0 + c))));
+  }
+
+  private replaceText(args: VbaArgs): boolean {
+    const what = toStr(scalar(arg(args, 0, 'what')));
+    const replacement = cellText(scalar(arg(args, 1, 'replacement')));
+    const lookAt = arg(args, 2, 'lookat');
+    const isCaseSensitive = toBool(arg(args, 4, 'matchcase') ?? false);
+    const pattern = wildcardPattern(what, !isMissing(lookAt) && toInteger(lookAt) === 1, isCaseSensitive);
+    const matcher = new RegExp(pattern.source, `${pattern.flags}g`);
+    const box = this.usedBox();
     for (let r = box.r0; r <= box.r1; r++) {
       for (let c = box.c0; c <= box.c1; c++) {
         const raw = this.rawCell(r, c);
-        if (!raw || raw.v === undefined || raw.v === null) continue;
-        const text = matchCase ? String(raw.v) : String(raw.v).toLowerCase();
-        if (whole ? text === needle : text.includes(needle)) return this.at({ r0: r, r1: r, c0: c, c1: c });
+        if (!raw) continue;
+        const isFormula = !!(raw.f || raw.si);
+        const text = isFormula ? String(this.sheet.getRange(r, c, 1, 1).getFormula?.() ?? '') : cellText(fromRaw(raw));
+        const next = what === '' ? (text === '' ? replacement : text) : text && text.replace(matcher, () => replacement);
+        if (next === text) continue;
+        this.at({ r0: r, r1: r, c0: c, c1: c }).setFormula(next === '' ? undefined : isFormula || raw.t === 4 ? next : (tryNumber(next) ?? next));
       }
+    }
+    return true;
+  }
+
+  private usedBox(): Box4 {
+    return { ...this.box, r1: Math.min(this.box.r1, this.sheet.getLastRow()), c1: Math.min(this.box.c1, this.sheet.getLastColumn()) };
+  }
+
+  private sortKeyColumn(key: VbaValue): number {
+    const range = key instanceof RangeObject ? key : this.model.rangeFromAddress(toStr(key), new WorksheetObject(this.model, this.sheet));
+    const index = range.box.c0 - this.box.c0;
+    if (index < 0 || index >= this.columns) throw new VbaError(1004, 'Cột khoá sắp xếp nằm ngoài vùng cần sắp xếp');
+    return index;
+  }
+
+  private sortRows(args: VbaArgs) {
+    if (this.rows === 1 && this.columns === 1) {
+      const region = this.currentRegion();
+      if (region.rows > 1 || region.columns > 1) {
+        region.sortRows(isMissing(arg(args, 0, 'key1')) ? { values: [this, ...args.values], names: ['key1', ...args.names] } : args);
+        return;
+      }
+    }
+    const orientation = arg(args, 10, 'orientation');
+    if (!isMissing(orientation) && toInteger(orientation) === 2) throw new VbaError(1004, 'Chưa hỗ trợ sắp xếp theo chiều ngang');
+    const keySlots: Array<[number, number, number]> = [[1, 0, 1], [2, 2, 4], [3, 5, 6]];
+    const keys = keySlots.flatMap(([slot, keyIndex, orderIndex]) => {
+      const key = arg(args, keyIndex, `key${slot}`);
+      if (isMissing(key)) return slot === 1 ? [{ column: 0, sign: 1 }] : [];
+      const order = arg(args, orderIndex, `order${slot}`);
+      return [{ column: this.sortKeyColumn(key), sign: !isMissing(order) && toInteger(order) === 2 ? -1 : 1 }];
+    });
+    const header = arg(args, 7, 'header');
+    this.sortBy(keys, isMissing(header) ? 2 : toInteger(header));
+  }
+
+  sortByFields(fields: Array<{ key: VbaValue; isDescending: boolean }>, headerMode: number) {
+    this.sortBy(
+      fields.map(({ key, isDescending }) => ({ column: this.sortKeyColumn(key), sign: isDescending ? -1 : 1 })),
+      headerMode,
+    );
+  }
+
+  private sortBy(keys: Array<{ column: number; sign: number }>, headerMode: number) {
+    this.requireCalculated();
+    const { cells, formulas } = this.snapshot();
+    const values = cells.map((row) => row.map(fromRaw));
+    const isHeaderGuessed = headerMode === 0 && values.length > 1 && values[0].some((value, c) => typeof value === 'string' && typeof values[1][c] === 'number');
+    const first = headerMode === 1 || isHeaderGuessed ? 1 : 0;
+    if (first >= this.rows) return;
+    const order = Array.from({ length: this.rows - first }, (_, index) => index + first).sort((a, b) => {
+      for (const { column, sign } of keys) {
+        const left = values[a][column];
+        const right = values[b][column];
+        const result = compareCells(left, right);
+        if (result) return left === undefined || right === undefined ? result : result * sign;
+      }
+      return a - b;
+    });
+    const sorted = order.map((from, index) => cells[from].map((cell, c) => pasteCell(cell, formulas[from][c] ? shiftFormula(formulas[from][c], index + first - from, 0) : null, 'all')));
+    this.at({ ...this.box, r0: this.box.r0 + first }).writeCells(sorted);
+  }
+
+  private find(args: VbaArgs): VbaValue {
+    const what = cellText(scalar(arg(args, 0, 'what')));
+    const lookIn = arg(args, 2, 'lookin');
+    const lookAt = arg(args, 3, 'lookat');
+    const searchOrder = arg(args, 4, 'searchorder');
+    const direction = arg(args, 5, 'searchdirection');
+    const pattern = wildcardPattern(what, !isMissing(lookAt) && toInteger(lookAt) === 1, toBool(arg(args, 6, 'matchcase') ?? false));
+    this.model.lastFind = {
+      matches: (text) => pattern.test(text),
+      isFormula: !isMissing(lookIn) && toInteger(lookIn) === -4123,
+      isByColumns: !isMissing(searchOrder) && toInteger(searchOrder) === 2,
+    };
+    return this.findFrom(arg(args, 1, 'after'), !isMissing(direction) && toInteger(direction) === 2);
+  }
+
+  private findFrom(after: VbaValue, isBackward: boolean): VbaValue {
+    const request = this.model.lastFind;
+    if (!request) throw new VbaError(1004, 'FindNext cần chạy Find trước');
+    const box = { ...this.box, r1: Math.max(this.box.r0, Math.min(this.box.r1, this.sheet.getLastRow())), c1: Math.max(this.box.c0, Math.min(this.box.c1, this.sheet.getLastColumn())) };
+    if (!request.isFormula) this.requireCalculated(box);
+    const width = box.c1 - box.c0 + 1;
+    const height = box.r1 - box.r0 + 1;
+    const total = width * height;
+    const origin = after instanceof RangeObject ? { r: Math.min(after.box.r0, box.r1) - box.r0, c: Math.min(after.box.c0, box.c1) - box.c0 } : { r: 0, c: 0 };
+    if (origin.r < 0 || origin.c < 0) throw new VbaError(1004, 'Ô After phải nằm trong vùng tìm');
+    const start = request.isByColumns ? origin.c * height + origin.r : origin.r * width + origin.c;
+    for (let step = 1; step <= total; step++) {
+      const position = (((start + (isBackward ? -step : step)) % total) + total) % total;
+      const r = box.r0 + (request.isByColumns ? position % height : Math.floor(position / width));
+      const c = box.c0 + (request.isByColumns ? Math.floor(position / height) : position % width);
+      const raw = this.rawCell(r, c);
+      if (!raw) continue;
+      const formula = request.isFormula && (raw.f || raw.si) ? this.sheet.getRange(r, c, 1, 1).getFormula?.() : '';
+      const text = formula || (raw.v === undefined || raw.v === null ? '' : String(raw.v));
+      if (text && request.matches(text)) return this.at({ r0: r, r1: r, c0: c, c1: c });
     }
     return NOTHING;
   }
 
   private autoFit() {
     const box = this.clampedBox();
+    this.requireCalculated({ r0: 0, r1: Math.min(this.sheet.getLastRow(), 5000), c0: box.c0, c1: box.c1 });
     for (let c = box.c0; c <= box.c1; c++) {
       let widest = 0;
       for (let r = 0; r <= Math.min(this.sheet.getLastRow(), 5000); r++) {
@@ -1552,24 +2164,35 @@ export class RangeObject extends VbaObject {
 
   get(name: string, args: VbaArgs): VbaValue {
     const model = this.model;
+    if (this.areas.length > 1) {
+      if (EACH_AREA_METHODS.has(name)) {
+        for (const area of this.areaRanges()) area.get(name, args);
+        return undefined;
+      }
+      if (SINGLE_AREA_METHODS.has(name)) throw new VbaError(1004, 'Lệnh này không dùng được với nhiều vùng chọn');
+    }
     switch (name) {
       case 'value':
-      case 'value2':
         return this.value();
+      case 'value2':
+        return this.value(true);
       case 'formula':
       case 'formulalocal':
-      case 'formular1c1':
         return this.formula();
+      case 'formular1c1':
+      case 'formular1c1local':
+        return this.formulaR1c1();
       case 'formulahidden':
         return false;
       case 'autofilter':
         this.autoFilter(args);
         return undefined;
       case 'autofill':
-        this.autoFill(arg(args, 0, 'destination'));
+        this.autoFill(arg(args, 0, 'destination'), isMissing(arg(args, 1, 'type')) ? 0 : toInteger(arg(args, 1, 'type')));
         return undefined;
       case 'text':
-        return String(this.sheet.getRange(this.box.r0, this.box.c0, 1, 1).getDisplayValue?.() ?? toStr(this.cellValue(this.box.r0, this.box.c0)));
+        this.requireCalculated({ ...this.box, r1: this.box.r0, c1: this.box.c0 });
+        return String(this.sheet.getRange(this.box.r0, this.box.c0, 1, 1).getDisplayValue?.() ?? cellText(this.cellValue(this.box.r0, this.box.c0)));
       case 'hasformula':
         return !!this.sheet.getRange(this.box.r0, this.box.c0, 1, 1).getFormula?.();
       case 'row':
@@ -1578,11 +2201,11 @@ export class RangeObject extends VbaObject {
         return this.box.c0 + 1;
       case 'count':
       case 'countlarge':
-        return this.iterateAs === 'rows' ? this.rows : this.iterateAs === 'columns' ? this.columns : this.rows * this.columns;
+        return this.areaRanges().reduce((total, area) => total + (this.iterateAs === 'rows' ? area.rows : this.iterateAs === 'columns' ? area.columns : area.rows * area.columns), 0);
       case 'address': {
         const rowAbsolute = isMissing(arg(args, 0, 'rowabsolute')) ? true : toBool(arg(args, 0, 'rowabsolute'));
         const columnAbsolute = isMissing(arg(args, 1, 'columnabsolute')) ? true : toBool(arg(args, 1, 'columnabsolute'));
-        return boxAddress(this.box, rowAbsolute, columnAbsolute);
+        return this.areas.map((area) => boxAddress(area, rowAbsolute, columnAbsolute)).join(',');
       }
       case 'cells':
         return model.cellsOf(this.sheet, this.box, args);
@@ -1595,7 +2218,7 @@ export class RangeObject extends VbaObject {
       case 'offset': {
         const dr = isMissing(arg(args, 0, 'rowoffset')) ? 0 : toInteger(arg(args, 0, 'rowoffset'));
         const dc = isMissing(arg(args, 1, 'columnoffset')) ? 0 : toInteger(arg(args, 1, 'columnoffset'));
-        return this.at({ r0: this.box.r0 + dr, r1: this.box.r1 + dr, c0: this.box.c0 + dc, c1: this.box.c1 + dc });
+        return this.mapAreas((box) => ({ r0: box.r0 + dr, r1: box.r1 + dr, c0: box.c0 + dc, c1: box.c1 + dc }));
       }
       case 'resize': {
         const rows = isMissing(arg(args, 0, 'rowsize')) ? this.rows : toInteger(arg(args, 0, 'rowsize'));
@@ -1614,9 +2237,9 @@ export class RangeObject extends VbaObject {
         return this.at({ r0: this.box.r0, r1: this.box.r1, c0: this.box.c0 + index, c1: this.box.c0 + index });
       }
       case 'entirerow':
-        return this.at({ r0: this.box.r0, r1: this.box.r1, c0: 0, c1: this.sheet.getMaxColumns() - 1 }, 'rows');
+        return this.mapAreas((box) => ({ r0: box.r0, r1: box.r1, c0: 0, c1: this.sheet.getMaxColumns() - 1 }), 'rows');
       case 'entirecolumn':
-        return this.at({ r0: 0, r1: this.sheet.getMaxRows() - 1, c0: this.box.c0, c1: this.box.c1 }, 'columns');
+        return this.mapAreas((box) => ({ r0: 0, r1: this.sheet.getMaxRows() - 1, c0: box.c0, c1: box.c1 }), 'columns');
       case 'end':
         return this.end(toInteger(arg(args, 0)));
       case 'currentregion':
@@ -1640,14 +2263,17 @@ export class RangeObject extends VbaObject {
       case 'wraptext':
         return this.style().tb === 3;
       case 'mergecells':
-        return !!this.facade().isMerged?.();
-      case 'mergearea':
-        return this;
+        return this.isWithinMerge();
+      case 'mergearea': {
+        const merged = this.sheet.getSheet?.()?.getMergedCell?.(this.box.r0, this.box.c0);
+        return merged ? this.at(fromRect(merged)) : this;
+      }
       case 'rowheight':
         return Math.round(this.sheet.getRowHeight(this.box.r0) * 0.75 * 100) / 100;
       case 'columnwidth':
         return Math.round(((this.sheet.getColumnWidth(this.box.c0) - 5) / 7) * 100) / 100;
       case 'hidden':
+        if (this.isWholeColumns()) return this.sheet.getSheet?.()?.getColVisible?.(this.box.c0) === false;
         return model.isRowHidden(this.sheet, this.box.r0);
       case 'select':
       case 'activate':
@@ -1679,6 +2305,12 @@ export class RangeObject extends VbaObject {
         return undefined;
       }
       case 'delete': {
+        if (this.areas.length > 1) {
+          const isColumns = this.isWholeColumns();
+          const ordered = mergeAreas(this.areas).sort((a, b) => (isColumns ? b.c0 - a.c0 : b.r0 - a.r0 || b.c0 - a.c0));
+          for (const area of ordered) this.at(area, this.iterateAs).get(name, args);
+          return undefined;
+        }
         if (this.iterateAs === 'rows' || (this.box.c0 === 0 && this.box.c1 === this.sheet.getMaxColumns() - 1)) this.sheet.deleteRows(this.box.r0, this.rows);
         else if (this.iterateAs === 'columns' || (this.box.r0 === 0 && this.box.r1 === this.sheet.getMaxRows() - 1)) this.sheet.deleteColumns(this.box.c0, this.columns);
         else {
@@ -1695,23 +2327,28 @@ export class RangeObject extends VbaObject {
       }
       case 'cut': {
         const destination = arg(args, 0, 'destination');
-        if (destination instanceof RangeObject) {
-          this.copyTo(destination);
-          this.facade().clear();
-        } else model.clipboard = { ws: this.sheet, box: this.box };
+        if (destination instanceof RangeObject) this.moveTo(destination);
+        else model.clipboard = { ws: this.sheet, box: this.box, isCut: true };
         return undefined;
       }
       case 'pastespecial': {
         const paste = arg(args, 0, 'paste');
         const type = isMissing(paste) ? -4104 : toInteger(paste);
-        this.pasteFromClipboard(type === -4163 ? 'values' : type === -4122 ? 'formats' : 'all');
+        const operation = arg(args, 1, 'operation');
+        if (!isMissing(operation) && toInteger(operation) !== -4142) throw new VbaError(1004, 'PasteSpecial chưa hỗ trợ tham số Operation');
+        this.pasteFromClipboard(PASTE_MODES[type] ?? 'all', toBool(arg(args, 3, 'transpose') ?? false));
         return undefined;
       }
       case 'autofit':
         this.autoFit();
         return undefined;
+      case 'replace':
+        return this.replaceText(args);
       case 'find':
         return this.find(args);
+      case 'findnext':
+      case 'findprevious':
+        return this.findFrom(arg(args, 0, 'after'), name === 'findprevious');
       case 'sort':
         this.sortRows(args);
         return undefined;
@@ -1729,18 +2366,23 @@ export class RangeObject extends VbaObject {
         return undefined;
       }
       case 'calculate':
-        model.api.getFormula?.()?.executeCalculation?.();
+        model.calculation.force();
         return undefined;
       case 'specialcells':
         throw new VbaError(1004, 'SpecialCells chưa được hỗ trợ trong 23 Sheets');
       case 'areas':
-        return new PropertyBag('Areas', { count: 1 });
+        return args.values.length ? new AreasObject(this.areaRanges()).defaultGet(args) : new AreasObject(this.areaRanges());
       default:
         return super.get(name, args);
     }
   }
 
+  private isWholeColumns(): boolean {
+    return this.iterateAs === 'columns' || (this.box.r0 === 0 && this.box.r1 === this.sheet.getMaxRows() - 1);
+  }
+
   set(name: string, args: VbaArgs, value: VbaValue): boolean {
+    if (this.areas.length > 1 && name !== 'name' && name !== 'item') return this.areaRanges().every((area) => area.set(name, args, value));
     switch (name) {
       case 'value':
       case 'value2':
@@ -1760,6 +2402,12 @@ export class RangeObject extends VbaObject {
       case 'readingorder':
       case 'addindent':
         return true;
+      case 'style': {
+        const pattern = STYLE_FORMATS[toStr(scalar(value)).toLowerCase()];
+        if (!pattern) throw new VbaError(1004, `Chưa hỗ trợ kiểu ô "${toStr(scalar(value))}"`);
+        this.facade().setNumberFormat(pattern);
+        return true;
+      }
       case 'horizontalalignment':
         this.setStyle('ht', ALIGN_TO_UNIVER[toInteger(value)] ?? 0);
         return true;
@@ -1789,7 +2437,7 @@ export class RangeObject extends VbaObject {
       }
       case 'hidden': {
         const hide = toBool(value ?? false);
-        if (this.iterateAs === 'columns' || (this.box.r0 === 0 && this.box.r1 === this.sheet.getMaxRows() - 1)) {
+        if (this.isWholeColumns()) {
           if (hide) this.sheet.hideColumns(this.box.c0, this.columns);
           else this.sheet.showColumns(this.box.c0, this.columns);
         } else this.model.queueRowVisibility(this.sheet, this.box.r0, this.rows, hide);
@@ -1825,6 +2473,7 @@ export class RangeObject extends VbaObject {
   }
 
   items(): VbaValue[] {
+    if (this.areas.length > 1) return this.areaRanges().flatMap((area) => area.items());
     const box = this.iterateAs === 'cells' ? this.clampedBox() : this.box;
     const result: VbaValue[] = [];
     if (this.iterateAs === 'rows') {
@@ -1845,12 +2494,7 @@ export class RangeObject extends VbaObject {
 
 export function shiftFormula(formula: string, rowDelta: number, columnDelta: number): string {
   if (!rowDelta && !columnDelta) return formula;
-  return formula.replace(/("[^"]*")|(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\w(])/gi, (match, quoted: string | undefined, colAbs: string, col: string, rowAbs: string, row: string) => {
-    if (quoted) return match;
-    const nextColumn = colAbs ? colIndex(col) : colIndex(col) + columnDelta;
-    const nextRow = rowAbs ? Number(row) : Number(row) + rowDelta;
-    if (nextColumn < 0 || nextRow < 1) return match;
-    return `${colAbs}${colLabel(nextColumn)}${rowAbs}${nextRow}`;
-  });
+  if (formula.startsWith('=')) return shiftFormulaReferences(formula, rowDelta, columnDelta);
+  return shiftFormulaReferences(`=${formula}`, rowDelta, columnDelta).slice(1);
 }
 

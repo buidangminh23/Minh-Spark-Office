@@ -7,6 +7,7 @@ import { PrintDialog } from '../../components/print/PrintDialog';
 import type { PrintItem, PrintSettings, PrintSlice, PrintSource } from '../../components/print/printTypes';
 import type { MarginPreset, PaperKey } from '../../lib/print/printLayout';
 import { normalizeWatermark } from '../../lib/watermark';
+import { printRowWindow, printScalePercent, printScaleToStore, rowSpanBounds, upperRangeText, type RowSpanBounds } from './sheetDialogHelpers';
 
 type SheetScope = 'active' | 'all';
 type AreaMode = 'data' | 'selection' | 'custom';
@@ -17,6 +18,7 @@ type MeasuredSheet = {
   tableOpen: string;
   colgroup: string;
   rows: string[];
+  spans: RowSpanBounds;
   tops: number[];
   bottoms: number[];
   stamp: string;
@@ -34,9 +36,11 @@ function splitSheetHtml(html: string) {
   const header = table?.previousElementSibling?.outerHTML ?? '';
   const stamp = table?.nextElementSibling?.outerHTML ?? '';
   const colgroup = table?.querySelector('colgroup')?.outerHTML ?? '';
-  const rows = Array.from(table?.querySelectorAll('tbody > tr') ?? []).map((row) => row.outerHTML);
+  const rowEls = Array.from(table?.querySelectorAll('tbody > tr') ?? []);
+  const rows = rowEls.map((row) => row.outerHTML);
+  const spans = rowSpanBounds(rowEls.map((row) => Math.max(1, ...Array.from(row.querySelectorAll('[rowspan]')).map((cell) => Number(cell.getAttribute('rowspan')) || 1))));
   const tableOpen = table ? `<table style="${table.getAttribute('style') ?? ''}">` : '<table>';
-  return { header, stamp, colgroup, rows, tableOpen };
+  return { header, stamp, colgroup, rows, spans, tableOpen };
 }
 
 function measureSheet(key: string, html: string): MeasuredSheet {
@@ -59,16 +63,16 @@ function measureSheet(key: string, html: string): MeasuredSheet {
 
 function sliceHtml(sheet: MeasuredSheet, slice: PrintSlice, repeatRows: number) {
   const end = slice.offsetPx + slice.heightPx;
-  const body: string[] = [];
   const repeat = slice.part > 0 ? Math.min(repeatRows, sheet.rows.length) : 0;
-  for (let i = 0; i < repeat; i += 1) body.push(sheet.rows[i]);
-  for (let i = 0; i < sheet.rows.length; i += 1) {
-    if (sheet.tops[i] >= slice.offsetPx - EDGE && sheet.bottoms[i] <= end + EDGE && i >= repeat) body.push(sheet.rows[i]);
-  }
+  const titles = sheet.rows.slice(0, repeat);
+  const { rows, shift } = printRowWindow(sheet.tops, sheet.bottoms, sheet.spans, slice.offsetPx, slice.heightPx, repeat);
+  const body = rows.map((index) => sheet.rows[index]);
+  const table = (content: string[]) => `${sheet.tableOpen}${sheet.colgroup}<tbody>${content.join('')}</tbody></table>`;
   const header = slice.offsetPx < EDGE ? sheet.header : '';
   const lastBottom = sheet.bottoms[sheet.bottoms.length - 1] ?? 0;
   const stamp = end >= sheet.height - EDGE || lastBottom <= end + EDGE ? sheet.stamp : '';
-  return `${header}${sheet.tableOpen}${sheet.colgroup}<tbody>${body.join('')}</tbody></table>${stamp}`;
+  if (!shift) return `${header}${table([...titles, ...body])}${stamp}`;
+  return `${header}${titles.length ? table(titles) : ''}<div style="overflow:hidden"><div style="margin-top:${-shift}px">${table(body)}${stamp}</div></div>`;
 }
 
 function repeatHeight(sheet: MeasuredSheet, rows: number) {
@@ -114,7 +118,7 @@ export function SheetPrintDialog({ workbook, activeSheetId, title, activeRangeA1
     if (settings.marginPreset) next.marginPreset = settings.marginPreset as MarginPreset;
     if (settings.customMargins) next.customMargins = settings.customMargins;
     if (settings.scaleMode) next.scaleMode = settings.scaleMode;
-    if (settings.customScale) next.customScale = settings.customScale;
+    if (settings.customScale) next.customScale = printScalePercent(settings.customScale);
     return next;
   }, [settings]);
 
@@ -179,7 +183,7 @@ export function SheetPrintDialog({ workbook, activeSheetId, title, activeRangeA1
           marginPreset: paper.marginPreset,
           customMargins: paper.customMargins,
           scaleMode: paper.scaleMode,
-          customScale: paper.customScale,
+          customScale: printScaleToStore(paper.customScale),
         }
       : {}),
   });
@@ -210,14 +214,14 @@ export function SheetPrintDialog({ workbook, activeSheetId, title, activeRangeA1
             ))}
           </div>
           {areaMode === 'selection' && <span className="mp-hint">Đang chọn {activeRangeA1}</span>}
-          {areaMode === 'custom' && <input className="text-field" value={customArea} onChange={(e) => setCustomArea(e.target.value.toUpperCase())} placeholder="Ví dụ A1:H40" aria-label="Vùng in" />}
+          {areaMode === 'custom' && <input className="text-field" value={customArea} onChange={(e) => setCustomArea(upperRangeText(e.target.value))} placeholder="Ví dụ A1:H40" aria-label="Vùng in" />}
         </div>
       )}
       <label className="mp-field">
         <span>Lặp lại dòng tiêu đề trên mọi trang</span>
         <select className="text-field" value={repeatRows} onChange={(e) => setRepeatRows(Number(e.target.value))}>
           <option value={0}>Không lặp</option>
-          {[1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n} dòng đầu</option>)}
+          {[...new Set([1, 2, 3, 4, 5, repeatRows])].filter((n) => n > 0).map((n) => <option key={n} value={n}>{n} dòng đầu</option>)}
         </select>
       </label>
       <label className="mp-check"><input type="checkbox" checked={gridlines} onChange={(e) => setGridlines(e.target.checked)} /><span>In đường kẻ ô</span></label>
