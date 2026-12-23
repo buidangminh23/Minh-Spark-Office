@@ -1063,6 +1063,7 @@ body:has(.mos-runner) .toasts { z-index: 400; }
   display: grid;
   place-items: center;
   user-select: none;
+  touch-action: none;
 }
 
 .mos-splitter::after {

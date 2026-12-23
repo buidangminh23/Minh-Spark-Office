@@ -712,6 +712,16 @@
   border: 1.5px solid var(--ppt-accent);
   border-radius: 50%;
   z-index: 100;
+  touch-action: none;
+}
+
+@media (pointer: coarse) {
+  .ppt-resize-handle::before,
+  .ppt-rotate-handle::before {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
 }
 
 .ppt-handle-nw { top: -5px; left: -5px; cursor: nwse-resize; }
@@ -734,6 +744,7 @@
   border-radius: 50%;
   cursor: grab;
   z-index: 100;
+  touch-action: none;
 }
 
 .ppt-rotate-stem {
@@ -991,6 +1002,7 @@
   justify-content: center;
   overflow: hidden;
   cursor: default;
+  touch-action: none;
 }
 
 .ppt-slideshow-stage {
@@ -3644,6 +3656,7 @@
 .ppt-status-right {
   min-width: 0;
   overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: none;
 }
 

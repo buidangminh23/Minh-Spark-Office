@@ -5,7 +5,7 @@
 .ink-layer .ink-selection { fill: rgba(91, 141, 239, 0.08); stroke: #2b579a; stroke-width: 1; stroke-dasharray: 5 3; cursor: move; pointer-events: none; }
 .ink-layer .ink-lasso { fill: rgba(91, 141, 239, 0.1); stroke: #2b579a; stroke-width: 1; stroke-dasharray: 4 3; pointer-events: none; }
 
-.ink-ruler { pointer-events: auto; }
+.ink-ruler { pointer-events: auto; touch-action: none; }
 .ink-ruler-body { fill: rgba(241, 245, 249, 0.82); stroke: #64748b; stroke-width: 1; cursor: grab; }
 .ink-ruler-body:active { cursor: grabbing; }
 .ink-ruler-tick { stroke: #475569; stroke-width: 1; pointer-events: none; }

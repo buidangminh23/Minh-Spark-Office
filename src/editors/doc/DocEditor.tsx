@@ -100,6 +100,7 @@ import { AutoSaveToggle } from '../../components/AutoSaveToggle';
 import { FormattingMarks } from './formattingMarks';
 import { QuickAccess } from './ui/QuickAccess';
 import { openExternalLink } from '../../lib/externalLinks';
+import { attachKeyboardInset } from '../../lib/keyboardInset';
 import { handleConfiguredPaste, rememberView, shellClasses, useDocEditorSettings, viewFromSettings } from './docSettings';
 
 const AUTO_TITLE_DEBOUNCE_MS = 800;
@@ -307,6 +308,15 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
   });
 
   const fmt = useFormatState(editor);
+
+  useEffect(() => {
+    const shell = canvasEl?.closest<HTMLElement>('.doc-editor');
+    if (!canvasEl || !shell) return;
+    return attachKeyboardInset(shell, (element) => canvasEl.contains(element), () => {
+      if (editor && !editor.isDestroyed && editor.view.hasFocus()) editor.commands.scrollIntoView();
+      else document.activeElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
+  }, [canvasEl, editor]);
 
   useEffect(() => {
     setRefs(editor, page.sources ?? [], page.citationStyle ?? 'apa');

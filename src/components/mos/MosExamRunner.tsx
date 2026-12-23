@@ -444,20 +444,22 @@ export function MosExamRunner({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [started, summaryOpen, goPrevTask, goNextTask, currentTask, config.allowHints, config.allowLiveCheck, handleCheckCurrentTask]);
 
-  const startResize = (event: React.MouseEvent) => {
+  const startResize = (event: React.PointerEvent) => {
     event.preventDefault();
     const startY = event.clientY;
     const startHeight = consoleHeight;
-    const onMove = (moveEvent: MouseEvent) => {
+    const onMove = (moveEvent: PointerEvent) => {
       const delta = startY - moveEvent.clientY;
       setConsoleHeight(Math.max(176, Math.min(440, startHeight + delta)));
     };
     const onUp = () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const remainingSec = config.timeLimitSec !== null ? Math.max(0, config.timeLimitSec - elapsedSec) : null;
@@ -716,7 +718,7 @@ export function MosExamRunner({
         )}
       </div>
 
-      <div className="mos-splitter" onMouseDown={startResize} title="Kéo để chỉnh chiều cao khung đề thi" />
+      <div className="mos-splitter" onPointerDown={startResize} title="Kéo để chỉnh chiều cao khung đề thi" />
 
       <section className="mos-console" style={{ height: effectiveConsoleHeight }} aria-label={`Khung câu hỏi ${versionInfo.short}`}>
         <div className="mos-compass-bar">

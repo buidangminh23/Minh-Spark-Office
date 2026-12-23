@@ -10,6 +10,7 @@
   --doc-gap-8: 32px;
 }
 
+.doc-editor[data-typing] > .editor-top, .doc-editor[data-typing] > .ribbon, .doc-editor[data-typing] > .quick-access { display: none; }
 .doc-editor .editor-top { height: 48px; padding-inline: var(--doc-gap-3); }
 .doc-editor .editor-title-group { gap: var(--doc-gap-2); min-width: 0; }
 .doc-editor .editor-title-input { width: clamp(160px, 24vw, 320px); }
@@ -500,6 +501,7 @@ button.symbol-cell.symbol-cell-invisible { padding: 0; font-size: 10px; font-wei
 
 .doc-ruler { overflow: visible; }
 .ruler-handle.margin { position: absolute; top: 0; bottom: 0; width: 8px; cursor: ew-resize; z-index: 2; }
+.ruler-handle.margin, .ruler-marker, .ruler-handle-v { touch-action: none; }
 .ruler-handle.margin:hover { background: rgba(43, 87, 154, 0.25); }
 .ruler-marker { position: absolute; width: 10px; height: 8px; background: #fff; border: 1px solid #586071; cursor: ew-resize; z-index: 3; }
 .ruler-marker:hover { background: #dbe6fb; }
