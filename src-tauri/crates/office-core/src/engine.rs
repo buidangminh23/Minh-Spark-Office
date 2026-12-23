@@ -344,7 +344,7 @@ impl<R: RemoteWorkspace, O: Observer> Engine<R, O> {
             if pending.base.as_deref() == Some(&fetched.revision) {
                 return Ok(());
             }
-            if mine.same_as(&fetched.record)? {
+            if mine.same_as(&fetched.record).unwrap_or(false) {
                 lock(&self.store).accept_same(&self.scope, &pending, &fetched.revision)?;
                 return Ok(());
             }

@@ -34,6 +34,9 @@ fn field(envelope: &Value, key: &str) -> Result<Vec<u8>> {
 }
 
 fn google_expiry_ms(token: &str) -> Result<f64> {
+    if !token.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')) {
+        return Err(invalid());
+    }
     let parts: Vec<&str> = token.split('.').collect();
     let [_, claims, _] = parts.as_slice() else {
         return Err(invalid());

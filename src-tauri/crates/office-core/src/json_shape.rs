@@ -2,12 +2,15 @@ use crate::error::{CoreError, Result};
 use crate::model::{safe_number, FileKind};
 use ring::digest::{digest, SHA256};
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::io::Read;
 
 const KEPT_TEXT: usize = 256;
 const SHAPE_DEPTH: u8 = 3;
+const KEPT_ENTRIES: usize = 250_000;
+const KEPT_LIST: &str = "sheetOrder";
 
 pub(crate) enum Shape {
     Null,
@@ -42,9 +45,25 @@ impl Shape {
     }
 }
 
-struct ShapeSeed(u8);
+struct ShapeSeed<'a> {
+    depth: u8,
+    keep_items: bool,
+    budget: &'a Cell<usize>,
+}
 
-impl<'de> DeserializeSeed<'de> for ShapeSeed {
+impl ShapeSeed<'_> {
+    fn spend<E: serde::de::Error>(&self) -> std::result::Result<(), E> {
+        let left = self.budget.get().checked_sub(1).ok_or_else(|| E::custom("too many entries"))?;
+        self.budget.set(left);
+        Ok(())
+    }
+
+    fn inner(&self, keep_items: bool) -> Self {
+        Self { depth: self.depth - 1, keep_items, budget: self.budget }
+    }
+}
+
+impl<'de> DeserializeSeed<'de> for ShapeSeed<'_> {
     type Value = Shape;
 
     fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> std::result::Result<Shape, D::Error> {
@@ -52,7 +71,7 @@ impl<'de> DeserializeSeed<'de> for ShapeSeed {
     }
 }
 
-impl<'de> Visitor<'de> for ShapeSeed {
+impl<'de> Visitor<'de> for ShapeSeed<'_> {
     type Value = Shape;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -86,10 +105,11 @@ impl<'de> Visitor<'de> for ShapeSeed {
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> std::result::Result<Shape, A::Error> {
         let mut list = Vec::new();
-        if self.0 == 0 {
+        if self.depth == 0 || !self.keep_items {
             while items.next_element::<IgnoredAny>()?.is_some() {}
         } else {
-            while let Some(item) = items.next_element_seed(ShapeSeed(self.0 - 1))? {
+            while let Some(item) = items.next_element_seed(self.inner(false))? {
+                self.spend()?;
                 list.push(item);
             }
         }
@@ -98,11 +118,13 @@ impl<'de> Visitor<'de> for ShapeSeed {
 
     fn visit_map<A: MapAccess<'de>>(self, mut entries: A) -> std::result::Result<Shape, A::Error> {
         let mut fields = BTreeMap::new();
-        if self.0 == 0 {
+        if self.depth == 0 {
             while entries.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
         } else {
             while let Some(key) = entries.next_key::<String>()? {
-                fields.insert(key, entries.next_value_seed(ShapeSeed(self.0 - 1))?);
+                self.spend()?;
+                let value = entries.next_value_seed(self.inner(key == KEPT_LIST))?;
+                fields.insert(key, value);
             }
         }
         Ok(Shape::Object(fields))
@@ -158,7 +180,7 @@ fn check_pdf(content: &Shape) -> Result<()> {
 }
 
 pub(crate) fn validate_content(reader: impl Read, kind: FileKind) -> Result<()> {
-    let content = read_with(ShapeSeed(SHAPE_DEPTH), reader)?;
+    let content = read_with(ShapeSeed { depth: SHAPE_DEPTH, keep_items: false, budget: &Cell::new(KEPT_ENTRIES) }, reader)?;
     check(content.get("kind").and_then(Shape::text) == Some(kind.as_str()), "content kind")?;
     match kind {
         FileKind::Doc => check_doc(&content),
@@ -269,6 +291,14 @@ mod tests {
         assert!(!valid(FileKind::Image, r#"{"kind":"image","imageDataUrl":"blob:x"}"#));
         assert!(!valid(FileKind::Slide, r#"{"kind":"doc","presentation":{"slides":[]}}"#));
         assert!(!valid(FileKind::Pdf, r#"{"kind":"pdf"} tail"#));
+    }
+
+    #[test]
+    fn long_lists_are_not_kept_and_endless_entries_are_refused() {
+        let slides = vec!["0"; KEPT_ENTRIES * 2].join(",");
+        assert!(valid(FileKind::Slide, &format!(r#"{{"kind":"slide","presentation":{{"slides":[{slides}]}}}}"#)));
+        let sheets: Vec<String> = (0..=KEPT_ENTRIES).map(|index| format!(r#""{index}":0"#)).collect();
+        assert!(!valid(FileKind::Sheet, &format!(r#"{{"kind":"sheet","workbook":{{"sheets":{{{}}},"sheetOrder":[]}}}}"#, sheets.join(","))));
     }
 
     #[test]

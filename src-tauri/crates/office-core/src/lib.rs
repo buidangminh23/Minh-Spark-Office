@@ -144,6 +144,13 @@ impl Observer for EngineObserver {
     }
 }
 
+fn create_private_dir(path: &Path) -> Result<()> {
+    std::fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(())
+}
+
 fn connecting() -> SyncStatus {
     SyncStatus { state: SyncState::Connecting, pending: 0, message: None }
 }
@@ -161,7 +168,7 @@ async fn take_lease(path: &Path) -> Result<File> {
 
 impl Core {
     pub fn open(config: CoreConfig) -> Result<Core> {
-        std::fs::create_dir_all(&config.data_dir)?;
+        create_private_dir(&config.data_dir)?;
         let store = Store::open(&config.data_dir.join("library.db"))?;
         let auth = Auth::open(&config)?;
         Ok(Core(Arc::new(Inner {
