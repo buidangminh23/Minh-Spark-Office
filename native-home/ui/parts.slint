@@ -1,0 +1,279 @@
+export global Theme {
+    in property <float> leading: 1.26;
+    in property <bool> apple: true;
+    pure public function tracking(size: length, weight: int) -> length {
+        if (!self.apple) { return 0px; }
+        if (size <= 16px) { return weight >= 500 ? 0.38px : 0.46px; }
+        return size <= 20px ? 0.13px : 0.07px;
+    }
+    out property <color> blue: #2563eb;
+    out property <color> blue-hover: #1d4ed8;
+    out property <color> blue-soft: #eaf1ff;
+    out property <color> ink: #182033;
+    out property <color> ink-2: #3d4659;
+    out property <color> muted: #677085;
+    out property <color> line: #e3e7ee;
+    out property <color> page: #f7f8fb;
+    out property <color> nav: #1f2633;
+    out property <color> nav-active: #2e3a52;
+    out property <color> nav-line: #333c4d;
+    out property <color> nav-text: #e9edf4;
+    out property <color> nav-muted: #a7b0c0;
+    out property <color> star: #f59e0b;
+    out property <[image]> logos: [@image-url("img/docs.png"), @image-url("img/sheets.png"), @image-url("img/slides.png"), @image-url("img/pdf.png"), @image-url("img/photos.png")];
+    out property <[string]> products: ["23 Docs", "23 Sheets", "23 Slides", "23 PDF", "23 Photos"];
+}
+
+export struct FileRow {
+    id: int,
+    name: string,
+    kind: int,
+    updated: string,
+    starred: bool,
+    trashed: bool,
+}
+
+export component Label inherits Text {
+    color: Theme.ink;
+    font-size: 14px;
+    line-height-factor: Theme.leading;
+    vertical-alignment: center;
+    overflow: elide;
+    letter-spacing: Theme.tracking(self.font-size, self.font-weight);
+}
+
+export component Icon inherits Image {
+    in property <length> size: 20px;
+    in property <color> tint: Theme.ink;
+    width: size;
+    height: size;
+    colorize: tint;
+    image-fit: contain;
+}
+
+export component Press inherits TouchArea {
+    in property <string> label;
+    mouse-cursor: pointer;
+    accessible-role: button;
+    accessible-label: label;
+    accessible-action-default => { self.clicked(); }
+}
+
+export component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <bool> tinted: true;
+    in property <length> icon-size: 20px;
+    in property <string> label;
+    in property <bool> active;
+    in property <int> badge;
+    callback clicked;
+    width: 216px;
+    height: 44px;
+    border-radius: 8px;
+    background: active ? Theme.nav-active : touch.has-hover ? #ffffff0f : transparent;
+    Image {
+        x: 16px + (28px - self.width) / 2;
+        width: root.icon-size;
+        height: root.icon-size;
+        source: root.icon;
+        colorize: !root.tinted ? transparent : root.active || touch.has-hover ? white : Theme.nav-muted;
+    }
+    Label {
+        x: 56px;
+        width: root.width - 72px - (root.badge > 0 ? 40px : 0px);
+        text: root.label;
+        color: Theme.nav-text;
+        font-size: 15px;
+        font-weight: root.active ? 600 : 400;
+    }
+    if root.badge > 0: Rectangle {
+        x: root.width - 16px - self.width;
+        width: max(24px, count.preferred-width + 16px);
+        height: 20px;
+        border-radius: 10px;
+        background: #ffffff1a;
+        count := Label {
+            text: root.badge;
+            color: Theme.nav-muted;
+            font-size: 12px;
+            horizontal-alignment: center;
+        }
+    }
+    touch := Press { label: root.label; clicked => { root.clicked(); } }
+}
+
+export component AppCard inherits Rectangle {
+    in property <int> kind;
+    in property <string> title;
+    in property <string> desc;
+    in property <bool> arrow;
+    in property <color> fill;
+    in property <color> edge;
+    in property <color> tone;
+    in property <color> chip;
+    out property <length> wanted: max(96px, title-text.preferred-height + 4px + desc-text.preferred-height + 34px);
+    property <length> text-top: (root.height - title-text.preferred-height - 4px - desc-text.preferred-height) / 2;
+    callback clicked;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: edge;
+    background: fill;
+    drop-shadow-blur: touch.has-hover ? 20px : 0px;
+    drop-shadow-offset-y: touch.has-hover ? 8px : 0px;
+    drop-shadow-color: touch.has-hover ? #18203314 : transparent;
+    Image { x: 33px; width: 56px; height: 56px; source: Theme.logos[root.kind]; }
+    title-text := Label {
+        x: 105px;
+        y: root.text-top;
+        width: root.width - 190px;
+        text: root.title;
+        font-size: 20px;
+        font-weight: 700;
+    }
+    desc-text := Label {
+        x: 105px;
+        y: root.text-top + title-text.preferred-height + 4px;
+        width: root.width - 190px;
+        text: root.desc;
+        color: Theme.ink-2;
+        font-size: 15px;
+        wrap: word-wrap;
+        overflow: clip;
+    }
+    Rectangle {
+        x: root.width - 69px;
+        width: 44px;
+        height: 44px;
+        border-radius: 10px;
+        background: root.chip;
+        Icon { size: 22px; tint: root.tone; source: root.arrow ? @image-url("icons/arrow-right.svg") : @image-url("icons/plus.svg"); }
+    }
+    touch := Press { label: root.title; clicked => { root.clicked(); } }
+}
+
+export component Star inherits Rectangle {
+    in property <bool> on;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    background: touch.has-hover && enabled ? #f1f4f9 : transparent;
+    Icon {
+        tint: root.on || (touch.has-hover && root.enabled) ? Theme.star : #9aa3b5;
+        source: root.on ? @image-url("icons/star-fill.svg") : @image-url("icons/star.svg");
+    }
+    touch := Press { enabled: root.enabled; label: root.on ? "Bỏ gắn sao" : "Gắn sao"; clicked => { root.clicked(); } }
+}
+
+export component MoreButton inherits Rectangle {
+    callback clicked;
+    width: 40px;
+    height: 40px;
+    border-radius: 8px;
+    background: touch.has-hover ? #f1f4f9 : transparent;
+    Icon { tint: touch.has-hover ? Theme.ink : Theme.ink-2; source: @image-url("icons/ellipsis.svg"); }
+    touch := Press { label: "Thao tác"; clicked => { root.clicked(); } }
+}
+
+export component TableRow inherits Rectangle {
+    in property <FileRow> file;
+    in property <bool> last;
+    in property <bool> narrow;
+    in property <length> col-location;
+    in property <length> col-updated;
+    callback star;
+    callback open;
+    callback menu(length, length);
+    height: 52px;
+    background: hover.has-hover || name-touch.has-hover ? #f8faff : white;
+    border-bottom-left-radius: last ? 11px : 0px;
+    border-bottom-right-radius: last ? 11px : 0px;
+    hover := TouchArea { double-clicked => { root.open(); } }
+    Star { x: 24px; on: root.file.starred; enabled: !root.file.trashed; clicked => { root.star(); } }
+    Image { x: 86px; width: 32px; height: 32px; source: Theme.logos[root.file.kind]; }
+    name-text := Label {
+        x: 134px;
+        width: min(self.preferred-width, (root.narrow ? root.col-updated : root.col-location) - 150px);
+        text: root.file.name;
+        color: name-touch.has-hover ? Theme.blue : Theme.ink;
+        font-size: 16px;
+        font-weight: 500;
+    }
+    if name-touch.has-hover: Rectangle { x: 134px; y: 37px; width: name-text.width; height: 1px; background: Theme.blue; }
+    name-touch := Press { x: 86px; width: name-text.width + 48px; label: root.file.name; enabled: !root.file.trashed; clicked => { root.open(); } }
+    if !root.narrow: Icon { x: root.col-location; y: 14px; tint: #7b8497; source: @image-url("icons/folder.svg"); }
+    if !root.narrow: Label { x: root.col-location + 32px; y: (root.height - self.height) / 2 - 1.5px; text: root.file.trashed ? "Thùng rác" : "Trên máy này"; color: Theme.ink-2; font-size: 15px; }
+    Label { x: root.col-updated; text: root.file.updated; color: Theme.ink-2; font-size: 15px; }
+    more := MoreButton { x: root.width - 57px; clicked => { root.menu(self.absolute-position.x + 40px, self.absolute-position.y + 48px); } }
+    if !root.last: Rectangle { y: root.height - 1px; height: 1px; background: Theme.line; }
+}
+
+export component FileCard inherits Rectangle {
+    in property <FileRow> file;
+    callback star;
+    callback open;
+    callback menu(length, length);
+    height: 216px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: white;
+    Image { x: 17px; y: 17px; width: 40px; height: 40px; source: Theme.logos[root.file.kind]; }
+    Star { x: root.width - 49px; y: 21px; on: root.file.starred; enabled: !root.file.trashed; clicked => { root.star(); } }
+    Label { x: 23px; y: 67px; width: root.width - 46px; height: 24px; text: root.file.name; font-size: 16px; font-weight: 600; color: name-touch.has-hover ? Theme.blue : Theme.ink; }
+    name-touch := Press { x: 17px; y: 65px; width: root.width - 34px; height: 28px; label: root.file.name; enabled: !root.file.trashed; clicked => { root.open(); } }
+    Label { x: 17px; y: 101px; text: Theme.products[root.file.kind]; color: Theme.muted; font-size: 13px; }
+    Rectangle { x: 17px; y: 150px; width: root.width - 34px; height: 1px; background: Theme.line; }
+    Label { x: 17px; y: 169px; width: root.width - 80px; text: (root.file.trashed ? "Thùng rác · " : "Trên máy này · ") + root.file.updated; color: Theme.muted; font-size: 13px; }
+    MoreButton { x: root.width - 57px; y: 159px; clicked => { root.menu(self.absolute-position.x + 40px, self.absolute-position.y + 48px); } }
+}
+
+export component TemplateCard inherits Rectangle {
+    in property <image> thumb;
+    in property <string> title;
+    in property <int> kind;
+    property <length> text-width: root.width - 94px;
+    out property <length> wanted: 168px + 50px + title-text.preferred-height + 21px;
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: touch.has-hover ? #c7d4ee : Theme.line;
+    background: white;
+    drop-shadow-blur: touch.has-hover ? 20px : 0px;
+    drop-shadow-offset-y: touch.has-hover ? 8px : 0px;
+    drop-shadow-color: touch.has-hover ? #18203314 : transparent;
+    Image { x: 17px; y: 17px; width: root.width - 34px; height: 168px; source: root.thumb; image-fit: fill; }
+    Image { x: 25px; y: 201px + (title-text.preferred-height + 21px - 32px) / 2; width: 32px; height: 32px; source: Theme.logos[root.kind]; }
+    title-text := Label { x: 69px; y: 201px; width: root.text-width; text: root.title; font-size: 16px; font-weight: 600; wrap: word-wrap; overflow: clip; }
+    Label { x: 69px; y: 201px + title-text.preferred-height; text: root.kind == 0 ? "Docs" : "Sheets"; color: Theme.muted; font-size: 14px; }
+    touch := Press { label: root.title; }
+}
+
+export component MenuItem inherits Rectangle {
+    in property <image> icon;
+    in property <bool> tinted: true;
+    in property <bool> show-icon: true;
+    in property <length> icon-size: 16px;
+    in property <string> label;
+    in property <bool> danger;
+    in property <color> tint: danger ? #c2362b : Theme.muted;
+    callback clicked;
+    height: 40px;
+    border-radius: 8px;
+    background: touch.has-hover ? #f1f5fc : transparent;
+    if root.show-icon: Image { x: 8px; width: root.icon-size; height: root.icon-size; source: root.icon; colorize: root.tinted ? root.tint : transparent; }
+    Label { x: 20px + root.icon-size; text: root.label; color: root.danger ? #c2362b : Theme.ink; }
+    touch := Press { label: root.label; clicked => { root.clicked(); } }
+}
+
+export component Menu inherits Rectangle {
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: white;
+    drop-shadow-blur: 40px;
+    drop-shadow-offset-y: 16px;
+    drop-shadow-color: #18203329;
+    TouchArea { }
+    VerticalLayout { padding: 9px; spacing: 4px; @children }
+}
