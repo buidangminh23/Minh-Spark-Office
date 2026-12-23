@@ -474,7 +474,7 @@ import ComboBox from '../../components/ComboBox';
 import WatermarkDialog from '../../components/WatermarkDialog';
 import { normalizeWatermark, watermarkCss } from '../../lib/watermark';
 import { useLiveFields } from '../../lib/live/useLiveFields';
-import { SHEET_MAP } from '../../lib/live/sheetSync';
+import { SHEET_FIELD_MAP } from '../../lib/live/sheetSync';
 import { uid } from '../../lib/workbookBasics';
 import { attachTouchPan } from './sheetTouchPan';
 import { useSheetLive, type SheetLiveBinding } from './useSheetLive';
@@ -5694,7 +5694,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
   macroCalculationRef.current = parity.macroCalculation;
   useLiveFields({
     ydoc: live?.ydoc,
-    mapName: SHEET_MAP,
+    mapName: SHEET_FIELD_MAP,
     readOnly: live?.readOnly ?? true,
     values: { comments, printSettings, outlines, macros, vba: vbaProject ?? undefined, formButtons, formImages, excel: parity.excel },
     onRemote: (values) => adoptSharedExtras(values as Partial<SheetContent>),

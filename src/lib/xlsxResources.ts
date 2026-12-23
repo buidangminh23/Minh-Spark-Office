@@ -504,10 +504,11 @@ export async function writeWorkbookResources(zip: JSZip, data: WorkbookData, she
   }
   const types: Types = { defaults: new Map(), overrides: new Map(), removed: new Set() };
   const validations = resourceData<Record<string, ValidationRule[]>>(data, 'SHEET_DATA_VALIDATION_PLUGIN');
-  const formats = resourceData<Record<string, ConditionalFormat[]>>(data, FORMAT_RESOURCE);
-  const filters = resourceData<Record<string, AppFilter>>(data, FILTER_RESOURCE);
-  const notes = resourceData<Record<string, Record<string, Record<string, AppNote>>>>(data, NOTE_RESOURCE);
   const displayed = data.sourcePackage?.displayed;
+  const shownResource = <T extends object>(name: string) => resourceData<T>(data, name) ?? (displayed && (data.resources as { name: string }[] | undefined)?.some((item) => item.name === name) ? {} as T : undefined);
+  const formats = shownResource<Record<string, ConditionalFormat[]>>(FORMAT_RESOURCE);
+  const filters = shownResource<Record<string, AppFilter>>(FILTER_RESOURCE);
+  const notes = shownResource<Record<string, Record<string, Record<string, AppNote>>>>(NOTE_RESOURCE);
   let source: Promise<JSZip> | undefined;
   const drawings = resourceData<Record<string, { data?: Record<string, AppDrawing>; order?: string[] }>>(data, 'SHEET_DRAWING_PLUGIN') ?? {};
   let styleSheet = await zip.file('xl/styles.xml')?.async('string') ?? '';

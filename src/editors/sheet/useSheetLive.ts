@@ -11,7 +11,7 @@ import { cellKey, flattenWorkbook, isStyleKey, mergeSheetText, onlyCellChanges, 
 import { readRemotePresence, useLocalUser, type LiveUser } from '../../lib/live/presence';
 import { getLanguage } from '../../lib/i18n/language';
 import { restoreAuthoredRowHeights } from './fitWrappedRows';
-import { usesVietnameseNumbers, withLocalizedFilters } from './sheetUiHelpers';
+import { usesVietnameseNumbers, withLocalizedFilters, withoutFilteredRowFlags } from './sheetUiHelpers';
 
 type UniverApi = ReturnType<typeof createUniver>['univerAPI'];
 type Disposable = { dispose: () => void };
@@ -87,7 +87,7 @@ export function reloadLiveWorkbook(api: Pick<UniverApi, 'getActiveWorkbook' | 'd
   release();
   if (current) api.disposeUnit(current.getId());
   const snapshot = workbook as Parameters<typeof withLocalizedFilters>[0];
-  api.createWorkbook(withLocalizedFilters(snapshot, usesVietnameseNumbers(snapshot.locale, getLanguage())) as never);
+  api.createWorkbook(withLocalizedFilters(withoutFilteredRowFlags(snapshot), usesVietnameseNumbers(snapshot.locale, getLanguage())) as never);
   if (activeSheet && workbook.sheets[activeSheet]) api.getActiveWorkbook()?.getSheetBySheetId(activeSheet)?.activate();
 }
 

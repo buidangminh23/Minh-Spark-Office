@@ -141,7 +141,8 @@ export async function writePptxComments(bytes: Uint8Array, plans: SlideCommentPl
     const parts = rels.filter(isCommentRel).map((item) => ({ path: resolveTarget(path, item.target), legacy: !item.type.startsWith(MODERN_REL) }));
     const existing: SlideComment[] = [];
     for (const part of parts) existing.push(...readCommentList(await parsed(zip, part.path), authors, size));
-    const comments = plan.slide.comments ?? (plan.keep ? existing : []);
+    const own = plan.slide.comments ?? [];
+    const comments = plan.keep ? [...existing.filter((comment) => !own.some((item) => item.id === comment.id)), ...own] : own;
     return { plan, path, rels, parts, comments, sldId: attribute(slideTags[index], 'id'), same: sameComments(existing, comments) };
   }));
   const referenced = new Set(slides.flatMap((slide) => slide.parts.map((part) => part.path)));

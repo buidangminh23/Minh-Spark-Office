@@ -3,9 +3,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as Y from 'yjs';
 import { newElementId } from '../src/editors/slide/slideExtrasContext';
-import { readFlat, type FlatState } from '../src/lib/live/flatSync';
-import { writeLocalChanges } from '../src/lib/live/localChanges';
-import { flattenPresentation, SLIDE_MAP, unflattenPresentation } from '../src/lib/live/slideSync';
+import { writeFlat, type FlatState } from '../src/lib/live/flatSync';
+import { flattenPresentation, readSlides, sharedBase, SLIDE_MAP, unflattenPresentation, writeSlides } from '../src/lib/live/slideSync';
 import { newCommentReply, newSlideComment } from '../src/lib/slideComments';
 import type { PresentationData, SlideComment } from '../src/lib/slideTypes';
 import { uid } from '../src/lib/workbookBasics';
@@ -16,16 +15,16 @@ const flat = (presentation: PresentationData) => flattenPresentation({ kind: 'sl
 function people(start: PresentationData) {
   const base = flat(start);
   const docs = [new Y.Doc(), new Y.Doc()];
-  writeLocalChanges(docs[0].getMap(SLIDE_MAP), new Map() as FlatState, base, 'start');
+  writeSlides(docs[0], new Map() as FlatState, base, 'start');
   Y.applyUpdate(docs[1], Y.encodeStateAsUpdate(docs[0]));
   return {
-    write: (index: number, next: PresentationData) => writeLocalChanges(docs[index].getMap(SLIDE_MAP), base, flat(next), 'local'),
+    write: (index: number, next: PresentationData) => writeSlides(docs[index], base, flat(next), 'local'),
     exchange: () => {
       const updates = docs.map((doc) => Y.encodeStateAsUpdate(doc));
       Y.applyUpdate(docs[0], updates[1]);
       Y.applyUpdate(docs[1], updates[0]);
     },
-    seen: (index: number) => unflattenPresentation(readFlat(docs[index].getMap(SLIDE_MAP)))!.presentation.slides[0].comments ?? [],
+    seen: (index: number) => unflattenPresentation(readSlides(docs[index]))!.presentation.slides[0].comments ?? [],
   };
 }
 
@@ -74,6 +73,39 @@ test('comments stored inside the slide by an older version are still read', () =
   const comments = [{ id: 'old', author: 'A', text: 'cũ', createdAt: 1 }];
   state.set('s:s1', JSON.stringify({ ...JSON.parse(state.get('s:s1')!), comments }));
   assert.deepEqual(unflattenPresentation(state)!.presentation.slides[0].comments, comments);
+});
+
+const embeddedDoc = (comments: SlideComment[]) => {
+  const doc = new Y.Doc();
+  const state = flat(deck());
+  state.set('s:s1', JSON.stringify({ ...JSON.parse(state.get('s:s1')!), comments }));
+  writeFlat(doc.getMap(SLIDE_MAP), state);
+  return doc;
+};
+const shownIn = (doc: Y.Doc) => unflattenPresentation(readSlides(doc))!.presentation;
+const edit = (doc: Y.Doc, change: (list: SlideComment[]) => SlideComment[]) => {
+  const shown = shownIn(doc);
+  const base = sharedBase(flat(shown), readSlides(doc));
+  const next = { ...shown, slides: shown.slides.map((item) => ({ ...item, comments: change(item.comments ?? []) })) };
+  writeSlides(doc, base, flat(next));
+};
+const old = [{ id: 'a', author: 'A', text: 'một', createdAt: 1 }, { id: 'b', author: 'B', text: 'hai', createdAt: 2 }] as SlideComment[];
+
+test('changing one comment of a deck shared by an older version keeps the others', () => {
+  const doc = embeddedDoc(old);
+  edit(doc, (list) => list.map((item) => (item.id === 'a' ? { ...item, resolved: true } : item)));
+  assert.deepEqual(shownIn(doc).slides[0].comments, [{ ...old[0], resolved: true }, old[1]]);
+  edit(doc, (list) => [...list, newSlideComment(slide, null, 'C', 'ba')]);
+  assert.deepEqual(texts(shownIn(doc).slides[0].comments!), ['ba', 'hai', 'một']);
+  edit(doc, (list) => list.slice(1));
+  assert.deepEqual(texts(shownIn(doc).slides[0].comments!), ['ba', 'hai']);
+});
+
+test('an older app rewriting the deck does not erase shared comments', () => {
+  const doc = new Y.Doc();
+  writeSlides(doc, new Map(), flat(deck(old)));
+  writeFlat(doc.getMap(SLIDE_MAP), new Map([...flat(deck(old))].filter(([key]) => !/^[cr]:/.test(key))));
+  assert.deepEqual(shownIn(doc).slides[0].comments, old);
 });
 
 test('objects made in the same millisecond never share an id', (t) => {

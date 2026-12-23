@@ -198,6 +198,9 @@ test('files opened before comments were supported keep their original comments',
   const again = await reopen(saved);
   assert.deepEqual(facts(again.slides[0].comments), facts(deck.slides[0].comments));
   assert.equal(again.slides[1].comments!.length, 1);
+  const beside = { ...old, slides: old.slides.map((slide, index) => (index === 0 ? { ...slide, comments: [comment()] } : slide)) };
+  const mixed = await reopen(await buildPptxKeepingSource('old', beside, buildPptxFile));
+  assert.equal(mixed.slides[0].comments!.length, deck.slides[0].comments!.length + 1);
 });
 
 test('live editing carries comments and merged cells', () => {

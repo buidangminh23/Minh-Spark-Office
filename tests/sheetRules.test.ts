@@ -157,6 +157,8 @@ test('rule order, stopIfTrue, deletion, addition and rules the grid cannot model
   const cleared = await sheetXml(await writeWorkbookXlsx(book));
   assert.equal(cleared.match(/<cfRule\b/g)!.length, 1);
   assert.ok(cleared.includes('percentile'));
+  book.resources = (book.resources as { name: string; data: string }[]).map((item) => ({ ...item, data: '' }));
+  assert.equal(await sheetXml(await writeWorkbookXlsx(book)), cleared);
 });
 
 test('duplicate priorities, moved ranges and case differences', async () => {
@@ -280,6 +282,8 @@ test('notes keep text, size and visibility; edits and deletions reach the file',
   assert.equal(edited.vml.match(/<v:shape\b/g)!.length, 2);
   const again = notesOf(await readSpreadsheet(bytes, 'a.xlsx'));
   assert.deepEqual([again[1][0].note, again[2][1].show, again[2][1].width, again[3]], ['Sửa rồi', false, 320, undefined]);
+  book.resources = (book.resources as { name: string; data: string }[]).map((item) => ({ ...item, data: '' }));
+  assert.ok(!/<comment\b/.test((await parts(await writeWorkbookXlsx(book))).comments));
 });
 
 test('many rules are read quickly', async () => {

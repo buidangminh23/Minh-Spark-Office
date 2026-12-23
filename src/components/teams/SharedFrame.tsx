@@ -16,8 +16,8 @@ import { hasLiveContent, seedLate as seedLateContent, seedStructured } from '../
 import { parseSharedTabId, pickLeader, rememberSharedMeta, sharedMeta } from '../../lib/live/sharedTabs';
 import { caretColorsByUid, keepCaretColorUnique } from '../../lib/live/caretColors';
 import { readFlat } from '../../lib/live/flatSync';
-import { SHEET_MAP, unflattenWorkbook } from '../../lib/live/sheetSync';
-import { SLIDE_MAP, unflattenPresentation } from '../../lib/live/slideSync';
+import { SHEET_FIELD_MAP, SHEET_MAP, unflattenWorkbook } from '../../lib/live/sheetSync';
+import { readSlides, unflattenPresentation } from '../../lib/live/slideSync';
 import { LiveBar, LivePeople } from './LiveBar';
 import { TmButton } from './TeamParts';
 import { useTeamStore } from './useTeams';
@@ -63,8 +63,8 @@ async function openSession(store: TeamStore, teamId: string, itemId: string, onP
 }
 
 function liveContent(session: Session): FileContent {
-  if (session.content.kind === 'sheet') return unflattenWorkbook(readFlat(session.live.ydoc.getMap(SHEET_MAP))) ?? session.content;
-  if (session.content.kind === 'slide') return unflattenPresentation(readFlat(session.live.ydoc.getMap(SLIDE_MAP))) ?? session.content;
+  if (session.content.kind === 'sheet') return unflattenWorkbook(new Map([SHEET_MAP, SHEET_FIELD_MAP].flatMap((name) => [...readFlat(session.live.ydoc.getMap(name))]))) ?? session.content;
+  if (session.content.kind === 'slide') return unflattenPresentation(readSlides(session.live.ydoc)) ?? session.content;
   return session.content;
 }
 

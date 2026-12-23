@@ -5,6 +5,7 @@ import { mergeText } from './localChanges';
 import { fieldState, isFieldKey, unflattenFields } from './liveFields';
 
 export const SHEET_MAP = 'sheetState';
+export const SHEET_FIELD_MAP = 'sheetFields';
 
 const VIEW_ONLY_SHEET_KEYS = new Set(['cellData', 'zoomRatio', 'scrollTop', 'scrollLeft', 'selections']);
 const WORKBOOK_SKIP_KEYS = new Set(['rev', 'sheets', 'styles', 'sheetOrder', 'importTruncation', 'vba', 'vbaError', 'automation']);

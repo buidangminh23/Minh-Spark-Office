@@ -1,8 +1,35 @@
+import type * as Y from 'yjs';
 import type { SlideContent } from '../storage';
 import type { PresentationData, SlideComment, SlideData, SlideElement } from '../slideTypes';
-import { parseJson, type FlatState } from './flatSync';
+import { parseJson, readFlat, type FlatState } from './flatSync';
+import { writeLocalChanges } from './localChanges';
 
 export const SLIDE_MAP = 'slideState';
+export const SLIDE_COMMENT_MAP = 'slideComments';
+
+const isCommentKey = (key: string) => key.startsWith('c:') || key.startsWith('r:');
+const only = (state: FlatState, comments: boolean): FlatState => new Map([...state].filter(([key]) => isCommentKey(key) === comments));
+
+export function readSlides(ydoc: Y.Doc): FlatState {
+  return new Map([...only(readFlat(ydoc.getMap(SLIDE_MAP)), false), ...readFlat(ydoc.getMap(SLIDE_COMMENT_MAP))]);
+}
+
+export function writeSlides(ydoc: Y.Doc, base: FlatState, local: FlatState, origin?: unknown) {
+  let written = 0;
+  ydoc.transact(() => {
+    written += writeLocalChanges(ydoc.getMap(SLIDE_COMMENT_MAP), only(base, true), only(local, true), origin);
+    written += writeLocalChanges(ydoc.getMap(SLIDE_MAP), only(base, false), only(local, false), origin);
+  }, origin);
+  return written;
+}
+
+export function sharedBase(state: FlatState, shared: FlatState): FlatState {
+  return new Map([...state].flatMap(([key, value]) => {
+    const now = shared.get(key);
+    if (now === undefined) return [];
+    return [[key, key.startsWith('s:') && parseJson<SlideData>(now)?.comments ? now : value] as [string, string]];
+  }));
+}
 
 type SlideBase = Omit<SlideData, 'elements'> & { elementOrder: string[]; commentOrder?: string[] };
 type CommentReply = NonNullable<SlideComment['replies']>[number];
@@ -77,7 +104,8 @@ export function unflattenPresentation(state: FlatState): SlideContent | null {
       const answers = inOrder(replyOrder, replies.get(`${id}\n${comment.id}`) ?? new Map<string, CommentReply>());
       return { ...comment, ...(replyOrder || answers.length ? { replies: answers } : {}) };
     });
-    const shown = threads.length || commentOrder ? threads : embedded;
+    const known = new Set(threads.map((thread) => thread.id));
+    const shown = threads.length || commentOrder || embedded ? [...threads, ...(embedded ?? []).filter((comment) => !known.has(comment.id))] : undefined;
     return { ...base, elements: inOrder(elementOrder, elements.get(id) ?? new Map<string, SlideElement>()), ...(shown ? { comments: shown } : {}) } as SlideData;
   });
   if (!slides.length) return null;
