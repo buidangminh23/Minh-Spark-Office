@@ -21,28 +21,28 @@ component ThumbCard inherits Rectangle {
 component Thumbs inherits Rectangle {
     private property <length> wanted: Pdf.thumbs-y;
     background: white;
-    changed wanted => { list.viewport-y = -self.wanted; }
-    function report() { Pdf.thumbs-seen(-list.viewport-y, list.visible-height); }
-    init => { list.viewport-y = -Pdf.thumbs-y; root.report(); }
+    changed wanted => { list.content-y = -self.wanted; }
+    function report() { Pdf.thumbs-seen(-list.content-y, list.visible-height); }
+    init => { list.content-y = -Pdf.thumbs-y; root.report(); }
     list := ListView {
         width: parent.width - 15px;
         vertical-scrollbar-policy: ScrollBarPolicy.always-off;
-        changed viewport-y => { root.report(); }
+        changed content-y => { root.report(); }
         changed visible-height => { root.report(); }
         for thumb in Pdf.thumbs: Rectangle {
             height: 150px;
             ThumbCard { x: 13px; y: 12px; thumb: thumb; }
         }
     }
-    function slide(y: length) { list.viewport-y = clamp(y, min(0px, list.visible-height - list.viewport-height), 0px); }
+    function slide(y: length) { list.content-y = clamp(y, min(0px, list.visible-height - list.content-height), 0px); }
     Scroller {
         x: root.width - 15px;
         width: 14px;
         upright: true;
-        at: list.viewport-height > list.visible-height ? -list.viewport-y / (list.viewport-height - list.visible-height) : 0;
-        page: list.viewport-height > 0px ? min(1, list.visible-height / list.viewport-height) : 1;
-        moved(at) => { root.slide((list.visible-height - list.viewport-height) * at); }
-        stepped(across, down) => { root.slide(list.viewport-y + down); }
+        at: list.content-height > list.visible-height ? -list.content-y / (list.content-height - list.visible-height) : 0;
+        page: list.content-height > 0px ? min(1, list.visible-height / list.content-height) : 1;
+        moved(at) => { root.slide((list.visible-height - list.content-height) * at); }
+        stepped(across, down) => { root.slide(list.content-y + down); }
     }
     Rectangle { x: root.width - 1px; width: 1px; background: Ink.line; }
 }

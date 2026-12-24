@@ -13,6 +13,10 @@ export enum Act {
     gridlines, formula-bar, status-bar, full-screen, zoom-in, zoom-out, zoom-reset, zoom-to,
     export-file, import-file, properties, first-page, previous-page, next-page, last-page, go-to-page, fit-width, turn-left, turn-right, thumbs, copy-text,
     blank-page, image-page, merge-files, number-pages, rotate-pages, delete-pages, extract-pages, split, crop, compress, export-text,
+    highlight, justify, bullets, numbers, indent, outdent, line-height, clear-format, select-all, duplicate, insert-image, insert-text, notes,
+    new-slide, duplicate-slide, delete-slide, slide-up, slide-down, hide-slide, pick-slide, background, background-all, shape, shape-kind, outline, outline-width, outline-style,
+    opacity, rotation, turn-by, flip-across, flip-down, radius, shadow, lock, align-objects, spread, order, group, ungroup, placement, sorter, present, present-here, delete,
+    block-style, spacing, checklist, quote, subscript, superscript, link, unlink, insert-table, insert-row, insert-column, delete-row, delete-column, delete-table, page-break, rule, margins, orientation, paper-size, word-count,
 }
 
 export enum Kind { doc, sheet, slide, pdf }
@@ -20,6 +24,8 @@ export enum Kind { doc, sheet, slide, pdf }
 export enum Popup {
     none, paste, font, size, borders, fill, ink, merge, number, style, table, insert, delete, cells, total, filling, clear, freeze,
     sheets, tab-color, on-cell, on-row, on-column, on-tab, zoom,
+    highlight, line-height, bullets, numbers, layouts, shapes, shape-kind, order, align-objects, shape-fill, outline, outline-width, outline-style, background, opacity, rotation, radius, on-object, on-thumb,
+    block-style, spacing, margins, paper-size, insert-table, on-text, on-table,
 }
 
 export enum ItemKind { large, small, compact, choice, sum }
@@ -111,9 +117,23 @@ export struct Tools {
     fitted: bool,
     actual: bool,
     thumbs: bool,
+    justify: bool,
+    bullets: bool,
+    numbers: bool,
+    checklist: bool,
+    quote: bool,
+    subscript: bool,
+    superscript: bool,
+    shadow: bool,
+    locked: bool,
+    hidden: bool,
+    notes: bool,
+    sorter: bool,
     font: string,
     size: string,
     number: string,
+    block-style: string,
+    spacing: string,
 }
 
 export global Editor {
@@ -172,9 +192,12 @@ export global Editor {
             || (act == Act.top && tools.top) || (act == Act.middle && tools.middle) || (act == Act.bottom && tools.bottom)
             || (act == Act.left && tools.left) || (act == Act.center && tools.center) || (act == Act.right && tools.right)
             || (act == Act.freeze && tools.frozen) || (act == Act.formula-bar && formula-bar) || (act == Act.status-bar && status-bar)
-            || (act == Act.fit-width && tools.fitted) || (act == Act.zoom-reset && tools.actual) || (act == Act.thumbs && tools.thumbs);
+            || (act == Act.fit-width && tools.fitted) || (act == Act.zoom-reset && tools.actual) || (act == Act.thumbs && tools.thumbs)
+            || (act == Act.justify && tools.justify) || (act == Act.bullets && tools.bullets) || (act == Act.numbers && tools.numbers) || (act == Act.checklist && tools.checklist)
+            || (act == Act.quote && tools.quote) || (act == Act.subscript && tools.subscript) || (act == Act.superscript && tools.superscript)
+            || (act == Act.shadow && tools.shadow) || (act == Act.lock && tools.locked) || (act == Act.hide-slide && tools.hidden) || (act == Act.notes && tools.notes) || (act == Act.sorter && tools.sorter);
     }
     pure public function chosen(popup: Popup) -> string {
-        return popup == Popup.font ? tools.font : popup == Popup.size ? tools.size : popup == Popup.number ? Words.t(tools.number) : popup == Popup.zoom ? (tools.fitted ? Words.t("Vừa khung") : zoom + "%") : "";
+        return popup == Popup.font ? tools.font : popup == Popup.size ? tools.size : popup == Popup.number ? Words.t(tools.number) : popup == Popup.block-style ? Words.t(tools.block-style) : popup == Popup.spacing || popup == Popup.line-height ? tools.spacing : popup == Popup.zoom ? (tools.fitted ? Words.t("Vừa khung") : zoom + "%") : "";
     }
 }

@@ -12,6 +12,7 @@ mod ribbon;
 mod show;
 mod style;
 
+pub(crate) use show::color;
 pub(crate) use act::connect;
 pub(crate) use ribbon::RIBBON;
 

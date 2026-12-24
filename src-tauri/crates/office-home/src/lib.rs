@@ -7,6 +7,7 @@ mod messages;
 mod pdf;
 mod prefs;
 mod sheet;
+mod slide;
 pub mod remote;
 pub mod sample;
 mod snapshot;

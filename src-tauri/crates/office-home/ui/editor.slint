@@ -1,8 +1,10 @@
 import { Theme, Label, Icon, Press } from "parts.slint";
 import { Words } from "state.slint";
 import { Editor, Act, Popup, SaveState, Ask, Kind } from "editor-state.slint";
-import { Ink, PlainButton, IconButton, ToolGroup, PopupLine, Field } from "editor-parts.slint";
+import { Ink, PlainButton, IconButton, ToolGroup, PopupLine, Field , Scroller } from "editor-parts.slint";
 import { SheetBody } from "sheet.slint";
+import { SlideBody, ShowLayer } from "slide.slint";
+import { Slides } from "slide-state.slint";
 import { PdfBody } from "pdf.slint";
 
 export component DocumentStrip inherits Rectangle {
@@ -126,9 +128,9 @@ component RibbonBar inherits Rectangle {
             property <bool> active: Editor.ribbon == i;
             width: tab-text.preferred-width + 24px;
             background: active ? white : tab-touch.has-hover ? #e6e9ef : transparent;
-            tab-text := Label { text: name; font-size: 12.5px; font-weight: active ? 600 : 500; color: active ? Ink.accent : #374151; overflow: clip; }
+            tab-text := Label { text: Words.t(name); font-size: 12.5px; font-weight: active ? 600 : 500; color: active ? Ink.accent : #374151; overflow: clip; }
             if active: Rectangle { y: parent.height - 2.5px; height: 2.5px; background: Ink.accent; }
-            tab-touch := Press { label: name; clicked => { Editor.show-ribbon(i); } }
+            tab-touch := Press { label: Words.t(name); clicked => { Editor.show-ribbon(i); } }
         }
     }
     HorizontalLayout {
@@ -197,10 +199,10 @@ component PopupCard inherits Rectangle {
             pick := Press { label: swatch.value; clicked => { Editor.popup = Popup.none; Editor.act(Editor.swatch-act, swatch.value); } }
         }
     }
-    Flickable {
+    flick := Flickable {
         x: 6px;
         y: 6px + root.swatch-height;
-        width: root.width - 12px;
+        width: root.width - (lines.preferred-height > root.lines-height ? 24px : 12px);
         height: root.lines-height;
         interactive: false;
         content-height: lines.preferred-height;
@@ -208,6 +210,17 @@ component PopupCard inherits Rectangle {
             alignment: start;
             for row in Editor.rows: PopupLine { line: row; }
         }
+    }
+    if lines.preferred-height > root.lines-height: Scroller {
+        x: root.width - 15px;
+        y: 6px + root.swatch-height;
+        width: 14px;
+        height: root.lines-height;
+        upright: true;
+        at: -flick.content-y / (lines.preferred-height - root.lines-height);
+        page: root.lines-height / lines.preferred-height;
+        moved(at) => { flick.content-y = (root.lines-height - lines.preferred-height) * at; }
+        stepped(across, down) => { flick.content-y = clamp(flick.content-y + down, root.lines-height - lines.preferred-height, 0px); }
     }
 }
 
@@ -298,6 +311,7 @@ export component EditorScreen inherits Rectangle {
         Ribbon { y: 120px; }
         if Editor.kind == Kind.sheet: SheetBody { y: 214px; height: parent.height - 214px; }
         if Editor.kind == Kind.pdf: PdfBody { y: 214px; height: parent.height - 214px; }
+        if Editor.kind == Kind.slide: SlideBody { y: 214px; height: parent.height - 214px; }
 
         if Editor.popup != Popup.none: TouchArea {
             pointer-event(event) => { if (event.kind == PointerEventKind.down) { Editor.popup = Popup.none; } }
@@ -324,6 +338,7 @@ export component EditorScreen inherits Rectangle {
             background: #1f2937;
             tip-text := Label { text: Editor.tip; color: white; font-size: 11.5px; horizontal-alignment: center; overflow: clip; }
         }
+        if Slides.showing: ShowLayer { }
         if Editor.ask != Ask.none: AskCard { }
     }
 }

@@ -62,6 +62,10 @@ impl View {
         self.scroll_by(0.0, 0.0);
     }
 
+    pub fn rest(&mut self) {
+        self.shown = None;
+    }
+
     pub fn zoom(&self) -> f32 {
         self.zoom.unwrap_or_else(|| {
             let across = (self.size.0 - PADDING * 2.0) / self.page_width;

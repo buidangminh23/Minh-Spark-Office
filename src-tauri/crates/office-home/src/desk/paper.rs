@@ -1,5 +1,6 @@
 use crate::pdf::{self, Reader};
 use crate::sheet::{self, Book};
+use crate::slide::{self, Deck};
 use crate::{Act, Kind};
 use office_core::FileKind;
 
@@ -26,9 +27,10 @@ pub(crate) struct Facts {
 pub(crate) enum Paper {
     Sheet(Box<Book>),
     Pdf(Box<Reader>),
+    Slide(Box<Deck>),
 }
 
-const ALL: [&Facts; 2] = [&sheet::FACTS, &pdf::FACTS];
+const ALL: [&Facts; 3] = [&sheet::FACTS, &pdf::FACTS, &slide::FACTS];
 
 pub(super) fn facts_of(kind: FileKind) -> Option<&'static Facts> {
     ALL.into_iter().find(|facts| facts.kind == kind)
@@ -50,6 +52,7 @@ impl Paper {
     pub fn blank(kind: FileKind, name: &str) -> Result<Self, String> {
         match kind {
             FileKind::Pdf => Reader::blank().map(Box::new).map(Self::Pdf),
+            FileKind::Slide => Deck::blank().map(Box::new).map(Self::Slide),
             _ => Book::blank(name).map(Box::new).map(Self::Sheet),
         }
     }
@@ -58,6 +61,7 @@ impl Paper {
         Ok(match kind {
             FileKind::Sheet => Book::open(bytes)?.map(Box::new).map(Self::Sheet),
             FileKind::Pdf => Reader::open(bytes)?.map(Box::new).map(Self::Pdf),
+            FileKind::Slide => Deck::open(bytes)?.map(Box::new).map(Self::Slide),
             _ => None,
         })
     }
@@ -66,6 +70,7 @@ impl Paper {
         match self {
             Self::Sheet(_) => &sheet::FACTS,
             Self::Pdf(_) => &pdf::FACTS,
+            Self::Slide(_) => &slide::FACTS,
         }
     }
 
@@ -73,6 +78,7 @@ impl Paper {
         match self {
             Self::Sheet(book) => book.document.bytes().map_err(told),
             Self::Pdf(reader) => reader.document.bytes().map_err(told),
+            Self::Slide(deck) => deck.document.bytes().map_err(told),
         }
     }
 
@@ -80,6 +86,7 @@ impl Paper {
         match self {
             Self::Sheet(book) => book.document.revision(),
             Self::Pdf(reader) => reader.document.revision(),
+            Self::Slide(deck) => deck.document.revision(),
         }
     }
 
@@ -87,6 +94,7 @@ impl Paper {
         match self {
             Self::Sheet(book) => book.document.is_changed(),
             Self::Pdf(reader) => reader.document.is_changed(),
+            Self::Slide(deck) => deck.document.is_changed(),
         }
     }
 
@@ -94,6 +102,7 @@ impl Paper {
         match self {
             Self::Sheet(book) => book.document.mark_saved(revision),
             Self::Pdf(reader) => reader.document.mark_saved(revision),
+            Self::Slide(deck) => deck.document.mark_saved(revision),
         }
     }
 
@@ -101,6 +110,7 @@ impl Paper {
         match self {
             Self::Sheet(book) => book.document.mark_unsaved(),
             Self::Pdf(reader) => reader.document.mark_changed(),
+            Self::Slide(deck) => deck.document.mark_unsaved(),
         }
     }
 
@@ -108,6 +118,7 @@ impl Paper {
         match self {
             Self::Sheet(book) => (book.document.can_undo(), book.document.can_redo()),
             Self::Pdf(_) => (false, false),
+            Self::Slide(deck) => (deck.document.can_undo(), deck.document.can_redo()),
         }
     }
 
@@ -116,6 +127,10 @@ impl Paper {
             (Self::Sheet(book), Self::Sheet(other)) => book.swap(other.document).map_err(told),
             (Self::Pdf(reader), Self::Pdf(other)) => {
                 reader.swap(other.document);
+                Ok(())
+            }
+            (Self::Slide(deck), Self::Slide(other)) => {
+                deck.swap(other.document);
                 Ok(())
             }
             _ => Err("the stored file is of another kind".to_owned()),

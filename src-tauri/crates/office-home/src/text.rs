@@ -85,6 +85,8 @@ mod tests {
             include_str!("../ui/editor-state.slint"),
             include_str!("../ui/editor.slint"),
             include_str!("../ui/pdf.slint"),
+            include_str!("../ui/slide.slint"),
+            include_str!("desk/menus.rs"),
             include_str!("desk/ask.rs"),
             include_str!("desk/clipboard.rs"),
             include_str!("desk/files.rs"),
@@ -118,6 +120,18 @@ mod tests {
             include_str!("sheet/ribbon.rs"),
             include_str!("sheet/show.rs"),
             include_str!("sheet/style.rs"),
+            include_str!("slide/act.rs"),
+            include_str!("slide/clip.rs"),
+            include_str!("slide/format.rs"),
+            include_str!("slide/forms.rs"),
+            include_str!("slide/keys.rs"),
+            include_str!("slide/menus.rs"),
+            include_str!("slide/mod.rs"),
+            include_str!("slide/pointer.rs"),
+            include_str!("slide/present.rs"),
+            include_str!("slide/ribbon.rs"),
+            include_str!("slide/show.rs"),
+            include_str!("slide/thumbs.rs"),
         ];
         let english = Translator::new(Language::English);
         let missing: Vec<String> = sources.into_iter().flat_map(quoted).filter(|text| is_vietnamese(text) && !english.dictionary.contains_key(text)).collect();

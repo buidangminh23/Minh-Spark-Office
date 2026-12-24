@@ -49,7 +49,7 @@ pub use gestures::{Guides, Handle, Hit, Pointer};
 pub use layouts::Layout;
 pub use markers::Bullet;
 pub use paint::{paint_slide, Painter};
-pub use pictures::Pictures;
+pub use pictures::{data_url, Pictures};
 pub use shapes::{Heads, Shape, ShapeGroup, SHAPES};
 pub use slide::Slide;
 pub use support::Missing;

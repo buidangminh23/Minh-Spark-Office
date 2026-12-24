@@ -40,6 +40,8 @@ icons!(
     "sticky-note", "strikethrough", "table", "table-properties", "text-align-center", "text-align-end", "text-align-start", "text-cursor-input", "text-wrap", "trash-2", "trending-up", "tv", "type", "underline", "unfold-vertical", "ungroup", "upload",
     "zap", "zoom-in", "zoom-out",
     "arrow-left", "file-plus", "play", "file-pen", "signature", "folder-open", "camera", "info", "x", "chevrons-left", "chevrons-right", "move-horizontal", "rectangle-horizontal", "rotate-ccw", "image-plus", "hash", "panel-left", "maximize", "file-minus", "file-output", "keyboard", "book-open", "scan-text", "crop", "share", "share-2",
+    "align-center-horizontal", "blend", "box", "calendar", "copy-plus", "droplets", "highlighter", "languages", "layout-grid", "layout-template", "list", "list-indent-decrease", "list-indent-increase", "list-ordered", "move-diagonal", "paint-bucket", "panel-top", "pen", "proportions", "replace", "square", "square-round-corner", "square-stack", "swatch-book", "text-align-justify", "timer", "users", "video", "volume-2", "workflow",
+    "triangles-centerline-dashed-horizontal", "triangles-centerline-dashed-vertical",
 );
 
 pub(crate) struct Item {
@@ -123,9 +125,25 @@ impl App {
         ModelRc::new(VecModel::from(items.iter().map(shown).collect::<Vec<_>>()))
     }
 
+    pub(crate) fn put_context(&self, context: Option<usize>) {
+        let first = self.with_tab(|open| {
+            let base = open.paper.facts().ribbons.len() as i32;
+            let changed = open.context != context;
+            open.context = context;
+            if changed {
+                open.ribbon = if context.is_some() { base } else if open.ribbon >= base { open.paper.facts().first_ribbon } else { open.ribbon };
+            }
+            changed
+        });
+        if first.unwrap_or_default() {
+            self.show_frame();
+        }
+    }
+
     pub(super) fn show_ribbon(&self, tab: i32) {
         let Some(kind) = self.kind() else { return };
-        let tabs = tabs_of(kind);
+        let context = self.with_tab(|open| open.context).flatten();
+        let tabs: Vec<_> = tabs_of(kind).iter().copied().chain(context.map(|index| crate::slide::CONTEXTS[index].1)).collect();
         let tab = usize::try_from(tab).unwrap_or_default().min(tabs.len() - 1);
         self.with_tab(|open| open.ribbon = tab as i32);
         let shown = |group: &Group| RibbonGroup {
@@ -144,6 +162,7 @@ impl App {
 fn tabs_of(kind: FileKind) -> &'static [&'static [Group]] {
     match kind {
         FileKind::Pdf => &crate::pdf::RIBBON,
+        FileKind::Slide => &crate::slide::RIBBON,
         _ => &crate::sheet::RIBBON,
     }
 }
@@ -154,9 +173,9 @@ mod tests {
 
     #[test]
     fn every_button_has_its_icon() {
-        let items = crate::sheet::RIBBON.iter().chain(&crate::pdf::RIBBON).flat_map(|groups| groups.iter()).flat_map(|group| [group.large, group.upper, group.lower, group.after]).flatten();
+        let items = crate::sheet::RIBBON.iter().chain(&crate::pdf::RIBBON).chain(&crate::slide::RIBBON).chain(crate::slide::CONTEXTS.iter().map(|(_, groups)| groups)).flat_map(|groups| groups.iter()).flat_map(|group| [group.large, group.upper, group.lower, group.after]).flatten();
         let missing: Vec<_> = items.filter(|item| !item.icon.is_empty() && icon_bytes(item.icon).is_none()).map(|item| item.icon).collect();
-        let buttons = crate::sheet::FACTS.buttons.iter().chain(crate::pdf::FACTS.buttons);
+        let buttons = crate::sheet::FACTS.buttons.iter().chain(crate::pdf::FACTS.buttons).chain(crate::slide::FACTS.buttons);
         let unseen: Vec<_> = buttons.filter(|button| icon_bytes(button.icon).is_none()).map(|button| button.icon).collect();
         assert!(missing.is_empty() && unseen.is_empty(), "{missing:?} {unseen:?}");
     }

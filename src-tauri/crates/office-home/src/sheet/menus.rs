@@ -1,17 +1,13 @@
 use super::show::color;
 use super::style::{FONT_SIZES, PRESETS, TABLES};
 use crate::app::App;
-use crate::{Act, Popup, PopupRow, Swatch};
-use slint::{ComponentHandle, Model};
+use crate::desk::menus::{choice, Line, Menu, COLORS};
+use crate::{Act, Popup, PopupRow};
+use Line::{Do, Rule, Title};
 
 pub(super) const FONTS: [&str; 8] = ["Arial", "Segoe UI", "Calibri", "Times New Roman", "Tahoma", "Verdana", "Roboto", "Courier New"];
 const TAB_COLORS: usize = 10;
-const SHEET_ROW: f32 = 30.0;
-
-const COLORS: [&str; 40] = [
-    "#000000", "#1e293b", "#334155", "#64748b", "#94a3b8", "#cbd5e1", "#e2e8f0", "#f8fafc", "#ffffff", "#dc2626", "#ea580c", "#d97706", "#ca8a04", "#16a34a", "#107c41", "#0d9488", "#0284c7", "#2563eb", "#4f46e5", "#7c3aed", "#db2777",
-    "#fee2e2", "#ffedd5", "#fef3c7", "#fef9c3", "#dcfce7", "#d1fae5", "#ccfbf1", "#e0f2fe", "#dbeafe", "#e0e7ff", "#ede9fe", "#fce7f3", "#991b1b", "#9a3412", "#166534", "#065f46", "#1e40af", "#3730a3", "#5b21b6",
-];
+const FIRST_BRIGHT: usize = 9;
 
 const NUMBERS: [(&str, &str); 8] = [
     ("Mặc định (General)", "General"),
@@ -23,14 +19,6 @@ const NUMBERS: [(&str, &str); 8] = [
     ("Ngày (dd/mm/yyyy)", "dd/mm/yyyy"),
     ("Văn bản thuần (@)", "@"),
 ];
-
-enum Line {
-    Title(&'static str),
-    Rule,
-    Do(&'static str, Act, &'static str),
-}
-
-use Line::{Do, Rule, Title};
 
 const PASTE: &[Line] = &[
     Title("Tuỳ chọn Dán (Paste Special)"),
@@ -222,19 +210,7 @@ fn lines_of(popup: Popup) -> &'static [Line] {
     }
 }
 
-fn choice(label: &str, act: Act, value: &str, on: bool) -> PopupRow {
-    PopupRow { label: label.into(), act, value: value.into(), on, ..PopupRow::default() }
-}
-
 impl App {
-    fn line_row(&self, line: &Line, range: &str) -> PopupRow {
-        match line {
-            Title(text) => PopupRow { title: true, label: self.text.fill(text, &[range]).into(), ..PopupRow::default() },
-            Rule => PopupRow { line: true, ..PopupRow::default() },
-            Do(label, act, value) => choice(&self.text.t(label), *act, value, false),
-        }
-    }
-
     fn choices(&self, popup: Popup) -> Vec<PopupRow> {
         let tools = self.editor().get_tools();
         match popup {
@@ -255,34 +231,15 @@ impl App {
         }
     }
 
-    pub(super) fn fill_popup(&self, popup: Popup) {
-        let sheets = self.sheets();
-        let editor = self.editor();
-        let (title, act, count) = match popup {
-            Popup::Fill => ("Màu nền ô ({0})", Act::Fill, COLORS.len()),
-            Popup::Ink => ("Màu chữ ({0})", Act::Ink, COLORS.len()),
-            Popup::TabColor | Popup::OnTab => ("Màu đánh dấu Tab Sheet", Act::TabColor, TAB_COLORS),
-            _ => ("", Act::None, 0),
+    pub(crate) fn sheet_menu(&self, popup: Popup) -> Menu {
+        let range = self.sheets().get_range();
+        let titled = |title: &str| self.text.fill(title, &[&range]);
+        let colors = match popup {
+            Popup::Fill => Some((titled("Màu nền ô ({0})"), Act::Fill, &COLORS[..])),
+            Popup::Ink => Some((titled("Màu chữ ({0})"), Act::Ink, &COLORS[..])),
+            Popup::TabColor | Popup::OnTab => Some((titled("Màu đánh dấu Tab Sheet"), Act::TabColor, &COLORS[FIRST_BRIGHT..][..TAB_COLORS])),
+            _ => None,
         };
-        let shown = if act == Act::TabColor { &COLORS[COLORS.len() / 4 - 1..][..count] } else { &COLORS[..count] };
-        self.desk.swatches.set_vec(shown.iter().map(|value| Swatch { value: (*value).into(), color: color(value) }).collect::<Vec<_>>());
-        self.desk.rows.set_vec(self.choices(popup));
-        editor.set_popup_title(self.text.fill(title, &[&sheets.get_range()]).into());
-        editor.set_swatch_act(act);
-        editor.set_tip("".into());
-        editor.set_popup(popup);
-    }
-
-    pub(crate) fn show_popup(&self, popup: Popup, x: f32, y: f32) {
-        if popup != Popup::Total || !self.is_typing() {
-            self.commit_entry();
-        }
-        self.fill_popup(popup);
-        let editor = self.editor();
-        let window = self.home.window();
-        let bottom = window.size().to_logical(window.scale_factor()).height;
-        let height = self.desk.rows.row_count() as f32 * SHEET_ROW;
-        editor.set_popup_x(x);
-        editor.set_popup_y(if popup == Popup::Sheets { (bottom - height - SHEET_ROW * 2.0).min(y) } else { y });
+        Menu { rows: self.choices(popup), colors }
     }
 }

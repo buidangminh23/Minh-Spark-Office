@@ -76,6 +76,10 @@ fn popup(name: &str) -> Option<Popup> {
         "cell" => Popup::OnCell,
         "tab" => Popup::OnTab,
         "zoom" => Popup::Zoom,
+        "layouts" => Popup::Layouts,
+        "shapes" => Popup::Shapes,
+        "background" => Popup::Background,
+        "object" => Popup::OnObject,
         _ => return None,
     })
 }
@@ -110,9 +114,19 @@ fn show_sheet(home: &Home) {
             Ok("properties") => editor.invoke_act(Act::Properties, "".into()),
             Ok("compress") => editor.invoke_act(Act::Compress, "".into()),
             Ok("page") => editor.invoke_act(Act::GoToPage, "3".into()),
+            Ok("select") => editor.invoke_act(Act::SelectAll, "".into()),
+            Ok("shape") => editor.invoke_act(Act::Shape, "star".into()),
+            Ok("typing") => editor.invoke_act(Act::InsertText, "".into()),
+            Ok("placement") => {
+                editor.invoke_act(Act::Shape, "rounded-rectangle".into());
+                editor.invoke_act(Act::Placement, "".into());
+            }
+            Ok("sorter") => editor.invoke_act(Act::Sorter, "".into()),
+            Ok("present") => editor.invoke_act(Act::Present, "".into()),
             Ok("turn") => editor.invoke_act(Act::TurnRight, "".into()),
             _ => {}
         }
+        drop(home.window().take_snapshot());
     });
 }
 

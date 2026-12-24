@@ -1,0 +1,52 @@
+import { PointerStep } from "sheet-state.slint";
+
+export enum SlideCursor { arrow, move, text, turn, falling, rising, tall, wide }
+export enum SlideStep { next, back, first, last, leave }
+
+export struct SlideThumb {
+    number: int,
+    active: bool,
+    hidden: bool,
+    picture: image,
+}
+
+export struct Caret {
+    x: length,
+    y: length,
+    size: length,
+}
+
+export global Slides {
+    in property <image> picture;
+    in property <[SlideThumb]> thumbs;
+    in property <int> slide: 1;
+    in property <int> count: 1;
+    in property <int> picked;
+    in property <float> ratio: 1.7778;
+    in property <string> theme;
+    in-out property <string> notes;
+    in property <bool> notes-shown: true;
+    in property <bool> sorting;
+    in property <bool> showing;
+    in property <bool> ended;
+    in property <Caret> caret;
+    in property <SlideCursor> cursor;
+    in property <float> scroll-x;
+    in property <float> scroll-y;
+    in property <float> page-x: 1;
+    in property <float> page-y: 1;
+
+    callback pointer(PointerStep, length, length, bool);
+    callback hover(length, length);
+    callback wheel(length, length, bool);
+    callback scroll-to(float, float);
+    callback resized(length, length);
+    callback thumbs-seen(int, int, length, length);
+    callback reorder(int, int);
+    callback note(string);
+    callback typed(string);
+    callback key(string, bool, bool, bool) -> bool;
+    callback show-key(string) -> bool;
+    callback step-show(SlideStep);
+    callback show-resized();
+}

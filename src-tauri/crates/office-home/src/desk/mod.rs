@@ -1,6 +1,7 @@
 mod ask;
 mod clipboard;
 mod files;
+pub(crate) mod menus;
 mod paper;
 mod recovery;
 mod ribbon;
@@ -43,6 +44,7 @@ pub(crate) struct Tab {
     pub scope: Scope,
     pub paper: Paper,
     ribbon: i32,
+    context: Option<usize>,
     saving: bool,
     recovered: bool,
     after: Vec<Then>,
@@ -210,7 +212,7 @@ impl App {
     fn show_document(&self, meta: FileMeta, scope: Scope, paper: Paper) {
         let id = meta.id.clone();
         let ribbon = paper.facts().first_ribbon;
-        self.desk.tabs.borrow_mut().push(Tab { meta, scope, paper, ribbon, saving: false, recovered: false, after: Vec::new(), running: Vec::new() });
+        self.desk.tabs.borrow_mut().push(Tab { meta, scope, paper, ribbon, context: None, saving: false, recovered: false, after: Vec::new(), running: Vec::new() });
         self.mark_opened(&id);
         self.pick_document(&id);
         self.offer_recovery(&id);
@@ -235,6 +237,7 @@ impl App {
         self.grid.brush.take();
         self.desk.current.replace(id.to_owned());
         self.rest_readers(Some(id));
+        self.rest_decks();
         self.fit_paper();
         self.core.set_open_files(&self.open_ids());
         self.core.set_active_file(Some(id));
@@ -262,6 +265,7 @@ impl App {
     fn show_home(&self) {
         self.commit_entry();
         self.rest_readers(None);
+        self.rest_decks();
         self.editor().set_open(false);
         self.home.set_view(0);
         self.show_documents();
@@ -309,6 +313,7 @@ impl App {
         let done = match self.kind() {
             Some(FileKind::Sheet) => self.act_on_sheet(act, value),
             Some(FileKind::Pdf) => self.act_on_pdf(act, value),
+            Some(FileKind::Slide) => self.act_on_slides(act, value),
             _ => false,
         };
         debug_assert!(done || matches!(act, Act::None | Act::Find), "no handler for {act:?}");
@@ -363,4 +368,5 @@ pub(crate) fn connect(app: &Rc<App>) {
     editor.on_cancel_ask(move || run(()));
     crate::sheet::connect(app);
     crate::pdf::connect(app);
+    crate::slide::connect(app);
 }

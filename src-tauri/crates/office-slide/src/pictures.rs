@@ -47,6 +47,10 @@ fn bytes_of(url: &str) -> Option<Vec<u8>> {
     STANDARD.decode(compact.as_deref().unwrap_or(data)).ok()
 }
 
+pub fn data_url(kind: &str, bytes: &[u8]) -> String {
+    format!("data:{kind};base64,{}", STANDARD.encode(bytes))
+}
+
 pub fn is_readable(url: &str) -> bool {
     let size = || ImageReader::new(Cursor::new(bytes_of(url)?)).with_guessed_format().ok()?.into_dimensions().ok();
     size().is_some_and(|(width, height)| width > 0 && height > 0)

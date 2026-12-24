@@ -19,7 +19,7 @@ const CENTER: u64 = 2;
 const RIGHT: u64 = 3;
 const WRAPPED: u64 = 3;
 
-pub(super) fn color(text: &str) -> Color {
+pub(crate) fn color(text: &str) -> Color {
     let painted = office_paint::Color::parse(text);
     painted.map_or(Color::default(), |color| Color::from_rgb_u8(color.red, color.green, color.blue))
 }

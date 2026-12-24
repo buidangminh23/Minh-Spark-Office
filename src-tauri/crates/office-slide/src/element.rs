@@ -1,3 +1,4 @@
+use crate::markers::Bullet;
 use crate::error::SlideError;
 use crate::fields::Fields;
 use crate::shapes::{shape, CUSTOM};
@@ -106,6 +107,22 @@ impl Element {
     pub fn is_line(&self) -> bool {
         let id = self.shape_id();
         self.kind == Kind::Shape && id.as_deref() != Some(CUSTOM) && shape(id.as_deref()).line.is_some()
+    }
+
+    pub fn bullet(&self) -> Option<Bullet> {
+        self.fields.flag("isBullet").then(|| Bullet::read(self.fields.text("bulletStyle").as_deref()))
+    }
+
+    pub fn indent(&self) -> u32 {
+        self.fields.number("indentLevel").unwrap_or(0.0) as u32
+    }
+
+    pub fn line_height(&self) -> Option<f64> {
+        self.fields.number("lineHeight").filter(|height| *height > 0.0)
+    }
+
+    pub fn has_shadow(&self) -> bool {
+        self.fields.flag("shapeShadow")
     }
 
     pub fn holds_text(&self) -> bool {

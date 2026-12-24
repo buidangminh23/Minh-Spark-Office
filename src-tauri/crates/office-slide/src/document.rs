@@ -177,6 +177,26 @@ impl Document {
         Aspect::read(self.deck.text("aspectRatio").as_deref())
     }
 
+    pub fn theme_name(&self) -> &'static str {
+        theme(self.deck.text("themeId").as_deref()).name
+    }
+
+    pub fn plays_effects(&self) -> bool {
+        let moves = |slide: &Arc<Slide>| {
+            let change = slide.fields.get::<Fields>("transition").unwrap_or_default();
+            let named = |key: &str| change.text(key).is_some_and(|value| !value.is_empty() && value != "none");
+            named("type") || named("sound") || change.number("advanceAfterSeconds").is_some_and(|seconds| seconds > 0.0)
+        };
+        let animated = |element: &Arc<Element>| {
+            if element.fields.raw("link").is_some() {
+                return true;
+            }
+            let single = element.fields.get::<Fields>("animation").and_then(|animation| animation.text("type")).is_some_and(|kind| kind != "none");
+            single || element.fields.get::<Vec<Fields>>("animations").is_some_and(|animations| !animations.is_empty())
+        };
+        self.slides.iter().any(|slide| moves(slide) || slide.elements.iter().any(animated))
+    }
+
     pub fn look(&self) -> Look {
         Look::of(&self.deck)
     }

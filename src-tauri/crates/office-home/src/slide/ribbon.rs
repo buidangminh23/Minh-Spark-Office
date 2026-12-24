@@ -1,0 +1,167 @@
+use crate::desk::parts::tints::{AMBER, BLUE, DEEP_TEAL, GOLD, GREEN, INDIGO, INK, ORANGE, RED, SKY, SLATE, TEAL, VIOLET};
+use crate::desk::parts::{choice, compact, compact_opens, group, large, letters, opens, small, web};
+use crate::desk::{Group, Item};
+use crate::{Act, Popup};
+
+const fn with(item: Item, value: &'static str) -> Item {
+    Item { value, ..item }
+}
+
+const fn menu(hint: &'static str, icon: &'static str, tint: u32, popup: Popup) -> Item {
+    Item { popup, ..small(hint, icon, tint, Act::None) }
+}
+
+const NEW_SLIDE: Group = group("Trang chiếu", &[with(large("Trang mới", "file-plus", ORANGE, Act::NewSlide), "1"), opens("Bố cục ▾", "layout-template", BLUE, Popup::Layouts)]);
+const PICTURE: Item = large("Hình ảnh", "image", GREEN, Act::InsertImage);
+const TEXT_BOX: Item = large("Hộp chữ", "text-cursor-input", INDIGO, Act::InsertText);
+const SHAPES: Item = opens("Hình dạng ▾", "shapes", ORANGE, Popup::Shapes);
+const ARRANGE: Group = Group {
+    title: "Sắp xếp",
+    large: &[],
+    upper: &[compact_opens("Căn ▾", "align-center-horizontal", INK, Popup::AlignObjects), small("Nhóm các đối tượng đang chọn (Ctrl+G)", "group", INK, Act::Group), small("Bỏ nhóm (Ctrl+Shift+G)", "ungroup", INK, Act::Ungroup)],
+    lower: &[compact_opens("Lớp ▾", "layers", INK, Popup::Order), menu("Xoay và lật", "rotate-cw", INK, Popup::Rotation), small("Khoá hoặc mở khoá", "lock", INK, Act::Lock)],
+    after: &[],
+};
+const PLACE: Group = group("Kích thước", &[large("Kích thước…", "move-diagonal", SLATE, Act::Placement)]);
+
+const FILE: &[Group] = &[
+    group("Khởi tạo & Nhập", &[web("Kho mẫu", "sparkles", ORANGE), large("Tạo trắng", "file-plus", SKY, Act::Blank), web("Nhập tệp", "upload", INDIGO)]),
+    group("Lưu trữ", &[large("Lưu ngay", "save", GREEN, Act::Save), web("Lịch sử", "history", BLUE)]),
+    group("Kết xuất đa định dạng", &[web("PowerPoint .pptx", "download", ORANGE), web("PDF", "file-text", RED), web("Ảnh .png", "image", VIOLET), web("In & PDF", "printer", SLATE)]),
+    group("Đóng", &[large("Đóng", "x", SLATE, Act::Close)]),
+];
+
+const HOME: &[Group] = &[
+    Group {
+        title: "Bộ nhớ tạm",
+        large: &[large("Dán", "clipboard-paste", ORANGE, Act::Paste)],
+        upper: &[small("Cắt (Ctrl+X)", "scissors", INK, Act::Cut), small("Sao chép (Ctrl+C)", "copy", INK, Act::Copy)],
+        lower: &[small("Nhân bản (Ctrl+D)", "copy-plus", INK, Act::Duplicate), small("Sao chép định dạng", "paintbrush", INK, Act::Full)],
+        after: &[],
+    },
+    NEW_SLIDE,
+    Group {
+        title: "Phông chữ",
+        large: &[],
+        upper: &[choice("Phông chữ", Popup::Font, 130.0), choice("Cỡ chữ", Popup::Size, 54.0), letters("A▲", "Tăng cỡ chữ", Act::Bigger, ""), letters("A▼", "Giảm cỡ chữ", Act::Smaller, "")],
+        lower: &[
+            small("Đậm (Ctrl+B)", "bold", INK, Act::Bold),
+            small("Nghiêng (Ctrl+I)", "italic", INK, Act::Italic),
+            small("Gạch chân (Ctrl+U)", "underline", INK, Act::Underline),
+            small("Gạch ngang chữ", "strikethrough", INK, Act::Strike),
+            menu("Màu chữ", "type", RED, Popup::Ink),
+            menu("Tô sáng chữ", "highlighter", GOLD, Popup::Highlight),
+        ],
+        after: &[],
+    },
+    Group {
+        title: "Đoạn văn",
+        large: &[],
+        upper: &[
+            small("Dấu đầu dòng", "list", INK, Act::Bullets),
+            Item { popup: Popup::Bullets, ..small("Kiểu dấu đầu dòng", "chevron-down", INK, Act::None) },
+            small("Đánh số", "list-ordered", INK, Act::Numbers),
+            small("Bớt thụt lề", "list-indent-decrease", INK, Act::Outdent),
+            small("Thêm thụt lề", "list-indent-increase", INK, Act::Indent),
+            menu("Giãn dòng", "unfold-vertical", INK, Popup::LineHeight),
+        ],
+        lower: &[
+            small("Căn trái", "text-align-start", INK, Act::Left),
+            small("Căn giữa", "text-align-center", INK, Act::Center),
+            small("Căn phải", "text-align-end", INK, Act::Right),
+            small("Căn đều hai bên", "text-align-justify", INK, Act::Justify),
+            small("Chữ sát mép trên", "arrow-up-to-line", INK, Act::Top),
+            small("Chữ ở giữa theo chiều dọc", "minimize-2", INK, Act::Middle),
+            small("Chữ sát mép dưới", "arrow-down-to-line", INK, Act::Bottom),
+        ],
+        after: &[],
+    },
+    group("Hình vẽ", &[SHAPES, TEXT_BOX, PICTURE]),
+    ARRANGE,
+    group("Chỉnh sửa", &[web("Tìm kiếm", "search", BLUE), web("Thay thế", "replace", VIOLET), large("Chọn hết", "mouse-pointer-click", SLATE, Act::SelectAll), large("Xoá", "trash-2", RED, Act::Delete)]),
+];
+
+const INSERT: &[Group] = &[
+    NEW_SLIDE,
+    group("Bảng & Hình", &[web("Bảng", "table", GREEN), PICTURE, SHAPES, web("Biểu tượng", "sparkles", AMBER)]),
+    group("Biểu đồ & SmartArt", &[web("Biểu đồ", "chart-column", BLUE), web("SmartArt", "workflow", VIOLET)]),
+    group("Văn bản", &[TEXT_BOX, web("Đầu & chân trang", "panel-top", SLATE), web("WordArt", "type", ORANGE), web("Ngày & giờ", "calendar", TEAL), web("Số trang", "hash", SLATE)]),
+    group("Ký hiệu", &[web("Công thức", "sigma", INDIGO), web("Ký hiệu", "omega", DEEP_TEAL)]),
+    group("Đa phương tiện", &[web("Video", "video", RED), web("Âm thanh", "volume-2", BLUE), web("Mô hình 3D", "box", VIOLET)]),
+    group("Liên kết", &[web("Liên kết", "link-2", SKY), web("Hành động", "zap", AMBER), web("Nhận xét", "message-square", GOLD)]),
+];
+
+const DRAW: &[Group] = &[group("Công cụ vẽ", &[web("Bút vẽ", "pen", INK), web("Dạ quang", "highlighter", GOLD), web("Tẩy nét", "eraser", RED)]), group("Hình vẽ", &[SHAPES])];
+
+const DESIGN: &[Group] = &[
+    group("Bộ chủ đề", &[web("Đổi chủ đề", "palette", ORANGE), web("Biến thể", "swatch-book", VIOLET), web("Bộ màu", "paintbrush", RED), web("Bộ phông", "type", BLUE)]),
+    group("Tuỳ biến", &[opens("Màu nền ▾", "paint-bucket", AMBER, Popup::Background), web("Kích cỡ trang chiếu", "proportions", SLATE), web("Định dạng nền", "sliders-horizontal", TEAL)]),
+    group("Gợi ý", &[web("Ý tưởng thiết kế", "sparkles", INDIGO)]),
+];
+
+const TRANSITIONS: &[Group] = &[
+    group("Chuyển tiếp tới trang chiếu này", &[web("Chọn hiệu ứng", "sparkles", ORANGE), web("Hướng và thời gian", "sliders-horizontal", BLUE), web("Âm thanh", "volume-2", TEAL)]),
+    group("Xem trước", &[web("Xem trước", "play", GREEN)]),
+];
+
+const ANIMATIONS: &[Group] = &[
+    group("Hoạt hình đối tượng", &[web("Thêm hoạt hình", "sparkles", ORANGE), web("Ngăn hoạt hình", "list-video", VIOLET), web("Định thời gian", "sliders-horizontal", BLUE)]),
+    group("Xem trước", &[web("Xem trước", "play", GREEN)]),
+];
+
+const SHOW: &[Group] = &[
+    group("Bắt đầu trình chiếu", &[large("Từ đầu (F5)", "play", ORANGE, Act::Present), large("Từ trang này", "tv", BLUE, Act::PresentHere), web("Chế độ diễn giả", "users", VIOLET)]),
+    group("Thiết lập", &[large("Ẩn trang chiếu", "eye-off", SLATE, Act::HideSlide), web("Bài chiếu tuỳ biến", "list-filter", TEAL), web("Diễn tập thời gian", "timer", AMBER)]),
+];
+
+const RECORD: &[Group] = &[group("Ghi", &[web("Ghi bài thuyết trình", "circle", RED), web("Camera", "camera", BLUE), web("Quay màn hình", "tv", VIOLET)]), group("Xuất", &[web("Xuất video", "download", ORANGE)])];
+
+const REVIEW: &[Group] = &[
+    group("Soát lỗi", &[web("Chính tả", "square-check", GREEN), web("Dịch", "languages", BLUE), web("Trợ năng", "accessibility", TEAL)]),
+    group("Ghi chú", &[large("Ghi chú diễn giả", "sticky-note", AMBER, Act::Notes), web("Nhận xét", "message-square", GOLD)]),
+    group("In ấn", &[web("In (Ctrl+P)", "printer", SLATE), web("So sánh", "columns-3", VIOLET)]),
+];
+
+const VIEW: &[Group] = &[
+    group("Dạng xem", &[large("Bộ sắp xếp", "layout-grid", ORANGE, Act::Sorter), large("Ghi chú", "sticky-note", AMBER, Act::Notes), large("Toàn màn hình", "maximize-2", BLUE, Act::FullScreen)]),
+    Group {
+        title: "Thu phóng",
+        large: &[large("Vừa khung", "maximize", SLATE, Act::FitWidth), large("100%", "search", SLATE, Act::ZoomReset)],
+        upper: &[small("Thu nhỏ (Ctrl+-)", "zoom-out", INK, Act::ZoomOut), choice("Mức thu phóng", Popup::Zoom, 96.0), small("Phóng to (Ctrl+=)", "zoom-in", INK, Act::ZoomIn)],
+        lower: &[],
+        after: &[],
+    },
+    group("Hiển thị", &[web("Thước kẻ", "pencil-ruler", SLATE), web("Đường lưới", "grid-3x3", TEAL), web("Trang chủ mẫu", "layers", VIOLET)]),
+];
+
+pub(crate) const RIBBON: [&[Group]; 11] = [FILE, HOME, INSERT, DRAW, DESIGN, TRANSITIONS, ANIMATIONS, SHOW, RECORD, REVIEW, VIEW];
+
+const OUTLINE: Group = Group {
+    title: "Viền",
+    large: &[opens("Màu viền ▾", "square", BLUE, Popup::Outline)],
+    upper: &[compact_opens("Độ dày ▾", "separator-horizontal", INK, Popup::OutlineWidth)],
+    lower: &[compact_opens("Kiểu nét ▾", "rows-3", INK, Popup::OutlineStyle)],
+    after: &[],
+};
+const EFFECTS: Group = Group {
+    title: "Hiệu ứng",
+    large: &[large("Đổ bóng", "square-stack", SLATE, Act::Shadow)],
+    upper: &[compact_opens("Độ đậm ▾", "droplets", INK, Popup::Opacity)],
+    lower: &[compact_opens("Bo góc ▾", "square-round-corner", INK, Popup::Radius)],
+    after: &[],
+};
+const TURN: Group = Group { title: "Xoay & Lật", large: &[], upper: &[compact("Lật ngang", "triangles-centerline-dashed-horizontal", INK, Act::FlipAcross)], lower: &[compact("Lật dọc", "triangles-centerline-dashed-vertical", INK, Act::FlipDown)], after: &[] };
+
+const ON_SHAPE: &[Group] = &[
+    group("Chèn hình", &[SHAPES, opens("Đổi hình ▾", "replace", VIOLET, Popup::ShapeKind)]),
+    group("Kiểu hình dạng", &[opens("Màu tô ▾", "paint-bucket", ORANGE, Popup::Fill), web("Tô chuyển màu", "blend", TEAL)]),
+    OUTLINE,
+    EFFECTS,
+    ARRANGE,
+    TURN,
+    PLACE,
+];
+const ON_IMAGE: &[Group] = &[group("Điều chỉnh", &[web("Độ sáng, màu sắc", "sliders-horizontal", AMBER), web("Cắt hình", "crop", GREEN), web("Đổi hình", "replace", VIOLET)]), OUTLINE, EFFECTS, ARRANGE, TURN, PLACE];
+const ON_TABLE: &[Group] = &[group("Kiểu bảng", &[web("Kiểu bảng", "table-properties", GREEN)]), group("Hàng & Cột", &[web("Sửa hàng và cột", "rows-3", BLUE)]), ARRANGE, PLACE];
+
+pub(crate) const CONTEXTS: [(&str, &[Group]); 3] = [("Định dạng Hình dạng", ON_SHAPE), ("Định dạng Hình ảnh", ON_IMAGE), ("Thiết kế Bảng", ON_TABLE)];

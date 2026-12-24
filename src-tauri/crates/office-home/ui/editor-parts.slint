@@ -57,6 +57,7 @@ export component IconButton inherits Rectangle {
     in property <color> tint: #374151;
     in property <bool> enabled: true;
     in property <bool> dark;
+    out property <bool> hovered: touch.has-hover;
     callback clicked;
     width: size;
     height: size;
@@ -228,5 +229,30 @@ export component Scroller inherits Rectangle {
         background: step.has-hover ? #dfe3ea : #f1f3f7;
         Icon { size: 10px; tint: #5b6473; source: root.upright ? (end == 0 ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg")) : (end == 0 ? @image-url("icons/chevron-left.svg") : @image-url("icons/chevron-right.svg")); }
         step := TouchArea { clicked => { root.stepped(root.upright ? 0px : end == 0 ? 60px : -60px, root.upright ? (end == 0 ? 60px : -60px) : 0px); } }
+    }
+}
+
+export component Typist inherits Rectangle {
+    in property <string> name;
+    in property <length> size: 14px;
+    callback key(string, bool, bool, bool) -> bool;
+    callback typed(string);
+    public function take() { input.focus(); }
+    width: 1px;
+    height: 1px;
+    input := TextInput {
+        width: 600px;
+        height: max(root.size * 1.4, self.preferred-height);
+        single-line: false;
+        wrap: no-wrap;
+        font-size: root.size;
+        text-cursor-width: 0px;
+        color: #0f172a;
+        accessible-role: text-input;
+        accessible-label: root.name;
+        key-pressed(event) => { return root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt) ? accept : reject; }
+        edited => {
+            if (self.text != "") { root.typed(self.text); self.text = ""; }
+        }
     }
 }
