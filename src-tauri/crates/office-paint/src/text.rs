@@ -1,8 +1,12 @@
 use crate::glyphs::GlyphCache;
 use crate::surface::{Color, Surface};
 use parley::{Alignment, AlignmentOptions, BoundingBox, Cursor, FontContext, FontFamily, FontStyle, FontWeight, GlyphRun, Layout, LayoutContext, LineHeight, OverflowWrap, PositionedLayoutItem, Selection, StyleProperty, TextWrapMode};
+use parley::fontique::Blob;
+use parley::FontWidth;
 use std::borrow::Cow;
 use std::ops::Range;
+
+pub type FontBlob = Blob<u8>;
 
 const DEFAULT_FAMILY: &str = "Arial, Helvetica, Liberation Sans, sans-serif";
 
@@ -85,6 +89,15 @@ impl Default for Fonts {
 impl Fonts {
     pub fn new() -> Self {
         Self { fonts: FontContext::new(), layouts: LayoutContext::new(), glyphs: GlyphCache::default() }
+    }
+
+    pub fn file_of(&mut self, family: &str, bold: bool, italic: bool) -> Option<(FontBlob, u32)> {
+        let family = self.fonts.collection.family_by_name(family)?;
+        let style = if italic { FontStyle::Italic } else { FontStyle::Normal };
+        let weight = if bold { FontWeight::BOLD } else { FontWeight::NORMAL };
+        let font = family.match_font(FontWidth::NORMAL, style, weight, false)?;
+        let data = font.load(Some(&mut self.fonts.source_cache))?;
+        Some((data, font.index()))
     }
 
     pub fn layout(&mut self, text: &str, base: &TextStyle, spans: &[Span], options: TextOptions, scale: f32) -> TextBlock {
