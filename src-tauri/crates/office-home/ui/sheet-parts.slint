@@ -1,0 +1,184 @@
+import { Theme, Label, Icon, Press } from "parts.slint";
+import { Words } from "state.slint";
+import { Sheets, Act, Popup, ItemKind, RibbonItem, RibbonGroup, PopupRow } from "sheet-state.slint";
+
+export global Ink {
+    out property <color> green: #107c41;
+    out property <color> text: #1f2937;
+    out property <color> soft: #64748b;
+    out property <color> line: #dce1e8;
+    out property <color> hover: #e8ecf2;
+    out property <color> on: #d3ecdd;
+}
+
+export component Tap inherits Press {
+    in property <string> hint: self.label;
+    changed has-hover => {
+        if (self.has-hover) {
+            Sheets.tip = root.hint;
+            Sheets.tip-x = root.absolute-position.x;
+            Sheets.tip-y = root.absolute-position.y + root.height + 6px;
+        } else if (Sheets.tip == root.hint) {
+            Sheets.tip = "";
+        }
+    }
+}
+
+export component PlainButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> filled;
+    in property <bool> compact;
+    callback clicked;
+    width: content.preferred-width + (compact ? 14px : 22px);
+    height: 32px;
+    border-radius: 7px;
+    border-width: filled ? 0px : 1px;
+    border-color: #d5dae3;
+    background: filled ? (touch.has-hover ? #0c6535 : Ink.green) : touch.has-hover ? #f3f5f9 : white;
+    content := HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        if root.icon.width > 0: VerticalLayout { alignment: center; Icon { size: 14px; tint: root.filled ? white : #374151; source: root.icon; } }
+        if root.label != "": Label { text: root.label; font-size: 13px; font-weight: 500; color: root.filled ? white : #374151; overflow: clip; }
+    }
+    touch := Press { label: root.label; clicked => { root.clicked(); } }
+}
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <length> size: 32px;
+    in property <length> icon-size: 16px;
+    in property <color> tint: #374151;
+    in property <bool> enabled: true;
+    callback clicked;
+    width: size;
+    height: size;
+    border-radius: 6px;
+    background: touch.has-hover && enabled ? Ink.hover : transparent;
+    opacity: enabled ? 1 : 0.35;
+    Icon { size: root.icon-size; tint: root.tint; source: root.icon; }
+    touch := Tap { label: root.label; enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+export component Tool inherits Rectangle {
+    in property <RibbonItem> item;
+    private property <bool> on: Sheets.is-on(item.act);
+    private property <bool> large: item.kind == ItemKind.large || item.kind == ItemKind.sum;
+    width: item.width > 0px ? item.width : large ? max(44px, name.preferred-width + 10px) : item.kind == ItemKind.small ? 24px : 27px + name.preferred-width;
+    height: large ? 64px : item.kind == ItemKind.small ? 24px : 25px;
+    border-radius: large ? 4px : 3px;
+    border-width: item.kind == ItemKind.choice ? 1px : 0px;
+    border-color: #cbd5e1;
+    background: on ? Ink.on : touch.has-hover ? Ink.hover : item.kind == ItemKind.choice ? white : transparent;
+    if root.item.kind != ItemKind.choice && root.item.icon.width > 0: Icon {
+        x: root.large ? (root.width - self.width) / 2 : root.item.kind == ItemKind.small ? (root.width - self.width) / 2 : 6px;
+        y: root.large ? 12px : (root.height - self.height) / 2;
+        size: root.large ? 20px : 13px;
+        tint: root.item.tint;
+        source: root.item.icon;
+    }
+    if root.large && root.item.icon.width == 0: Label { x: (root.width - self.width) / 2; y: 8px; height: 26px; text: "∑"; color: root.item.tint; font-size: 20px; font-weight: 800; overflow: clip; }
+    if root.item.kind == ItemKind.small && root.item.icon.width == 0: Label { text: root.item.label; font-size: 10.5px; font-weight: 700; color: Ink.text; horizontal-alignment: center; overflow: clip; }
+    name := Label {
+        visible: root.item.kind != ItemKind.small;
+        x: root.large ? 0px : root.item.kind == ItemKind.choice ? 7px : root.item.icon.width > 0 ? 23px : 8px;
+        y: root.large ? 38px : 0px;
+        width: root.large ? root.width : root.item.kind == ItemKind.choice ? root.width - 24px : self.preferred-width;
+        height: root.large ? 18px : root.height;
+        text: root.item.kind == ItemKind.choice ? Sheets.chosen(root.item.popup) : root.item.label;
+        font-size: root.item.kind == ItemKind.choice ? 11.5px : 11px;
+        color: Ink.text;
+        horizontal-alignment: root.large ? center : left;
+        overflow: root.item.kind == ItemKind.choice ? elide : clip;
+    }
+    if root.item.kind == ItemKind.choice: Icon { x: root.width - 16px; size: 10px; tint: Ink.soft; source: @image-url("icons/chevron-down.svg"); }
+    touch := Tap {
+        label: root.item.hint != "" ? root.item.hint : root.item.label;
+        hint: root.item.hint;
+        clicked => {
+            if (root.item.popup != Popup.none) {
+                Sheets.show-popup(root.item.popup, self.absolute-position.x, self.absolute-position.y + root.height + 4px);
+            } else {
+                Sheets.act(root.item.act, root.item.value);
+            }
+        }
+    }
+}
+
+component ToolRow inherits HorizontalLayout {
+    in property <[RibbonItem]> items;
+    height: 26px;
+    spacing: 2px;
+    alignment: start;
+    for item in root.items: VerticalLayout { alignment: center; Tool { item: item; } }
+}
+
+export component ToolGroup inherits Rectangle {
+    in property <RibbonGroup> group;
+    width: max(body.preferred-width, title.preferred-width) + 14px;
+    height: 90px;
+    body := HorizontalLayout {
+        x: 7px;
+        y: 4px;
+        height: 66px;
+        spacing: 2px;
+        for item in root.group.large: Tool { item: item; }
+        if root.group.upper.length > 0: VerticalLayout {
+            alignment: center;
+            spacing: 5px;
+            ToolRow { items: root.group.upper; }
+            ToolRow { items: root.group.lower; }
+        }
+        for item in root.group.after: Tool { item: item; }
+    }
+    title := Label { x: 0px; y: 72px; width: root.width; height: 14px; text: root.group.title; font-size: 10px; font-weight: 500; color: Ink.soft; horizontal-alignment: center; overflow: clip; }
+    Rectangle { x: root.width - 1px; y: 6px; width: 1px; height: root.height - 12px; background: #e2e8f0; }
+}
+
+export component PopupLine inherits Rectangle {
+    in property <PopupRow> line;
+    out property <length> wanted: line.title ? 20px : line.line ? 9px : 30px;
+    height: wanted;
+    if root.line.title: Label { x: 8px; width: root.width - 16px; text: root.line.label; font-size: 10.5px; font-weight: 700; color: Ink.soft; }
+    if root.line.line: Rectangle { x: 4px; y: 4px; width: root.width - 8px; height: 1px; background: #e2e8f0; }
+    if !root.line.title && !root.line.line: Rectangle {
+        border-radius: 5px;
+        background: root.line.back.alpha > 0 ? root.line.back : touch.has-hover ? #eef2f7 : transparent;
+        border-width: root.line.back.alpha > 0 && touch.has-hover ? 1px : 0px;
+        border-color: Ink.green;
+        Label { x: 8px; width: root.width - 36px; text: root.line.label; font-size: 12.5px; font-weight: root.line.strong ? 700 : 400; color: root.line.ink.alpha > 0 ? root.line.ink : Ink.text; }
+        if root.line.on: Icon { x: root.width - 24px; size: 13px; tint: Ink.green; source: @image-url("icons/check.svg"); }
+        touch := Press { label: root.line.label; clicked => { Sheets.popup = Popup.none; Sheets.act(root.line.act, root.line.value); } }
+    }
+}
+
+export component Field inherits Rectangle {
+    in property <string> label;
+    in-out property <string> text <=> input.text;
+    callback accepted;
+    callback cancelled;
+    public function start() { input.focus(); input.select-all(); }
+    height: 34px;
+    border-radius: 6px;
+    border-width: input.has-focus ? 1.5px : 1px;
+    border-color: input.has-focus ? Ink.green : #cbd5e1;
+    background: white;
+    clip: true;
+    if input.text == "": Label { x: 10px; text: root.label; font-size: 13px; color: #94a3b8; }
+    input := TextInput {
+        x: 10px;
+        width: root.width - 20px;
+        font-size: 13px;
+        color: Ink.text;
+        vertical-alignment: center;
+        accessible-role: text-input;
+        accessible-label: root.label;
+        accepted => { root.accepted(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { root.cancelled(); return accept; }
+            return reject;
+        }
+    }
+}

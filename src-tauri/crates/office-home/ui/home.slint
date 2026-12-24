@@ -2,9 +2,12 @@ import { Theme, FileRow, Label, Icon, Press, NavItem, AppCard, TableRow, FileCar
 
 import { Shell, Dialog, Words, SyncMode, DraftRow, ToastRow } from "state.slint";
 import { Dialogs } from "dialogs.slint";
+import { Sheets } from "sheet-state.slint";
+import { SheetScreen, DocumentStrip } from "sheet.slint";
 import { SyncButton, AccountButton, SyncMenu, AccountMenu, Toasts, DropCard } from "overlays.slint";
 
 export { Theme, Shell, Dialog, Words, SyncMode, DraftRow, ToastRow }
+export * from "sheet-state.slint";
 
 export enum OpenMenu { none, create, filter, row, sync, account }
 
@@ -105,7 +108,12 @@ export component Home inherits Window {
 
     changed scroll => { flick.content-y = -root.scroll; }
 
+    private property <length> strip: Sheets.documents.length > 0 ? 38px : 0px;
+    if root.strip > 0px && !Sheets.open: DocumentStrip { y: 0px; home: true; }
     keys := FocusScope {
+        visible: !Sheets.open;
+        y: root.strip;
+        height: root.height - root.strip;
         capture-key-pressed(event) => {
             if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
                 search.focus();
@@ -391,12 +399,12 @@ export component Home inherits Window {
                         hint := Label { text: root.shortcut; color: Theme.muted; font-size: 12px; font-weight: 500; }
                     }
                 }
-                sync := SyncButton { x: account.x - 33px - self.width; clicked => { root.show-menu(OpenMenu.sync, self.absolute-position.x + self.width, 60px); } }
+                sync := SyncButton { x: account.x - 33px - self.width; clicked => { root.show-menu(OpenMenu.sync, self.absolute-position.x + self.width, 60px + root.strip); } }
                 Rectangle { x: account.x - 17px; width: 1px; height: 28px; background: Theme.line; }
                 account := AccountButton {
                     x: parent.width - 48px - self.width;
                     clicked => {
-                        if (Shell.signed-in) { root.show-menu(OpenMenu.account, self.absolute-position.x + self.width, 62px); } else { Shell.dialog = Dialog.sign-in; }
+                        if (Shell.signed-in) { root.show-menu(OpenMenu.account, self.absolute-position.x + self.width, 62px + root.strip); } else { Shell.dialog = Dialog.sign-in; }
                     }
                 }
             }
@@ -514,7 +522,7 @@ export component Home inherits Window {
             }
             if root.menu == OpenMenu.filter: Menu {
                 x: root.menu-x - self.width;
-                y: root.menu-y;
+                y: root.menu-y - root.strip;
                 width: 224px;
                 height: 230px;
                 Label { height: 28px; text: "  " + Words.t("SẮP XẾP"); color: Theme.muted; font-size: 12px; font-weight: 600; letter-spacing: 0.4px; }
@@ -536,7 +544,7 @@ export component Home inherits Window {
             }
             if root.menu == OpenMenu.row: Menu {
                 x: root.menu-x - self.width;
-                y: root.menu-y;
+                y: root.menu-y - root.strip;
                 width: 224px;
                 height: root.menu-file.trashed ? 102px : 195px;
                 if root.menu-file.trashed: MenuItem {
@@ -573,12 +581,14 @@ export component Home inherits Window {
                     clicked => { root.menu = OpenMenu.none; root.trash(root.menu-file.id); }
                 }
             }
-            if root.menu == OpenMenu.sync: SyncMenu { x: root.menu-x - self.width; y: root.menu-y; done => { root.menu = OpenMenu.none; } }
-            if root.menu == OpenMenu.account: AccountMenu { x: root.menu-x - self.width; y: root.menu-y; done => { root.menu = OpenMenu.none; } }
+            if root.menu == OpenMenu.sync: SyncMenu { x: root.menu-x - self.width; y: root.menu-y - root.strip; done => { root.menu = OpenMenu.none; } }
+            if root.menu == OpenMenu.account: AccountMenu { x: root.menu-x - self.width; y: root.menu-y - root.strip; done => { root.menu = OpenMenu.none; } }
         }
 
-        Dialogs { }
-        Toasts { }
-        if Shell.dropping: DropCard { }
     }
+
+    if Sheets.open: SheetScreen { }
+    Dialogs { }
+    Toasts { }
+    if Shell.dropping: DropCard { }
 }

@@ -1,6 +1,6 @@
 import { UPDATE_EVENTS } from '../components/settings/settingsShared';
 import { accentColor } from './appChrome';
-import { getSettings, subscribeSettings } from './appSettings';
+import { getSettings, setSettings, subscribeSettings } from './appSettings';
 import { firebaseProject, initializeAuthentication } from './auth';
 import { getLanguage } from './i18n/language';
 import { relayLibraryEvents } from './nativeEvents';
@@ -11,7 +11,7 @@ import { adoptionPending, seedFirebaseSession, type WebSession } from './nativeS
 import { autoUpdateEnabled } from './settings/resetPreferences';
 import { copySourceFile, removeSourceFile } from './sourceFiles';
 
-type WebChore = { kind: 'copySource'; from: string; to: string } | { kind: 'removeSource'; id: string };
+type WebChore = { kind: 'copySource'; from: string; to: string } | { kind: 'removeSource'; id: string } | { kind: 'autoSave'; on: boolean };
 
 function hexColor(color: string): string | null {
   const pen = document.createElement('canvas').getContext('2d');
@@ -24,14 +24,15 @@ function saveHomeSettings() {
   const chosen = getSettings();
   const { homeApps, recentCount, startup } = chosen;
   const accent = chosen.theme === 'custom' ? hexColor(accentColor(chosen)) : null;
-  const settings = { accent, homeApps, recentCount, startup, language: getLanguage(), autoUpdate: autoUpdateEnabled() };
+  const settings = { accent, homeApps, recentCount, startup, language: getLanguage(), autoUpdate: autoUpdateEnabled(), autoSave: chosen.autoSave };
   callLibrary('saveHome', { settings }).catch((error: unknown) => console.error('Home settings could not be saved', error));
 }
 
 async function finishWebChores() {
   for (const [id, chore] of await callLibrary<Array<[number, WebChore]>>('webChores')) {
     if (chore.kind === 'copySource') await copySourceFile(chore.from, chore.to);
-    else await removeSourceFile(chore.id);
+    else if (chore.kind === 'removeSource') await removeSourceFile(chore.id);
+    else setSettings({ autoSave: chore.on });
     await callLibrary('finishWebChore', { id });
   }
 }

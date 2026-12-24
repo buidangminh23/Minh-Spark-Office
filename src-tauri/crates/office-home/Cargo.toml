@@ -5,8 +5,11 @@ edition = "2021"
 publish = false
 
 [dependencies]
+arboard = { version = "3", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 office-core = { path = "../office-core" }
+office-paint = { path = "../office-paint" }
+office-sheet = { path = "../office-sheet" }
 open = "5"
 png = "0.18"
 rfd = "0.18"

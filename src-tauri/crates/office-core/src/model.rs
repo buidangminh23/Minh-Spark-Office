@@ -157,6 +157,7 @@ pub struct VersionInfo {
 pub enum WebChore {
     CopySource { from: String, to: String },
     RemoveSource { id: String },
+    AutoSave { on: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

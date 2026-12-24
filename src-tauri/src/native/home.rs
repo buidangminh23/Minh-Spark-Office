@@ -2,10 +2,13 @@ use super::instance::{self, Entry, Message, Reply, Server};
 use super::{handover, launch, library, updates};
 use crate::open_files;
 use office_core::Core;
-use office_home::{remote, Options, Preferences};
+use office_home::{remote, Options, Preferences, Recovery};
 use std::error::Error;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+
+const UNSAVED_FOLDER: &str = "unsaved";
 
 fn receive(message: Message, leaving: &AtomicBool) -> Reply {
     if leaving.load(Ordering::SeqCst) {
@@ -52,6 +55,12 @@ fn launcher(core: &Core, leaving: &Arc<AtomicBool>, own: Option<Entry>) -> offic
     })
 }
 
+fn remember_auto_save(path: &Path, on: bool) -> std::io::Result<()> {
+    let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    settings["autoSave"] = on.into();
+    library::write(path, settings.to_string().as_bytes())
+}
+
 pub fn run(core: Core, server: Option<&Server>, ready: Option<String>) -> Result<(), Box<dyn Error>> {
     let folder = library::folder().ok_or("no data directory")?;
     let preferences = Preferences::read(&library::home_file(&folder));
@@ -64,12 +73,20 @@ pub fn run(core: Core, server: Option<&Server>, ready: Option<String>) -> Result
     let entry = server.map(Server::entry);
     #[cfg(target_os = "macos")]
     super::apple_events::receive_documents();
+    let recovery = Recovery::new(folder.join(UNSAVED_FOLDER));
+    let settings = library::home_file(&folder);
     updates::follow(folder, preferences.auto_update);
     let ended = office_home::run(Options {
         core: core.clone(),
         preferences,
         version: env!("CARGO_PKG_VERSION").to_owned(),
         launch: launcher(&core, &leaving, entry.clone()),
+        recovery,
+        auto_save_changed: Box::new(move |on| {
+            if let Err(error) = remember_auto_save(&settings, on) {
+                eprintln!("settings: {error}");
+            }
+        }),
         shown: Box::new(move || {
             if let Some(token) = ready {
                 handover::announce(&token, entry.as_ref());

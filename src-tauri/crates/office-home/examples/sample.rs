@@ -1,5 +1,5 @@
-use office_core::{now_ms, Core, CoreConfig, Endpoints, FirebaseConfig, Scope};
-use office_home::{run, sample, Options, Preferences};
+use office_core::{now_ms, Core, CoreConfig, Endpoints, FileKind, FileMeta, FirebaseConfig, Scope};
+use office_home::{run, sample, Options, Preferences, Recovery};
 use std::{error::Error, path::PathBuf};
 
 const NOWHERE: &str = "http://127.0.0.1:9";
@@ -14,5 +14,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             core.save_file(&Scope::Drafts, file, Some(b"{}"))?;
         }
     }
-    run(Options { core, preferences, version: "0.0.0".to_owned(), launch: Box::new(|_| Ok(())), shown: Box::new(|| {}) })
+    if let Some(path) = std::env::var_os("SAMPLE_SHEET") {
+        let content = std::fs::read(path)?;
+        let file = sample::files(now_ms()).into_iter().find(|file| file.kind == FileKind::Sheet).ok_or("no sample sheet")?;
+        core.save_file(&Scope::Drafts, FileMeta { id: "sheet-sample".to_owned(), name: "Báo giá vật tư.xlsx".to_owned(), ..file }, Some(&content))?;
+    }
+    run(Options { core, preferences, version: "0.0.0".to_owned(), launch: Box::new(|_| Ok(())), recovery: Recovery::default(), auto_save_changed: Box::new(|_| {}), shown: Box::new(|| {}) })
 }

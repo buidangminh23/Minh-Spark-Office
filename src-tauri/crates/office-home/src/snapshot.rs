@@ -1,4 +1,5 @@
-use crate::{Dialog, Home, OpenMenu, Shell, SyncMode};
+use crate::app::App;
+use crate::{Act, Dialog, Home, OpenMenu, Popup, Sheets, Shell, SyncMode};
 use slint::{ComponentHandle, Timer};
 use std::{error::Error, fs::File, io::BufWriter, time::Duration};
 
@@ -63,16 +64,64 @@ fn show_state(home: &Home) {
     home.set_scroll(number("NATIVE_HOME_SCROLL").unwrap_or(0.0));
 }
 
+fn popup(name: &str) -> Option<Popup> {
+    Some(match name {
+        "paste" => Popup::Paste,
+        "font" => Popup::Font,
+        "borders" => Popup::Borders,
+        "fill" => Popup::Fill,
+        "style" => Popup::Style,
+        "table" => Popup::Table,
+        "cells" => Popup::Cells,
+        "cell" => Popup::OnCell,
+        "tab" => Popup::OnTab,
+        _ => return None,
+    })
+}
+
+fn show_sheet(home: &Home) {
+    let Ok(request) = std::env::var("NATIVE_HOME_REQUEST") else { return };
+    App::with_current(|app| app.request(vec![request]));
+    let weak = home.as_weak();
+    Timer::single_shot(settle(), move || {
+        let Some(home) = weak.upgrade() else { return };
+        drop(home.window().take_snapshot());
+        let sheets = home.global::<Sheets>();
+        if let Some(tab) = number("NATIVE_HOME_RIBBON") {
+            sheets.invoke_show_ribbon(tab);
+        }
+        if let Ok(range) = std::env::var("NATIVE_HOME_RANGE") {
+            sheets.invoke_go_to(range.into());
+        }
+        if let Some(popup) = std::env::var("NATIVE_HOME_POPUP").ok().and_then(|name| popup(&name)) {
+            sheets.invoke_show_popup(popup, number("NATIVE_HOME_POPUP_X").unwrap_or(240.0), 214.0);
+        }
+        match std::env::var("NATIVE_HOME_SHEET").as_deref() {
+            Ok("edit") => sheets.invoke_begin_entry(),
+            Ok("find") => sheets.set_finding(true),
+            Ok("web") => sheets.invoke_act(Act::Full, "PivotTable".into()),
+            Ok("rename") => sheets.invoke_act(Act::RenameSheet, "".into()),
+            Ok("home") => sheets.invoke_act(Act::Home, "".into()),
+            _ => {}
+        }
+    });
+}
+
+fn settle() -> Duration {
+    number("NATIVE_HOME_SETTLE").map_or(SETTLE, Duration::from_millis)
+}
+
 pub fn schedule(home: &Home) {
     let Ok(path) = std::env::var(PATH) else { return };
     let weak = home.as_weak();
-    Timer::single_shot(SETTLE, move || {
+    Timer::single_shot(settle(), move || {
         if let Some(home) = weak.upgrade() {
             show_state(&home);
+            show_sheet(&home);
         }
     });
     let weak = home.as_weak();
-    Timer::single_shot(SETTLE * 2, move || {
+    Timer::single_shot(settle() * 3, move || {
         if let Some(home) = weak.upgrade() {
             if let Err(error) = save(&home, &path) {
                 eprintln!("snapshot failed: {error}");

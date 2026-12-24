@@ -112,9 +112,8 @@ impl App {
         if requests.is_empty() || self.shell().get_dialog() == Dialog::Opening {
             return;
         }
-        self.shell().set_dialog(Dialog::Opening);
-        if (self.launch)(requests).is_err() {
-            self.opening_failed();
+        if !self.takes(&requests) {
+            self.hand_over(requests);
         }
     }
 
@@ -307,6 +306,7 @@ fn follow_window(app: &Rc<App>) {
             WindowEvent::HoveredFileCancelled => app.shell().set_dropping(false),
             WindowEvent::DroppedFile(path) => app.drop_file(path.clone()),
             WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::KeyboardInput { .. } | WindowEvent::Focused(true) => app.note_input(),
+            WindowEvent::CloseRequested if !app.may_close() => return EventResult::PreventDefault,
             _ => {}
         }
         EventResult::Propagate
@@ -317,4 +317,5 @@ pub fn connect(app: &Rc<App>) {
     connect_files(app);
     connect_shell(app);
     follow_window(app);
+    crate::sheet::connect(app);
 }

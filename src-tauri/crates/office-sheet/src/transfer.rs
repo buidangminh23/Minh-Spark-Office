@@ -3,9 +3,8 @@ use crate::book::SheetId;
 use crate::cell::{Cell, Value};
 use crate::document::{Change, Document, Focus};
 use crate::error::SheetError;
-use crate::format::{is_moment, TEXT_PATTERN};
+use crate::format::is_moment;
 use crate::formula::shifted;
-use crate::input;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
@@ -112,22 +111,9 @@ impl Document {
         let table = parse_table(text);
         let width = table.iter().map(Vec::len).max().unwrap_or(1) as u32;
         let area = Area::new(row, column, (row + table.len() as u32 - 1).min(MAX_ROWS - 1), (column + width - 1).min(MAX_COLUMNS - 1));
-        let vietnamese = self.uses_vietnamese_numbers();
-        let mut changes = Vec::new();
-        for (index, line) in table.iter().enumerate() {
-            for (offset, text) in line.iter().enumerate() {
-                let (row, column) = (row + index as u32, column + offset as u32);
-                if !area.contains(row, column) {
-                    continue;
-                }
-                let old = self.sheet(sheet)?.cell(row, column).cloned();
-                let pattern = self.pattern_of(old.as_ref()).map(str::to_owned);
-                let typed = input::parse(text, vietnamese, pattern.as_deref() == Some(TEXT_PATTERN));
-                let cell = self.typed_cell(old, typed, crate::format::is_general(pattern.as_deref()));
-                changes.push(Change::Cell(sheet.clone(), row, column, Some(cell)));
-            }
-        }
-        self.apply(Focus { sheet: sheet.clone(), area }, changes)?;
+        let line = |(index, line): (usize, Vec<String>)| line.into_iter().enumerate().map(move |(offset, text)| (row + index as u32, column + offset as u32, text));
+        let texts = table.into_iter().enumerate().flat_map(line).filter(|(row, column, _)| area.contains(*row, *column)).collect();
+        self.type_all(sheet, area, texts)?;
         Ok(area)
     }
 

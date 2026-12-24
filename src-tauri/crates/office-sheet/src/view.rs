@@ -107,6 +107,7 @@ impl View {
             cache: Cache::default(),
         };
         view.refresh(document)?;
+        view.pick(document, 0, 0);
         Ok(view)
     }
 
@@ -128,7 +129,9 @@ impl View {
         self.picked = Picked::default();
         self.filling = None;
         self.scroll = (0.0, 0.0);
-        self.refresh(document)
+        self.refresh(document)?;
+        self.pick(document, 0, 0);
+        Ok(())
     }
 
     pub fn resize(&mut self, width: f32, height: f32) {

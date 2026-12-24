@@ -14,11 +14,12 @@ pub struct Preferences {
     pub language: Language,
     pub accent: Option<(u8, u8, u8)>,
     pub auto_update: bool,
+    pub auto_save: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { recent_count: DEFAULT_RECENT, home_apps: [true; APP_CARDS], language: Language::default(), accent: None, auto_update: true }
+        Self { recent_count: DEFAULT_RECENT, home_apps: [true; APP_CARDS], language: Language::default(), accent: None, auto_update: true, auto_save: false }
     }
 }
 
@@ -38,6 +39,7 @@ impl Preferences {
             language: if value["language"] == "en" { Language::English } else { Language::Vietnamese },
             accent: value["accent"].as_str().and_then(parse_color),
             auto_update: value["autoUpdate"].as_bool().unwrap_or(true),
+            auto_save: value["autoSave"].as_bool().unwrap_or(false),
         }
     }
 
@@ -53,9 +55,9 @@ mod tests {
     #[test]
     fn broken_or_partial_settings_fall_back_to_defaults() {
         assert_eq!(Preferences::parse(b"{"), Preferences::default());
-        let read = Preferences::parse(br##"{"recentCount":900,"homeApps":{"sheet":false},"language":"en","accent":"#0a0b0c","autoUpdate":false}"##);
+        let read = Preferences::parse(br##"{"recentCount":900,"homeApps":{"sheet":false},"language":"en","accent":"#0a0b0c","autoUpdate":false,"autoSave":true}"##);
         assert_eq!((read.recent_count, read.home_apps, read.language), (50, [true, false, true, true, true], Language::English));
-        assert_eq!((read.accent, read.auto_update), (Some((10, 11, 12)), false));
+        assert_eq!((read.accent, read.auto_update, read.auto_save), (Some((10, 11, 12)), false, true));
         assert_eq!(Preferences::parse(r##"{"accent":"#đỏ1"}"##.as_bytes()).accent, None);
     }
 }

@@ -55,7 +55,7 @@ mod tests {
 
     fn quoted(source: &str) -> Vec<String> {
         let screen = source.split("#[cfg(test)]").next().unwrap_or_default().replace("\\\"", "\u{1}");
-        screen.split('"').skip(1).step_by(2).map(|text| text.replace('\u{1}', "\"")).collect()
+        screen.split('"').skip(1).step_by(2).map(|text| text.replace('\u{1}', "\"").replace(r"\\", r"\")).collect()
     }
 
     fn is_vietnamese(text: &str) -> bool {
@@ -80,6 +80,24 @@ mod tests {
             include_str!("actions.rs"),
             include_str!("library.rs"),
             include_str!("messages.rs"),
+            include_str!("../ui/sheet.slint"),
+            include_str!("../ui/sheet-parts.slint"),
+            include_str!("sheet/act.rs"),
+            include_str!("sheet/ask.rs"),
+            include_str!("sheet/cells.rs"),
+            include_str!("sheet/clipboard.rs"),
+            include_str!("sheet/entry.rs"),
+            include_str!("sheet/find.rs"),
+            include_str!("sheet/grid.rs"),
+            include_str!("sheet/keys.rs"),
+            include_str!("sheet/menus.rs"),
+            include_str!("sheet/mod.rs"),
+            include_str!("sheet/pointer.rs"),
+            include_str!("sheet/recovery.rs"),
+            include_str!("sheet/ribbon.rs"),
+            include_str!("sheet/save.rs"),
+            include_str!("sheet/show.rs"),
+            include_str!("sheet/style.rs"),
         ];
         let english = Translator::new(Language::English);
         let missing: Vec<String> = sources.into_iter().flat_map(quoted).filter(|text| is_vietnamese(text) && !english.dictionary.contains_key(text)).collect();

@@ -4,6 +4,7 @@ mod drafts;
 mod library;
 mod messages;
 mod prefs;
+mod sheet;
 pub mod remote;
 pub mod sample;
 mod snapshot;
@@ -11,6 +12,7 @@ mod text;
 
 pub use app::{App, Launch};
 pub use prefs::Preferences;
+pub use sheet::Recovery;
 
 use office_core::Core;
 use slint::ComponentHandle;
@@ -26,6 +28,8 @@ pub struct Options {
     pub preferences: Preferences,
     pub version: String,
     pub launch: Launch,
+    pub recovery: Recovery,
+    pub auto_save_changed: Box<dyn Fn(bool)>,
     pub shown: Box<dyn FnOnce()>,
 }
 
@@ -38,6 +42,7 @@ fn build(options: Options, threaded: bool) -> Result<Rc<App>, slint::PlatformErr
     }
     home.global::<Shell>().set_version(options.version.into());
     let app = App::new(home, options.core, &options.preferences, options.launch, threaded);
+    app.keep_sheets(options.preferences.auto_save, options.auto_save_changed, options.recovery);
     actions::connect(&app);
     Ok(app)
 }

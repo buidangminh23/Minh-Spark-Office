@@ -39,7 +39,7 @@ pub fn offer_update(version: String, idle: Option<Duration>, starting: impl FnOn
     on_window_thread(move |app| {
         let shell = app.shell();
         shell.set_update_label(version.into());
-        if shell.get_dialog() == Dialog::None && idle.is_some_and(|idle| app.idle_for() >= idle) {
+        if shell.get_dialog() == Dialog::None && !app.has_sheets() && idle.is_some_and(|idle| app.idle_for() >= idle) {
             starting();
             app.request(vec![UPDATE_REQUEST.to_owned()]);
         }

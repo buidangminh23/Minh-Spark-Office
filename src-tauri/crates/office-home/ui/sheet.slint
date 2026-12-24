@@ -1,0 +1,595 @@
+import { Theme, Label, Icon, Press } from "parts.slint";
+import { Words } from "state.slint";
+import { Sheets, Act, Popup, SaveState, PointerStep, GridCursor, Ask, SheetTab } from "sheet-state.slint";
+import { Ink, Tap, PlainButton, IconButton, ToolGroup, PopupLine, Field } from "sheet-parts.slint";
+
+export component DocumentStrip inherits Rectangle {
+    in property <bool> home;
+    height: 38px;
+    background: #e9ebf3;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-top: 4px;
+        spacing: 4px;
+        alignment: start;
+        Rectangle {
+            width: home-text.preferred-width + 48px;
+            border-top-left-radius: 8px;
+            border-top-right-radius: 8px;
+            background: root.home ? white : home-touch.has-hover ? #dfe2ec : transparent;
+            Icon { x: 14px; size: 15px; tint: #4b5563; source: @image-url("icons/house.svg"); }
+            home-text := Label { x: 36px; text: Words.t("Trang chủ"); font-size: 12.5px; font-weight: 500; color: #4b5563; overflow: clip; }
+            home-touch := Press { label: Words.t("Trang chủ"); clicked => { Sheets.act(Act.home, ""); } }
+        }
+        for tab in Sheets.documents: Rectangle {
+            property <bool> active: tab.active && !root.home;
+            width: min(230px, name.preferred-width + 76px);
+            border-top-left-radius: 8px;
+            border-top-right-radius: 8px;
+            background: active ? white : tab-touch.has-hover ? #dfe2ec : transparent;
+            Image { x: 12px; width: 18px; height: 18px; source: Theme.logos[1]; }
+            name := Label { x: 37px; width: min(self.preferred-width, parent.width - 72px); text: tab.name; font-size: 12.5px; font-weight: active ? 600 : 500; color: active ? #111827 : #4b5563; }
+            tab-touch := Press { label: tab.name; clicked => { Sheets.act(Act.pick-tab, tab.id); } }
+            IconButton { x: parent.width - 28px; size: 20px; icon-size: 12px; tint: #6b7280; label: Words.t("Đóng"); icon: @image-url("icons/x.svg"); clicked => { Sheets.act(Act.close, tab.id); } }
+        }
+        VerticalLayout { alignment: center; IconButton { size: 26px; icon-size: 14px; label: Words.t("Tài liệu mới"); icon: @image-url("icons/plus.svg"); clicked => { Sheets.act(Act.home, ""); } } }
+    }
+}
+
+component Switch inherits Rectangle {
+    in property <bool> on;
+    callback toggled;
+    width: 32px;
+    height: 18px;
+    border-radius: 9px;
+    background: on ? Ink.green : #cbd5e1;
+    Rectangle { x: root.on ? 16px : 2px; width: 14px; height: 14px; border-radius: 7px; background: white; animate x { duration: 120ms; } }
+    Press { label: Words.t("Tự động lưu"); clicked => { root.toggled(); } }
+}
+
+component Header inherits Rectangle {
+    height: 48px;
+    background: white;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 8px;
+        VerticalLayout { alignment: center; IconButton { label: Words.t("Trang chủ"); icon: @image-url("icons/arrow-left.svg"); clicked => { Sheets.act(Act.home, ""); } } }
+        VerticalLayout { alignment: center; Image { width: 28px; height: 28px; source: Theme.logos[1]; } }
+        Rectangle {
+            width: clamp(measure.preferred-width + 18px, 120px, 380px);
+            height: 48px;
+            measure := Label { visible: false; text: Sheets.title; font-size: 14px; font-weight: 600; }
+            Rectangle { height: 30px; border-radius: 6px; border-width: title.has-focus || title-touch.has-hover ? 1px : 0px; border-color: title.has-focus ? Ink.green : #d5dae3; background: transparent; }
+            title-touch := TouchArea { mouse-cursor: text; clicked => { title.focus(); } }
+            title := TextInput {
+                x: 8px;
+                width: parent.width - 16px;
+                height: 30px;
+                text: Sheets.title;
+                font-size: 14px;
+                font-weight: 600;
+                color: #111827;
+                vertical-alignment: center;
+                accessible-role: text-input;
+                accessible-label: Words.t("Tên bảng tính");
+                accepted => { Sheets.rename(self.text); Sheets.focus-turn += 1; }
+                changed has-focus => { if (!self.has-focus) { Sheets.rename(self.text); } }
+                key-pressed(event) => {
+                    if (event.text == Key.Escape) { self.text = Sheets.title; Sheets.focus-turn += 1; return accept; }
+                    return reject;
+                }
+            }
+            shown-title := Rectangle {
+                private property <string> name: Sheets.title;
+                visible: false;
+                changed name => { title.text = self.name; }
+            }
+        }
+        VerticalLayout { alignment: center; Label { text: Words.t("Tự động lưu"); font-size: 12.5px; color: #4b5563; overflow: clip; } }
+        VerticalLayout { alignment: center; Switch { on: Sheets.auto-save; toggled => { Sheets.act(Act.auto-save, ""); } } }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                property <bool> saved: Sheets.state == SaveState.saved;
+                width: state-text.preferred-width + 20px;
+                height: 22px;
+                border-radius: 11px;
+                background: saved ? #ecfdf5 : Sheets.state == SaveState.saving ? #eff6ff : #fef2f2;
+                state-text := Label { text: saved ? Words.t("Đã lưu") : Sheets.state == SaveState.saving ? Words.t("Đang lưu") : Words.t("Chưa lưu"); font-size: 11.5px; font-weight: 600; color: saved ? #047857 : Sheets.state == SaveState.saving ? #1d4ed8 : #b91c1c; horizontal-alignment: center; overflow: clip; }
+            }
+        }
+        VerticalLayout { alignment: center; Rectangle { width: 1px; height: 22px; background: #e2e8f0; } }
+        VerticalLayout { alignment: center; HorizontalLayout {
+            spacing: 2px;
+            IconButton { label: Words.t("Lưu (Ctrl+S)"); icon: @image-url("icons/save.svg"); clicked => { Sheets.act(Act.save, ""); } }
+            IconButton { label: Words.t("Hoàn tác (Ctrl+Z)"); enabled: Sheets.can-undo; icon: @image-url("icons/undo-2.svg"); clicked => { Sheets.act(Act.undo, ""); } }
+            IconButton { label: Words.t("Làm lại (Ctrl+Y)"); enabled: Sheets.can-redo; icon: @image-url("icons/redo-2.svg"); clicked => { Sheets.act(Act.redo, ""); } }
+        } }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; HorizontalLayout {
+            spacing: 6px;
+            PlainButton { label: Words.t("Lịch sử"); icon: @image-url("icons/history.svg"); clicked => { Sheets.act(Act.full, self.label); } }
+            PlainButton { label: Words.t("Hàm (fx)"); icon: @image-url("icons/code-xml.svg"); clicked => { Sheets.act(Act.full, self.label); } }
+            PlainButton { label: Words.t("Biểu đồ"); icon: @image-url("icons/chart-column.svg"); clicked => { Sheets.act(Act.full, self.label); } }
+            PlainButton { label: Words.t("Lưu"); icon: @image-url("icons/save.svg"); clicked => { Sheets.act(Act.save, ""); } }
+            PlainButton { label: Words.t("Xuất .xlsx"); filled: true; icon: @image-url("icons/download.svg"); clicked => { Sheets.act(Act.full, self.label); } }
+            PlainButton { label: "CSV"; icon: @image-url("icons/file-text.svg"); clicked => { Sheets.act(Act.export-csv, ""); } }
+            PlainButton { label: Words.t("In / PDF"); icon: @image-url("icons/printer.svg"); clicked => { Sheets.act(Act.full, self.label); } }
+        } }
+    }
+}
+
+component RibbonBar inherits Rectangle {
+    height: 34px;
+    background: #f1f3f7;
+    HorizontalLayout {
+        padding-left: 8px;
+        alignment: start;
+        for name[i] in ["File", "Home", "Insert", "Draw", "Page Layout", "Formulas", "Data", "Review", "View", "Automate", "Help"]: Rectangle {
+            property <bool> active: Sheets.ribbon == i;
+            width: tab-text.preferred-width + 24px;
+            background: active ? white : tab-touch.has-hover ? #e6e9ef : transparent;
+            tab-text := Label { text: name; font-size: 12.5px; font-weight: active ? 600 : 500; color: active ? Ink.green : #374151; overflow: clip; }
+            if active: Rectangle { y: parent.height - 2.5px; height: 2.5px; background: Ink.green; }
+            tab-touch := Press { label: name; clicked => { Sheets.show-ribbon(i); } }
+        }
+    }
+    HorizontalLayout {
+        padding-right: 12px;
+        spacing: 8px;
+        alignment: end;
+        VerticalLayout { alignment: center; PlainButton { height: 26px; compact: true; label: Words.t("Bình luận"); icon: @image-url("icons/message-square.svg"); clicked => { Sheets.act(Act.full, self.label); } } }
+        VerticalLayout { alignment: center; PlainButton { height: 26px; compact: true; filled: true; label: Words.t("Chia sẻ"); icon: @image-url("icons/share-2.svg"); clicked => { Sheets.act(Act.full, self.label); } } }
+    }
+    Rectangle { y: root.height - 1px; height: 1px; background: Ink.line; }
+}
+
+component Ribbon inherits Rectangle {
+    height: 94px;
+    background: #fbfcfd;
+    clip: true;
+    private property <length> overflow: max(0px, tools.preferred-width - root.width);
+    private property <length> shift;
+    TouchArea {
+        scroll-event(event) => {
+            root.shift = clamp(root.shift - event.delta-y - event.delta-x, 0px, root.overflow);
+            return accept;
+        }
+        tools := HorizontalLayout {
+            x: -min(root.shift, root.overflow);
+            y: 2px;
+            alignment: start;
+            width: max(self.preferred-width, root.width);
+            for group in Sheets.groups: ToolGroup { group: group; }
+        }
+    }
+    if root.shift < root.overflow: Rectangle { x: root.width - 26px; width: 26px; background: #fbfcfd; IconButton { size: 24px; icon-size: 14px; label: Words.t("Xem thêm"); icon: @image-url("icons/chevron-right.svg"); clicked => { root.shift = min(root.shift + 240px, root.overflow); } } }
+    if root.shift > 0px && root.overflow > 0px: Rectangle { x: 0px; width: 26px; background: #fbfcfd; IconButton { size: 24px; icon-size: 14px; label: Words.t("Quay lại"); icon: @image-url("icons/chevron-left.svg"); clicked => { root.shift = max(root.shift - 240px, 0px); } } }
+    Rectangle { y: root.height - 1px; height: 1px; background: Ink.line; }
+}
+
+component Scroller inherits Rectangle {
+    in property <bool> upright;
+    in property <float> at;
+    in property <float> page;
+    callback moved(float);
+    private property <length> track: (upright ? root.height : root.width) - 28px;
+    private property <length> thumb: max(28px, track * page);
+    private property <length> offset: 14px + (track - thumb) * at;
+    background: #f1f3f7;
+    function place(position: length) { root.moved(track > thumb ? clamp((position - 14px) / (track - thumb), 0, 1) : 0); }
+    slide := TouchArea {
+        private property <length> grip;
+        private property <length> pointer: root.upright ? self.mouse-y : self.mouse-x;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.grip = pointer >= root.offset && pointer <= root.offset + root.thumb ? pointer - root.offset : root.thumb / 2;
+                root.place(pointer - self.grip);
+            }
+        }
+        moved => { root.place(pointer - self.grip); }
+    }
+    Rectangle {
+        x: root.upright ? 3px : root.offset;
+        y: root.upright ? root.offset : 3px;
+        width: root.upright ? root.width - 6px : root.thumb;
+        height: root.upright ? root.thumb : root.height - 6px;
+        border-radius: 4px;
+        background: slide.has-hover ? #8a94a6 : #aab2c0;
+    }
+    for end in 2: Rectangle {
+        x: root.upright || end == 0 ? 0px : root.width - 14px;
+        y: !root.upright || end == 0 ? 0px : root.height - 14px;
+        width: 14px;
+        height: 14px;
+        background: step.has-hover ? #dfe3ea : #f1f3f7;
+        Icon { size: 10px; tint: #5b6473; source: root.upright ? (end == 0 ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg")) : (end == 0 ? @image-url("icons/chevron-left.svg") : @image-url("icons/chevron-right.svg")); }
+        step := TouchArea { clicked => { Sheets.wheel(root.upright ? 0px : end == 0 ? 60px : -60px, root.upright ? (end == 0 ? 60px : -60px) : 0px, false); } }
+    }
+}
+
+component SheetBar inherits Rectangle {
+    height: 32px;
+    background: #f6f8fa;
+    Rectangle { y: 0px; height: 1px; background: Ink.line; }
+    HorizontalLayout {
+        padding-left: 6px;
+        spacing: 2px;
+        alignment: start;
+        VerticalLayout { alignment: center; IconButton { size: 26px; icon-size: 15px; label: Words.t("Thêm Trang tính (Sheet) mới"); icon: @image-url("icons/plus.svg"); clicked => { Sheets.act(Act.add-sheet, ""); } } }
+        VerticalLayout { alignment: center; IconButton { size: 26px; icon-size: 15px; label: Words.t("Mọi trang tính"); icon: @image-url("icons/list.svg"); clicked => { Sheets.show-popup(Popup.sheets, self.absolute-position.x, self.absolute-position.y); } } }
+        for tab in Sheets.tabs: Rectangle {
+            width: tab-text.preferred-width + 28px;
+            background: tab.active ? white : tab-touch.has-hover ? #e8ecf2 : transparent;
+            tab-text := Label { text: tab.name; font-size: 12.5px; font-weight: tab.active ? 700 : 400; color: tab.active ? Ink.green : #374151; overflow: clip; horizontal-alignment: center; }
+            Rectangle { y: parent.height - 3px; height: 3px; background: tab.color.alpha > 0 ? tab.color : tab.active ? Ink.green : transparent; }
+            tab-touch := Press {
+                label: tab.name;
+                clicked => { Sheets.act(Act.pick-sheet, tab.id); }
+                double-clicked => { Sheets.act(Act.rename-sheet, tab.id); }
+                pointer-event(event) => {
+                    if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                        Sheets.act(Act.pick-sheet, tab.id);
+                        Sheets.show-popup(Popup.on-tab, self.absolute-position.x, self.absolute-position.y);
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Pill inherits Rectangle {
+    in property <string> name;
+    in property <string> value;
+    in property <color> tone: #1f2937;
+    width: name-text.preferred-width + value-text.preferred-width + 20px;
+    height: 20px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: #e2e8f0;
+    background: white;
+    name-text := Label { x: 9px; text: root.name; font-size: 11px; color: #4b5563; overflow: clip; }
+    value-text := Label { x: 11px + name-text.preferred-width; text: root.value; font-size: 11px; font-weight: 700; color: root.tone; overflow: clip; }
+}
+
+component StatusBar inherits Rectangle {
+    height: 28px;
+    background: #f6f8fa;
+    Rectangle { y: 0px; height: 1px; background: Ink.line; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        VerticalLayout { alignment: center; Rectangle {
+            width: place.preferred-width + 20px;
+            height: 20px;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #a7f3d0;
+            background: #ecfdf5;
+            place := Label { text: Sheets.sheet-name + " · " + Sheets.range; font-size: 11px; font-weight: 700; color: #065f46; horizontal-alignment: center; overflow: clip; }
+        } }
+        if Sheets.tools.frozen: VerticalLayout { alignment: center; Pill { name: Words.t("Cố định khung"); } }
+        Rectangle { horizontal-stretch: 1; }
+        if Sheets.stats.count != "": VerticalLayout { alignment: center; Pill { name: Words.t("Đếm:"); value: Sheets.stats.count; } }
+        if Sheets.stats.sum != "": VerticalLayout { alignment: center; Pill { name: Words.t("Tổng:"); value: Sheets.stats.sum; tone: Ink.green; } }
+        if Sheets.stats.sum != "": VerticalLayout { alignment: center; Pill { name: Words.t("TB:"); value: Sheets.stats.average; } }
+        if Sheets.stats.range != "": VerticalLayout { alignment: center; Pill { name: "Min..Max:"; value: Sheets.stats.range; } }
+        VerticalLayout { alignment: center; HorizontalLayout {
+            spacing: 3px;
+            IconButton { size: 22px; icon-size: 13px; label: Words.t("Thu nhỏ"); icon: @image-url("icons/zoom-out.svg"); clicked => { Sheets.act(Act.zoom-out, ""); } }
+            Rectangle {
+                width: 50px;
+                height: 22px;
+                border-radius: 11px;
+                background: zoom-touch.has-hover ? Ink.hover : transparent;
+                Label { text: Sheets.zoom + "%"; font-size: 11px; font-weight: 600; horizontal-alignment: center; }
+                zoom-touch := Press { label: Words.t("Đặt lại 100%"); clicked => { Sheets.act(Act.zoom-reset, ""); } }
+            }
+            IconButton { size: 22px; icon-size: 13px; label: Words.t("Phóng to"); icon: @image-url("icons/zoom-in.svg"); clicked => { Sheets.act(Act.zoom-in, ""); } }
+        } }
+    }
+}
+
+component PopupCard inherits Rectangle {
+    private property <int> per-line: 10;
+    private property <length> swatch-height: Sheets.swatches.length > 0 ? ceil(Sheets.swatches.length / per-line) * 24px + 28px : 0px;
+    private property <length> lines-height: min(lines.preferred-height, 460px);
+    width: 262px;
+    height: 12px + swatch-height + lines-height;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: #cbd5e1;
+    background: white;
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: #0f172a2e;
+    TouchArea { }
+    if Sheets.swatches.length > 0: Rectangle {
+        x: 6px;
+        y: 6px;
+        width: root.width - 12px;
+        height: root.swatch-height;
+        Label { x: 6px; y: 2px; height: 18px; text: Sheets.popup-title; font-size: 10.5px; font-weight: 700; color: Ink.soft; }
+        for swatch[i] in Sheets.swatches: Rectangle {
+            x: 5px + mod(i, root.per-line) * 24px;
+            y: 24px + floor(i / root.per-line) * 24px;
+            width: 20px;
+            height: 20px;
+            border-radius: 4px;
+            border-width: pick.has-hover ? 2px : 1px;
+            border-color: pick.has-hover ? Ink.green : #cbd5e1;
+            background: swatch.color;
+            pick := Press { label: swatch.value; clicked => { Sheets.popup = Popup.none; Sheets.act(Sheets.swatch-act, swatch.value); } }
+        }
+    }
+    Flickable {
+        x: 6px;
+        y: 6px + root.swatch-height;
+        width: root.width - 12px;
+        height: root.lines-height;
+        interactive: false;
+        content-height: lines.preferred-height;
+        lines := VerticalLayout {
+            alignment: start;
+            for row in Sheets.rows: PopupLine { line: row; }
+        }
+    }
+}
+
+component FindCard inherits Rectangle {
+    width: 380px;
+    height: 128px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: #cbd5e1;
+    background: white;
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: #0f172a2e;
+    init => { what.start(); }
+    TouchArea { }
+    function done() { Sheets.finding = false; Sheets.focus-turn += 1; }
+    what := Field { x: 12px; y: 12px; width: root.width - 24px - 102px; label: Words.t("Tìm trong trang tính"); text <=> Sheets.find-text; accepted => { Sheets.find-next(false); } cancelled => { root.done(); } }
+    IconButton { x: root.width - 108px; y: 13px; label: Words.t("Kết quả trước"); icon: @image-url("icons/chevron-up.svg"); clicked => { Sheets.find-next(true); } }
+    IconButton { x: root.width - 76px; y: 13px; label: Words.t("Kết quả sau"); icon: @image-url("icons/chevron-down.svg"); clicked => { Sheets.find-next(false); } }
+    IconButton { x: root.width - 44px; y: 13px; label: Words.t("Đóng"); icon: @image-url("icons/x.svg"); clicked => { root.done(); } }
+    Field { x: 12px; y: 54px; width: root.width - 24px - 178px; label: Words.t("Thay bằng"); text <=> Sheets.replace-text; accepted => { Sheets.replace(false); } cancelled => { root.done(); } }
+    HorizontalLayout {
+        x: root.width - 184px;
+        y: 55px;
+        width: 172px;
+        height: 32px;
+        alignment: end;
+        spacing: 6px;
+        PlainButton { compact: true; label: Words.t("Thay"); clicked => { Sheets.replace(false); } }
+        PlainButton { compact: true; label: Words.t("Thay tất cả"); clicked => { Sheets.replace(true); } }
+    }
+    Label { x: 14px; y: 98px; height: 20px; text: Sheets.found; font-size: 12px; color: Ink.soft; }
+}
+
+component AskCard inherits Rectangle {
+    background: #0f172a59;
+    private property <bool> typed: Sheets.ask != Ask.leave && Sheets.ask != Ask.recover && Sheets.ask != Ask.web;
+    TouchArea { }
+    Rectangle {
+        width: 420px;
+        height: content.preferred-height;
+        border-radius: 12px;
+        background: white;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-color: #0f172a40;
+        FocusScope {
+            init => { if (!root.typed) { self.focus(); } }
+            key-pressed(event) => {
+                if (event.text == Key.Escape) { Sheets.cancel-ask(); return accept; }
+                if (event.text == Key.Return) { Sheets.answer(true); return accept; }
+                return reject;
+            }
+            content := VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+                Label { text: Sheets.ask-title; font-size: 17px; font-weight: 700; wrap: word-wrap; overflow: clip; }
+                if Sheets.ask-text != "": Label { text: Sheets.ask-text; font-size: 13.5px; color: Ink.soft; wrap: word-wrap; overflow: clip; }
+                if root.typed: field := Field {
+                    init => { self.start(); }
+                    label: Sheets.ask-title;
+                    text <=> Sheets.ask-value;
+                    accepted => { Sheets.answer(true); }
+                    cancelled => { Sheets.cancel-ask(); }
+                }
+                if Sheets.ask-error != "": Label { text: Sheets.ask-error; font-size: 12.5px; color: #b91c1c; wrap: word-wrap; overflow: clip; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    PlainButton { label: Words.t("Huỷ"); clicked => { Sheets.cancel-ask(); } }
+                    if Sheets.ask == Ask.leave || Sheets.ask == Ask.recover: PlainButton { label: Sheets.ask == Ask.leave ? Words.t("Không lưu") : Words.t("Bỏ thay đổi"); clicked => { Sheets.answer(false); } }
+                    PlainButton { filled: true; label: Sheets.ask == Ask.leave ? Words.t("Lưu") : Sheets.ask == Ask.recover ? Words.t("Mở thay đổi chưa lưu") : Sheets.ask == Ask.web ? Words.t("Mở bản đầy đủ") : Words.t("Áp dụng"); clicked => { Sheets.answer(true); } }
+                }
+            }
+        }
+    }
+}
+
+export component SheetScreen inherits Rectangle {
+    background: white;
+    private property <length> grid-top: 214px + (Sheets.formula-bar ? 32px : 0px);
+    private property <length> grid-bottom: 32px + (Sheets.status-bar ? 28px : 0px);
+    private property <int> focus-turn: Sheets.focus-turn;
+    private property <int> caret-turn: Sheets.caret-turn;
+    private property <string> tip: Sheets.tip;
+    private property <bool> tip-ready;
+    private property <bool> in-cells: cell.has-focus || bar.has-focus;
+    changed focus-turn => { cell.focus(); }
+    changed caret-turn => {
+        if (bar.has-focus) { bar.set-selection-offsets(Sheets.caret-at, Sheets.caret-at); } else { cell.set-selection-offsets(Sheets.caret-at, Sheets.caret-at); }
+    }
+    changed tip => { root.tip-ready = false; }
+    init => { cell.focus(); }
+    Timer { interval: 500ms; running: root.tip != "" && !root.tip-ready; triggered => { root.tip-ready = true; } }
+    TouchArea { }
+
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.text == Key.Escape && Sheets.popup != Popup.none) { Sheets.popup = Popup.none; return accept; }
+            if (Sheets.ask != Ask.none || (!root.in-cells && !event.modifiers.control)) { return reject; }
+            if (!root.in-cells && event.text != "s" && event.text != "f") { return reject; }
+            return Sheets.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, bar.has-focus ? bar.cursor-position-byte-offset : cell.cursor-position-byte-offset) ? accept : reject;
+        }
+
+        DocumentStrip { y: 0px; }
+        Header { y: 38px; }
+        RibbonBar { y: 86px; }
+        Ribbon { y: 120px; }
+        if Sheets.formula-bar: Rectangle { y: 214px; height: 32px; background: white; Rectangle { y: 31px; height: 1px; background: Ink.line; } }
+        Rectangle {
+            visible: Sheets.formula-bar;
+            y: 214px;
+            height: 31px;
+            Rectangle {
+                x: 6px;
+                width: 98px;
+                height: 24px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: name.has-focus ? Ink.green : #cbd5e1;
+                background: white;
+                name := TextInput {
+                    x: 6px;
+                    width: 86px;
+                    text: Sheets.address;
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: Ink.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: text-input;
+                    accessible-label: Words.t("Địa chỉ ô");
+                    accepted => { Sheets.go-to(self.text); Sheets.focus-turn += 1; }
+                    changed has-focus => { if (self.has-focus) { self.select-all(); } else { self.text = Sheets.address; } }
+                }
+                Rectangle { private property <string> address: Sheets.address; visible: false; changed address => { name.text = self.address; } }
+            }
+            HorizontalLayout {
+                x: 110px;
+                width: 88px;
+                spacing: 2px;
+                VerticalLayout { alignment: center; IconButton { size: 26px; icon-size: 14px; enabled: Sheets.editing; tint: #b91c1c; label: Words.t("Huỷ (Esc)"); icon: @image-url("icons/x.svg"); clicked => { Sheets.cancel-entry(); } } }
+                VerticalLayout { alignment: center; IconButton { size: 26px; icon-size: 14px; enabled: Sheets.editing; tint: Ink.green; label: Words.t("Xác nhận (Enter)"); icon: @image-url("icons/check.svg"); clicked => { Sheets.commit-entry(); } } }
+                VerticalLayout { alignment: center; Rectangle { width: 28px; height: 24px; border-radius: 4px; background: fx.has-hover ? Ink.hover : transparent; Label { text: "fx"; font-size: 13px; font-weight: 700; font-italic: true; color: Ink.green; horizontal-alignment: center; } fx := Tap { label: Words.t("Chèn hàm"); clicked => { Sheets.show-popup(Popup.total, self.absolute-position.x, self.absolute-position.y + 28px); } } } }
+            }
+            Rectangle {
+                x: 202px;
+                width: parent.width - 210px;
+                height: 24px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: bar.has-focus ? Ink.green : #e2e8f0;
+                background: white;
+                clip: true;
+                if Sheets.entry == "" && !bar.has-focus: Label { x: 8px; text: Words.t("Nhập giá trị hoặc công thức bắt đầu bằng dấu = (VD: =SUM(F4:F9))"); font-size: 12.5px; color: #9ca3af; }
+                bar := TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text <=> Sheets.entry;
+                    font-size: 13px;
+                    color: Ink.text;
+                    vertical-alignment: center;
+                    accessible-role: text-input;
+                    accessible-label: Words.t("Thanh công thức");
+                    changed has-focus => { if (self.has-focus) { Sheets.begin-entry(); } }
+                    edited => { Sheets.typed = self.text; Sheets.edited(); }
+                }
+            }
+        }
+
+        area := Rectangle {
+            x: 0px;
+            y: root.grid-top;
+            width: root.width - 14px;
+            height: root.height - root.grid-top - root.grid-bottom - 14px;
+            clip: true;
+            background: white;
+            changed width => { Sheets.resized(self.width, self.height); }
+            changed height => { Sheets.resized(self.width, self.height); }
+            init => { Sheets.resized(self.width, self.height); }
+            Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Sheets.picture; image-fit: fill; }
+            pad := TouchArea {
+                mouse-cursor: Sheets.cursor == GridCursor.column ? MouseCursor.col-resize : Sheets.cursor == GridCursor.row ? MouseCursor.row-resize : Sheets.cursor == GridCursor.handle ? MouseCursor.crosshair : MouseCursor.default;
+                changed mouse-x => { if (!self.pressed) { Sheets.hover(self.mouse-x, self.mouse-y); } }
+                changed mouse-y => { if (!self.pressed) { Sheets.hover(self.mouse-x, self.mouse-y); } }
+                moved => { Sheets.pointer(PointerStep.drag, self.mouse-x, self.mouse-y, false, false, 0); }
+                double-clicked => { Sheets.pointer(PointerStep.double, self.mouse-x, self.mouse-y, false, false, 0); }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        if (!Sheets.editing) { cell.focus(); }
+                        if (event.button == PointerEventButton.right) {
+                            Sheets.popup-x = self.absolute-position.x + self.mouse-x;
+                            Sheets.popup-y = self.absolute-position.y + self.mouse-y;
+                        }
+                        Sheets.pointer(event.button == PointerEventButton.right ? PointerStep.context : PointerStep.press, self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control, bar.has-focus ? bar.cursor-position-byte-offset : cell.cursor-position-byte-offset);
+                    } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                        Sheets.pointer(PointerStep.release, self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control, 0);
+                    }
+                }
+                scroll-event(event) => { Sheets.wheel(event.delta-x, event.delta-y, event.modifiers.control); return accept; }
+            }
+            if Sheets.guide-x >= 0px: Rectangle { x: Sheets.guide-x; width: 1px; background: Ink.green; }
+            if Sheets.guide-y >= 0px: Rectangle { y: Sheets.guide-y; height: 1px; background: Ink.green; }
+            Rectangle {
+                property <bool> shown: (Sheets.editing || cell.preedit-text != "") && Sheets.spot.shown;
+                x: Sheets.spot.x;
+                y: Sheets.spot.y;
+                width: shown ? clamp(cell.preferred-width + 12px, Sheets.spot.width, max(Sheets.spot.width, area.width - Sheets.spot.x)) : Sheets.spot.width;
+                height: shown ? max(Sheets.spot.height, cell.preferred-height + 4px) : Sheets.spot.height;
+                border-width: shown ? 2px : 0px;
+                border-color: Ink.green;
+                background: shown ? white : transparent;
+                cell := TextInput {
+                    x: 4px;
+                    y: 2px;
+                    width: parent.width - 6px;
+                    height: parent.height - 4px;
+                    text <=> Sheets.typed;
+                    single-line: false;
+                    wrap: no-wrap;
+                    font-size: Sheets.spot.size;
+                    font-family: Sheets.spot.font;
+                    font-weight: Sheets.spot.bold ? 700 : 400;
+                    font-italic: Sheets.spot.italic;
+                    color: parent.shown ? #0f172a : transparent;
+                    text-cursor-width: parent.shown ? 1.5px : 0px;
+                    vertical-alignment: center;
+                    accessible-role: text-input;
+                    accessible-label: Words.t("Ô đang chọn");
+                    edited => { Sheets.entry = self.text; Sheets.edited(); }
+                }
+            }
+        }
+        Scroller { x: root.width - 14px; y: root.grid-top; width: 14px; height: area.height; upright: true; at: Sheets.scroll-y; page: Sheets.page-y; moved(at) => { Sheets.scroll-to(-1, at); } }
+        Scroller { x: 0px; y: root.grid-top + area.height; width: root.width - 14px; height: 14px; at: Sheets.scroll-x; page: Sheets.page-x; moved(at) => { Sheets.scroll-to(at, -1); } }
+        SheetBar { y: root.height - root.grid-bottom; }
+        if Sheets.status-bar: StatusBar { y: root.height - 28px; }
+
+        if Sheets.finding: FindCard { x: root.width - self.width - 28px; y: root.grid-top + 10px; }
+        if Sheets.popup != Popup.none: TouchArea {
+            pointer-event(event) => { if (event.kind == PointerEventKind.down) { Sheets.popup = Popup.none; } }
+            PopupCard {
+                x: clamp(Sheets.popup-x, 8px, parent.width - self.width - 8px);
+                y: clamp(Sheets.popup-y, 8px, parent.height - self.height - 8px);
+            }
+        }
+        if root.tip-ready && root.tip != "" && Sheets.popup == Popup.none: Rectangle {
+            x: clamp(Sheets.tip-x, 6px, root.width - self.width - 6px);
+            y: Sheets.tip-y + self.height > root.height ? root.height - self.height - 34px : Sheets.tip-y;
+            width: tip-text.preferred-width + 16px;
+            height: 24px;
+            border-radius: 5px;
+            background: #1f2937;
+            tip-text := Label { text: Sheets.tip; color: white; font-size: 11.5px; horizontal-alignment: center; overflow: clip; }
+        }
+        if Sheets.ask != Ask.none: AskCard { }
+    }
+}

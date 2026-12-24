@@ -92,6 +92,21 @@ impl Document {
         self.saved = revision;
     }
 
+    pub fn mark_unsaved(&mut self) {
+        self.saved = u64::MAX;
+    }
+
+    pub fn as_one<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T, SheetError>) -> Result<T, SheetError> {
+        let start = self.done.len();
+        let outcome = work(self)?;
+        if self.done.len() > start + 1 {
+            let steps = self.done.split_off(start);
+            let focus = steps[0].focus.clone();
+            self.done.push(Step { changes: steps.into_iter().flat_map(|step| step.changes).collect(), focus });
+        }
+        Ok(outcome)
+    }
+
     pub fn sheets(&self) -> impl Iterator<Item = &Sheet> {
         self.book.order.iter().filter_map(|id| self.book.sheets.get(id))
     }
@@ -268,12 +283,20 @@ impl Document {
     }
 
     pub fn type_text(&mut self, sheet: &SheetId, row: u32, column: u32, text: &str) -> Result<(), SheetError> {
-        let old = self.book.sheet(sheet)?.cell(row, column).cloned();
-        let pattern = self.pattern_of(old.as_ref()).map(str::to_owned);
-        let typed = input::parse(text, self.uses_vietnamese_numbers(), pattern.as_deref() == Some(TEXT_PATTERN));
-        let cell = self.typed_cell(old, typed, format::is_general(pattern.as_deref()));
-        let focus = Focus { sheet: sheet.clone(), area: Area::cell(row, column) };
-        self.apply(focus, vec![Change::Cell(sheet.clone(), row, column, Some(cell))])
+        self.type_all(sheet, Area::cell(row, column), vec![(row, column, text.to_owned())])
+    }
+
+    pub fn type_all(&mut self, sheet: &SheetId, area: Area, texts: Vec<(u32, u32, String)>) -> Result<(), SheetError> {
+        let vietnamese = self.uses_vietnamese_numbers();
+        let mut changes = Vec::with_capacity(texts.len());
+        for (row, column, text) in texts {
+            let old = self.book.sheet(sheet)?.cell(row, column).cloned();
+            let pattern = self.pattern_of(old.as_ref()).map(str::to_owned);
+            let typed = input::parse(&text, vietnamese, pattern.as_deref() == Some(TEXT_PATTERN));
+            let cell = self.typed_cell(old, typed, format::is_general(pattern.as_deref()));
+            changes.push(Change::Cell(sheet.clone(), row, column, Some(cell)));
+        }
+        self.apply(Focus { sheet: sheet.clone(), area }, changes)
     }
 
     pub(crate) fn typed_cell(&mut self, old: Option<Cell>, typed: Typed, takes_pattern: bool) -> Cell {

@@ -33,6 +33,7 @@ pub struct App {
     pub(crate) waiting: RefCell<Vec<PathBuf>>,
     pub(crate) launch: Launch,
     pub(crate) threaded: bool,
+    pub(crate) desk: crate::sheet::Desk,
     toasts: Rc<VecModel<ToastRow>>,
     next_toast: Cell<i32>,
     loading: Cell<bool>,
@@ -73,6 +74,7 @@ impl App {
             waiting: RefCell::default(),
             launch,
             threaded,
+            desk: crate::sheet::Desk::default(),
             toasts: Rc::default(),
             next_toast: Cell::new(0),
             loading: Cell::new(false),
@@ -171,6 +173,7 @@ impl App {
         }
         self.scope.replace(scope);
         self.render();
+        self.follow_library();
     }
 
     pub fn render(&self) {

@@ -1,0 +1,203 @@
+import { Words } from "state.slint";
+export enum Act {
+    none, full, blank, home, close, pick-tab, save, undo, redo, auto-save, export-csv,
+    paste, paste-values, paste-formats, cut, copy, painter,
+    font, size, bigger, smaller, bold, italic, underline, strike, border, fill, ink,
+    top, middle, bottom, left, center, right, wrap, merge, merge-across, merge-down, unmerge,
+    number, more-decimals, fewer-decimals, style, table,
+    rows-above, rows-below, columns-left, columns-right, delete-rows, delete-columns,
+    row-height, column-width, auto-fit, hide-rows, show-rows, hide-columns, show-columns,
+    pick-sheet, add-sheet, duplicate-sheet, delete-sheet, rename-sheet, hide-sheet, show-sheet, sheet-left, sheet-right, tab-color,
+    total, fill-down, fill-right, series, sort-up, sort-down, find,
+    clear-all, clear-content, clear-formats, freeze, unfreeze,
+    gridlines, formula-bar, status-bar, full-screen, zoom-in, zoom-out, zoom-reset,
+}
+
+export enum Popup {
+    none, paste, font, size, borders, fill, ink, merge, number, style, table, insert, delete, cells, total, filling, clear, freeze,
+    sheets, tab-color, on-cell, on-row, on-column, on-tab,
+}
+
+export enum ItemKind { large, small, compact, choice, sum }
+export enum SaveState { saved, saving, unsaved }
+export enum PointerStep { press, drag, release, context, double }
+export enum GridCursor { cell, column, row, handle }
+export enum Ask { none, leave, recover, web, rename-sheet, row-height, column-width }
+
+export struct RibbonItem {
+    kind: ItemKind,
+    label: string,
+    hint: string,
+    icon: image,
+    tint: color,
+    act: Act,
+    value: string,
+    popup: Popup,
+    width: length,
+}
+
+export struct RibbonGroup {
+    title: string,
+    large: [RibbonItem],
+    upper: [RibbonItem],
+    lower: [RibbonItem],
+    after: [RibbonItem],
+}
+
+export struct PopupRow {
+    label: string,
+    act: Act,
+    value: string,
+    title: bool,
+    line: bool,
+    on: bool,
+    back: color,
+    ink: color,
+    strong: bool,
+}
+
+export struct Swatch {
+    value: string,
+    color: color,
+}
+
+export struct SheetTab {
+    id: string,
+    name: string,
+    active: bool,
+    color: color,
+}
+
+export struct Tools {
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strike: bool,
+    wrap: bool,
+    merged: bool,
+    painter: bool,
+    top: bool,
+    middle: bool,
+    bottom: bool,
+    left: bool,
+    center: bool,
+    right: bool,
+    gridlines: bool,
+    frozen: bool,
+    font: string,
+    size: string,
+    number: string,
+}
+
+export struct Spot {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    shown: bool,
+    size: length,
+    bold: bool,
+    italic: bool,
+    font: string,
+}
+
+export struct Stats {
+    count: string,
+    sum: string,
+    average: string,
+    range: string,
+}
+
+export global Sheets {
+    in property <bool> open;
+    in property <[SheetTab]> documents;
+    in-out property <string> title;
+    in property <SaveState> state;
+    in property <bool> auto-save;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+
+    in-out property <int> ribbon: 1;
+    in property <[RibbonGroup]> groups;
+    in property <Tools> tools;
+
+    in-out property <Popup> popup: none;
+    in-out property <length> popup-x;
+    in-out property <length> popup-y;
+    in property <[PopupRow]> rows;
+    in property <[Swatch]> swatches;
+    in property <Act> swatch-act;
+    in property <string> popup-title;
+
+    in property <string> address;
+    in property <string> range;
+    in-out property <string> entry;
+    in property <bool> editing;
+    in property <Spot> spot;
+    in-out property <string> typed;
+    in-out property <int> focus-turn;
+    in-out property <int> caret-turn;
+    in property <int> caret-at;
+
+    in property <image> picture;
+    in property <GridCursor> cursor;
+    in property <length> guide-x: -1px;
+    in property <length> guide-y: -1px;
+    in property <float> scroll-x;
+    in property <float> scroll-y;
+    in property <float> page-x: 1;
+    in property <float> page-y: 1;
+
+    in property <[SheetTab]> tabs;
+    in property <string> sheet-name;
+    in property <int> zoom: 100;
+    in property <Stats> stats;
+    in-out property <bool> formula-bar: true;
+    in-out property <bool> status-bar: true;
+
+    in-out property <string> tip;
+    in-out property <length> tip-x;
+    in-out property <length> tip-y;
+
+    in-out property <bool> finding;
+    in-out property <string> find-text;
+    in-out property <string> replace-text;
+    in property <string> found;
+
+    in property <Ask> ask: none;
+    in property <string> ask-title;
+    in property <string> ask-text;
+    in-out property <string> ask-value;
+    in property <string> ask-error;
+
+    callback act(Act, string);
+    callback show-popup(Popup, length, length);
+    callback show-ribbon(int);
+    callback go-to(string);
+    callback rename(string);
+    callback commit-entry();
+    callback cancel-entry();
+    callback begin-entry();
+    callback edited();
+    callback key(string, bool, bool, bool, int) -> bool;
+    callback pointer(PointerStep, length, length, bool, bool, int);
+    callback hover(length, length);
+    callback wheel(length, length, bool);
+    callback scroll-to(float, float);
+    callback resized(length, length);
+    callback find-next(bool);
+    callback replace(bool);
+    callback answer(bool);
+    callback cancel-ask();
+
+    pure public function is-on(act: Act) -> bool {
+        return (act == Act.bold && tools.bold) || (act == Act.italic && tools.italic) || (act == Act.underline && tools.underline) || (act == Act.strike && tools.strike)
+            || (act == Act.wrap && tools.wrap) || (act == Act.merge && tools.merged) || (act == Act.painter && tools.painter) || (act == Act.gridlines && tools.gridlines)
+            || (act == Act.top && tools.top) || (act == Act.middle && tools.middle) || (act == Act.bottom && tools.bottom)
+            || (act == Act.left && tools.left) || (act == Act.center && tools.center) || (act == Act.right && tools.right)
+            || (act == Act.freeze && tools.frozen) || (act == Act.formula-bar && formula-bar) || (act == Act.status-bar && status-bar);
+    }
+    pure public function chosen(popup: Popup) -> string {
+        return popup == Popup.font ? tools.font : popup == Popup.size ? tools.size : popup == Popup.number ? Words.t(tools.number) : "";
+    }
+}
