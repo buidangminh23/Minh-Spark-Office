@@ -25,13 +25,24 @@ component Thumbs inherits Rectangle {
     function report() { Pdf.thumbs-seen(-list.viewport-y, list.visible-height); }
     init => { list.viewport-y = -Pdf.thumbs-y; root.report(); }
     list := ListView {
-        width: parent.width - 1px;
+        width: parent.width - 15px;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
         changed viewport-y => { root.report(); }
         changed visible-height => { root.report(); }
         for thumb in Pdf.thumbs: Rectangle {
             height: 150px;
             ThumbCard { x: 13px; y: 12px; thumb: thumb; }
         }
+    }
+    function slide(y: length) { list.viewport-y = clamp(y, min(0px, list.visible-height - list.viewport-height), 0px); }
+    Scroller {
+        x: root.width - 15px;
+        width: 14px;
+        upright: true;
+        at: list.viewport-height > list.visible-height ? -list.viewport-y / (list.viewport-height - list.visible-height) : 0;
+        page: list.viewport-height > 0px ? min(1, list.visible-height / list.viewport-height) : 1;
+        moved(at) => { root.slide((list.visible-height - list.viewport-height) * at); }
+        stepped(across, down) => { root.slide(list.viewport-y + down); }
     }
     Rectangle { x: root.width - 1px; width: 1px; background: Ink.line; }
 }
@@ -61,7 +72,7 @@ component Dock inherits Rectangle {
 }
 
 export component PdfBody inherits Rectangle {
-    private property <length> left: Pdf.thumbs-shown ? 140px : 0px;
+    private property <length> left: Pdf.thumbs-shown ? 152px : 0px;
     private property <bool> wide: Pdf.page-x < 1;
     private property <int> focus-turn: Editor.focus-turn;
     background: #e2e8f0;
@@ -73,7 +84,7 @@ export component PdfBody inherits Rectangle {
             if (Editor.ask != Ask.none) { return reject; }
             return Pdf.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt) ? accept : reject;
         }
-        if Pdf.thumbs-shown: Thumbs { x: 0px; width: 140px; }
+        if Pdf.thumbs-shown: Thumbs { x: 0px; width: 152px; }
         area := Rectangle {
             x: root.left;
             y: 0px;

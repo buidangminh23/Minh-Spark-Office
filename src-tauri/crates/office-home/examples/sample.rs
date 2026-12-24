@@ -2,7 +2,17 @@ use office_core::{now_ms, Core, CoreConfig, Endpoints, FileKind, FileMeta, Fireb
 use office_home::{run, sample, Options, Preferences, Recovery};
 use std::{error::Error, path::PathBuf};
 
+const SAMPLES: [(&str, FileKind, &str, &str); 2] = [("SAMPLE_SHEET", FileKind::Sheet, "sheet-sample", "Báo giá vật tư.xlsx"), ("SAMPLE_PDF", FileKind::Pdf, "pdf-sample", "Hồ sơ mẫu.pdf")];
 const NOWHERE: &str = "http://127.0.0.1:9";
+
+fn stored(kind: FileKind, file: Vec<u8>) -> Result<Vec<u8>, Box<dyn Error>> {
+    if kind != FileKind::Pdf {
+        return Ok(file);
+    }
+    let mut document = office_pdf::Document::blank()?;
+    document.replace(file)?;
+    Ok(document.bytes()?)
+}
 
 fn main() -> Result<(), Box<dyn Error>> {
     let data_dir = PathBuf::from(std::env::args().nth(1).ok_or("usage: sample <empty data dir> [preferences.json] [--empty]")?);
@@ -14,10 +24,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             core.save_file(&Scope::Drafts, file, Some(b"{}"))?;
         }
     }
-    if let Some(path) = std::env::var_os("SAMPLE_SHEET") {
-        let content = std::fs::read(path)?;
-        let file = sample::files(now_ms()).into_iter().find(|file| file.kind == FileKind::Sheet).ok_or("no sample sheet")?;
-        core.save_file(&Scope::Drafts, FileMeta { id: "sheet-sample".to_owned(), name: "Báo giá vật tư.xlsx".to_owned(), ..file }, Some(&content))?;
+    for (variable, kind, id, name) in SAMPLES {
+        let Some(path) = std::env::var_os(variable) else { continue };
+        let content = stored(kind, std::fs::read(path)?)?;
+        let file = sample::files(now_ms()).into_iter().find(|file| file.kind == kind).ok_or("no sample of this kind")?;
+        core.save_file(&Scope::Drafts, FileMeta { id: id.to_owned(), name: name.to_owned(), ..file }, Some(&content))?;
     }
     run(Options { core, preferences, version: "0.0.0".to_owned(), launch: Box::new(|_| Ok(())), recovery: Recovery::default(), auto_save_changed: Box::new(|_| {}), shown: Box::new(|| {}) })
 }

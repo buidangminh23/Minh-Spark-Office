@@ -75,6 +75,7 @@ fn popup(name: &str) -> Option<Popup> {
         "cells" => Popup::Cells,
         "cell" => Popup::OnCell,
         "tab" => Popup::OnTab,
+        "zoom" => Popup::Zoom,
         _ => return None,
     })
 }
@@ -102,6 +103,14 @@ fn show_sheet(home: &Home) {
             Ok("web") => editor.invoke_act(Act::Full, "PivotTable".into()),
             Ok("rename") => editor.invoke_act(Act::RenameSheet, "".into()),
             Ok("home") => editor.invoke_act(Act::Home, "".into()),
+            Ok("crop") => editor.invoke_act(Act::Crop, "".into()),
+            Ok("rotate") => editor.invoke_act(Act::RotatePages, "".into()),
+            Ok("split") => editor.invoke_act(Act::Split, "".into()),
+            Ok("numbers") => editor.invoke_act(Act::NumberPages, "".into()),
+            Ok("properties") => editor.invoke_act(Act::Properties, "".into()),
+            Ok("compress") => editor.invoke_act(Act::Compress, "".into()),
+            Ok("page") => editor.invoke_act(Act::GoToPage, "3".into()),
+            Ok("turn") => editor.invoke_act(Act::TurnRight, "".into()),
             _ => {}
         }
     });
