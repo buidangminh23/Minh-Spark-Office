@@ -1,13 +1,9 @@
 use crate::surface::Surface;
-use tiny_skia::{FillRule, Paint, Path, Stroke, Transform};
+use tiny_skia::{FillRule, Paint, Path, Transform};
 
 impl Surface<'_> {
     pub fn paint_path(&mut self, path: &Path, transform: Transform, paint: &Paint, rule: FillRule) {
         self.with_vector(|pixmap, scale| pixmap.fill_path(path, paint, rule, transform.post_scale(scale, scale), None));
-    }
-
-    pub fn paint_stroke(&mut self, path: &Path, transform: Transform, stroke: &Stroke, paint: &Paint) {
-        self.with_vector(|pixmap, scale| pixmap.stroke_path(path, paint, stroke, transform.post_scale(scale, scale), None));
     }
 }
 
