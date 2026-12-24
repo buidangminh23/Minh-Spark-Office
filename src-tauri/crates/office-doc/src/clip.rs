@@ -1,0 +1,177 @@
+use crate::cut::{shared, trim_after, trim_before};
+use crate::document::{Document, StepKind};
+use crate::format::suited;
+use crate::inline::{Inline, OBJECT};
+use crate::node::{Blocks, Body, Kind, Node};
+use crate::tree::{self, children_at, children_mut, node_at, Position};
+use std::sync::Arc;
+
+#[derive(Clone, Debug)]
+enum Content {
+    Inline(Inline),
+    Blocks(Blocks),
+}
+
+#[derive(Clone, Debug)]
+pub struct Clip {
+    content: Content,
+    text: String,
+}
+
+impl Clip {
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+fn fresh(node: &Arc<Node>) -> Arc<Node> {
+    let mut copy = Node::clone(node);
+    if let Body::Blocks(children) = &mut copy.body {
+        *children = children.iter().map(fresh).collect();
+    }
+    Arc::new(copy)
+}
+
+fn words_of(text: &str) -> String {
+    text.chars().filter(|letter| *letter != OBJECT).collect()
+}
+
+impl Document {
+    pub fn selected_text(&self) -> String {
+        let (start, end) = self.selection.ordered();
+        let line = |(path, node): (tree::Path, &Arc<Node>)| {
+            let Some(inline) = node.inline() else { return String::new() };
+            let from = if path == start.path { start.offset } else { 0 };
+            let to = if path == end.path { end.offset } else { inline.len() };
+            words_of(&inline.text[from..to])
+        };
+        tree::leaves(&self.blocks, &start.path, &end.path).map(line).collect::<Vec<_>>().join("\n")
+    }
+
+    pub fn copy(&self) -> Option<Clip> {
+        if self.selection.is_empty() {
+            return None;
+        }
+        let (start, end) = self.selection.ordered();
+        let text = self.selected_text();
+        if start.path == end.path {
+            let inline = node_at(&self.blocks, &start.path)?.inline()?.slice(start.offset..end.offset);
+            return Some(Clip { content: Content::Inline(inline), text });
+        }
+        Some(Clip { content: Content::Blocks(self.selected_blocks(start, end)), text })
+    }
+
+    fn selected_blocks(&self, start: &Position, end: &Position) -> Blocks {
+        let depth = shared(&start.path, &end.path);
+        let holder = &start.path[..depth];
+        let kind = node_at(&self.blocks, holder).map(|node| node.kind);
+        if matches!(kind, Some(Kind::Table | Kind::Row)) {
+            return self.covered_ranges().iter().filter_map(|(path, range)| Some(Node::text(Kind::Paragraph, node_at(&self.blocks, path)?.inline()?.slice(range.clone())))).collect();
+        }
+        let mut blocks: Blocks = children_at(&self.blocks, holder)[start.path[depth]..=end.path[depth]].to_vec();
+        if let Some(last) = blocks.last_mut() {
+            trim_after(last, &end.path[depth + 1..], end.offset);
+        }
+        if let Some(first) = blocks.first_mut() {
+            trim_before(first, &start.path[depth + 1..], start.offset);
+        }
+        match node_at(&self.blocks, holder).filter(|node| node.kind.is_list()) {
+            Some(list) => vec![list.like(blocks)],
+            None => blocks,
+        }
+    }
+
+    pub fn cut(&mut self) -> Option<Clip> {
+        let clip = self.copy()?;
+        self.transact(StepKind::Other, |document| document.delete_selection());
+        Some(clip)
+    }
+
+    pub fn paste(&mut self, clip: &Clip) {
+        self.transact(StepKind::Other, |document| {
+            document.delete_selection();
+            match &clip.content {
+                Content::Inline(inline) => document.insert_inline(inline.clone()),
+                Content::Blocks(_) if document.in_code() => document.insert_inline(Inline::plain(&clip.text, Default::default())),
+                Content::Blocks(blocks) => document.paste_blocks(blocks.iter().map(fresh).collect()),
+            }
+        });
+    }
+
+    pub(crate) fn in_code(&self) -> bool {
+        self.leaf().is_some_and(|(_, node)| node.kind == Kind::CodeBlock)
+    }
+
+    pub fn paste_text(&mut self, text: &str) {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n").replace('\t', "    ");
+        let marks = self.typing_marks();
+        self.transact(StepKind::Other, |document| {
+            document.delete_selection();
+            if document.in_code() || !text.contains('\n') {
+                let plain: String = text.chars().filter(|letter| (*letter == '\n' || !letter.is_control()) && *letter != OBJECT).collect();
+                return document.insert_inline(Inline::plain(&plain, marks));
+            }
+            let line = |line: &str| Node::text(Kind::Paragraph, Inline::plain(&line.chars().filter(|letter| !letter.is_control() && *letter != OBJECT).collect::<String>(), marks.clone()));
+            document.paste_blocks(text.trim_end_matches('\n').split('\n').map(line).collect());
+        });
+    }
+
+    fn paste_blocks(&mut self, mut blocks: Blocks) {
+        let head = self.selection.head.clone();
+        let Some(target) = node_at(&self.blocks, &head.path).cloned() else { return };
+        let Some((at, holder)) = head.path.split_last().filter(|_| !blocks.is_empty()) else { return };
+        let mut around = Vec::new();
+        if let Some(inline) = target.inline() {
+            let tail = inline.clone().split_off(head.offset);
+            let mut first = Arc::unwrap_or_clone(target.clone());
+            if let Some(inline) = first.inline_mut() {
+                inline.split_off(head.offset);
+            }
+            around = vec![first, Node { body: Body::Text(tail), ..Node::clone(&target) }];
+        }
+        let mut end = None;
+        if let [first, last] = &mut around[..] {
+            end = stitch(&mut blocks, first, last);
+        }
+        let count = blocks.len();
+        let skipped = usize::from(around.is_empty());
+        let last = at + skipped + count.saturating_sub(1);
+        self.rework_at(&head.path, |local, path| {
+            let Some((at, holder)) = path.split_last() else { return };
+            if let Some(siblings) = children_mut(local, holder) {
+                siblings.splice(at + skipped..at + 1, blocks);
+            }
+        });
+        let bottom = self.end_of(&tree::joined(holder, &[last]));
+        self.place(bottom.path, end.unwrap_or(bottom.offset));
+    }
+}
+
+fn stitch(blocks: &mut Blocks, first: &mut Node, last: &mut Node) -> Option<usize> {
+    let head_is_empty = first.inline().is_none_or(Inline::is_empty);
+    if !head_is_empty {
+        let kind = first.kind;
+        let opening = blocks.first().and_then(|node| node.inline().cloned());
+        if let (Some(opening), Some(target)) = (opening, first.inline_mut()) {
+            target.append(suited(opening, kind));
+            blocks.remove(0);
+        }
+        blocks.insert(0, Arc::new(first.clone()));
+    }
+    let tail = last.inline_mut().map(std::mem::take).unwrap_or_default();
+    if let Some(node) = blocks.last_mut().filter(|node| node.kind.is_text()) {
+        let node = Arc::make_mut(node);
+        let tail = suited(tail, node.kind);
+        let end = node.inline().map_or(0, Inline::len);
+        if let Some(text) = node.inline_mut() {
+            text.append(tail);
+        }
+        return Some(end);
+    }
+    if tail.is_empty() {
+        return None;
+    }
+    last.body = Body::Text(tail);
+    blocks.push(Arc::new(last.clone()));
+    Some(0)
+}
