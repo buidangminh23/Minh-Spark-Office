@@ -1,0 +1,77 @@
+use crate::book::{Book, Style};
+use crate::calc::resources;
+use crate::error::SheetError;
+use serde_json::Value as Json;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Missing {
+    Drawings,
+    ConditionalFormats,
+    Validation,
+    Filters,
+    Notes,
+    Comments,
+    Macros,
+    Outlines,
+    RotatedText,
+    RichObjects,
+    Functions,
+    Other,
+}
+
+const DEFINED_NAMES: &str = "SHEET_DEFINED_NAME_PLUGIN";
+
+fn is_hollow(json: &Json) -> bool {
+    match json {
+        Json::Null => true,
+        Json::String(text) => text.is_empty(),
+        Json::Array(items) => items.iter().all(is_hollow),
+        Json::Object(entries) => entries.values().all(is_hollow),
+        Json::Bool(_) | Json::Number(_) => false,
+    }
+}
+
+fn resource_kind(name: &str) -> Missing {
+    match name {
+        name if name.contains("CONDITIONAL_FORMATTING") => Missing::ConditionalFormats,
+        name if name.contains("DATA_VALIDATION") => Missing::Validation,
+        name if name.contains("DRAWING") => Missing::Drawings,
+        name if name.contains("FILTER") => Missing::Filters,
+        name if name.contains("NOTE") => Missing::Notes,
+        name if name.contains("COMMENT") => Missing::Comments,
+        _ => Missing::Other,
+    }
+}
+
+pub fn missing(book: &Book) -> Result<Vec<Missing>, SheetError> {
+    let mut found: Vec<Missing> = resources(book)?.into_iter().filter(|(name, data)| name.as_ref() != DEFINED_NAMES && !is_hollow(data)).map(|(name, _)| resource_kind(&name)).collect();
+    let extras = [("comments", Missing::Comments), ("macros", Missing::Macros), ("vba", Missing::Macros), ("formButtons", Missing::Macros), ("formImages", Missing::Drawings), ("outlines", Missing::Outlines)];
+    for (key, kind) in extras {
+        let Some(raw) = book.content.get(key) else { continue };
+        if !is_hollow(&serde_json::from_str(raw.get())?) {
+            found.push(kind);
+        }
+    }
+    if book.styles.values().any(|style| is_rotated(style)) {
+        found.push(Missing::RotatedText);
+    }
+    let cells = || book.sheets.values().flat_map(|sheet| sheet.cells.values()).flat_map(|cells| cells.values());
+    if cells().filter_map(|cell| cell.rich_text()).any(has_objects) {
+        found.push(Missing::RichObjects);
+    }
+    found.sort_unstable();
+    found.dedup();
+    Ok(found)
+}
+
+fn is_rotated(style: &Style) -> bool {
+    let Some(rotation) = style.get("tr") else { return false };
+    let number = |key: &str| rotation.get(key).and_then(Json::as_f64).unwrap_or(0.0);
+    number("a") != 0.0 || number("v") != 0.0
+}
+
+fn has_objects(rich: &Json) -> bool {
+    let body = rich.get("body");
+    let filled = |key: &str| body.and_then(|body| body.get(key)).is_some_and(|items| !is_hollow(items));
+    filled("customBlocks") || filled("customRanges") || filled("tables") || rich.get("drawings").is_some_and(|drawings| !is_hollow(drawings))
+}

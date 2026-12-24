@@ -1,0 +1,10 @@
+[package]
+name = "office-paint"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+parley = "0.12"
+swash = "0.2.11"
+tiny-skia = "0.12"
