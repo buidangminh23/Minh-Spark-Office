@@ -18,7 +18,7 @@ mod engine_tests;
 
 pub use error::{CoreError, Result};
 pub use model::{
-    now_ms, valid_id, CoreEvent, FileKind, FileMeta, ImportManifest, ImportProgress, ImportedFile, ImportedPending, MetaPatch, Scope, Session, SignIn, SignInEvent, SyncState,
+    now_ms, valid_id, CoreEvent, FileKind, FileMeta, ImportManifest, ImportProgress, ImportedFile, ImportedPending, MetaPatch, Scope, ScopeImport, Session, SignIn, SignInEvent, SyncState,
     SyncStatus, VersionInfo, WebChore, WebSession,
 };
 
@@ -44,6 +44,10 @@ pub(crate) type SharedStore = Arc<Mutex<Store>>;
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn get_json(url: &str) -> Result<serde_json::Value> {
+    http::block_on(async { http::send(http::client()?.get(url)).await })
 }
 
 #[derive(Clone)]
@@ -301,6 +305,10 @@ impl Core {
         self.store().begin_import(scope)
     }
 
+    pub fn discard_import(&self, scope: &Scope) -> Result<()> {
+        self.store().discard_import(scope)
+    }
+
     pub fn import_file(&self, scope: &Scope, file: ImportedFile) -> Result<()> {
         self.store().import_file(scope, file)
     }
@@ -308,6 +316,15 @@ impl Core {
     pub fn finish_import(&self, scope: &Scope, manifest: &ImportManifest) -> Result<()> {
         self.store().finish_import(scope, manifest)?;
         self.0.events.emit(&CoreEvent::FilesChanged(scope.clone()));
+        self.signal(Signal::SyncNow);
+        Ok(())
+    }
+
+    pub fn complete_import(&self, imports: &[ScopeImport]) -> Result<()> {
+        self.store().complete_import(imports)?;
+        for import in imports {
+            self.0.events.emit(&CoreEvent::FilesChanged(import.scope.clone()));
+        }
         self.signal(Signal::SyncNow);
         Ok(())
     }
@@ -391,8 +408,8 @@ impl Core {
         Ok(session)
     }
 
-    pub fn web_session(&self) -> Result<Option<WebSession>> {
-        http::block_on(async { self.0.auth.web_session(&http::client()?).await })
+    pub fn web_session(&self) -> Option<WebSession> {
+        self.0.auth.web_session()
     }
 
     pub fn sign_out(&self) -> Result<()> {

@@ -4,7 +4,7 @@ version = "0.3.27"
 description = "Office 23 desktop workspace"
 authors = ["Minh Spark"]
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.89"
 
 [lib]
 name = "minh_spark_office_lib"
@@ -21,6 +21,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["time", "sync"] }
 
+[dev-dependencies]
+tempfile = "3"
+
 [workspace]
 members = ["crates/office-core", "crates/office-home"]
 
@@ -34,6 +37,9 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
 open = "5"
+dirs = "7"
+office-core = { path = "crates/office-core" }
+uuid = { version = "1", features = ["v4"] }
 office-home = { path = "crates/office-home" }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
@@ -44,7 +50,7 @@ objc2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows = { version = "0.62", features = ["Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

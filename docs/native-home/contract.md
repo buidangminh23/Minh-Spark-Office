@@ -24,19 +24,23 @@ One executable, two modes. Only one mode stays alive.
 Home to editor:
 
 1. Home calls `Core::stop_engine`, which waits for the current pass to finish or be abandoned and releases the engine lease.
-2. Home starts the same executable with `--editor <request>` and shows its opening state.
-3. The editor calls `Core::start_engine`, shows its window and creates the ready file named in the request.
-4. Home exits. If the ready file does not appear in 20 seconds, or the editor exits first, home restarts its engine, stays open and shows an error.
+2. Home starts the same executable with `--editor --ready=<token> --request=<request>` and shows its opening state.
+3. The editor calls `Core::start_engine`, shows its window and creates the file `ready-<token>` in the library folder.
+4. Home exits. If the ready file does not appear in 30 seconds, or the editor exits first, home restarts its engine, stays open and shows an error.
 
-Editor to home uses the same steps the other way round, when the last document tab closes and the web home is visible.
+Editor to home uses the same steps the other way round (`--home --ready=<token>`). `src/lib/nativeHome.ts` asks for it after 600 ms without input when nothing holds the editor. Anything that needs the WebView holds it with `useKeepEditor` or `keepEditorDuring`: open tabs, a view other than the home, a dialog, a toast, a file being imported, a sign-in, an update being fetched. `home/busy` means another window is open and is retried; any other failure keeps the web home for the rest of the session.
 
-Requests: `open:<fileId>`, `new:<doc|sheet|slide|pdf>`, `import:<absolute path>`, `view:<settings|team|mos|convert|parts|templates>`.
+A second start finds the running process through `instance.json` (loopback port and token) under `instance.lock`, hands over its files and exits. The home starts only when the start-up setting is `home` and the store is ready; `--home` skips the setting.
+
+Requests: `open:<fileId>`, `new:<doc|sheet|slide|pdf>`, `import:<absolute path>`, `view:<settings|team|mos|convert|parts|templates|update>`, `template:<templateId>`. The editor process keeps `import:` for its own open-file queue; the page receives the others from `takeRequests`.
 
 ## Store
 
 Directory: `<app data>/com.minhspark.office/library/`.
 
 - `library.db`: SQLite, WAL, `synchronous=FULL`, `foreign_keys=ON`. Two processes may have it open during a handover.
+- `firebase.json`: API key and project id, written by the first editor start because the home has no Vite environment.
+- `home.json`: the settings the home needs (`recentCount`, `homeApps`, `language`, `accent`, `autoUpdate`, `startup`).
 - `engine.lock`: exclusive OS file lock. The holder is the only process that syncs.
 - `session.bin`: refresh token and profile. DPAPI (current user) on Windows, a `0600` file elsewhere. This is no weaker than the WebView profile that holds it today. A macOS keychain item is not used because the app is signed ad hoc, so every update would ask the user for access again.
 
@@ -93,6 +97,8 @@ impl Core {
     pub fn import_file(&self, scope: &Scope, file: ImportedFile) -> Result<(), CoreError>;
     pub fn finish_import(&self, scope: &Scope, manifest: &ImportManifest) -> Result<(), CoreError>;
     pub fn mark_ready(&self) -> Result<(), CoreError>;
+    pub fn discard_import(&self, scope: &Scope) -> Result<(), CoreError>;
+    pub fn complete_import(&self, imports: &[ScopeImport]) -> Result<(), CoreError>;
 
     pub fn push_web_chore(&self, chore: &WebChore) -> Result<(), CoreError>;
     pub fn web_chores(&self) -> Result<Vec<(i64, WebChore)>, CoreError>;
@@ -102,7 +108,7 @@ impl Core {
     pub fn begin_sign_in(&self) -> Result<SignIn, CoreError>;
     pub fn cancel_sign_in(&self);
     pub fn adopt_session(&self, refresh_token: &str) -> Result<Session, CoreError>;
-    pub fn web_session(&self) -> Result<Option<WebSession>, CoreError>;
+    pub fn web_session(&self) -> Option<WebSession>;
     pub fn sign_out(&self) -> Result<(), CoreError>;
 
     pub fn start_engine(&self) -> Result<(), CoreError>;
@@ -164,3 +170,13 @@ Reads and writes of documents use REST. Large files are uploaded 6 chunks per co
 `tests/nativeCore.test.ts` runs the released web client and the native core against one Firestore emulator with the production rules. It needs `FIRESTORE_EMULATOR_HOST` and `NATIVE_CORE_DRIVER`, the path of the built `driver` example.
 
 A file that is active or open is held: its remote change is deferred exactly as in `syncEngine.ts`. User-facing status text stays word for word the same as today.
+
+## Web side
+
+The page reaches the core through one Tauri command, `library`, accepted only from the main window. The body is a little-endian `u32` header length, a JSON header `{op, ...fields, sizes}` and the raw sections (content, versions), so document JSON is never encoded twice.
+
+- `nativeLibrary.ts`: framing, errors and the local flag that says the store is ready.
+- `nativeWorkspace.ts`: the `WorkspaceStorage` and `SyncedWorkspace` interfaces over the core. Calls of one window run in order.
+- `nativeImport.ts`: the one-time copy from IndexedDB. It runs before the app is drawn, sends drafts and every account, and publishes them in one transaction. Unsent edits win over the local copy, and content that JSON would change stops the import. IndexedDB is only read.
+- `nativeSession.ts`: the core owns the session. The page gets it before Firebase starts, and web sign-in or sign-out is passed to the core.
+- `nativeBoot.ts`: start order. Before the store is ready any failure keeps this session on IndexedDB. Once it is ready a failure shows a retry screen, because falling back would show old documents.

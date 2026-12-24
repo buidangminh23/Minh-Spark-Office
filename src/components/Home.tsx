@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   ArrowRight,
   Check,
@@ -24,6 +24,8 @@ import {
   Users,
 } from 'lucide-react';
 import { useAccount } from './Authentication';
+import { onHomeRequest, useKeepEditor } from '../lib/nativeHome';
+import { UPDATE_EVENTS } from './settings/settingsShared';
 import { SuiteLogo } from './SuiteLogo';
 import { DownloadMenu } from './DownloadMenu';
 import { isInstalledApp, isMobileApp } from '../lib/desktop';
@@ -172,6 +174,18 @@ export default function Home(props: HomeProps) {
       setOpeningTemplate(null);
     }
   };
+  const showRequest = useEffectEvent((request: string) => {
+    const [kind, name = ''] = request.split(':');
+    const template = kind === 'template' ? templates.find((item) => item.id === name) ?? bundledById.get(name) : undefined;
+    if (template) void openTemplate(template);
+    else if (name === 'templates' || kind === 'template') setShowAllTemplates(true);
+    else if (name === 'settings') setSettingsOpen(true);
+    else if (name === 'parts') setFilePartsOpen(true);
+    else if (name === 'convert') setConversion('all');
+    else if (name === 'team' || name === 'mos') setView(name);
+    else if (name === 'update') window.dispatchEvent(new CustomEvent(UPDATE_EVENTS.check));
+  });
+  useEffect(() => onHomeRequest(showRequest), []);
   const latestImport = useRef(onImportFile);
   useEffect(() => { latestImport.current = onImportFile; });
   const [importFiles] = useState(() => createImportQueue((file) => latestImport.current(file)));
@@ -217,6 +231,9 @@ export default function Home(props: HomeProps) {
     setKindTab('all');
     setSearchQuery('');
   }), []);
+
+  const overlayOpen = createOpen || settingsOpen || filePartsOpen || conversion !== null || conversionAnchor !== null;
+  useKeepEditor(view !== 'home' || isSearching || overlayOpen || showAllTemplates || openingTemplate !== null || isDragging);
 
   const goTo = (next: View) => {
     setView(next);

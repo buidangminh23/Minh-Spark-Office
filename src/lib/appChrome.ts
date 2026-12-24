@@ -37,7 +37,7 @@ function applyOfficeChrome(html: HTMLElement, settings: AppSettings) {
   if (style.textContent !== css) style.textContent = css;
 }
 
-function accentColor(settings: AppSettings) {
+export function accentColor(settings: AppSettings) {
   if (settings.theme !== 'custom') return DEFAULT_ACCENT;
   const color = customColorOf(settings);
   return hslString(color.hue, color.sat, color.light);

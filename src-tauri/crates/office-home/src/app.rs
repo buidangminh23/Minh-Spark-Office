@@ -9,7 +9,7 @@ use slint::{Color, ComponentHandle, Global, Model, ModelRc, Timer, TimerMode, Ve
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const TOAST_TIME: Duration = Duration::from_millis(3200);
 const ERROR_TOAST_TIME: Duration = Duration::from_secs(6);
@@ -37,13 +37,14 @@ pub struct App {
     loading: Cell<bool>,
     load_again: Cell<bool>,
     ages: Timer,
+    last_input: Cell<Instant>,
 }
 
 thread_local! {
     static CURRENT: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
 }
 
-fn on_window_thread(action: impl FnOnce(&App) + Send + 'static) {
+pub(crate) fn on_window_thread(action: impl FnOnce(&App) + Send + 'static) {
     let _ = slint::invoke_from_event_loop(move || App::with_current(action));
 }
 
@@ -75,6 +76,7 @@ impl App {
             loading: Cell::new(false),
             load_again: Cell::new(false),
             ages: Timer::default(),
+            last_input: Cell::new(Instant::now()),
         });
         CURRENT.set(Some(app.clone()));
         app.apply(preferences);
@@ -97,6 +99,14 @@ impl App {
 
     pub(crate) fn shell(&self) -> Shell<'_> {
         self.home.global::<Shell>()
+    }
+
+    pub(crate) fn note_input(&self) {
+        self.last_input.set(Instant::now());
+    }
+
+    pub(crate) fn idle_for(&self) -> Duration {
+        self.last_input.get().elapsed()
     }
 
     fn apply(&self, preferences: &Preferences) {

@@ -4,6 +4,7 @@ mod drafts;
 mod library;
 mod messages;
 mod prefs;
+pub mod remote;
 pub mod sample;
 mod snapshot;
 mod text;
@@ -13,7 +14,7 @@ pub use prefs::Preferences;
 
 use office_core::Core;
 use slint::ComponentHandle;
-use std::{error::Error, rc::Rc};
+use std::{error::Error, rc::Rc, time::Duration};
 
 slint::include_modules!();
 
@@ -25,6 +26,7 @@ pub struct Options {
     pub preferences: Preferences,
     pub version: String,
     pub launch: Launch,
+    pub shown: Box<dyn FnOnce()>,
 }
 
 fn build(options: Options, threaded: bool) -> Result<Rc<App>, slint::PlatformError> {
@@ -40,11 +42,13 @@ fn build(options: Options, threaded: bool) -> Result<Rc<App>, slint::PlatformErr
     Ok(app)
 }
 
-pub fn run(options: Options) -> Result<(), Box<dyn Error>> {
+pub fn run(mut options: Options) -> Result<(), Box<dyn Error>> {
+    let shown = std::mem::replace(&mut options.shown, Box::new(|| {}));
     let app = build(options, true)?;
     let subscription = app.follow_core();
     snapshot::schedule(&app.home);
     app.home.window().set_maximized(!snapshot::requested());
+    slint::Timer::single_shot(Duration::ZERO, shown);
     let ended = app.home.run();
     drop(subscription);
     app::close();

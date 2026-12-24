@@ -1,6 +1,6 @@
 use crate::codec::{parse_versions, write_versions, Packed, Record, Version};
 use crate::error::{CoreError, Result};
-use crate::model::{local_time_label, new_uuid, now_ms, valid_id, FileKind, FileMeta, ImportManifest, ImportProgress, ImportedFile, MetaPatch, Scope, VersionInfo, WebChore, MAX_VERSIONS};
+use crate::model::{local_time_label, new_uuid, now_ms, valid_id, FileKind, FileMeta, ImportManifest, ImportProgress, ImportedFile, MetaPatch, Scope, ScopeImport, VersionInfo, WebChore, MAX_VERSIONS};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -277,6 +277,25 @@ fn imported_key(scope: &Scope) -> String {
     format!("imported:{}", scope.key())
 }
 
+fn publish_import(transaction: &Transaction, scope: &Scope, manifest: &ImportManifest) -> Result<()> {
+    let (staging, key, done) = (import_scope(scope), scope.key(), imported_key(scope));
+    if get_setting(transaction, &done)?.is_some() {
+        return Err(CoreError::new("import/finished", "scope"));
+    }
+    let expected = |ids: &[String]| ids.iter().cloned().collect::<BTreeSet<_>>();
+    if staged_ids(transaction, &staging, false)? != expected(&manifest.file_ids) || staged_ids(transaction, &staging, true)? != expected(&manifest.deleted_ids) {
+        return Err(CoreError::new("import/incomplete", "staged files differ from the manifest"));
+    }
+    let occupied: i64 = transaction.query_row("SELECT (SELECT count(*) FROM files WHERE scope = ?1) + (SELECT count(*) FROM pending WHERE scope = ?1)", [&key], |row| row.get(0))?;
+    if occupied > 0 {
+        return Err(CoreError::new("import/not-empty", "scope"));
+    }
+    for table in ["files", "bases", "pending"] {
+        transaction.execute(&format!("UPDATE {table} SET scope = ?2 WHERE scope = ?1"), [&staging, &key])?;
+    }
+    put_setting(transaction, &done, b"1")
+}
+
 fn staged_ids(connection: &Connection, staging: &str, deleted: bool) -> Result<BTreeSet<String>> {
     let sql = if deleted { "SELECT file_id FROM pending WHERE scope = ?1 AND deleted = 1" } else { "SELECT id FROM files WHERE scope = ?1" };
     Ok(rows(connection, sql, staging, |row| row.get(0))?.into_iter().collect())
@@ -462,6 +481,16 @@ impl Store {
         Ok(ImportProgress { finished, staged_ids: staged.collect() })
     }
 
+    pub fn discard_import(&mut self, scope: &Scope) -> Result<()> {
+        let staging = import_scope(scope);
+        self.write(|transaction| {
+            for table in ["files", "bases", "pending"] {
+                transaction.execute(&format!("DELETE FROM {table} WHERE scope = ?1"), [&staging])?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn import_file(&mut self, scope: &Scope, file: ImportedFile) -> Result<()> {
         if self.setting(&imported_key(scope))?.is_some() {
             return Err(CoreError::new("import/finished", "scope"));
@@ -492,23 +521,13 @@ impl Store {
     }
 
     pub fn finish_import(&mut self, scope: &Scope, manifest: &ImportManifest) -> Result<()> {
-        let (staging, key, done) = (import_scope(scope), scope.key(), imported_key(scope));
+        self.write(|transaction| publish_import(transaction, scope, manifest))
+    }
+
+    pub fn complete_import(&mut self, imports: &[ScopeImport]) -> Result<()> {
         self.write(|transaction| {
-            if get_setting(transaction, &done)?.is_some() {
-                return Err(CoreError::new("import/finished", "scope"));
-            }
-            let expected = |ids: &[String]| ids.iter().cloned().collect::<BTreeSet<_>>();
-            if staged_ids(transaction, &staging, false)? != expected(&manifest.file_ids) || staged_ids(transaction, &staging, true)? != expected(&manifest.deleted_ids) {
-                return Err(CoreError::new("import/incomplete", "staged files differ from the manifest"));
-            }
-            let occupied: i64 = transaction.query_row("SELECT (SELECT count(*) FROM files WHERE scope = ?1) + (SELECT count(*) FROM pending WHERE scope = ?1)", [&key], |row| row.get(0))?;
-            if occupied > 0 {
-                return Err(CoreError::new("import/not-empty", "scope"));
-            }
-            for table in ["files", "bases", "pending"] {
-                transaction.execute(&format!("UPDATE {table} SET scope = ?2 WHERE scope = ?1"), [&staging, &key])?;
-            }
-            put_setting(transaction, &done, b"1")
+            imports.iter().try_for_each(|import| publish_import(transaction, &import.scope, &import.manifest))?;
+            put_setting(transaction, READY_KEY, b"1")
         })
     }
 

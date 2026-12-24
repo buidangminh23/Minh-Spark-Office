@@ -14,5 +14,5 @@ fn main() -> Result<(), Box<dyn Error>> {
             core.save_file(&Scope::Drafts, file, Some(b"{}"))?;
         }
     }
-    run(Options { core, preferences, version: "0.0.0".to_owned(), launch: Box::new(|_| Ok(())) })
+    run(Options { core, preferences, version: "0.0.0".to_owned(), launch: Box::new(|_| Ok(())), shown: Box::new(|| {}) })
 }

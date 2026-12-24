@@ -19,7 +19,7 @@ fn run(core: &Core, request: &Value) -> Result<Value> {
     match text("call") {
         "signIn" => core.begin_sign_in().map(|sign_in| json!(sign_in)),
         "session" => Ok(json!(core.session())),
-        "webSession" => Ok(json!(core.web_session()?.map(|session| json!({ "refreshToken": session.refresh_token, "expiresAt": session.expires_at })))),
+        "webSession" => Ok(json!(core.web_session().map(|session| json!({ "refreshToken": session.refresh_token, "expiresAt": session.expires_at })))),
         "adopt" => core.adopt_session(text("refreshToken")).map(|session| json!(session)),
         "signOut" => core.sign_out().map(|()| Value::Null),
         "start" => core.start_engine().map(|()| Value::Null),

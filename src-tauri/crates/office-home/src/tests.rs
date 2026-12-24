@@ -45,7 +45,7 @@ fn buttons_change_the_real_library() {
         Ok(())
     });
     let core = sample_core(folder.path());
-    let app = build(Options { core: core.clone(), preferences: Preferences::default(), version: "1".to_owned(), launch }, false).unwrap();
+    let app = build(Options { core: core.clone(), preferences: Preferences::default(), version: "1".to_owned(), launch, shown: Box::new(|| {}) }, false).unwrap();
     app.home.show().unwrap();
     assert_eq!(names(&app).len(), 197);
 

@@ -104,3 +104,33 @@ fn web_chores_wait_until_they_are_done() {
     store.finish_chore(chores[0].0).unwrap();
     assert!(store.chores().unwrap().is_empty());
 }
+
+fn whole(scope: Scope, id: &str) -> ScopeImport {
+    ScopeImport { scope, manifest: ImportManifest { file_ids: vec![id.into()], deleted_ids: Vec::new() } }
+}
+
+#[test]
+fn one_incomplete_scope_publishes_nothing() {
+    let (_folder, mut store) = store();
+    let content = slide("old");
+    store.import_file(&Scope::Drafts, ImportedFile { base_revision: None, ..imported("a", content.as_bytes(), None) }).unwrap();
+    store.import_file(&account(), imported("b", content.as_bytes(), None)).unwrap();
+    let failure = store.complete_import(&[whole(Scope::Drafts, "a"), whole(account(), "missing")]).unwrap_err();
+    assert_eq!(failure.code(), "import/incomplete");
+    assert!(store.list_files(&Scope::Drafts).unwrap().is_empty() && !store.is_ready().unwrap());
+    store.complete_import(&[whole(Scope::Drafts, "a"), whole(account(), "b")]).unwrap();
+    assert_eq!((store.list_files(&Scope::Drafts).unwrap().len(), store.list_files(&account()).unwrap().len()), (1, 1));
+    assert!(store.is_ready().unwrap());
+}
+
+#[test]
+fn a_cut_off_import_starts_again_from_nothing() {
+    let (_folder, mut store) = store();
+    let content = slide("old");
+    store.import_file(&account(), imported("stale", content.as_bytes(), Some(ImportedPending { base_revision: None, deleted: false }))).unwrap();
+    store.discard_import(&account()).unwrap();
+    store.import_file(&account(), imported("a", content.as_bytes(), None)).unwrap();
+    store.complete_import(&[whole(account(), "a")]).unwrap();
+    assert!(store.pending(&account()).unwrap().is_empty());
+    assert_eq!(store.list_files(&account()).unwrap()[0].id, "a");
+}

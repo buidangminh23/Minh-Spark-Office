@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { createDraftWorkspaceStorage, useWorkspace, type FileMeta } from '../lib/storage';
+import { useWorkspace, type FileMeta } from '../lib/storage';
 import { copySourceFile } from '../lib/sourceFiles';
-import { syncedWorkspace } from '../lib/workspaces';
+import { draftWorkspace, syncedWorkspace } from '../lib/workspaces';
 import { tabFrameId, tabHost } from '../lib/documentTabs';
 import { useAccount } from './Authentication';
 import { useUi } from './ui';
@@ -48,7 +48,7 @@ export function WorkspaceStatus() {
   useEffect(() => { setDrafts(null); setSelected(new Set()); }, [user?.uid]);
   useEffect(() => {
     const open = async () => {
-      const files = (await createDraftWorkspaceStorage().listFiles()).filter((file) => !file.deletedAt);
+      const files = (await draftWorkspace().listFiles()).filter((file) => !file.deletedAt);
       setDrafts(files);
       setSelected(new Set());
     };
@@ -59,7 +59,7 @@ export function WorkspaceStatus() {
   const importDrafts = async () => {
     setBusy(true);
     try {
-      const source = createDraftWorkspaceStorage();
+      const source = draftWorkspace();
       for (const file of drafts ?? []) {
         if (!selected.has(file.id)) continue;
         const content = await source.loadContent(file.id);

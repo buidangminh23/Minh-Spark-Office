@@ -160,15 +160,8 @@ impl Auth {
         Ok(profile)
     }
 
-    pub async fn web_session(&self, http: &reqwest::Client) -> Result<Option<WebSession>> {
-        let Some(uid) = self.session().map(|session| session.uid) else {
-            return Ok(None);
-        };
-        match self.id_token(http, &uid).await {
-            Err(error) if error.is(&["auth/user-token-expired"]) => return Err(error),
-            _ => {}
-        }
-        Ok(self.snapshot().1.map(|stored| WebSession { profile: stored.profile, refresh_token: stored.refresh_token, id_token: stored.id_token, expires_at: stored.expires_at }))
+    pub fn web_session(&self) -> Option<WebSession> {
+        self.snapshot().1.map(|stored| WebSession { profile: stored.profile, refresh_token: stored.refresh_token, id_token: stored.id_token, expires_at: stored.expires_at })
     }
 }
 

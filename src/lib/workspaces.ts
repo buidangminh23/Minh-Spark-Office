@@ -1,4 +1,7 @@
-import { createWorkspaceStorage } from './storage';
+import { libraryReady, DRAFTS } from './nativeLibrary';
+import { createNativeStorage, createNativeWorkspace } from './nativeWorkspace';
+import { tabFrameId } from './documentTabs';
+import { createDraftWorkspaceStorage, createWorkspaceStorage, type WorkspaceStorage } from './storage';
 import { createSyncedWorkspace, createSyncStateStore } from './syncEngine';
 import type { RemoteWorkspace, SyncedWorkspace } from './syncTypes';
 
@@ -7,6 +10,11 @@ const workspaces = new Map<string, SyncedWorkspace>();
 export function accountWorkspace(uid: string) {
   const existing = workspaces.get(uid);
   if (existing) return existing;
+  if (libraryReady()) {
+    const native = createNativeWorkspace(uid, { ownsOpenFiles: !tabFrameId() });
+    workspaces.set(uid, native);
+    return native;
+  }
   const connect = async () => (await import('./cloudWorkspace')).createCloudWorkspace(uid);
   const remote: RemoteWorkspace = {
     list: async () => (await connect()).list(),
@@ -22,6 +30,10 @@ export function accountWorkspace(uid: string) {
   const workspace = createSyncedWorkspace(uid, createWorkspaceStorage(uid), remote, createSyncStateStore(uid));
   workspaces.set(uid, workspace);
   return workspace;
+}
+
+export function draftWorkspace(): WorkspaceStorage {
+  return libraryReady() ? createNativeStorage(DRAFTS) : createDraftWorkspaceStorage();
 }
 
 export function syncedWorkspace(value: unknown): SyncedWorkspace | null {

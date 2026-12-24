@@ -12,6 +12,7 @@ import { UpdateProgressRing, type RingMode } from './UpdateProgressRing';
 import './workspaceStatus.css';
 import { autoUpdateEnabled, setAutoUpdate } from '../lib/settings/resetPreferences';
 import { UPDATE_EVENTS } from './settings/settingsShared';
+import { useKeepEditor } from '../lib/nativeHome';
 import { publishUpdaterStatus } from '../lib/updaterStatus';
 import { AUTO_INSTALL_POSTPONE_MS, activitySnapshot, autoInstallDecision } from '../lib/userActivity';
 
@@ -46,7 +47,9 @@ export function DesktopUpdater({ editing }: { editing: boolean }) {
   const [automatic, setAutomatic] = useState(autoUpdateEnabled);
   const [countdown, setCountdown] = useState<number | null>(null);
   const postponedUntil = useRef(0);
-  const setPostponed = (value: boolean) => { postponedUntil.current = value ? Date.now() + AUTO_INSTALL_POSTPONE_MS : 0; };
+  const [postponed, showPostponed] = useState(false);
+  const setPostponed = (value: boolean) => { postponedUntil.current = value ? Date.now() + AUTO_INSTALL_POSTPONE_MS : 0; showPostponed(value); };
+  useKeepEditor(open || ['checking', 'downloading', 'installing'].includes(phase) || (phase === 'downloaded' && automatic && !postponed));
   const update = useRef<Update | null>(null);
   const ready = useRef(false);
   const busy = useRef(false);

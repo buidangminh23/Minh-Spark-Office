@@ -291,7 +291,7 @@ fn connect_shell(app: &Rc<App>) {
     });
 }
 
-fn accept_drops(app: &Rc<App>) {
+fn follow_window(app: &Rc<App>) {
     let weak = Rc::downgrade(app);
     app.home.window().on_winit_window_event(move |_, event| {
         let Some(app) = weak.upgrade() else {
@@ -301,6 +301,7 @@ fn accept_drops(app: &Rc<App>) {
             WindowEvent::HoveredFile(_) => app.shell().set_dropping(app.shell().get_dialog() == Dialog::None),
             WindowEvent::HoveredFileCancelled => app.shell().set_dropping(false),
             WindowEvent::DroppedFile(path) => app.drop_file(path.clone()),
+            WindowEvent::CursorMoved { .. } | WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } | WindowEvent::KeyboardInput { .. } | WindowEvent::Focused(true) => app.note_input(),
             _ => {}
         }
         EventResult::Propagate
@@ -310,5 +311,5 @@ fn accept_drops(app: &Rc<App>) {
 pub fn connect(app: &Rc<App>) {
     connect_files(app);
     connect_shell(app);
-    accept_drops(app);
+    follow_window(app);
 }

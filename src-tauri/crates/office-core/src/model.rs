@@ -238,6 +238,12 @@ pub struct ImportManifest {
     pub deleted_ids: Vec<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct ScopeImport {
+    pub scope: Scope,
+    pub manifest: ImportManifest,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportProgress {
