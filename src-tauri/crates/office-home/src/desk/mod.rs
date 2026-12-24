@@ -1,5 +1,6 @@
 mod ask;
 mod clipboard;
+mod moves;
 mod files;
 pub(crate) mod menus;
 mod paper;
@@ -46,6 +47,8 @@ pub(crate) struct Tab {
     ribbon: i32,
     context: Option<usize>,
     saving: bool,
+    renamed: bool,
+    unasked: bool,
     recovered: bool,
     after: Vec<Then>,
     running: Vec<Then>,
@@ -170,13 +173,10 @@ impl App {
     }
 
     pub(crate) fn add_document(&self, name: String, paper: Paper) {
-        let now = now_ms();
         let facts = paper.facts();
-        let meta = FileMeta { id: String::new(), name, kind: facts.kind, created_at: now, updated_at: now, opened_at: now, starred: false, deleted_at: None, size: 0.0, preview: facts.preview.to_owned() };
-        let meta = FileMeta { id: crate::drafts::new_file_id(&meta), ..meta };
         let scope = self.scope.borrow().clone();
         let Ok(bytes) = paper.bytes() else { return self.fail(EDIT_FAILED) };
-        let stored = FileMeta { size: bytes.len() as f64, ..meta };
+        let stored = moves::first_meta(name, facts.kind, facts.preview, bytes.len());
         let written = stored.clone();
         let target = scope.clone();
         self.in_background(
@@ -205,6 +205,7 @@ impl App {
                     Loaded::Web => app.hand_over(vec![format!("{OPEN_PREFIX}{}", file.id)]),
                     Loaded::Missing => app.fail(OPEN_FAILED),
                 }
+                app.open_waiting();
             },
         );
     }
@@ -212,7 +213,7 @@ impl App {
     fn show_document(&self, meta: FileMeta, scope: Scope, paper: Paper) {
         let id = meta.id.clone();
         let ribbon = paper.facts().first_ribbon;
-        self.desk.tabs.borrow_mut().push(Tab { meta, scope, paper, ribbon, context: None, saving: false, recovered: false, after: Vec::new(), running: Vec::new() });
+        self.desk.tabs.borrow_mut().push(Tab { meta, scope, paper, ribbon, context: None, saving: false, renamed: false, unasked: false, recovered: false, after: Vec::new(), running: Vec::new() });
         self.mark_opened(&id);
         self.pick_document(&id);
         self.offer_recovery(&id);
@@ -246,6 +247,9 @@ impl App {
         editor.set_open(true);
         editor.set_focus_turn(editor.get_focus_turn().wrapping_add(1));
         self.show_paper();
+        if self.with_tab(|tab| std::mem::take(&mut tab.unasked)) == Some(true) {
+            self.offer_kept_copy(id);
+        }
     }
 
     fn open_ids(&self) -> Vec<String> {
@@ -304,7 +308,7 @@ impl App {
     }
 
     pub(crate) fn act(&self, act: Act, value: &str) {
-        if self.shell().get_dialog() == Dialog::Opening || !self.editor().get_busy().is_empty() {
+        if self.is_working() {
             return;
         }
         if self.common_act(act, value) {
@@ -363,7 +367,8 @@ pub(crate) fn connect(app: &Rc<App>) {
     let run = wire(app, |app, (popup, x, y)| app.show_popup(popup, x, y));
     editor.on_show_popup(move |popup, x, y| run((popup, x, y)));
     editor.on_show_ribbon(wire(app, App::show_ribbon));
-    editor.on_rename(wire(app, |app, name: SharedString| app.rename_document(&name)));
+    let run = wire(app, |app, ()| app.commit_title());
+    editor.on_commit_title(move || run(()));
     editor.on_answer(wire(app, App::answer));
     let run = wire(app, |app, ()| app.cancel_ask());
     editor.on_cancel_ask(move || run(()));

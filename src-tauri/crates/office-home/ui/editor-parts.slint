@@ -107,7 +107,7 @@ export component Tool inherits Rectangle {
             if (root.item.popup != Popup.none) {
                 Editor.show-popup(root.item.popup, self.absolute-position.x, self.absolute-position.y + root.height + 4px);
             } else {
-                Editor.act(root.item.act, root.item.value);
+                Editor.choose(root.item.act, root.item.value, self.focused);
             }
         }
     }
@@ -156,7 +156,7 @@ export component PopupLine inherits Rectangle {
         border-color: Ink.accent;
         Label { x: 8px; width: root.width - 36px; text: root.line.label; font-size: 12.5px; font-weight: root.line.strong ? 700 : 400; color: root.line.ink.alpha > 0 ? root.line.ink : Ink.text; }
         if root.line.on: Icon { x: root.width - 24px; size: 13px; tint: Ink.accent; source: @image-url("icons/check.svg"); }
-        touch := Press { label: root.line.label; clicked => { Editor.popup = Popup.none; Editor.act(root.line.act, root.line.value); } }
+        touch := Press { label: root.line.label; clicked => { Editor.choose(root.line.act, root.line.value, self.focused); } }
     }
 }
 

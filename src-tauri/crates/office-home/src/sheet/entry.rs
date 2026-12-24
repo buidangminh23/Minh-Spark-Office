@@ -103,6 +103,7 @@ impl App {
     }
 
     pub(crate) fn commit_entry(&self) {
+        self.commit_title();
         let Some(typing) = self.grid.typing.take() else { return };
         let text = self.sheets().get_entry();
         self.leave_entry(&typing);

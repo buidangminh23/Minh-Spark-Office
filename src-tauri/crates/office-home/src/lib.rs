@@ -14,6 +14,7 @@ pub mod sample;
 mod snapshot;
 mod text;
 
+pub use actions::MAX_REQUESTS;
 pub use app::{App, Launch};
 pub use prefs::Preferences;
 pub use desk::Recovery;

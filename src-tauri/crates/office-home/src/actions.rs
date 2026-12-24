@@ -6,9 +6,11 @@ use office_core::{now_ms, Core, FileMeta, MetaPatch, Result, Scope, WebChore};
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Model, Timer};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
+
+pub const MAX_REQUESTS: usize = 64;
 
 const DROP_BATCH: Duration = Duration::from_millis(50);
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "ico", "avif", "tif", "tiff"];
@@ -53,7 +55,11 @@ impl App {
     }
 
     fn trash(&self, row: i32) {
-        self.patch(row, |_| (MetaPatch { deleted_at: Some(Some(now_ms())), ..MetaPatch::default() }, "Đã chuyển tệp vào thùng rác"));
+        let Some(file) = self.file(row) else { return };
+        self.put_away(&file.id.clone(), move |app| {
+            let patch = MetaPatch { deleted_at: Some(Some(now_ms())), ..MetaPatch::default() };
+            app.change(move |core, scope| core.update_meta(scope, &file.id, patch).map(drop), app.text.t("Đã chuyển tệp vào thùng rác"));
+        });
     }
 
     fn restore(&self, row: i32) {
@@ -101,16 +107,22 @@ impl App {
     fn remove(&self) {
         self.shell().set_dialog(Dialog::None);
         let Some(file) = self.target() else { return };
+        let open = file.id.clone();
         let remove = move |core: &Core, scope: &Scope| {
             core.remove_file(scope, &file.id)?;
             core.push_web_chore(&WebChore::RemoveSource { id: file.id })
         };
-        self.change(remove, self.text.t("Đã xoá tệp vĩnh viễn"));
+        self.put_away(&open, move |app| app.change(remove, app.text.t("Đã xoá tệp vĩnh viễn")));
     }
 
     pub fn request(&self, requests: Vec<String>) {
-        if requests.is_empty() || self.shell().get_dialog() == Dialog::Opening {
+        if requests.is_empty() || self.is_working() {
             return;
+        }
+        let mut requests = requests;
+        if requests.len() > MAX_REQUESTS {
+            requests.truncate(MAX_REQUESTS);
+            self.fail(&self.text.fill("Mỗi lần chỉ mở được {0} tệp. Các tệp còn lại chưa được mở.", &[&MAX_REQUESTS.to_string()]));
         }
         if !self.takes(&requests) {
             self.hand_over(requests);
@@ -121,13 +133,27 @@ impl App {
         self.keep_after_all();
         self.shell().set_dialog(Dialog::None);
         self.fail("Không mở được tài liệu này. Hãy thử lại.");
-        self.open_paths(self.waiting.take());
+        self.open_waiting();
+    }
+
+    pub(crate) fn is_working(&self) -> bool {
+        self.shell().get_dialog() == Dialog::Opening || !self.editor().get_busy().is_empty()
+    }
+
+    pub(crate) fn open_waiting(&self) {
+        let waiting = self.waiting.take();
+        if !waiting.is_empty() {
+            self.open_paths(waiting);
+        }
     }
 
     pub fn open_paths(&self, paths: Vec<PathBuf>) {
-        if self.shell().get_dialog() == Dialog::Opening {
+        if self.is_working() {
             self.waiting.borrow_mut().extend(paths);
             return;
+        }
+        if !paths.is_empty() && paths.iter().all(|path| is_pdf(path)) {
+            return self.import_pdfs(paths);
         }
         self.request(paths.into_iter().filter_map(|path| Some(format!("import:{}", path.to_str()?))).collect());
     }
@@ -214,12 +240,14 @@ impl App {
             return;
         }
         self.shell().set_drafts_busy(true);
+        let target = scope.clone();
         self.in_background(
             move |core| drafts::copy_into(core, &scope, chosen),
-            |app, outcome| {
+            move |app, outcome| {
                 app.shell().set_drafts_busy(false);
                 match outcome {
-                    Ok(()) => {
+                    Ok(copies) => {
+                        app.follow_copies(copies, &target);
                         app.shell().set_dialog(Dialog::None);
                         app.tell(&app.text.t("Đã sao chép các tài liệu đã chọn vào tài khoản. Bản trên thiết bị vẫn được giữ."));
                     }
@@ -312,6 +340,10 @@ fn follow_window(app: &Rc<App>) {
         }
         EventResult::Propagate
     });
+}
+
+fn is_pdf(path: &Path) -> bool {
+    path.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("pdf"))
 }
 
 pub fn connect(app: &Rc<App>) {

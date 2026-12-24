@@ -177,9 +177,16 @@ export global Editor {
     in property <string> ask-error;
 
     callback act(Act, string);
+
+    public function choose(act: Act, value: string, from-keys: bool) {
+        root.popup = Popup.none;
+        root.act(act, value);
+        if (from-keys && act != Act.find && root.popup == Popup.none && root.ask == Ask.none) { root.focus-turn += 1; }
+    }
     callback show-popup(Popup, length, length);
     callback show-ribbon(int);
-    callback rename(string);
+    in-out property <string> typed-title;
+    callback commit-title();
     callback answer(bool);
     callback cancel-ask();
 

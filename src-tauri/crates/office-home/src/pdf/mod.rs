@@ -20,6 +20,7 @@ use slint::{ComponentHandle, VecModel};
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub(crate) static FACTS: Facts = Facts {
     kind: FileKind::Pdf,
@@ -41,6 +42,11 @@ pub(crate) static FACTS: Facts = Facts {
     first_ribbon: 2,
 };
 
+fn next_round() -> u64 {
+    static ROUNDS: AtomicU64 = AtomicU64::new(0);
+    ROUNDS.fetch_add(1, Ordering::Relaxed)
+}
+
 pub(crate) struct Reader {
     pub document: Document,
     pub view: View,
@@ -54,11 +60,15 @@ pub(crate) struct Reader {
 impl Reader {
     fn new(document: Document) -> Self {
         let view = View::new(document.pages());
-        Self { document, view, studio: None, round: 0, pictures: HashMap::new(), thumbed: HashSet::new(), failed: HashSet::new() }
+        Self { document, view, studio: None, round: next_round(), pictures: HashMap::new(), thumbed: HashSet::new(), failed: HashSet::new() }
     }
 
     pub fn blank() -> Result<Self, String> {
         Document::blank().map(Self::new).map_err(|error| error.to_string())
+    }
+
+    pub fn from_file(file: Vec<u8>) -> Result<Self, String> {
+        Document::from_file(file).map(Self::new).map_err(|error| error.to_string())
     }
 
     pub fn open(bytes: &[u8]) -> Result<Option<Self>, String> {
@@ -80,7 +90,7 @@ impl Reader {
 
     fn rest(&mut self) {
         self.studio = None;
-        self.round += 1;
+        self.round = next_round();
         self.pictures.clear();
         self.thumbed.clear();
         self.failed.clear();

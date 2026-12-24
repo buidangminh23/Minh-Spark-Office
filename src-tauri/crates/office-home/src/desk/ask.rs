@@ -136,6 +136,10 @@ impl App {
     }
 
     fn open_in_web(&self) {
+        self.bring_here(Self::open_here_in_web);
+    }
+
+    fn open_here_in_web(&self) {
         let id = self.desk.current.borrow().clone();
         let requests = vec![format!("{}{id}", super::OPEN_PREFIX)];
         if self.with_tab(|tab| tab.paper.is_changed()) == Some(true) {

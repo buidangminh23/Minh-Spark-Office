@@ -1,10 +1,10 @@
+use office_home::MAX_REQUESTS;
 use std::ffi::OsString;
 
 pub const EDITOR: &str = "--editor";
 pub const HOME: &str = "--home";
 const READY: &str = "--ready=";
 const REQUEST: &str = "--request=";
-const MAX_REQUESTS: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StartIn {

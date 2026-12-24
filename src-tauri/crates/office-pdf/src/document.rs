@@ -24,7 +24,11 @@ fn page_sizes(file: &Arc<Vec<u8>>) -> Result<Vec<(f32, f32)>, PdfError> {
 
 impl Document {
     pub fn blank() -> Result<Self, PdfError> {
-        let file = Arc::new(edit::blank()?);
+        Self::from_file(edit::blank()?)
+    }
+
+    pub fn from_file(file: Vec<u8>) -> Result<Self, PdfError> {
+        let file = Arc::new(file);
         Ok(Self { content: Content::default(), pages: page_sizes(&file)?, file, revision: 0, saved: 0 })
     }
 

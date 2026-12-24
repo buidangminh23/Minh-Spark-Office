@@ -7,6 +7,7 @@ use office_core::{now_ms, Core, CoreEvent, FileMeta, Result, Scope, Session, Sig
 use slint::winit_030::WinitWindowAccessor;
 use slint::{Color, ComponentHandle, Global, Model, ModelRc, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -143,12 +144,22 @@ impl App {
         }
         let core = self.core.clone();
         let started = std::thread::Builder::new().name("office-home-job".to_owned()).spawn(move || {
-            let outcome = job(&core);
-            on_window_thread(move |app| done(app, outcome));
+            match catch_unwind(AssertUnwindSafe(|| job(&core))) {
+                Ok(outcome) => on_window_thread(move |app| done(app, outcome)),
+                Err(_) => on_window_thread(Self::job_broke),
+            }
         });
         if started.is_err() {
-            self.fail(ACTION_FAILED);
+            self.job_broke();
         }
+    }
+
+    fn job_broke(&self) {
+        self.loading.set(false);
+        self.shell().set_drafts_busy(false);
+        self.free_desk();
+        self.fail(ACTION_FAILED);
+        self.open_waiting();
     }
 
     pub fn reload(&self) {
@@ -250,7 +261,9 @@ impl App {
             }
             CoreEvent::SignIn(SignInEvent::Completed(_)) => {
                 self.shell().set_signing_in(false);
-                self.shell().set_dialog(Dialog::None);
+                if self.shell().get_dialog() != Dialog::Opening {
+                    self.shell().set_dialog(Dialog::None);
+                }
                 self.home.window().with_winit_window(|window| window.focus_window());
             }
             CoreEvent::SignIn(SignInEvent::Failed(code)) => self.sign_in_failed(&code),

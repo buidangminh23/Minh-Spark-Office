@@ -59,6 +59,7 @@ export component Icon inherits Image {
 
 export component Press inherits TouchArea {
     in property <string> label;
+    out property <bool> focused: keys.has-focus;
     mouse-cursor: pointer;
     accessible-role: button;
     accessible-label: label;

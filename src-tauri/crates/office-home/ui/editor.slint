@@ -78,10 +78,11 @@ component Header inherits Rectangle {
                 vertical-alignment: center;
                 accessible-role: text-input;
                 accessible-label: Words.t("Tên tài liệu");
-                accepted => { Editor.rename(self.text); Editor.focus-turn += 1; }
-                changed has-focus => { if (!self.has-focus) { Editor.rename(self.text); } }
+                edited => { Editor.typed-title = self.text; }
+                accepted => { Editor.commit-title(); Editor.focus-turn += 1; }
+                changed has-focus => { if (!self.has-focus) { Editor.commit-title(); } }
                 key-pressed(event) => {
-                    if (event.text == Key.Escape) { self.text = Editor.title; Editor.focus-turn += 1; return accept; }
+                    if (event.text == Key.Escape) { Editor.typed-title = ""; self.text = Editor.title; Editor.focus-turn += 1; return accept; }
                     return reject;
                 }
             }
@@ -197,7 +198,7 @@ component PopupCard inherits Rectangle {
             border-width: pick.has-hover ? 2px : 1px;
             border-color: pick.has-hover ? Ink.accent : #cbd5e1;
             background: swatch.color;
-            pick := Press { label: swatch.value; clicked => { Editor.popup = Popup.none; Editor.act(Editor.swatch-act, swatch.value); } }
+            pick := Press { label: swatch.value; clicked => { Editor.choose(Editor.swatch-act, swatch.value, self.focused); } }
         }
     }
     flick := Flickable {

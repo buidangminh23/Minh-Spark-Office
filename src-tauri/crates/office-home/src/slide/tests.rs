@@ -197,3 +197,17 @@ fn every_menu_of_the_slides_has_lines() {
         assert!(editor.get_rows().row_count() + editor.get_swatches().row_count() > 0, "{popup:?}");
     }
 }
+
+#[test]
+fn a_tool_chosen_from_the_keyboard_gives_typing_back_to_the_page() {
+    let (bench, _) = deck();
+    let editor = bench.app.editor();
+    let turn = editor.get_focus_turn();
+    editor.invoke_choose(Act::Bold, "".into(), false);
+    assert_eq!(editor.get_focus_turn(), turn, "a click leaves the cursor where it is");
+    editor.invoke_choose(Act::Bold, "".into(), true);
+    assert_eq!(editor.get_focus_turn(), turn + 1);
+    editor.invoke_choose(Act::Full, "".into(), true);
+    assert_ne!(editor.get_ask(), Ask::None);
+    assert_eq!(editor.get_focus_turn(), turn + 1, "a question keeps the keyboard");
+}

@@ -36,7 +36,7 @@ impl Recovery {
         (is_plain(owner) && is_plain(id)).then(|| Some(self.folder.as_ref()?.join(format!("{owner}.{id}.{ENDING}"))))?
     }
 
-    fn keep(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    pub(super) fn keep(path: &Path, bytes: &[u8]) -> io::Result<()> {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
@@ -118,18 +118,24 @@ impl App {
     }
 
     pub(super) fn offer_recovery(&self, id: &str) {
-        let Some((scope, kind)) = self.with_tab_of(id, |tab| (tab.scope.clone(), tab.meta.kind)) else { return };
+        let Some(scope) = self.with_tab_of(id, |tab| tab.scope.clone()) else { return };
         let recovery = self.desk.recovery.borrow().clone();
         if let Err(error) = recovery.set_aside(&scope, id) {
             eprintln!("recovery: {error}");
         }
-        let Some(path) = recovery.latest(&scope, id) else { return };
+        self.offer_kept_copy(id);
+    }
+
+    pub(super) fn offer_kept_copy(&self, id: &str) {
+        let Some((scope, kind)) = self.with_tab_of(id, |tab| (tab.scope.clone(), tab.meta.kind)) else { return };
+        let Some(path) = self.desk.recovery.borrow().latest(&scope, id) else { return };
         let (id, wanted) = (id.to_owned(), id.to_owned());
         self.in_background(
             move |core| read_copy(core, &scope, &wanted, kind, path),
             move |app, found| {
                 let Some(Found { path, paper }) = found else { return };
-                if *app.desk.current.borrow() != id || app.editor().get_ask() != Ask::None {
+                if *app.desk.current.borrow() != id || !app.editor().get_open() || app.editor().get_ask() != Ask::None {
+                    app.with_tab_of(&id, |tab| tab.unasked = true);
                     return;
                 }
                 app.question(

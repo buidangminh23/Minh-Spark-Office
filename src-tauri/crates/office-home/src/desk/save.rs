@@ -1,3 +1,4 @@
+use crate::actions::MAX_REQUESTS;
 use crate::app::App;
 use crate::messages::ACTION_FAILED;
 use crate::{Ask, Dialog};
@@ -117,15 +118,21 @@ impl App {
             tab.saving = false;
             match outcome {
                 Ok(meta) => {
-                    tab.meta = meta;
+                    let name = std::mem::replace(&mut tab.meta, meta).name;
+                    if tab.renamed {
+                        tab.meta.name = name;
+                    }
                     tab.recovered = false;
                     tab.paper.mark_saved(revision);
                 }
                 Err(error) => eprintln!("desk: {}", error.code()),
             }
-            (std::mem::take(&mut tab.running), !tab.after.is_empty(), tab.paper.is_changed())
+            (std::mem::take(&mut tab.running), !tab.after.is_empty(), tab.paper.is_changed(), std::mem::take(&mut tab.renamed))
         });
-        let Some((running, again, changed)) = state else { return };
+        let Some((running, again, changed, renamed)) = state else { return };
+        if renamed {
+            self.store_name(id);
+        }
         if saved && !changed {
             self.forget_copy(id);
         }
@@ -213,11 +220,18 @@ impl App {
     }
 
     pub(crate) fn hand_over(&self, requests: Vec<String>) {
-        let open: Vec<String> = self.open_ids().into_iter().map(|id| format!("{}{id}", super::OPEN_PREFIX)).filter(|open| !requests.contains(open)).collect();
+        let here = self.core.active_scope();
+        let kept: Vec<String> = self.desk.tabs.borrow().iter().filter(|tab| tab.scope == here).map(|tab| tab.meta.id.clone()).collect();
+        let room = MAX_REQUESTS.saturating_sub(requests.len());
+        let open: Vec<String> = kept.into_iter().rev().take(room).rev().map(|id| format!("{}{id}", super::OPEN_PREFIX)).filter(|open| !requests.contains(open)).collect();
         self.reach(Goal::Launch(open.into_iter().chain(requests).collect()));
     }
 
     pub(crate) fn may_close(&self) -> bool {
+        if !self.editor().get_busy().is_empty() {
+            self.tell(&self.text.t("Office 23 đang xử lý tệp. Hãy chờ xong rồi đóng lại."));
+            return false;
+        }
         if self.desk.leaving.get() || !self.has_unsaved() {
             return true;
         }
@@ -227,23 +241,40 @@ impl App {
         false
     }
 
+    pub(crate) fn commit_title(&self) {
+        let editor = self.editor();
+        let name = editor.get_typed_title();
+        if !name.is_empty() {
+            editor.set_typed_title("".into());
+            self.rename_document(&name);
+        }
+    }
+
     pub(crate) fn rename_document(&self, name: &str) {
         let name = name.trim().to_owned();
         let changed = self.with_tab(|tab| {
             if name.is_empty() || name == tab.meta.name {
                 return None;
             }
-            tab.meta.name.clone_from(&name);
-            Some((tab.scope.clone(), tab.meta.id.clone()))
+            tab.meta.name = name;
+            tab.renamed = tab.saving;
+            Some(tab.meta.id.clone())
         });
         self.show_paper();
-        let Some(Some((scope, id))) = changed else { return };
+        if let Some(Some(id)) = changed {
+            self.store_name(&id);
+        }
+    }
+
+    fn store_name(&self, id: &str) {
+        let Some((scope, name)) = self.with_tab_of(id, |tab| (tab.scope.clone(), tab.meta.name.clone())) else { return };
+        let id = id.to_owned();
         self.in_background(
             move |core| core.update_meta(&scope, &id, MetaPatch { name: Some(name), ..MetaPatch::default() }),
             |app, outcome| {
                 match outcome {
                     Ok(Some(meta)) => {
-                        app.with_tab_of(&meta.id.clone(), |tab| tab.meta = meta);
+                        app.with_tab_of(&meta.id.clone(), |tab| if !tab.renamed { tab.meta = meta });
                     }
                     Ok(None) => {}
                     Err(_) => app.fail(ACTION_FAILED),
@@ -290,7 +321,7 @@ impl App {
     }
 
     fn load_newer(&self, id: &str) {
-        let Some(scope) = self.with_tab_of(id, |tab| tab.scope.clone()) else { return };
+        let Some((scope, revision)) = self.with_tab_of(id, |tab| (tab.scope.clone(), tab.paper.revision())) else { return };
         let Some(meta) = self.library.borrow().by_id(id).cloned() else { return };
         let wanted = id.to_owned();
         let kind = meta.kind;
@@ -300,7 +331,7 @@ impl App {
                 return;
             }
             let outcome = app.with_tab_of(&meta.id, |tab| {
-                if tab.paper.is_changed() {
+                if tab.paper.is_changed() || tab.paper.revision() != revision {
                     return Ok(());
                 }
                 tab.meta = meta.clone();

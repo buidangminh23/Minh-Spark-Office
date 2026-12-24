@@ -36,6 +36,7 @@ impl App {
             move |_| work(&file),
             move |app, outcome| {
                 app.editor().set_busy("".into());
+                app.open_waiting();
                 if *app.desk.current.borrow() != id {
                     return;
                 }

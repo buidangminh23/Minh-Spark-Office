@@ -1122,5 +1122,9 @@
   "Executive (18,42 × 26,67 cm)": "Executive (18.42 × 26.67 cm)",
   "Tabloid (27,94 × 43,18 cm)": "Tabloid (27.94 × 43.18 cm)",
   "F4 (21 × 33 cm)": "F4 (21 × 33 cm)",
-  "Trang": "Page"
+  "Trang": "Page",
+  "Mỗi lần chỉ mở được {0} tệp. Các tệp còn lại chưa được mở.": "Only {0} files can be opened at a time. The rest were not opened.",
+  "Office 23 đang xử lý tệp. Hãy chờ xong rồi đóng lại.": "Office 23 is still working on a file. Wait for it to finish, then close again.",
+  "Bạn đã chuyển sang tài liệu khác nên tệp vừa chọn chưa được dùng.": "You switched to another document, so the chosen file was not used.",
+  "Tài liệu này thuộc tài khoản đã đăng xuất. Hãy đăng nhập lại tài khoản đó để dùng tính năng này.": "This document belongs to an account that has signed out. Sign in to that account again to use this feature."
 }

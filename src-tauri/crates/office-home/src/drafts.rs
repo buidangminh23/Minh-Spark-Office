@@ -19,7 +19,8 @@ fn move_versions(json: &[u8], id: &str) -> Result<Vec<u8>> {
     serde_json::to_vec(&versions).map_err(unreadable)
 }
 
-pub fn copy_into(core: &Core, target: &Scope, drafts: Vec<FileMeta>) -> Result<()> {
+pub fn copy_into(core: &Core, target: &Scope, drafts: Vec<FileMeta>) -> Result<Vec<(String, FileMeta)>> {
+    let mut copies = Vec::with_capacity(drafts.len());
     for draft in drafts {
         let Some(content) = core.load_content(&Scope::Drafts, &draft.id)? else {
             continue;
@@ -27,10 +28,12 @@ pub fn copy_into(core: &Core, target: &Scope, drafts: Vec<FileMeta>) -> Result<(
         let id = new_file_id(&draft);
         let versions = move_versions(&core.list_versions(&Scope::Drafts, &draft.id)?, &id)?;
         let from = draft.id.clone();
-        core.replace_file(target, FileMeta { id: id.clone(), ..draft }, Some(&content), &versions)?;
-        core.push_web_chore(&WebChore::CopySource { from, to: id })?;
+        let copy = FileMeta { id: id.clone(), ..draft };
+        core.replace_file(target, copy.clone(), Some(&content), &versions)?;
+        core.push_web_chore(&WebChore::CopySource { from: from.clone(), to: id })?;
+        copies.push((from, copy));
     }
-    Ok(())
+    Ok(copies)
 }
 
 #[cfg(test)]
