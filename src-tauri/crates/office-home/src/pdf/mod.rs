@@ -37,6 +37,7 @@ pub(crate) static FACTS: Facts = Facts {
         header("In", "printer"),
     ],
     ribbons: &["File", "Home", "23 PDF", "Insert", "View", "Tools", "Help"],
+    contexts: &[],
     first_ribbon: 2,
 };
 

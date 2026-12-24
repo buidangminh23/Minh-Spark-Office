@@ -55,7 +55,7 @@ mod tests {
 
     fn quoted(source: &str) -> Vec<String> {
         let screen = source.split("#[cfg(test)]").next().unwrap_or_default().replace("\\\"", "\u{1}");
-        screen.split('"').skip(1).step_by(2).map(|text| text.replace('\u{1}', "\"").replace(r"\\", r"\")).collect()
+        screen.split('"').skip(1).step_by(2).map(|text| text.replace('\u{1}', "\"").replace(r"\\", "\u{2}").replace(r"\n", "\n").replace('\u{2}', r"\")).collect()
     }
 
     fn is_vietnamese(text: &str) -> bool {
@@ -86,7 +86,19 @@ mod tests {
             include_str!("../ui/editor.slint"),
             include_str!("../ui/pdf.slint"),
             include_str!("../ui/slide.slint"),
+            include_str!("../ui/doc.slint"),
             include_str!("desk/menus.rs"),
+            include_str!("doc/act.rs"),
+            include_str!("doc/clip.rs"),
+            include_str!("doc/find.rs"),
+            include_str!("doc/format.rs"),
+            include_str!("doc/forms.rs"),
+            include_str!("doc/keys.rs"),
+            include_str!("doc/menus.rs"),
+            include_str!("doc/mod.rs"),
+            include_str!("doc/pointer.rs"),
+            include_str!("doc/ribbon.rs"),
+            include_str!("doc/show.rs"),
             include_str!("desk/ask.rs"),
             include_str!("desk/clipboard.rs"),
             include_str!("desk/files.rs"),

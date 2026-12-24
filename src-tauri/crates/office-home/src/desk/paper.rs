@@ -1,6 +1,8 @@
+use crate::doc::{self, Writing};
 use crate::pdf::{self, Reader};
 use crate::sheet::{self, Book};
 use crate::slide::{self, Deck};
+use super::Group;
 use crate::{Act, Kind};
 use office_core::FileKind;
 
@@ -21,6 +23,7 @@ pub(crate) struct Facts {
     pub saved: &'static str,
     pub buttons: &'static [Button],
     pub ribbons: &'static [&'static str],
+    pub contexts: &'static [(&'static str, &'static [Group])],
     pub first_ribbon: i32,
 }
 
@@ -28,9 +31,10 @@ pub(crate) enum Paper {
     Sheet(Box<Book>),
     Pdf(Box<Reader>),
     Slide(Box<Deck>),
+    Doc(Box<Writing>),
 }
 
-const ALL: [&Facts; 3] = [&sheet::FACTS, &pdf::FACTS, &slide::FACTS];
+const ALL: [&Facts; 4] = [&sheet::FACTS, &pdf::FACTS, &slide::FACTS, &doc::FACTS];
 
 pub(super) fn facts_of(kind: FileKind) -> Option<&'static Facts> {
     ALL.into_iter().find(|facts| facts.kind == kind)
@@ -53,6 +57,7 @@ impl Paper {
         match kind {
             FileKind::Pdf => Reader::blank().map(Box::new).map(Self::Pdf),
             FileKind::Slide => Deck::blank().map(Box::new).map(Self::Slide),
+            FileKind::Doc => Writing::blank().map(Box::new).map(Self::Doc),
             _ => Book::blank(name).map(Box::new).map(Self::Sheet),
         }
     }
@@ -62,6 +67,7 @@ impl Paper {
             FileKind::Sheet => Book::open(bytes)?.map(Box::new).map(Self::Sheet),
             FileKind::Pdf => Reader::open(bytes)?.map(Box::new).map(Self::Pdf),
             FileKind::Slide => Deck::open(bytes)?.map(Box::new).map(Self::Slide),
+            FileKind::Doc => Writing::open(bytes)?.map(Box::new).map(Self::Doc),
             _ => None,
         })
     }
@@ -71,6 +77,7 @@ impl Paper {
             Self::Sheet(_) => &sheet::FACTS,
             Self::Pdf(_) => &pdf::FACTS,
             Self::Slide(_) => &slide::FACTS,
+            Self::Doc(_) => &doc::FACTS,
         }
     }
 
@@ -79,6 +86,7 @@ impl Paper {
             Self::Sheet(book) => book.document.bytes().map_err(told),
             Self::Pdf(reader) => reader.document.bytes().map_err(told),
             Self::Slide(deck) => deck.document.bytes().map_err(told),
+            Self::Doc(writing) => writing.document.bytes().map_err(told),
         }
     }
 
@@ -87,6 +95,7 @@ impl Paper {
             Self::Sheet(book) => book.document.revision(),
             Self::Pdf(reader) => reader.document.revision(),
             Self::Slide(deck) => deck.document.revision(),
+            Self::Doc(writing) => writing.document.revision(),
         }
     }
 
@@ -95,6 +104,7 @@ impl Paper {
             Self::Sheet(book) => book.document.is_changed(),
             Self::Pdf(reader) => reader.document.is_changed(),
             Self::Slide(deck) => deck.document.is_changed(),
+            Self::Doc(writing) => writing.document.is_changed(),
         }
     }
 
@@ -103,6 +113,7 @@ impl Paper {
             Self::Sheet(book) => book.document.mark_saved(revision),
             Self::Pdf(reader) => reader.document.mark_saved(revision),
             Self::Slide(deck) => deck.document.mark_saved(revision),
+            Self::Doc(writing) => writing.document.mark_saved(revision),
         }
     }
 
@@ -111,6 +122,7 @@ impl Paper {
             Self::Sheet(book) => book.document.mark_unsaved(),
             Self::Pdf(reader) => reader.document.mark_changed(),
             Self::Slide(deck) => deck.document.mark_unsaved(),
+            Self::Doc(writing) => writing.document.mark_unsaved(),
         }
     }
 
@@ -119,6 +131,7 @@ impl Paper {
             Self::Sheet(book) => (book.document.can_undo(), book.document.can_redo()),
             Self::Pdf(_) => (false, false),
             Self::Slide(deck) => (deck.document.can_undo(), deck.document.can_redo()),
+            Self::Doc(writing) => (writing.document.can_undo(), writing.document.can_redo()),
         }
     }
 
@@ -131,6 +144,10 @@ impl Paper {
             }
             (Self::Slide(deck), Self::Slide(other)) => {
                 deck.swap(other.document);
+                Ok(())
+            }
+            (Self::Doc(writing), Self::Doc(other)) => {
+                writing.swap(other.document);
                 Ok(())
             }
             _ => Err("the stored file is of another kind".to_owned()),

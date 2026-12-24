@@ -4,7 +4,7 @@ import { Words } from "state.slint";
 import { Editor, Act, Ask, Popup } from "editor-state.slint";
 import { PointerStep } from "sheet-state.slint";
 import { Slides, SlideThumb, SlideCursor, SlideStep } from "slide-state.slint";
-import { Ink, IconButton, Scroller, Typist } from "editor-parts.slint";
+import { Ink, IconButton, Scroller, Toggle, Typist } from "editor-parts.slint";
 
 component ThumbCard inherits Rectangle {
     in property <SlideThumb> thumb;
@@ -201,18 +201,6 @@ component Notes inherits Rectangle {
         moved(at) => { flick.content-y = (flick.height - flick.content-height) * at; }
         stepped(across, down) => { flick.content-y = clamp(flick.content-y + down, flick.height - flick.content-height, 0px); }
     }
-}
-
-component Toggle inherits Rectangle {
-    in property <string> text;
-    in property <bool> on;
-    callback clicked;
-    width: words.preferred-width + 16px;
-    height: 22px;
-    border-radius: 11px;
-    background: on ? Ink.on : touch.has-hover ? Ink.hover : transparent;
-    words := Label { text: root.text; font-size: 11px; font-weight: 600; color: root.on ? Ink.deep : Ink.text; horizontal-alignment: center; overflow: clip; }
-    touch := Press { label: root.text; clicked => { root.clicked(); } }
 }
 
 component StatusBar inherits Rectangle {

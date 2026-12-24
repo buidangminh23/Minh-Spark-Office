@@ -12,6 +12,7 @@ office-pdf = { path = "../office-pdf" }
 office-paint = { path = "../office-paint" }
 office-sheet = { path = "../office-sheet" }
 office-slide = { path = "../office-slide" }
+office-doc = { path = "../office-doc" }
 open = "5"
 png = "0.18"
 rfd = "0.18"

@@ -10,7 +10,7 @@ mod ribbon;
 mod show;
 mod thumbs;
 
-pub(crate) use act::connect;
+pub(crate) use act::{connect, image_type};
 pub(crate) use ribbon::{CONTEXTS, RIBBON};
 
 use crate::app::App;
@@ -45,6 +45,7 @@ pub(crate) static FACTS: Facts = Facts {
         Button { act: Act::Present, filled: true, ..header("Trình chiếu (F5)", "play") },
     ],
     ribbons: &["Tệp", "Trang đầu", "Chèn", "Vẽ", "Thiết kế", "Chuyển tiếp", "Hoạt hình", "Trình chiếu", "Ghi", "Xem lại", "Xem"],
+    contexts: CONTEXTS,
     first_ribbon: 1,
 };
 

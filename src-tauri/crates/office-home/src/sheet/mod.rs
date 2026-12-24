@@ -12,6 +12,7 @@ mod ribbon;
 mod show;
 mod style;
 
+pub(crate) use menus::FONTS;
 pub(crate) use show::color;
 pub(crate) use act::connect;
 pub(crate) use ribbon::RIBBON;
@@ -45,6 +46,7 @@ pub(crate) static FACTS: Facts = Facts {
         header("In / PDF", "printer"),
     ],
     ribbons: &["File", "Home", "Insert", "Draw", "Page Layout", "Formulas", "Data", "Review", "View", "Automate", "Help"],
+    contexts: &[],
     first_ribbon: 1,
 };
 

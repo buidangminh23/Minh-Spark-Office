@@ -1,0 +1,166 @@
+use crate::desk::parts::tints::{AMBER, BLUE, DEEP_TEAL, GOLD, GREEN, INDIGO, INK, ORANGE, RED, SKY, SLATE, TEAL, VIOLET};
+use crate::desk::parts::{choice, compact, compact_opens, group, large, letters, opens, small, web};
+use crate::desk::{Group, Item};
+use crate::{Act, Popup};
+
+const fn with(item: Item, value: &'static str) -> Item {
+    Item { value, ..item }
+}
+
+const fn menu(hint: &'static str, icon: &'static str, tint: u32, popup: Popup) -> Item {
+    Item { popup, ..small(hint, icon, tint, Act::None) }
+}
+
+const PICTURE: Item = large("Ảnh", "image", GREEN, Act::InsertImage);
+const TABLE: Item = opens("Bảng ▾", "table", BLUE, Popup::InsertTable);
+const LINK: Item = large("Liên kết", "link-2", SKY, Act::Link);
+
+const FILE: &[Group] = &[
+    group("Khởi tạo & Nhập", &[web("Kho mẫu", "sparkles", ORANGE), large("Tạo trắng", "file-plus", SKY, Act::Blank), web("Nhập tệp", "upload", INDIGO)]),
+    group("Lưu trữ", &[large("Lưu ngay", "save", GREEN, Act::Save), web("Lịch sử", "history", BLUE)]),
+    group("Kết xuất đa định dạng", &[web("Word .docx", "download", BLUE), web("PDF", "file-text", RED), web("Trang web, văn bản", "file-code", VIOLET), web("In & PDF", "printer", SLATE)]),
+    group("Đóng", &[large("Đóng", "x", SLATE, Act::Close)]),
+];
+
+const FONT: Group = Group {
+    title: "Phông chữ",
+    large: &[],
+    upper: &[choice("Phông chữ", Popup::Font, 130.0), choice("Cỡ chữ", Popup::Size, 54.0), letters("A▲", "Tăng cỡ chữ", Act::Bigger, ""), letters("A▼", "Giảm cỡ chữ", Act::Smaller, ""), small("Xoá định dạng (Ctrl+\\)", "eraser", INK, Act::ClearFormat)],
+    lower: &[
+        small("Đậm (Ctrl+B)", "bold", INK, Act::Bold),
+        small("Nghiêng (Ctrl+I)", "italic", INK, Act::Italic),
+        small("Gạch chân (Ctrl+U)", "underline", INK, Act::Underline),
+        small("Gạch ngang (Ctrl+Shift+X)", "strikethrough", INK, Act::Strike),
+        small("Chỉ số dưới (Ctrl+,)", "subscript", INK, Act::Subscript),
+        small("Chỉ số trên (Ctrl+.)", "superscript", INK, Act::Superscript),
+        menu("Màu chữ", "type", RED, Popup::Ink),
+        menu("Tô sáng chữ", "highlighter", GOLD, Popup::Highlight),
+    ],
+    after: &[],
+};
+
+const PARAGRAPH: Group = Group {
+    title: "Đoạn văn",
+    large: &[],
+    upper: &[
+        small("Dấu đầu dòng", "list", INK, Act::Bullets),
+        small("Đánh số", "list-ordered", INK, Act::Numbers),
+        small("Danh sách việc cần làm", "list-checks", INK, Act::Checklist),
+        small("Bớt thụt lề", "list-indent-decrease", INK, Act::Outdent),
+        small("Thêm thụt lề", "list-indent-increase", INK, Act::Indent),
+        small("Trích dẫn", "quote", INK, Act::Quote),
+    ],
+    lower: &[
+        small("Căn trái", "text-align-start", INK, Act::Left),
+        small("Căn giữa", "text-align-center", INK, Act::Center),
+        small("Căn phải", "text-align-end", INK, Act::Right),
+        small("Căn đều hai bên", "text-align-justify", INK, Act::Justify),
+        menu("Giãn dòng và đoạn", "unfold-vertical", INK, Popup::LineHeight),
+    ],
+    after: &[],
+};
+
+const STYLES: Group = Group {
+    title: "Kiểu",
+    large: &[],
+    upper: &[choice("Kiểu đoạn văn", Popup::BlockStyle, 150.0)],
+    lower: &[
+        with(letters("H1", "Đề mục 1 (Ctrl+Alt+1)", Act::BlockStyle, ""), "h1"),
+        with(letters("H2", "Đề mục 2 (Ctrl+Alt+2)", Act::BlockStyle, ""), "h2"),
+        with(letters("H3", "Đề mục 3 (Ctrl+Alt+3)", Act::BlockStyle, ""), "h3"),
+        with(letters("¶", "Nội dung (Ctrl+Alt+0)", Act::BlockStyle, ""), "normal"),
+    ],
+    after: &[],
+};
+
+const HOME: &[Group] = &[
+    Group {
+        title: "Bộ nhớ tạm",
+        large: &[large("Dán", "clipboard-paste", BLUE, Act::Paste)],
+        upper: &[small("Cắt (Ctrl+X)", "scissors", INK, Act::Cut), small("Sao chép (Ctrl+C)", "copy", INK, Act::Copy)],
+        lower: &[small("Chổi định dạng (Ctrl+Shift+C)", "paintbrush", INK, Act::Painter), menu("Cách dán", "chevron-down", INK, Popup::Paste)],
+        after: &[],
+    },
+    FONT,
+    PARAGRAPH,
+    STYLES,
+    group("Chỉnh sửa", &[large("Tìm và thay", "search", BLUE, Act::Find), large("Chọn hết", "mouse-pointer-click", SLATE, Act::SelectAll)]),
+    group("Giọng nói", &[web("Đọc chính tả", "mic", RED), web("Đọc to", "volume-2", TEAL)]),
+];
+
+const INSERT: &[Group] = &[
+    group("Trang", &[web("Trang bìa", "book-open", INDIGO), large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), large("Đường kẻ", "minus", SLATE, Act::Rule)]),
+    group("Bảng", &[TABLE]),
+    group("Minh hoạ", &[PICTURE, web("Hình", "shapes", ORANGE), web("Biểu đồ", "chart-column", BLUE), web("SmartArt", "workflow", VIOLET)]),
+    group("Liên kết", &[LINK, web("Dấu trang", "bookmark", AMBER), web("Bình luận", "message-square", GOLD)]),
+    group("Đầu & chân trang", &[web("Đầu và chân trang", "panel-top", SLATE), web("Số trang", "hash", SLATE)]),
+    group("Văn bản", &[web("Hộp chữ", "text-cursor-input", INDIGO), web("WordArt", "type", ORANGE), web("Dòng chữ ký", "signature", BLUE), web("Ngày & giờ", "calendar", TEAL)]),
+    group("Ký hiệu", &[web("Công thức", "sigma", INDIGO), web("Ký hiệu", "omega", DEEP_TEAL)]),
+];
+
+const DRAW: &[Group] = &[group("Công cụ vẽ", &[web("Bút vẽ", "pen", INK), web("Dạ quang", "highlighter", GOLD), web("Tẩy nét", "eraser", RED)])];
+
+const DESIGN: &[Group] = &[
+    group("Định dạng tài liệu", &[web("Đổi chủ đề", "palette", ORANGE), web("Bộ màu", "paintbrush", RED), web("Bộ phông", "type", BLUE), web("Giãn đoạn", "unfold-vertical", TEAL)]),
+    group("Nền trang", &[web("Hình mờ", "stamp", SLATE), web("Màu trang", "paint-bucket", AMBER), web("Viền trang", "square", VIOLET)]),
+];
+
+const LAYOUT: &[Group] = &[
+    group("Thiết lập trang", &[opens("Lề ▾", "proportions", BLUE, Popup::Margins), large("Xoay giấy", "rotate-cw", TEAL, Act::Orientation), opens("Khổ giấy ▾", "file", INDIGO, Popup::PaperSize), web("Cột", "columns-3", VIOLET)]),
+    group("Ngắt", &[large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), web("Ngắt phần", "split", SLATE)]),
+    Group {
+        title: "Đoạn văn",
+        large: &[],
+        upper: &[compact("Thêm thụt lề", "list-indent-increase", INK, Act::Indent)],
+        lower: &[compact("Bớt thụt lề", "list-indent-decrease", INK, Act::Outdent), compact_opens("Giãn dòng ▾", "unfold-vertical", INK, Popup::LineHeight)],
+        after: &[],
+    },
+];
+
+const REFERENCES: &[Group] = &[
+    group("Mục lục", &[web("Mục lục", "list", BLUE)]),
+    group("Chú thích", &[web("Chú thích chân trang", "sticky-note", AMBER), web("Chú thích sau", "file-text", SLATE)]),
+    group("Trích dẫn & thư mục", &[web("Chèn trích dẫn", "quote", INDIGO), web("Thư mục tham khảo", "book-open", TEAL)]),
+    group("Nhãn", &[web("Chú thích hình", "image", GREEN), web("Chỉ mục", "hash", VIOLET)]),
+];
+
+const MAILINGS: &[Group] = &[
+    group("Tạo", &[web("Phong bì", "mail", BLUE), web("Nhãn dán", "layout-grid", TEAL)]),
+    group("Trộn thư", &[web("Bắt đầu trộn", "users", ORANGE), web("Chèn trường", "code-xml", INDIGO), web("Hoàn tất & trộn", "file-check", GREEN)]),
+];
+
+const REVIEW: &[Group] = &[
+    group("Soát lỗi", &[web("Chính tả & ngữ pháp", "square-check", GREEN), large("Đếm từ", "hash", SLATE, Act::WordCount)]),
+    group("Ngôn ngữ", &[web("Dịch", "languages", BLUE), web("Trợ năng", "accessibility", TEAL)]),
+    group("Bình luận & theo dõi", &[web("Bình luận", "message-square", GOLD), web("Theo dõi thay đổi", "file-pen", ORANGE), web("So sánh", "columns-3", VIOLET)]),
+    group("Bảo vệ", &[web("Đặt mật khẩu", "lock", RED)]),
+];
+
+const VIEW: &[Group] = &[
+    group("Dạng xem", &[web("Chế độ đọc", "book-open", INDIGO), web("Dàn ý", "list", TEAL), large("Toàn màn hình", "maximize-2", BLUE, Act::FullScreen)]),
+    Group {
+        title: "Thu phóng",
+        large: &[large("Vừa bề rộng", "move-horizontal", SLATE, Act::FitWidth), large("100%", "search", SLATE, Act::ZoomReset)],
+        upper: &[small("Thu nhỏ (Ctrl+-)", "zoom-out", INK, Act::ZoomOut), choice("Mức thu phóng", Popup::Zoom, 96.0), small("Phóng to (Ctrl+=)", "zoom-in", INK, Act::ZoomIn)],
+        lower: &[],
+        after: &[],
+    },
+    group("Di chuyển", &[large("Đến trang", "corner-down-right", SLATE, Act::GoToPage)]),
+    group("Hiển thị", &[web("Thước kẻ", "pencil-ruler", SLATE), web("Ngăn điều hướng", "panel-left", TEAL), web("Macro", "play", GREEN)]),
+];
+
+pub(crate) const RIBBON: [&[Group]; 10] = [FILE, HOME, INSERT, DRAW, DESIGN, LAYOUT, REFERENCES, MAILINGS, REVIEW, VIEW];
+
+const ON_TABLE: &[Group] = &[
+    Group {
+        title: "Hàng & Cột",
+        large: &[],
+        upper: &[with(compact("Hàng phía trên", "arrow-up-to-line", INK, Act::InsertRow), "above"), with(compact("Cột bên trái", "arrow-left", INK, Act::InsertColumn), "left")],
+        lower: &[with(compact("Hàng phía dưới", "arrow-down-to-line", INK, Act::InsertRow), "below"), with(compact("Cột bên phải", "arrow-right", INK, Act::InsertColumn), "right")],
+        after: &[],
+    },
+    group("Xoá", &[large("Xoá hàng", "rows-3", RED, Act::DeleteRow), large("Xoá cột", "columns-3", RED, Act::DeleteColumn), large("Xoá bảng", "trash-2", RED, Act::DeleteTable)]),
+    group("Kiểu bảng", &[opens("Màu nền ô ▾", "paint-bucket", AMBER, Popup::Fill), web("Viền và kiểu bảng", "table-properties", GREEN), web("Gộp ô", "group", VIOLET)]),
+];
+
+pub(crate) const CONTEXTS: &[(&str, &[Group])] = &[("Bảng", ON_TABLE)];

@@ -1,0 +1,107 @@
+import { Label } from "parts.slint";
+import { Words } from "state.slint";
+import { Editor, Act, Ask } from "editor-state.slint";
+import { PointerStep } from "sheet-state.slint";
+import { Docs, DocCursor } from "doc-state.slint";
+import { Ink, FindCard, IconButton, Scroller, Toggle, Typist } from "editor-parts.slint";
+
+component Page inherits Rectangle {
+    private property <bool> wide: Docs.page-x < 0.999;
+    private property <bool> lit: true;
+    private property <int> focus-turn: Editor.focus-turn;
+    private property <int> caret-turn: Docs.caret-turn;
+    changed focus-turn => { typist.take(); }
+    changed caret-turn => { root.lit = true; blink.restart(); }
+    init => { typist.take(); }
+    blink := Timer {
+        interval: 530ms;
+        running: typist.focused && Docs.caret-shown;
+        triggered => { root.lit = !root.lit; }
+    }
+    area := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width - 14px;
+        height: root.height - (root.wide ? 14px : 0px);
+        clip: true;
+        changed width => { Docs.resized(self.width, self.height); }
+        changed height => { Docs.resized(self.width, self.height); }
+        init => { Docs.resized(self.width, self.height); }
+        typist := Typist {
+            x: clamp(Docs.caret.x, 0px, area.width - 1px);
+            y: clamp(Docs.caret.y, 0px, area.height - 1px);
+            size: Docs.caret.size / 1.4;
+            name: Words.t("Nội dung tài liệu");
+            key(text, control, shift, alt) => {
+                if (Editor.ask != Ask.none) { return false; }
+                return Docs.key(text, control, shift, alt);
+            }
+            typed(text) => { Docs.typed(text); }
+        }
+        Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Docs.picture; image-fit: fill; }
+        Rectangle {
+            visible: Docs.caret-shown && typist.focused && root.lit;
+            x: Docs.caret.x;
+            y: Docs.caret.y;
+            width: 1.5px;
+            height: Docs.caret.size;
+            background: black;
+        }
+        TouchArea {
+            mouse-cursor: Docs.cursor == DocCursor.text ? MouseCursor.text : Docs.cursor == DocCursor.hand ? MouseCursor.pointer : MouseCursor.default;
+            moved => { Docs.pointer(PointerStep.drag, self.mouse-x, self.mouse-y, false, false); }
+            double-clicked => { Docs.pointer(PointerStep.double, self.mouse-x, self.mouse-y, false, false); }
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.move) {
+                    if (!self.pressed) { Docs.hover(self.mouse-x, self.mouse-y, event.modifiers.control); }
+                } else if (event.kind == PointerEventKind.down) {
+                    typist.take();
+                    if (event.button == PointerEventButton.right) {
+                        Editor.popup-x = self.absolute-position.x + self.mouse-x;
+                        Editor.popup-y = self.absolute-position.y + self.mouse-y;
+                    }
+                    Docs.pointer(event.button == PointerEventButton.right ? PointerStep.context : PointerStep.press, self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control);
+                } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                    Docs.pointer(PointerStep.release, self.mouse-x, self.mouse-y, false, false);
+                }
+            }
+            scroll-event(event) => { Docs.wheel(event.delta-x, event.delta-y, event.modifiers.control); return accept; }
+        }
+    }
+    Scroller { x: root.width - 14px; y: 0px; width: 14px; height: area.height; upright: true; at: Docs.scroll-y; page: Docs.page-y; moved(at) => { Docs.scroll-to(-1, at); } stepped(across, down) => { Docs.wheel(across, down, false); } }
+    if root.wide: Scroller { x: 0px; y: area.height; width: area.width; height: 14px; at: Docs.scroll-x; page: Docs.page-x; moved(at) => { Docs.scroll-to(at, -1); } stepped(across, down) => { Docs.wheel(across, down, false); } }
+}
+
+component StatusBar inherits Rectangle {
+    background: #f8fafc;
+    Rectangle { y: 0px; height: 1px; background: Ink.line; }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 8px;
+        Label { text: Words.t("Trang") + " " + Docs.page + " / " + Docs.pages; font-size: 11px; font-weight: 600; color: Ink.text; }
+        VerticalLayout { alignment: center; Rectangle { width: 1px; height: 12px; background: #cbd5e1; } }
+        VerticalLayout { alignment: center; Toggle { text: Docs.words; clicked => { Editor.act(Act.word-count, ""); } } }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; IconButton { size: 22px; icon-size: 13px; label: Words.t("Thu nhỏ"); icon: @image-url("icons/zoom-out.svg"); clicked => { Editor.act(Act.zoom-out, ""); } } }
+        VerticalLayout { alignment: center; Toggle { text: Editor.zoom + "%"; clicked => { Editor.act(Act.zoom-reset, ""); } } }
+        VerticalLayout { alignment: center; IconButton { size: 22px; icon-size: 13px; label: Words.t("Phóng to"); icon: @image-url("icons/zoom-in.svg"); clicked => { Editor.act(Act.zoom-in, ""); } } }
+    }
+}
+
+export component DocBody inherits Rectangle {
+    background: #e9edf3;
+    Page { x: 0px; y: 0px; width: parent.width; height: parent.height - 28px; }
+    if Docs.finding: FindCard {
+        x: root.width - self.width - 28px;
+        y: 10px;
+        name: Words.t("Tìm trong tài liệu");
+        found: Docs.found;
+        wanted <=> Docs.find-text;
+        swap <=> Docs.replace-text;
+        find(backwards) => { Docs.find-next(backwards); }
+        replace(all) => { Docs.replace(all); }
+        closed => { Docs.close-find(); Editor.focus-turn += 1; }
+    }
+    StatusBar { y: parent.height - 28px; height: 28px; }
+}

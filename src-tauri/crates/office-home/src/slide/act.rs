@@ -14,7 +14,7 @@ fn layout_of(value: &str) -> Layout {
     value.parse::<usize>().ok().and_then(|index| LAYOUTS.get(index)).map_or(Layout::TitleContent, |(layout, _)| *layout)
 }
 
-fn image_type(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn image_type(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
         [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),

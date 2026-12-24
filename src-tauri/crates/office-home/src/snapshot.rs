@@ -80,6 +80,11 @@ fn popup(name: &str) -> Option<Popup> {
         "shapes" => Popup::Shapes,
         "background" => Popup::Background,
         "object" => Popup::OnObject,
+        "margins" => Popup::Margins,
+        "block-style" => Popup::BlockStyle,
+        "insert-table" => Popup::InsertTable,
+        "on-table" => Popup::OnTable,
+        "ink" => Popup::Ink,
         _ => return None,
     })
 }
@@ -123,6 +128,16 @@ fn show_sheet(home: &Home) {
             }
             Ok("sorter") => editor.invoke_act(Act::Sorter, "".into()),
             Ok("present") => editor.invoke_act(Act::Present, "".into()),
+            Ok("words") => editor.invoke_act(Act::WordCount, "".into()),
+            Ok("link") => editor.invoke_act(Act::Link, "".into()),
+            Ok("margins") => editor.invoke_act(Act::Margins, "".into()),
+            Ok("table") => editor.invoke_act(Act::InsertTable, "3x3".into()),
+            Ok("find-doc") => {
+                let docs = home.global::<crate::Docs>();
+                docs.set_find_text("công trình".into());
+                docs.set_finding(true);
+                docs.invoke_find_next(false);
+            }
             Ok("turn") => editor.invoke_act(Act::TurnRight, "".into()),
             _ => {}
         }

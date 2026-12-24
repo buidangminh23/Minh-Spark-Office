@@ -38,6 +38,7 @@ impl App {
     fn menu(&self, popup: Popup) -> Menu {
         match self.kind() {
             Some(FileKind::Slide) => self.slide_menu(popup),
+            Some(FileKind::Doc) => self.doc_menu(popup),
             _ => self.sheet_menu(popup),
         }
     }

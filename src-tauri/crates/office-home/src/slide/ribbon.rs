@@ -164,4 +164,4 @@ const ON_SHAPE: &[Group] = &[
 const ON_IMAGE: &[Group] = &[group("Điều chỉnh", &[web("Độ sáng, màu sắc", "sliders-horizontal", AMBER), web("Cắt hình", "crop", GREEN), web("Đổi hình", "replace", VIOLET)]), OUTLINE, EFFECTS, ARRANGE, TURN, PLACE];
 const ON_TABLE: &[Group] = &[group("Kiểu bảng", &[web("Kiểu bảng", "table-properties", GREEN)]), group("Hàng & Cột", &[web("Sửa hàng và cột", "rows-3", BLUE)]), ARRANGE, PLACE];
 
-pub(crate) const CONTEXTS: [(&str, &[Group]); 3] = [("Định dạng Hình dạng", ON_SHAPE), ("Định dạng Hình ảnh", ON_IMAGE), ("Thiết kế Bảng", ON_TABLE)];
+pub(crate) const CONTEXTS: &[(&str, &[Group])] = &[("Định dạng Hình dạng", ON_SHAPE), ("Định dạng Hình ảnh", ON_IMAGE), ("Thiết kế Bảng", ON_TABLE)];

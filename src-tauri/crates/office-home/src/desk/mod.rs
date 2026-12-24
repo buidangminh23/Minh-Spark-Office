@@ -314,6 +314,7 @@ impl App {
             Some(FileKind::Sheet) => self.act_on_sheet(act, value),
             Some(FileKind::Pdf) => self.act_on_pdf(act, value),
             Some(FileKind::Slide) => self.act_on_slides(act, value),
+            Some(FileKind::Doc) => self.act_on_doc(act, value),
             _ => false,
         };
         debug_assert!(done || matches!(act, Act::None | Act::Find), "no handler for {act:?}");
@@ -369,4 +370,5 @@ pub(crate) fn connect(app: &Rc<App>) {
     crate::sheet::connect(app);
     crate::pdf::connect(app);
     crate::slide::connect(app);
+    crate::doc::connect(app);
 }

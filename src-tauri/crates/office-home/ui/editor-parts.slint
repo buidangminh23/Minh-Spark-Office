@@ -238,6 +238,7 @@ export component Typist inherits Rectangle {
     callback key(string, bool, bool, bool) -> bool;
     callback typed(string);
     public function take() { input.focus(); }
+    out property <bool> focused: input.has-focus;
     width: 1px;
     height: 1px;
     input := TextInput {
@@ -255,4 +256,54 @@ export component Typist inherits Rectangle {
             if (self.text != "") { root.typed(self.text); self.text = ""; }
         }
     }
+}
+
+export component Toggle inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    width: words.preferred-width + 16px;
+    height: 22px;
+    border-radius: 11px;
+    background: on ? Ink.on : touch.has-hover ? Ink.hover : transparent;
+    words := Label { text: root.text; font-size: 11px; font-weight: 600; color: root.on ? Ink.deep : Ink.text; horizontal-alignment: center; overflow: clip; }
+    touch := Press { label: root.text; clicked => { root.clicked(); } }
+}
+
+export component FindCard inherits Rectangle {
+    in property <string> name;
+    in property <string> found;
+    in-out property <string> wanted;
+    in-out property <string> swap;
+    callback find(bool);
+    callback replace(bool);
+    callback closed();
+    width: 380px;
+    height: 128px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: #cbd5e1;
+    background: white;
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: #0f172a2e;
+    init => { what.start(); }
+    TouchArea { }
+    function done() { root.closed(); }
+    what := Field { x: 12px; y: 12px; width: root.width - 24px - 102px; label: root.name; text <=> root.wanted; accepted => { root.find(false); } cancelled => { root.done(); } }
+    IconButton { x: root.width - 108px; y: 13px; label: Words.t("Kết quả trước"); icon: @image-url("icons/chevron-up.svg"); clicked => { root.find(true); } }
+    IconButton { x: root.width - 76px; y: 13px; label: Words.t("Kết quả sau"); icon: @image-url("icons/chevron-down.svg"); clicked => { root.find(false); } }
+    IconButton { x: root.width - 44px; y: 13px; label: Words.t("Đóng"); icon: @image-url("icons/x.svg"); clicked => { root.done(); } }
+    Field { x: 12px; y: 54px; width: root.width - 24px - 178px; label: Words.t("Thay bằng"); text <=> root.swap; accepted => { root.replace(false); } cancelled => { root.done(); } }
+    HorizontalLayout {
+        x: root.width - 184px;
+        y: 55px;
+        width: 172px;
+        height: 32px;
+        alignment: end;
+        spacing: 6px;
+        PlainButton { compact: true; label: Words.t("Thay"); clicked => { root.replace(false); } }
+        PlainButton { compact: true; label: Words.t("Thay tất cả"); clicked => { root.replace(true); } }
+    }
+    Label { x: 14px; y: 98px; height: 20px; text: root.found; font-size: 12px; color: Ink.soft; }
 }

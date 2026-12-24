@@ -1,6 +1,8 @@
 use crate::document::{Document, Selection};
 use crate::fields::Fields;
 use crate::flow::{Flow, Room, Tools};
+use crate::format::{BlockStyle, Format};
+use crate::look::POINT;
 use crate::node::Node;
 use crate::paginate::{paginate, Frame, Place};
 use crate::pictures::Pictures;
@@ -19,6 +21,8 @@ const CANVAS_TOP: f32 = 24.0;
 const CANVAS_BOTTOM: f32 = 32.0;
 const REVEAL_ROOM: f64 = 32.0;
 const KEPT_AROUND: usize = 12;
+const BODY_FONT: &str = "Arial";
+const NORMAL: &str = "normal";
 
 pub(crate) struct Slot {
     pub node: Arc<Node>,
@@ -48,7 +52,13 @@ pub struct View {
 
 impl View {
     pub fn new(document: &Document, fonts: &mut Fonts, title: &str) -> Self {
-        let mut view = Self {
+        let mut view = Self::unlaid(document, title);
+        view.refresh(document, fonts);
+        view
+    }
+
+    pub fn unlaid(document: &Document, title: &str) -> Self {
+        Self {
             size: (0.0, 0.0),
             zoom: 1.0,
             device: 1.0,
@@ -66,9 +76,7 @@ impl View {
             current_mark: None,
             upstream: false,
             goal: None,
-        };
-        view.refresh(document, fonts);
-        view
+        }
     }
 
     pub fn refresh(&mut self, document: &Document, fonts: &mut Fonts) {
@@ -197,6 +205,10 @@ impl View {
         self.scroll.1 = self.scroll.1.clamp(0.0, (extent.1 - visible.1).max(0.0));
     }
 
+    pub fn page_width(&self) -> f32 {
+        self.sheet.width
+    }
+
     pub fn page_count(&self) -> usize {
         self.pages
     }
@@ -231,6 +243,19 @@ impl View {
 
     pub(crate) fn off_screen(&self, x: f32, y: f32) -> (f64, f64) {
         (f64::from(x) + self.scroll.0, f64::from(y) + self.scroll.1)
+    }
+
+    pub fn font_of(&self, format: &Format) -> (String, f64) {
+        let id = match &format.style {
+            BlockStyle::Heading(level) => format!("h{level}"),
+            BlockStyle::Named(id) => id.clone(),
+            BlockStyle::Paragraph | BlockStyle::Code => NORMAL.to_owned(),
+        };
+        let style = self.sheet.style(&id);
+        let family = format.font().or(style.font).unwrap_or_else(|| self.sheet.text.family.clone());
+        let family = if family.is_empty() { BODY_FONT.to_owned() } else { family };
+        let size = format.size().or(style.size.map(f64::from)).unwrap_or_else(|| f64::from(self.sheet.text.size / POINT));
+        (family, size)
     }
 
     pub fn set_marks(&mut self, marks: Vec<Selection>, current: Option<usize>) {

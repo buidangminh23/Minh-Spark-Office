@@ -1,0 +1,89 @@
+use crate::app::App;
+use crate::desk::wire;
+use crate::Act;
+use office_doc::Document;
+use slint::SharedString;
+use std::rc::Rc;
+
+const IMAGE_ENDINGS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+const LANDSCAPE: &str = "landscape";
+const PORTRAIT: &str = "portrait";
+
+impl App {
+    pub(crate) fn act_on_doc(&self, act: Act, value: &str) -> bool {
+        self.doc_clip_act(act) || self.doc_format_act(act, value) || self.doc_insert_act(act, value) || self.doc_table_act(act, value) || self.doc_page_act(act, value) || self.doc_zoom_act(act, value)
+    }
+
+    fn doc_insert_act(&self, act: Act, value: &str) -> bool {
+        match act {
+            Act::Link => self.ask_link(),
+            Act::Unlink => self.change_doc(Document::remove_link),
+            Act::InsertTable => self.put_table(value),
+            Act::PageBreak => self.change_doc(Document::insert_page_break),
+            Act::Rule => self.change_doc(Document::insert_rule),
+            Act::InsertImage => self.pick_then("PNG, JPG, WebP, GIF", &IMAGE_ENDINGS, true, |app, files| {
+                for (name, bytes) in files {
+                    app.add_doc_picture(&name, &bytes);
+                }
+            }),
+            _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn add_doc_picture(&self, name: &str, bytes: &[u8]) {
+        let Some(kind) = crate::slide::image_type(bytes) else { return self.fail(&self.text.fill("\"{0}\" không phải tệp ảnh đọc được.", &[name])) };
+        let source = office_slide::data_url(kind, bytes);
+        self.change_doc(|document| document.insert_image(&source, name, None));
+    }
+
+    fn doc_table_act(&self, act: Act, value: &str) -> bool {
+        match act {
+            Act::InsertRow => self.change_doc(|document| document.add_row(value != "above")),
+            Act::InsertColumn => self.change_doc(|document| document.add_column(value != "left")),
+            Act::DeleteRow => self.change_doc(Document::delete_row),
+            Act::DeleteColumn => self.change_doc(Document::delete_column),
+            Act::DeleteTable => self.change_doc(Document::delete_table),
+            Act::Fill => self.change_doc(|document| document.set_cell_color((!value.is_empty()).then_some(value))),
+            _ => return false,
+        }
+        true
+    }
+
+    fn doc_page_act(&self, act: Act, value: &str) -> bool {
+        match act {
+            Act::Margins => self.pick_margins(value),
+            Act::PaperSize => self.change_doc(|document| document.set_page("size", &value.into())),
+            Act::Orientation => self.change_doc(|document| {
+                let lying = document.page().text("orientation").as_deref() == Some(LANDSCAPE);
+                document.set_page("orientation", &(if lying { PORTRAIT } else { LANDSCAPE }).into());
+            }),
+            Act::WordCount => self.show_counts(),
+            Act::Find => self.open_find(),
+            Act::GoToPage => self.ask_doc_page(),
+            _ => return false,
+        }
+        true
+    }
+}
+
+pub(crate) fn connect(app: &Rc<App>) {
+    let docs = app.docs();
+    let run = wire(app, |app, (step, at, shift, control)| app.doc_pointer(step, at, shift, control));
+    docs.on_pointer(move |step, x, y, shift, control| run((step, (x, y), shift, control)));
+    let run = wire(app, |app, (x, y, control)| app.hover_doc(x, y, control));
+    docs.on_hover(move |x, y, control| run((x, y, control)));
+    let run = wire(app, |app, (across, down, zooming)| app.wheel_doc(across, down, zooming));
+    docs.on_wheel(move |across, down, zooming| run((across, down, zooming)));
+    let run = wire(app, |app, (across, down)| app.scroll_doc(across, down));
+    docs.on_scroll_to(move |across, down| run((across, down)));
+    let run = wire(app, |app, (width, height)| app.resize_doc(width, height));
+    docs.on_resized(move |width, height| run((width, height)));
+    docs.on_typed(wire(app, |app, text: SharedString| app.type_in_doc(&text)));
+    docs.on_find_next(wire(app, App::find_in_doc));
+    docs.on_replace(wire(app, App::replace_in_doc));
+    let run = wire(app, |app, ()| app.close_find());
+    docs.on_close_find(move || run(()));
+    let weak = Rc::downgrade(app);
+    docs.on_key(move |text, control, shift, alt| weak.upgrade().is_some_and(|app| app.doc_key(&text, control, shift, alt)));
+}

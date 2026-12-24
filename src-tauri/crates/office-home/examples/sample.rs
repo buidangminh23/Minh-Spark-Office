@@ -2,7 +2,7 @@ use office_core::{now_ms, Core, CoreConfig, Endpoints, FileKind, FileMeta, Fireb
 use office_home::{run, sample, Options, Preferences, Recovery};
 use std::{error::Error, path::PathBuf};
 
-const SAMPLES: [(&str, FileKind, &str, &str); 3] = [("SAMPLE_SHEET", FileKind::Sheet, "sheet-sample", "Báo giá vật tư.xlsx"), ("SAMPLE_PDF", FileKind::Pdf, "pdf-sample", "Hồ sơ mẫu.pdf"), ("SAMPLE_SLIDE", FileKind::Slide, "slide-sample", "Kế hoạch năm.pptx")];
+const SAMPLES: [(&str, FileKind, &str, &str); 4] = [("SAMPLE_SHEET", FileKind::Sheet, "sheet-sample", "Báo giá vật tư.xlsx"), ("SAMPLE_PDF", FileKind::Pdf, "pdf-sample", "Hồ sơ mẫu.pdf"), ("SAMPLE_SLIDE", FileKind::Slide, "slide-sample", "Kế hoạch năm.pptx"), ("SAMPLE_DOC", FileKind::Doc, "doc-sample", "Biên bản mẫu.docx")];
 const NOWHERE: &str = "http://127.0.0.1:9";
 
 fn stored(kind: FileKind, file: Vec<u8>) -> Result<Vec<u8>, Box<dyn Error>> {

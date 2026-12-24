@@ -5,7 +5,7 @@ use crate::desk::menus::{choice, Line, Menu, COLORS};
 use crate::{Act, Popup, PopupRow};
 use Line::{Do, Rule, Title};
 
-pub(super) const FONTS: [&str; 8] = ["Arial", "Segoe UI", "Calibri", "Times New Roman", "Tahoma", "Verdana", "Roboto", "Courier New"];
+pub(crate) const FONTS: [&str; 8] = ["Arial", "Segoe UI", "Calibri", "Times New Roman", "Tahoma", "Verdana", "Roboto", "Courier New"];
 const TAB_COLORS: usize = 10;
 const FIRST_BRIGHT: usize = 9;
 

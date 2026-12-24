@@ -5,6 +5,7 @@ import { Ink, PlainButton, IconButton, ToolGroup, PopupLine, Field , Scroller } 
 import { SheetBody } from "sheet.slint";
 import { SlideBody, ShowLayer } from "slide.slint";
 import { Slides } from "slide-state.slint";
+import { DocBody } from "doc.slint";
 import { PdfBody } from "pdf.slint";
 
 export component DocumentStrip inherits Rectangle {
@@ -312,6 +313,7 @@ export component EditorScreen inherits Rectangle {
         if Editor.kind == Kind.sheet: SheetBody { y: 214px; height: parent.height - 214px; }
         if Editor.kind == Kind.pdf: PdfBody { y: 214px; height: parent.height - 214px; }
         if Editor.kind == Kind.slide: SlideBody { y: 214px; height: parent.height - 214px; }
+        if Editor.kind == Kind.doc: DocBody { y: 214px; height: parent.height - 214px; }
 
         if Editor.popup != Popup.none: TouchArea {
             pointer-event(event) => { if (event.kind == PointerEventKind.down) { Editor.popup = Popup.none; } }

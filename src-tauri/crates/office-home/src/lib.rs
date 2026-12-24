@@ -1,6 +1,7 @@
 mod actions;
 mod app;
 mod desk;
+mod doc;
 mod drafts;
 mod library;
 mod messages;

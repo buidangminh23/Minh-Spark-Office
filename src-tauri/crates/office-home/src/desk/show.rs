@@ -45,7 +45,7 @@ impl App {
             HeaderButton { icon: self.icon(button.icon), act: button.act, value: label.clone(), label, filled: button.filled }
         };
         editor.set_buttons(ModelRc::new(VecModel::from(facts.buttons.iter().map(button).collect::<Vec<_>>())));
-        editor.set_ribbons(ModelRc::new(VecModel::from(facts.ribbons.iter().copied().chain(context.map(|index| crate::slide::CONTEXTS[index].0)).map(SharedString::from).collect::<Vec<_>>())));
+        editor.set_ribbons(ModelRc::new(VecModel::from(facts.ribbons.iter().copied().chain(context.map(|index| facts.contexts[index].0)).map(SharedString::from).collect::<Vec<_>>())));
         self.show_ribbon(ribbon);
     }
 
@@ -59,6 +59,7 @@ impl App {
         match kind {
             FileKind::Pdf => self.show_reader(),
             FileKind::Slide => self.show_deck(),
+            FileKind::Doc => self.show_writing(),
             _ => self.show_book(),
         }
         self.show_state();
@@ -82,12 +83,14 @@ impl App {
         self.sheets().set_picture(Image::default());
         self.pages().set_picture(Image::default());
         self.slides().set_picture(Image::default());
+        self.docs().set_picture(Image::default());
     }
 
     pub(super) fn fit_paper(&self) {
         match self.kind() {
             Some(FileKind::Pdf) => self.fit_reader(),
             Some(FileKind::Slide) => self.fit_deck(),
+            Some(FileKind::Doc) => self.fit_writing(),
             _ => self.fit_book(),
         }
     }
@@ -103,6 +106,7 @@ impl App {
             Some(FileKind::Sheet) => self.paint_grid(),
             Some(FileKind::Pdf) => self.paint_pages(),
             Some(FileKind::Slide) => self.paint_slides(),
+            Some(FileKind::Doc) => self.paint_writing(),
             _ => {}
         }
     }

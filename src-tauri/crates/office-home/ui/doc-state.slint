@@ -1,0 +1,36 @@
+import { PointerStep } from "sheet-state.slint";
+import { Caret } from "slide-state.slint";
+
+export enum DocCursor { arrow, text, hand }
+
+export global Docs {
+    in property <image> picture;
+    in property <int> page: 1;
+    in property <int> pages: 1;
+    in property <string> words;
+    in property <Caret> caret;
+    in property <int> caret-turn;
+    in property <bool> caret-shown;
+    in property <DocCursor> cursor;
+    in property <float> scroll-x;
+    in property <float> scroll-y;
+    in property <float> page-x: 1;
+    in property <float> page-y: 1;
+    in-out property <bool> finding;
+    in-out property <string> find-text;
+    in-out property <string> replace-text;
+    in property <string> found;
+
+    callback pointer(PointerStep, length, length, bool, bool);
+    callback hover(length, length, bool);
+    callback wheel(length, length, bool);
+    callback scroll-to(float, float);
+    callback resized(length, length);
+    callback typed(string);
+    callback key(string, bool, bool, bool) -> bool;
+    callback find-next(bool);
+    callback replace(bool);
+    callback close-find();
+
+    public function open-link(address: string) { Platform.open-url(address); }
+}

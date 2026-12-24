@@ -2,7 +2,7 @@ import { Label, Icon, Press } from "parts.slint";
 import { Words } from "state.slint";
 import { Editor, Act, Popup, Ask } from "editor-state.slint";
 import { Sheets, PointerStep, GridCursor } from "sheet-state.slint";
-import { Ink, Tap, PlainButton, IconButton, Field, Scroller } from "editor-parts.slint";
+import { Ink, Tap, IconButton, Field, FindCard, Scroller } from "editor-parts.slint";
 
 component SheetBar inherits Rectangle {
     height: 32px;
@@ -85,37 +85,6 @@ component StatusBar inherits Rectangle {
             IconButton { size: 22px; icon-size: 13px; label: Words.t("Phóng to"); icon: @image-url("icons/zoom-in.svg"); clicked => { Editor.act(Act.zoom-in, ""); } }
         } }
     }
-}
-
-component FindCard inherits Rectangle {
-    width: 380px;
-    height: 128px;
-    border-radius: 10px;
-    border-width: 1px;
-    border-color: #cbd5e1;
-    background: white;
-    drop-shadow-blur: 28px;
-    drop-shadow-offset-y: 10px;
-    drop-shadow-color: #0f172a2e;
-    init => { what.start(); }
-    TouchArea { }
-    function done() { Sheets.finding = false; Editor.focus-turn += 1; }
-    what := Field { x: 12px; y: 12px; width: root.width - 24px - 102px; label: Words.t("Tìm trong trang tính"); text <=> Sheets.find-text; accepted => { Sheets.find-next(false); } cancelled => { root.done(); } }
-    IconButton { x: root.width - 108px; y: 13px; label: Words.t("Kết quả trước"); icon: @image-url("icons/chevron-up.svg"); clicked => { Sheets.find-next(true); } }
-    IconButton { x: root.width - 76px; y: 13px; label: Words.t("Kết quả sau"); icon: @image-url("icons/chevron-down.svg"); clicked => { Sheets.find-next(false); } }
-    IconButton { x: root.width - 44px; y: 13px; label: Words.t("Đóng"); icon: @image-url("icons/x.svg"); clicked => { root.done(); } }
-    Field { x: 12px; y: 54px; width: root.width - 24px - 178px; label: Words.t("Thay bằng"); text <=> Sheets.replace-text; accepted => { Sheets.replace(false); } cancelled => { root.done(); } }
-    HorizontalLayout {
-        x: root.width - 184px;
-        y: 55px;
-        width: 172px;
-        height: 32px;
-        alignment: end;
-        spacing: 6px;
-        PlainButton { compact: true; label: Words.t("Thay"); clicked => { Sheets.replace(false); } }
-        PlainButton { compact: true; label: Words.t("Thay tất cả"); clicked => { Sheets.replace(true); } }
-    }
-    Label { x: 14px; y: 98px; height: 20px; text: Sheets.found; font-size: 12px; color: Ink.soft; }
 }
 
 export component SheetBody inherits Rectangle {
@@ -267,6 +236,16 @@ export component SheetBody inherits Rectangle {
         SheetBar { y: root.height - root.grid-bottom; }
         if Editor.status-bar: StatusBar { y: root.height - 28px; }
 
-        if Sheets.finding: FindCard { x: root.width - self.width - 28px; y: root.grid-top + 10px; }
+        if Sheets.finding: FindCard {
+            x: root.width - self.width - 28px;
+            y: root.grid-top + 10px;
+            name: Words.t("Tìm trong trang tính");
+            found: Sheets.found;
+            wanted <=> Sheets.find-text;
+            swap <=> Sheets.replace-text;
+            find(backwards) => { Sheets.find-next(backwards); }
+            replace(all) => { Sheets.replace(all); }
+            closed => { Sheets.finding = false; Editor.focus-turn += 1; }
+        }
     }
 }
