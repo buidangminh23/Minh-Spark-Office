@@ -1,11 +1,12 @@
 use crate::app::App;
 use chrono::Local;
 use office_paint::Fonts;
-use office_sheet::{Area, Axis, Document, SheetError, SheetId, Value};
+use office_sheet::{Area, Axis, Document, Picked, SheetError, SheetId, Value};
 use std::ops::RangeInclusive;
 
 const NOTHING_TO_SUM: &str = "Không có dãy số liền kề để tính. Hãy chọn vùng số liệu rồi bấm lại.";
 const NOTHING_TO_SORT: &str = "Không tìm thấy bảng dữ liệu để sắp xếp. Hãy chọn vùng cần sắp xếp (từ 2 dòng trở lên).";
+const MERGED: &str = "Vùng này có ô gộp nên chưa sắp xếp được. Hãy bỏ gộp ô trước.";
 const FIT_ROWS: usize = 5000;
 const FIT_LINES: usize = 500;
 const LEAST_WIDTH: f32 = 30.0;
@@ -42,11 +43,14 @@ fn totals(document: &Document, sheet: &SheetId, area: Area, active: (u32, u32)) 
     if area.is_single() {
         return beside(document, sheet, active).map(|source| (active.0, active.1, source)).into_iter().collect();
     }
+    let is_free = |row: u32, column: u32| document.editable_at(sheet, row, column).is_empty();
     if area.rows() == 1 {
-        return if has_number(area) { vec![(area.top, area.right + 1, area)] } else { Vec::new() };
+        let target = if is_free(area.top, area.right) { area.right } else { (area.right + 1..).find(|&column| is_free(area.top, column)).unwrap_or(area.right + 1) };
+        return if has_number(area) { vec![(area.top, target, Area { right: area.right.min(target - 1), ..area })] } else { Vec::new() };
     }
-    let column = |column: u32| Area { left: column, right: column, ..area };
-    (area.left..=area.right).filter(|&index| has_number(column(index))).map(|index| (area.bottom + 1, index, column(index))).collect()
+    let lane = |column: u32| Area { left: column, right: column, ..area };
+    let target = |column: u32| if is_free(area.bottom, column) { area.bottom } else { (area.bottom + 1..).find(|&row| is_free(row, column)).unwrap_or(area.bottom + 1) };
+    (area.left..=area.right).filter(|&column| has_number(lane(column))).map(|column| (target(column), column, Area { bottom: area.bottom.min(target(column) - 1), ..lane(column) })).collect()
 }
 
 fn region(document: &Document, sheet: &SheetId, start: Area) -> Result<Area, SheetError> {
@@ -80,14 +84,27 @@ pub(super) fn data_area(document: &Document, sheet: &SheetId, area: Area) -> Res
     if area.is_single() { region(document, sheet, area) } else { within_used(document, sheet, area) }
 }
 
+fn sortable(document: &Document, sheet: &SheetId, picked: Picked) -> Result<Area, SheetError> {
+    let whole = picked.area.rows() == document.sheet(sheet)?.row_count;
+    let table = region(document, sheet, Area::cell(picked.active.0, picked.active.1))?;
+    if picked.area.rows() == 1 || (whole && picked.area.columns() == 1) {
+        return Ok(Area { top: (table.top + 1).min(table.bottom), ..table });
+    }
+    let area = within_used(document, sheet, picked.area)?;
+    if whole {
+        return Ok(Area { top: (table.top + 1).min(area.bottom), ..area });
+    }
+    Ok(if area.columns() == 1 { Area { left: table.left, right: table.right, ..area } } else { area })
+}
+
 impl App {
     pub(super) fn total(&self, function: &str) {
         let Some(found) = self.edit(|document, sheet, picked| {
             let area = within_used(document, sheet, picked.area)?;
             let found = totals(document, sheet, area, picked.active);
             let texts = found.iter().map(|(row, column, source)| (*row, *column, format!("={function}({})", source.label()))).collect::<Vec<_>>();
-            if let (Some((top, left, _)), Some((_, right, _))) = (texts.first(), texts.last()) {
-                let place = Area::new(*top, *left, *top, *right);
+            let place = found.iter().map(|&(row, column, _)| Area::cell(row, column)).reduce(|place, cell| place.union(&cell));
+            if let Some(place) = place {
                 document.type_all(sheet, place, texts)?;
             }
             Ok(found)
@@ -128,19 +145,22 @@ impl App {
     }
 
     pub(super) fn sort(&self, descending: bool) {
-        let mut sorted = false;
-        self.edit(|document, sheet, picked| {
-            let area = if picked.area.rows() > 1 {
-                within_used(document, sheet, picked.area)?
-            } else {
-                let table = region(document, sheet, Area::cell(picked.active.0, picked.active.1))?;
-                Area { top: (table.top + 1).min(table.bottom), ..table }
-            };
-            sorted = area.rows() > 1;
-            document.sort(sheet, area, picked.active.1, descending)
+        let area = self.with_book(|book| {
+            let (document, sheet, picked) = (&book.document, &book.view.sheet, book.view.picked);
+            let area = sortable(document, sheet, picked)?;
+            let merged = document.sheet(sheet)?.merges.iter().any(|merge| merge.touches(&area));
+            Ok::<_, SheetError>((area, merged))
         });
-        if !sorted {
-            self.fail(NOTHING_TO_SORT);
+        match area {
+            Some(Ok((area, false))) if area.rows() > 1 => {
+                self.edit(|document, sheet, picked| document.sort(sheet, area, picked.active.1, descending));
+            }
+            Some(Ok((area, true))) if area.rows() > 1 => self.fail(MERGED),
+            Some(Err(error)) => {
+                eprintln!("sheet: {error}");
+                self.fail(NOTHING_TO_SORT);
+            }
+            _ => self.fail(NOTHING_TO_SORT),
         }
     }
 
@@ -243,12 +263,13 @@ pub(super) fn span(area: Area, axis: Axis) -> (u32, u32) {
 
 fn number_cells(document: &mut Document, sheet: &SheetId, area: Area) -> Result<(), SheetError> {
     let down = area.rows() >= area.columns();
-    let texts = area.cells().map(|(row, column)| {
+    let values = area.cells().map(|(row, column)| {
         let index = if down { row - area.top } else { column - area.left };
         let start = document.value_at(sheet, if down { area.top } else { row }, if down { column } else { area.left });
         let start = if let Value::Number(number) = start { number } else { 1.0 };
-        (row, column, (start + f64::from(index)).to_string())
+        (row, column, Value::Number(start + f64::from(index)))
     });
-    let texts = texts.collect();
-    document.type_all(sheet, area, texts)
+    let values = values.collect();
+    let like = document.sheet(sheet)?.cell(area.top, area.left).map(|cell| cell.style.clone()).unwrap_or_default();
+    document.put_values(sheet, area, values, &like)
 }

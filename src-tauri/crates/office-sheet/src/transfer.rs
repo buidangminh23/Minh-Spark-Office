@@ -1,12 +1,12 @@
 use crate::address::{Area, MAX_COLUMNS, MAX_ROWS};
 use crate::book::SheetId;
-use crate::cell::{Cell, Value};
+use crate::cell::{Cell, StyleRef, Value};
 use crate::document::{Change, Document, Focus};
 use crate::error::SheetError;
 use crate::format::is_moment;
-use crate::formula::shifted;
+use crate::formula::{shifted, Relocation};
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 pub struct Clip {
@@ -14,6 +14,7 @@ pub struct Clip {
     pub area: Area,
     pub text: String,
     pub cut: bool,
+    revision: u64,
     cells: Vec<(u32, u32, Cell)>,
     merges: Vec<Area>,
 }
@@ -60,20 +61,21 @@ impl Document {
             .collect();
         let cells = self.existing(sheet, area)?.into_iter().map(|(row, column, cell)| (row - area.top, column - area.left, cell)).collect();
         let merges = self.sheet(sheet)?.merges.iter().copied().filter(|merge| area.contains(merge.top, merge.left) && area.contains(merge.bottom, merge.right)).collect();
-        Ok(Clip { sheet: sheet.clone(), area, text: lines.join("\n"), cut, cells, merges })
+        Ok(Clip { sheet: sheet.clone(), area, text: lines.join("\n"), cut, revision: self.revision(), cells, merges })
     }
 
     pub fn paste(&mut self, clip: &Clip, sheet: &SheetId, target: Area, mode: Paste) -> Result<Area, SheetError> {
+        let cut = clip.cut && clip.revision == self.revision();
         let (rows, columns) = (clip.area.rows(), clip.area.columns());
-        let tiles = |wanted: u32, size: u32| if wanted > size && wanted.is_multiple_of(size) && !clip.cut { wanted / size } else { 1 };
+        let tiles = |wanted: u32, size: u32| if wanted > size && wanted.is_multiple_of(size) && !cut { wanted / size } else { 1 };
         let (down, across) = (tiles(target.rows(), rows), tiles(target.columns(), columns));
         let filled = Area::new(target.top, target.left, (target.top + rows * down - 1).min(MAX_ROWS - 1), (target.left + columns * across - 1).min(MAX_COLUMNS - 1));
         let mut next: HashMap<(u32, u32), Cell> = HashMap::new();
-        if mode == Paste::All && clip.cut {
+        if mode == Paste::All && cut {
             next.extend(clip.cells.iter().filter(|_| clip.sheet == *sheet).map(|(row, column, _)| ((clip.area.top + row, clip.area.left + column), Cell::default())));
         }
         for (row, column, cell) in self.existing(sheet, filled)? {
-            next.insert((row, column), if mode == Paste::All { Cell::default() } else { cell });
+            next.insert((row, column), emptied(cell, mode));
         }
         for (tile_row, tile_column) in Area::new(0, 0, down - 1, across - 1).cells() {
             for (row, column, source) in &clip.cells {
@@ -83,28 +85,65 @@ impl Document {
                 }
                 let old = next.remove(&(row, column)).unwrap_or_default();
                 let shift = (i64::from(row) - i64::from(clip.area.top) - i64::from((row - target.top) % rows), i64::from(column) - i64::from(clip.area.left) - i64::from((column - target.left) % columns));
-                next.insert((row, column), pasted(source, old, mode, if clip.cut { (0, 0) } else { shift }));
+                next.insert((row, column), pasted(source, old, mode, if cut { (0, 0) } else { shift }));
             }
         }
         let mut changes: Vec<Change> = next.into_iter().map(|((row, column), cell)| Change::Cell(sheet.clone(), row, column, Some(cell))).collect();
         if mode == Paste::All {
-            changes.extend(self.pasted_merges(clip, sheet, target, filled)?);
-            if clip.cut && clip.sheet != *sheet {
+            changes.extend(self.pasted_merges(clip, sheet, target, filled, cut)?);
+            if cut && clip.sheet != *sheet {
+                changes.extend(self.lost_merges(clip)?);
                 changes.extend(clip.cells.iter().map(|(row, column, _)| Change::Cell(clip.sheet.clone(), clip.area.top + row, clip.area.left + column, None)));
+            }
+            if cut {
+                changes = self.with_moved_references(clip, sheet, target, changes)?;
             }
         }
         self.apply(Focus { sheet: sheet.clone(), area: filled }, changes)?;
         Ok(filled)
     }
 
-    fn pasted_merges(&self, clip: &Clip, sheet: &SheetId, target: Area, filled: Area) -> Result<Option<Change>, SheetError> {
+    fn pasted_merges(&self, clip: &Clip, sheet: &SheetId, target: Area, filled: Area, cut: bool) -> Result<Option<Change>, SheetError> {
         let old = &self.sheet(sheet)?.merges;
-        let mut merges: Vec<Area> = old.iter().copied().filter(|merge| !merge.touches(&filled) && !(clip.cut && clip.sheet == *sheet && merge.touches(&clip.area))).collect();
+        let mut merges: Vec<Area> = old.iter().copied().filter(|merge| !merge.touches(&filled) && !(cut && clip.sheet == *sheet && merge.touches(&clip.area))).collect();
         merges.extend(clip.merges.iter().map(|merge| {
             let (top, left) = (target.top + merge.top - clip.area.top, target.left + merge.left - clip.area.left);
             Area::new(top, left, top + merge.rows() - 1, left + merge.columns() - 1)
         }));
         Ok((merges != *old).then(|| Change::Merges(sheet.clone(), merges)))
+    }
+
+    fn lost_merges(&self, clip: &Clip) -> Result<Option<Change>, SheetError> {
+        let old = &self.sheet(&clip.sheet)?.merges;
+        let kept: Vec<Area> = old.iter().copied().filter(|merge| !clip.merges.contains(merge)).collect();
+        Ok((kept.len() != old.len()).then(|| Change::Merges(clip.sheet.clone(), kept)))
+    }
+
+    fn with_moved_references(&self, clip: &Clip, sheet: &SheetId, target: Area, mut changes: Vec<Change>) -> Result<Vec<Change>, SheetError> {
+        let (from, to) = (self.sheet(&clip.sheet)?.name.clone(), self.sheet(sheet)?.name.clone());
+        let shift = (i64::from(target.top) - i64::from(clip.area.top), i64::from(target.left) - i64::from(clip.area.left));
+        let moved = Relocation { from: &from, area: clip.area, to: &to, rows: shift.0, columns: shift.1 };
+        let mut written = HashSet::new();
+        for change in &mut changes {
+            let Change::Cell(id, row, column, cell) = change else { continue };
+            written.insert((id.clone(), *row, *column));
+            if let Some(formula) = cell.as_mut().and_then(|cell| cell.formula.as_mut()) {
+                *formula = moved.rewrite(formula, &from, &to).into();
+            }
+        }
+        for sheet in self.sheets() {
+            for (&row, cells) in &sheet.cells {
+                for (&column, cell) in cells {
+                    let Some(formula) = cell.formula.as_deref() else { continue };
+                    let next = moved.rewrite(formula, &sheet.name, &sheet.name);
+                    if next != formula && !written.contains(&(sheet.id.clone(), row, column)) {
+                        changes.push(Change::Cell(sheet.id.clone(), row, column, Some(Cell { formula: Some(next.into()), ..cell.clone() })));
+                    }
+                }
+            }
+        }
+        changes.extend(self.renamed_names(None, |formula| moved.rewrite(formula, "", ""))?);
+        Ok(changes)
     }
 
     pub fn paste_text(&mut self, sheet: &SheetId, row: u32, column: u32, text: &str) -> Result<Area, SheetError> {
@@ -164,6 +203,18 @@ impl Document {
             }
         }
         self.apply(Focus { sheet: sheet.clone(), area }, changes)
+    }
+}
+
+fn emptied(cell: Cell, mode: Paste) -> Cell {
+    match mode {
+        Paste::All => Cell::default(),
+        Paste::Formats => Cell { style: StyleRef::None, ..cell },
+        Paste::Values => {
+            let mut cell = cell;
+            cell.clear_content();
+            cell
+        }
     }
 }
 

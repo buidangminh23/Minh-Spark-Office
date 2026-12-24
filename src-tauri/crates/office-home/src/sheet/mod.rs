@@ -43,6 +43,7 @@ pub(crate) struct Book {
     pub document: Document,
     pub view: View,
     pub saving: bool,
+    recovered: bool,
     after: Vec<Then>,
     running: Vec<Then>,
 }
@@ -73,6 +74,8 @@ pub(crate) struct Desk {
     auto_save_changed: RefCell<Box<dyn Fn(bool)>>,
     recovery: RefCell<Recovery>,
     copy_failed: Cell<bool>,
+    leaving: Cell<bool>,
+    given_up: RefCell<Vec<String>>,
 }
 
 impl Default for Desk {
@@ -103,6 +106,8 @@ impl Default for Desk {
             auto_save_changed: RefCell::new(Box::new(|_| {})),
             recovery: RefCell::default(),
             copy_failed: Cell::default(),
+            leaving: Cell::default(),
+            given_up: RefCell::default(),
         }
     }
 }
@@ -223,7 +228,7 @@ impl App {
         let Some(first) = document.sheets().find(|sheet| !sheet.hidden).map(|sheet| sheet.id.clone()) else { return self.fail(OPEN_FAILED) };
         let Ok(view) = View::new(&document, first) else { return self.fail(EDIT_FAILED) };
         let id = meta.id.clone();
-        self.desk.books.borrow_mut().push(Book { meta, scope, document, view, saving: false, after: Vec::new(), running: Vec::new() });
+        self.desk.books.borrow_mut().push(Book { meta, scope, document, view, saving: false, recovered: false, after: Vec::new(), running: Vec::new() });
         self.mark_opened(&id);
         self.pick_document(&id);
         self.offer_recovery(&id);
@@ -247,6 +252,10 @@ impl App {
         self.commit_entry();
         self.desk.brush.take();
         self.desk.current.replace(id.to_owned());
+        let (width, height) = self.desk.size.get();
+        if width > 0.0 && height > 0.0 {
+            self.with_book(|book| book.view.resize(width, height));
+        }
         let ids: Vec<String> = self.desk.books.borrow().iter().map(|book| book.meta.id.clone()).collect();
         self.core.set_open_files(&ids);
         self.core.set_active_file(Some(id));
@@ -286,7 +295,14 @@ impl App {
                 self.desk.typing.take();
                 self.pick_document(next);
             }
-            Some(_) => self.show_documents(),
+            Some(next) => {
+                if *self.desk.current.borrow() == id {
+                    self.desk.typing.take();
+                    self.desk.current.replace(next.clone());
+                    self.core.set_active_file(None);
+                }
+                self.show_documents();
+            }
             None => self.rest(),
         }
     }
@@ -305,5 +321,7 @@ impl App {
 
 pub(crate) use act::connect;
 
+#[cfg(test)]
+mod review_tests;
 #[cfg(test)]
 mod tests;

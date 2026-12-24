@@ -118,6 +118,7 @@ impl App {
     }
 
     pub fn opening_failed(&self) {
+        self.keep_after_all();
         self.shell().set_dialog(Dialog::None);
         self.fail("Không mở được tài liệu này. Hãy thử lại.");
         self.open_paths(self.waiting.take());
@@ -314,6 +315,11 @@ fn follow_window(app: &Rc<App>) {
 }
 
 pub fn connect(app: &Rc<App>) {
+    app.shell().on_quit_requested(plain(app, |app| {
+        if app.may_close() && slint::quit_event_loop().is_err() {
+            eprintln!("home: the event loop had already ended");
+        }
+    }));
     connect_files(app);
     connect_shell(app);
     follow_window(app);

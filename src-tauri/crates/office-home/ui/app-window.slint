@@ -1,0 +1,19 @@
+import { Theme } from "parts.slint";
+import { Shell, Words } from "state.slint";
+
+export component AppWindow inherits Window {
+    MenuBar {
+        visible: Theme.apple;
+        Menu {
+            title: "Office 23";
+            MenuItem { title: Words.t("Ẩn Office 23"); role: hide; }
+            MenuItem { title: Words.t("Ẩn các ứng dụng khác"); role: hide-others; }
+            MenuItem { title: Words.t("Hiện tất cả"); role: show-all; }
+            MenuItem {
+                title: Words.t("Thoát Office 23");
+                role: quit;
+                activated => { Shell.quit-requested(); }
+            }
+        }
+    }
+}

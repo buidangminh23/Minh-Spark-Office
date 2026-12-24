@@ -2,6 +2,7 @@ import { Theme, FileRow, Label, Icon, Press, NavItem, AppCard, TableRow, FileCar
 
 import { Shell, Dialog, Words, SyncMode, DraftRow, ToastRow } from "state.slint";
 import { Dialogs } from "dialogs.slint";
+import { AppWindow } from "app-window.slint";
 import { Sheets } from "sheet-state.slint";
 import { SheetScreen, DocumentStrip } from "sheet.slint";
 import { SyncButton, AccountButton, SyncMenu, AccountMenu, Toasts, DropCard } from "overlays.slint";
@@ -11,7 +12,7 @@ export * from "sheet-state.slint";
 
 export enum OpenMenu { none, create, filter, row, sync, account }
 
-export component Home inherits Window {
+export component Home inherits AppWindow {
     title: "Office 23";
     preferred-width: 1400px;
     preferred-height: 900px;

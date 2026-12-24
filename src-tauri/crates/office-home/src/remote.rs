@@ -9,6 +9,7 @@ const UPDATE_REQUEST: &str = "view:update";
 
 pub fn quit(pass_on: impl FnOnce(Vec<PathBuf>) + Send + 'static) {
     on_window_thread(move |app| {
+        app.forget_given_up();
         pass_on(app.waiting.take());
         let _ = slint::quit_event_loop();
     });

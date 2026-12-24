@@ -10,6 +10,7 @@ use std::time::Duration;
 const STORE_DELAY: Duration = Duration::from_millis(1500);
 const SAVE_FAILED: &str = "Chưa lưu được tài liệu. Nội dung đang soạn vẫn được giữ nguyên, hãy thử lại.";
 const OTHER_COPY: &str = "Bản lưu từ nơi khác trước khi ghi đè";
+const BEFORE_RECOVERY: &str = "Bản trước khi mở lại thay đổi chưa lưu";
 const BYTE_ORDER_MARK: &str = "\u{feff}";
 
 pub(super) type Then = Box<dyn FnOnce(&App, bool)>;
@@ -24,14 +25,16 @@ struct Draft {
     meta: FileMeta,
     scope: Scope,
     bytes: Vec<u8>,
+    recovered: bool,
 }
 
 fn write(core: &Core, draft: Draft) -> Result<FileMeta> {
-    let Draft { meta, scope, bytes } = draft;
+    let Draft { meta, scope, bytes, recovered } = draft;
     let stored = core.list_files(&scope)?.into_iter().find(|file| file.id == meta.id);
-    if stored.as_ref().is_some_and(|stored| stored.updated_at > meta.updated_at) {
+    let newer = stored.as_ref().is_some_and(|stored| stored.updated_at > meta.updated_at);
+    if newer || recovered {
         if let Some(other) = core.load_content(&scope, &meta.id)?.filter(|other| *other != bytes) {
-            core.save_version(&scope, &meta.id, &other, Some(OTHER_COPY))?;
+            core.save_version(&scope, &meta.id, &other, Some(if recovered { BEFORE_RECOVERY } else { OTHER_COPY }))?;
         }
     }
     let saved = FileMeta { updated_at: now_ms(), size: bytes.len() as f64, ..stored.unwrap_or(meta) };
@@ -61,7 +64,16 @@ impl App {
     fn store(&self) {
         for id in self.changed_ids() {
             if self.desk.auto_save.get() {
-                self.save(&id, Box::new(|app, saved| if !saved { app.fail(SAVE_FAILED) }));
+                let kept = id.clone();
+                self.save(
+                    &id,
+                    Box::new(move |app, saved| {
+                        if !saved {
+                            app.keep_copy(&kept);
+                            app.fail(SAVE_FAILED);
+                        }
+                    }),
+                );
             } else {
                 self.keep_copy(&id);
             }
@@ -89,7 +101,7 @@ impl App {
             let bytes = book.document.bytes()?;
             book.saving = true;
             book.running = std::mem::take(&mut book.after);
-            Ok::<_, office_sheet::SheetError>((Draft { meta: book.meta.clone(), scope: book.scope.clone(), bytes }, book.document.revision()))
+            Ok::<_, office_sheet::SheetError>((Draft { meta: book.meta.clone(), scope: book.scope.clone(), bytes, recovered: book.recovered }, book.document.revision()))
         });
         let (draft, revision) = match draft {
             Some(Ok(draft)) => draft,
@@ -112,6 +124,7 @@ impl App {
             match outcome {
                 Ok(meta) => {
                     book.meta = meta;
+                    book.recovered = false;
                     book.document.mark_saved(revision);
                 }
                 Err(error) => eprintln!("sheet: {}", error.code()),
@@ -132,39 +145,72 @@ impl App {
     }
 
     pub(super) fn reach(&self, goal: Goal) {
+        self.reach_without(goal, Vec::new());
+    }
+
+    pub(super) fn reach_without(&self, goal: Goal, given_up: Vec<String>) {
         self.commit_entry();
-        let changed = self.changed_ids();
+        let mut changed = self.changed_ids().into_iter().filter(|id| !given_up.contains(id));
         let waiting = match &goal {
-            Goal::Drop(id) => changed.into_iter().find(|changed| changed == id),
-            Goal::Quit | Goal::Launch(_) => changed.into_iter().next(),
+            Goal::Drop(id) => changed.find(|changed| changed == id),
+            Goal::Quit | Goal::Launch(_) => changed.next(),
         };
         match waiting {
-            None => self.finish(goal),
-            Some(id) if self.desk.auto_save.get() => self.save_then(&id, goal),
-            Some(id) => self.ask_to_leave(&id, goal),
+            None => self.finish(goal, given_up),
+            Some(id) if self.desk.auto_save.get() => self.save_then(&id, goal, given_up),
+            Some(id) => self.ask_to_leave(&id, goal, given_up),
         }
     }
 
-    pub(super) fn save_then(&self, id: &str, goal: Goal) {
-        self.save(id, Box::new(move |app, saved| if saved { app.reach(goal) } else { app.fail(SAVE_FAILED) }));
+    pub(super) fn save_then(&self, id: &str, goal: Goal, given_up: Vec<String>) {
+        let unsaved = id.to_owned();
+        self.save(
+            id,
+            Box::new(move |app, saved| {
+                if saved {
+                    return app.reach_without(goal, given_up);
+                }
+                app.keep_copy(&unsaved);
+                app.ask_to_leave(&unsaved, goal, given_up);
+                app.sheets().set_ask_error(app.text.t(SAVE_FAILED).into());
+            }),
+        );
     }
 
-    pub(super) fn discard_then(&self, id: &str, goal: Goal) {
-        self.forget_copy(id);
-        self.with_book_of(id, |book| book.document.mark_saved(book.document.revision()));
-        self.reach(goal);
+    fn give_up(&self, ids: &[String]) {
+        for id in ids {
+            self.forget_copy(id);
+            self.with_book_of(id, |book| book.document.mark_saved(book.document.revision()));
+        }
     }
 
-    fn finish(&self, goal: Goal) {
+    pub(crate) fn forget_given_up(&self) {
+        for id in self.desk.given_up.take() {
+            self.forget_copy(&id);
+        }
+    }
+
+    pub(crate) fn keep_after_all(&self) {
+        self.desk.leaving.set(false);
+        self.desk.given_up.take();
+    }
+
+    fn finish(&self, goal: Goal, given_up: Vec<String>) {
         match goal {
-            Goal::Drop(id) => self.drop_document(&id),
+            Goal::Drop(id) => {
+                self.give_up(&given_up);
+                self.drop_document(&id);
+            }
             Goal::Quit => {
+                self.give_up(&given_up);
                 if slint::quit_event_loop().is_err() {
                     eprintln!("sheet: the event loop had already ended");
                 }
             }
             Goal::Launch(requests) => {
                 self.shell().set_dialog(Dialog::Opening);
+                self.desk.leaving.set(true);
+                self.desk.given_up.replace(given_up);
                 if (self.launch)(requests).is_err() {
                     self.opening_failed();
                 }
@@ -178,7 +224,7 @@ impl App {
     }
 
     pub(crate) fn may_close(&self) -> bool {
-        if self.shell().get_dialog() == Dialog::Opening || !self.has_unsaved_sheets() {
+        if self.desk.leaving.get() || !self.has_unsaved_sheets() {
             return true;
         }
         if self.sheets().get_ask() == Ask::None {
@@ -265,6 +311,7 @@ impl App {
                 book.meta = meta.clone();
                 book.swap(*document)
             });
+            app.desk.clip.take();
             if let Some(Err(error)) = outcome {
                 eprintln!("sheet: {error}");
             }

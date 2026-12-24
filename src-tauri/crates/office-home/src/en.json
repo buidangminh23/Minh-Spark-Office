@@ -484,5 +484,12 @@
   "Điểm nhấn (Accent)": "Accent",
   "In / PDF": "Print / PDF",
   "In": "Print",
-  "In & PDF": "Print & PDF"
+  "In & PDF": "Print & PDF",
+  "Ẩn Office 23": "Hide Office 23",
+  "Ẩn các ứng dụng khác": "Hide Others",
+  "Hiện tất cả": "Show All",
+  "Thoát Office 23": "Quit Office 23",
+  "Bản trước khi mở lại thay đổi chưa lưu": "Copy before unsaved changes were reopened",
+  "Trang tính này chỉ có {0} dòng và {1} cột.": "This sheet has only {0} rows and {1} columns.",
+  "Vùng này có ô gộp nên chưa sắp xếp được. Hãy bỏ gộp ô trước.": "This range contains merged cells, so it cannot be sorted. Unmerge them first."
 }

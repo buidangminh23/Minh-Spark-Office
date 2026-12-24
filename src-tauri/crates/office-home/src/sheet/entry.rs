@@ -1,5 +1,5 @@
 use crate::app::App;
-use office_sheet::{quoted_sheet, references, Area, Move, SheetError, SheetId};
+use office_sheet::{quoted_sheet, references, shifted, Area, Move, SheetError, SheetId};
 use std::ops::Range;
 
 const BEFORE_REFERENCE: &[char] = &['=', '+', '-', '*', '/', '^', '&', '(', ',', ';', '<', '>', ':'];
@@ -37,6 +37,10 @@ fn cycled(reference: &str) -> String {
     let (sheet, cells) = reference.rfind('!').map_or(("", reference), |mark| reference.split_at(mark + 1));
     let cells: Vec<String> = cells.split(':').map(toggled).collect();
     format!("{sheet}{}", cells.join(":"))
+}
+
+fn spread(text: &str, from: Area, row: u32, column: u32) -> String {
+    if text.starts_with('=') { shifted(text, i64::from(row) - i64::from(from.top), i64::from(column) - i64::from(from.left)) } else { text.to_owned() }
 }
 
 impl App {
@@ -116,7 +120,7 @@ impl App {
         self.leave_entry(&typing);
         self.edit(|document, sheet, picked| {
             let area = super::cells::within_used(document, sheet, picked.area)?;
-            document.type_all(sheet, area, area.cells().map(|(row, column)| (row, column, text.clone())).collect())
+            document.type_all(sheet, area, area.cells().map(|(row, column)| (row, column, spread(&text, typing.area, row, column))).collect())
         });
     }
 

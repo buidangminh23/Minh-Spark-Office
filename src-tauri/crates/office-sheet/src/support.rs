@@ -16,6 +16,7 @@ pub enum Missing {
     RotatedText,
     RichObjects,
     Functions,
+    Protection,
     Other,
 }
 
@@ -52,6 +53,9 @@ pub fn missing(book: &Book) -> Result<Vec<Missing>, SheetError> {
             found.push(kind);
         }
     }
+    if is_protected(book)? {
+        found.push(Missing::Protection);
+    }
     if book.styles.values().any(|style| is_rotated(style)) {
         found.push(Missing::RotatedText);
     }
@@ -62,6 +66,13 @@ pub fn missing(book: &Book) -> Result<Vec<Missing>, SheetError> {
     found.sort_unstable();
     found.dedup();
     Ok(found)
+}
+
+fn is_protected(book: &Book) -> Result<bool, SheetError> {
+    let Some(raw) = book.content.get("excel") else { return Ok(false) };
+    let excel: Json = serde_json::from_str(raw.get())?;
+    let set = |key: &str| excel.get("protection").and_then(|protection| protection.get(key));
+    Ok(set("structure").is_some_and(|structure| !structure.is_null()) || set("sheets").and_then(Json::as_object).is_some_and(|sheets| sheets.values().any(|sheet| !sheet.is_null())))
 }
 
 fn is_rotated(style: &Style) -> bool {

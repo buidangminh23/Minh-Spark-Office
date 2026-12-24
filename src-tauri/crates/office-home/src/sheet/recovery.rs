@@ -1,12 +1,14 @@
 use super::ask::Pending;
 use crate::app::App;
 use crate::Ask;
-use office_core::Scope;
+use office_core::{now_ms, Core, Scope};
 use office_sheet::{Document, Opened};
 use std::io;
 use std::path::{Path, PathBuf};
 
 const ENDING: &str = "sheet";
+const ASIDE: &str = "kept";
+const UNREADABLE: &str = "unreadable";
 
 #[derive(Clone, Default)]
 pub struct Recovery {
@@ -43,11 +45,21 @@ impl Recovery {
         std::fs::rename(&staged, path)
     }
 
-    fn find(&self, scope: &Scope, id: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.path(scope, id)?).ok()
+    fn set_aside(&self, scope: &Scope, id: &str) -> io::Result<()> {
+        let Some(path) = self.path(scope, id) else { return Ok(()) };
+        match std::fs::rename(&path, path.with_extension(format!("{:.0}.{ASIDE}", now_ms()))) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 
-    fn forget(path: &Path) {
+    fn latest(&self, scope: &Scope, id: &str) -> Option<PathBuf> {
+        let start = format!("{}.{id}.", owner(scope));
+        let belongs = |path: &PathBuf| path.extension().is_some_and(|ending| ending == ASIDE) && path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with(&start));
+        std::fs::read_dir(self.folder.as_ref()?).ok()?.filter_map(|entry| Some(entry.ok()?.path())).filter(belongs).max()
+    }
+
+    pub(super) fn forget(path: &Path) {
         if let Err(error) = std::fs::remove_file(path) {
             if error.kind() != io::ErrorKind::NotFound {
                 eprintln!("recovery: {error}");
@@ -56,22 +68,50 @@ impl Recovery {
     }
 }
 
+struct Found {
+    path: PathBuf,
+    document: Box<Document>,
+}
+
+fn stored_as(core: &Core, scope: &Scope, id: &str) -> Option<Vec<u8>> {
+    match Document::open(&core.load_content(scope, id).ok()??) {
+        Ok(Opened::Ready(document)) => document.bytes().ok(),
+        _ => None,
+    }
+}
+
+fn read_copy(core: &Core, scope: &Scope, id: &str, path: PathBuf) -> Option<Found> {
+    let bytes = std::fs::read(&path).map_err(|error| eprintln!("recovery: {error}")).ok()?;
+    if stored_as(core, scope, id).is_some_and(|stored| stored == bytes) {
+        Recovery::forget(&path);
+        return None;
+    }
+    if let Ok(Opened::Ready(document)) = Document::open(&bytes) {
+        return Some(Found { path, document });
+    }
+    if let Err(error) = std::fs::rename(&path, path.with_extension(UNREADABLE)) {
+        eprintln!("recovery: {error}");
+    }
+    None
+}
+
 impl App {
     fn copy_path(&self, id: &str) -> Option<PathBuf> {
         let scope = self.with_book_of(id, |book| book.scope.clone())?;
         self.desk.recovery.borrow().path(&scope, id)
     }
 
-    pub(super) fn keep_copy(&self, id: &str) {
-        let Some(path) = self.copy_path(id) else { return };
-        let Some(Ok(bytes)) = self.with_book_of(id, |book| book.document.bytes()) else { return };
+    pub(super) fn keep_copy(&self, id: &str) -> bool {
+        let Some(path) = self.copy_path(id) else { return false };
+        let Some(Ok(bytes)) = self.with_book_of(id, |book| book.document.bytes()) else { return false };
         let kept = Recovery::keep(&path, &bytes);
-        if let Err(error) = kept {
+        if let Err(error) = &kept {
             eprintln!("recovery: {error}");
             if !self.desk.copy_failed.replace(true) {
                 self.fail("Chưa giữ được thay đổi trên máy. Hãy bấm Lưu (Ctrl+S) để không mất nội dung.");
             }
         }
+        kept.is_ok()
     }
 
     pub(super) fn forget_copy(&self, id: &str) {
@@ -81,21 +121,28 @@ impl App {
     }
 
     pub(super) fn offer_recovery(&self, id: &str) {
-        let kept = self.with_book_of(id, |book| (book.scope.clone(), book.document.bytes()));
-        let Some((scope, Ok(current))) = kept else { return };
-        let Some(bytes) = self.desk.recovery.borrow().find(&scope, id) else { return };
-        if bytes == current {
-            return self.forget_copy(id);
+        let Some(scope) = self.with_book_of(id, |book| book.scope.clone()) else { return };
+        let recovery = self.desk.recovery.borrow().clone();
+        if let Err(error) = recovery.set_aside(&scope, id) {
+            eprintln!("recovery: {error}");
         }
-        match Document::open(&bytes) {
-            Ok(Opened::Ready(document)) => self.question(
-                Ask::Recover,
-                Pending::Recover { id: id.to_owned(), document },
-                "Mở lại thay đổi chưa lưu?",
-                "Bảng tính này có nội dung bạn soạn lần trước nhưng chưa bấm Lưu.",
-            ),
-            Ok(Opened::NeedsFullEditor(_)) | Err(_) => eprintln!("recovery: the copy of {id} cannot be read and was left in place"),
-        }
+        let Some(path) = recovery.latest(&scope, id) else { return };
+        let (id, wanted) = (id.to_owned(), id.to_owned());
+        self.in_background(
+            move |core| read_copy(core, &scope, &wanted, path),
+            move |app, found| {
+                let Some(Found { path, document }) = found else { return };
+                if *app.desk.current.borrow() != id || app.sheets().get_ask() != Ask::None {
+                    return;
+                }
+                app.question(
+                    Ask::Recover,
+                    Pending::Recover { id, document, path },
+                    "Mở lại thay đổi chưa lưu?",
+                    "Bảng tính này có nội dung bạn soạn lần trước nhưng chưa bấm Lưu.",
+                );
+            },
+        );
     }
 }
 
@@ -111,10 +158,15 @@ mod tests {
         let path = recovery.path(&mine, "sheet-1").unwrap();
         Recovery::keep(&path, b"one").unwrap();
         Recovery::keep(&path, b"two").unwrap();
-        assert_eq!(recovery.find(&mine, "sheet-1").as_deref(), Some(&b"two"[..]));
-        assert_eq!(recovery.find(&drafts, "sheet-1"), None);
-        Recovery::forget(&path);
-        assert_eq!(recovery.find(&mine, "sheet-1"), None);
+        assert_eq!(recovery.latest(&mine, "sheet-1"), None);
+        recovery.set_aside(&mine, "sheet-1").unwrap();
+        recovery.set_aside(&mine, "sheet-1").unwrap();
+        let aside = recovery.latest(&mine, "sheet-1").unwrap();
+        assert_eq!(std::fs::read(&aside).unwrap(), b"two");
+        assert!(!path.exists());
+        assert_eq!((recovery.latest(&drafts, "sheet-1"), recovery.latest(&mine, "sheet")), (None, None));
+        Recovery::forget(&aside);
+        assert_eq!(recovery.latest(&mine, "sheet-1"), None);
         assert_eq!(recovery.path(&drafts, "../x"), None);
     }
 }

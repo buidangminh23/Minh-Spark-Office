@@ -45,7 +45,8 @@ impl App {
         if self.shell().get_dialog() == Dialog::Opening {
             return;
         }
-        if act != Act::Total || !self.is_typing() {
+        let points = matches!(act, Act::PickSheet) && self.can_point(self.sheets().get_entry().len());
+        if !points && (act != Act::Total || !self.is_typing()) {
             self.commit_entry();
         }
         let done = self.file_act(act, value) || self.clipboard_act(act) || self.font_act(act, value) || self.layout_act(act, value) || self.cell_act(act, value) || self.sheet_act(act, value) || self.view_act(act, value);
@@ -296,6 +297,11 @@ impl App {
             self.fail("Địa chỉ ô không hợp lệ. Ví dụ: B12 hoặc A1:D20.");
             return self.show_place();
         };
+        let size = self.with_book(|book| book.document.sheet(&book.view.sheet).map_or((0, 0), |sheet| (sheet.row_count, sheet.column_count))).unwrap_or_default();
+        if area.bottom >= size.0 || area.right >= size.1 {
+            self.fail(&self.text.fill("Trang tính này chỉ có {0} dòng và {1} cột.", &[&size.0.to_string(), &size.1.to_string()]));
+            return self.show_place();
+        }
         self.with_book(|book| {
             book.view.pick_area(&book.document, area);
             book.view.reveal(area.top, area.left);

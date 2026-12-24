@@ -10,6 +10,7 @@ const SIZE_STEP: f64 = 10.0;
 const LEAST_SIZE: f64 = 6.0;
 const LINE_COLOR: &str = "#0f172a";
 const WRAPPED: u8 = 3;
+const MOST_STYLED: u64 = 10_000;
 
 pub(super) struct Preset {
     pub name: &'static str,
@@ -112,7 +113,8 @@ fn next_size(size: f64, up: bool) -> f64 {
 }
 
 fn restyle(document: &mut Document, sheet: &SheetId, area: Area, change: impl Fn(u32, u32, &mut Style)) -> Result<(), SheetError> {
-    let area = within_used(document, sheet, area)?;
+    let whole = u64::from(area.rows()) * u64::from(area.columns()) <= MOST_STYLED;
+    let area = if whole { area } else { within_used(document, sheet, area)? };
     document.restyle(sheet, area, change)
 }
 

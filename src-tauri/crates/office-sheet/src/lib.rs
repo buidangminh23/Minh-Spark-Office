@@ -22,7 +22,7 @@ pub use cell::{Cell, StyleRef, Value};
 pub use document::{flag, set_flag, Change, Document, Focus, Opened};
 pub use error::SheetError;
 pub use format::{with_decimals, Shown, Tint, GENERAL_PATTERN, TEXT_PATTERN};
-pub use formula::{quoted_sheet, references, Axis, Reference};
+pub use formula::{quoted_sheet, references, shifted, Axis, Reference};
 pub use moves::Move;
 pub use paint::Painter;
 pub use structure::NameProblem;
@@ -30,5 +30,7 @@ pub use support::Missing;
 pub use transfer::{Clip, Paste};
 pub use view::{Hit, Picked, View, HEADER_HEIGHT, HEADER_WIDTH};
 
+#[cfg(test)]
+mod review_tests;
 #[cfg(test)]
 mod tests;

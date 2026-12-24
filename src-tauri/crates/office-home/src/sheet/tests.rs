@@ -9,16 +9,16 @@ use std::path::Path;
 use std::rc::Rc;
 
 const SAMPLE: &[u8] = include_bytes!("sample.json");
-const ID: &str = "sheet-sample";
+pub(super) const ID: &str = "sheet-sample";
 
-struct Bench {
-    app: Rc<App>,
-    core: Core,
-    launched: Rc<RefCell<Vec<String>>>,
-    _folder: tempfile::TempDir,
+pub(super) struct Bench {
+    pub app: Rc<App>,
+    pub core: Core,
+    pub launched: Rc<RefCell<Vec<String>>>,
+    pub folder: tempfile::TempDir,
 }
 
-fn start(folder: &Path, core: &Core, launched: &Rc<RefCell<Vec<String>>>) -> Rc<App> {
+pub(super) fn start(folder: &Path, core: &Core, launched: &Rc<RefCell<Vec<String>>>) -> Rc<App> {
     let sent = launched.clone();
     let launch: crate::Launch = Box::new(move |requests| {
         sent.borrow_mut().extend(requests);
@@ -30,7 +30,7 @@ fn start(folder: &Path, core: &Core, launched: &Rc<RefCell<Vec<String>>>) -> Rc<
     app
 }
 
-fn bench() -> Bench {
+pub(super) fn bench() -> Bench {
     i_slint_backend_testing::init_no_event_loop();
     let folder = tempfile::tempdir().unwrap();
     let firebase = FirebaseConfig { api_key: "test".to_owned(), project_id: "test".to_owned() };
@@ -42,15 +42,15 @@ fn bench() -> Bench {
     app.request(vec![format!("open:{ID}")]);
     assert!(app.sheets().get_open(), "the sample must open natively");
     app.sheets().invoke_resized(1000.0, 500.0);
-    Bench { app, core, launched, _folder: folder }
+    Bench { app, core, launched, folder }
 }
 
 impl Bench {
-    fn act(&self, act: Act, value: &str) {
+    pub fn act(&self, act: Act, value: &str) {
         self.app.sheets().invoke_act(act, value.into());
     }
 
-    fn go(&self, address: &str) {
+    pub fn go(&self, address: &str) {
         self.app.sheets().invoke_go_to(address.into());
     }
 
@@ -58,7 +58,7 @@ impl Bench {
         self.app.sheets().invoke_key(key.into(), control, false, false, 0)
     }
 
-    fn write(&self, address: &str, text: &str) {
+    pub fn write(&self, address: &str, text: &str) {
         self.go(address);
         let sheets = self.app.sheets();
         sheets.set_typed(text.into());
@@ -67,16 +67,16 @@ impl Bench {
         assert!(self.press(Key::Return, false));
     }
 
-    fn entry(&self, address: &str) -> String {
+    pub fn entry(&self, address: &str) -> String {
         self.go(address);
         self.app.sheets().get_entry().to_string()
     }
 
-    fn shown(&self, row: u32, column: u32) -> String {
+    pub fn shown(&self, row: u32, column: u32) -> String {
         self.app.with_book(|book| book.document.shown_at(&book.view.sheet, row, column).text).unwrap()
     }
 
-    fn stored(&self, row: u32, column: u32) -> Value {
+    pub fn stored(&self, row: u32, column: u32) -> Value {
         let bytes = self.core.load_content(&Scope::Drafts, ID).unwrap().unwrap();
         let Ok(Opened::Ready(document)) = Document::open(&bytes) else { panic!("the saved sheet must open again") };
         let sheet = document.sheets().next().unwrap().id.clone();
@@ -187,7 +187,7 @@ fn work_left_unsaved_comes_back_after_a_crash() {
     let bench = bench();
     bench.write("B5", "Chưa lưu");
     bench.app.keep_copy(ID);
-    let again = start(bench._folder.path(), &bench.core, &bench.launched);
+    let again = start(bench.folder.path(), &bench.core, &bench.launched);
     again.request(vec![format!("open:{ID}")]);
     assert_eq!(again.sheets().get_ask(), Ask::Recover);
     again.sheets().invoke_answer(true);

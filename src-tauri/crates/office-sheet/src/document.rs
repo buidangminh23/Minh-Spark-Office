@@ -1,12 +1,13 @@
 use crate::address::Area;
 use crate::book::{Book, Freeze, Line, Sheet, SheetId, Style};
-use crate::calc::{Calc, Place, SavedResults};
-use crate::cell::{Cell, Value};
+use crate::calc::{Calc, Place, SavedResults, RESOURCES};
+use crate::cell::{Cell, StyleRef, Value};
 use crate::error::SheetError;
 use crate::format::{self, Shown, TEXT_PATTERN};
 use crate::formula::{self, Axis};
 use crate::input::{self, Typed};
 use crate::support::{self, Missing};
+use serde_json::value::RawValue;
 use serde_json::{json, Value as Json};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,6 +26,7 @@ pub enum Change {
     Size(SheetId, u32, u32),
     Sheet(SheetId, Option<Box<Sheet>>),
     Order(Vec<SheetId>),
+    Resources(Option<Box<RawValue>>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -45,6 +47,7 @@ pub struct Document {
     done: Vec<Step>,
     revision: u64,
     saved: u64,
+    grouping: usize,
 }
 
 pub enum Opened {
@@ -58,7 +61,7 @@ impl Document {
     }
 
     fn with(book: Book) -> Self {
-        Self { book, calc: Calc::default(), undone: Vec::new(), done: Vec::new(), revision: 0, saved: 0 }
+        Self { book, calc: Calc::default(), undone: Vec::new(), done: Vec::new(), revision: 0, saved: 0, grouping: 0 }
     }
 
     pub fn open(bytes: &[u8]) -> Result<Opened, SheetError> {
@@ -98,13 +101,16 @@ impl Document {
 
     pub fn as_one<T>(&mut self, work: impl FnOnce(&mut Self) -> Result<T, SheetError>) -> Result<T, SheetError> {
         let start = self.done.len();
-        let outcome = work(self)?;
+        self.grouping += 1;
+        let outcome = work(self);
+        self.grouping -= 1;
         if self.done.len() > start + 1 {
             let steps = self.done.split_off(start);
             let focus = steps[0].focus.clone();
             self.done.push(Step { changes: steps.into_iter().flat_map(|step| step.changes).collect(), focus });
         }
-        Ok(outcome)
+        self.trim_history();
+        outcome
     }
 
     pub fn sheets(&self) -> impl Iterator<Item = &Sheet> {
@@ -177,8 +183,14 @@ impl Document {
 
     fn reverse(&mut self, step: Step) -> Result<(Step, Focus), SheetError> {
         let focus = step.focus.clone();
-        let changes = self.swap_all(step.changes.into_iter().rev().collect())?;
-        Ok((Step { changes, focus: step.focus }, focus))
+        match self.swap_all(step.changes.into_iter().rev().collect()) {
+            Ok(changes) => Ok((Step { changes, focus: step.focus }, focus)),
+            Err(error) => {
+                self.done.clear();
+                self.undone.clear();
+                Err(error)
+            }
+        }
     }
 
     pub fn apply(&mut self, focus: Focus, changes: Vec<Change>) -> Result<(), SheetError> {
@@ -193,6 +205,9 @@ impl Document {
     }
 
     fn trim_history(&mut self) {
+        if self.grouping > 0 {
+            return;
+        }
         let mut kept = 0;
         let mut weight = 0;
         for step in self.done.iter().rev() {
@@ -210,24 +225,42 @@ impl Document {
         let mut rebuild = false;
         let mut undo = Vec::with_capacity(changes.len());
         for change in changes {
-            match &change {
-                Change::Cell(sheet, row, column, _) => places.push((sheet.clone(), *row, *column)),
-                Change::Sheet(..) | Change::Order(_) => rebuild = true,
-                _ => {}
+            rebuild |= matches!(change, Change::Sheet(..) | Change::Order(_) | Change::Resources(_));
+            match self.swap(change) {
+                Ok(old) => {
+                    places.extend(self.recalculated(&old));
+                    undo.push(old);
+                }
+                Err(error) => return self.put_back(undo, error),
             }
-            undo.push(self.swap(change)?);
+        }
+        let outcome = if rebuild {
+            self.calc.rebuild(&mut self.book)
+        } else if places.is_empty() {
+            Ok(())
+        } else {
+            self.calc.update(&mut self.book, &places)
+        };
+        if let Err(error) = outcome {
+            return self.put_back(undo, error);
         }
         self.revision += 1;
-        if rebuild {
-            self.calc.rebuild(&mut self.book)?;
-        } else if !places.is_empty() {
-            self.update_values(&places)?;
-        }
         Ok(undo)
     }
 
-    fn update_values(&mut self, places: &[Place]) -> Result<(), SheetError> {
-        self.calc.update(&mut self.book, places)
+    fn put_back(&mut self, undo: Vec<Change>, error: SheetError) -> Result<Vec<Change>, SheetError> {
+        for change in undo.into_iter().rev() {
+            self.swap(change)?;
+        }
+        self.calc.rebuild(&mut self.book)?;
+        Err(error)
+    }
+
+    fn recalculated(&self, old: &Change) -> Option<Place> {
+        let Change::Cell(id, row, column, old) = old else { return None };
+        let new = self.book.sheets.get(id).and_then(|sheet| sheet.cell(*row, *column));
+        let content = |cell: Option<&Cell>| cell.map(|cell| (cell.shown_value(), cell.formula.clone())).filter(|(value, formula)| !value.is_empty() || formula.is_some());
+        (content(old.as_ref()) != content(new)).then(|| (id.clone(), *row, *column))
     }
 
     fn swap(&mut self, change: Change) -> Result<Change, SheetError> {
@@ -279,6 +312,10 @@ impl Document {
                 Change::Sheet(id, old.map(Box::new))
             }
             Change::Order(order) => Change::Order(std::mem::replace(&mut book.order, order)),
+            Change::Resources(resources) => Change::Resources(match resources {
+                Some(resources) => book.workbook.insert(RESOURCES.to_owned(), resources),
+                None => book.workbook.remove(RESOURCES),
+            }),
         })
     }
 
@@ -293,7 +330,21 @@ impl Document {
             let old = self.book.sheet(sheet)?.cell(row, column).cloned();
             let pattern = self.pattern_of(old.as_ref()).map(str::to_owned);
             let typed = input::parse(&text, vietnamese, pattern.as_deref() == Some(TEXT_PATTERN));
+            let typed = if pattern.as_deref().is_some_and(format::is_percent) { as_percent(typed) } else { typed };
             let cell = self.typed_cell(old, typed, format::is_general(pattern.as_deref()));
+            changes.push(Change::Cell(sheet.clone(), row, column, Some(cell)));
+        }
+        self.apply(Focus { sheet: sheet.clone(), area }, changes)
+    }
+
+    pub fn put_values(&mut self, sheet: &SheetId, area: Area, values: Vec<(u32, u32, Value)>, like: &StyleRef) -> Result<(), SheetError> {
+        let mut changes = Vec::with_capacity(values.len());
+        for (row, column, value) in values {
+            let mut cell = self.book.sheet(sheet)?.cell(row, column).cloned().unwrap_or_default();
+            cell.replace_content(value, None);
+            if cell.style == StyleRef::None {
+                cell.style = like.clone();
+            }
             changes.push(Change::Cell(sheet.clone(), row, column, Some(cell)));
         }
         self.apply(Focus { sheet: sheet.clone(), area }, changes)
@@ -350,6 +401,13 @@ impl Change {
             Self::Sheet(_, Some(sheet)) => sheet.cells.values().map(std::collections::BTreeMap::len).sum(),
             _ => 1,
         }
+    }
+}
+
+fn as_percent(typed: Typed) -> Typed {
+    match typed.value {
+        Value::Number(number) if typed.pattern.is_none() && typed.formula.is_none() && number.abs() >= 1.0 => Typed { value: Value::Number(number / 100.0), ..typed },
+        _ => typed,
     }
 }
 

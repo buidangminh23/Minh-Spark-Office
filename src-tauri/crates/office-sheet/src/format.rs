@@ -50,11 +50,40 @@ pub fn show(value: &Value, pattern: Option<&str>, vietnamese: bool) -> Shown {
 
 fn formatted(number: f64, pattern: &str, vietnamese: bool) -> Shown {
     let (pattern, tint) = split_tint(pattern, number);
+    let pattern = if vietnamese { with_vietnamese_names(&pattern, number) } else { pattern };
     let shown = locale(vietnamese).map(|locale| format_number(number, &pattern, locale));
     match shown {
         Some(shown) if shown.error.is_none() => Shown { text: shown.text, tint },
         _ => Shown { text: plain(number, SHOWN_DIGITS, vietnamese), tint },
     }
+}
+
+fn with_vietnamese_names(pattern: &str, number: f64) -> String {
+    const DAYS: [&str; 7] = ["Thứ Bảy", "Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu"];
+    const SHORT_DAYS: [&str; 7] = ["T7", "CN", "T2", "T3", "T4", "T5", "T6"];
+    let masked = mask_quoted(pattern).to_ascii_lowercase();
+    if !masked.contains("mmm") && !masked.contains("ddd") {
+        return pattern.to_owned();
+    }
+    let day = (number.max(0.0) as u64 % 7) as usize;
+    let mut output = String::with_capacity(pattern.len() + 16);
+    let mut index = 0;
+    while let Some(letter) = pattern[index..].chars().next() {
+        let run = masked[index..].chars().take_while(|&next| next == masked[index..].chars().next().unwrap_or_default()).count();
+        match (letter.to_ascii_lowercase(), run) {
+            ('m', 4) => output.push_str("\"tháng \"m"),
+            ('m', 3 | 5..) => output.push_str("\"thg \"m"),
+            ('d', 4..) => output.push_str(&format!("\"{}\"", DAYS[day])),
+            ('d', 3) => output.push_str(&format!("\"{}\"", SHORT_DAYS[day])),
+            _ => {
+                output.push(letter);
+                index += letter.len_utf8();
+                continue;
+            }
+        }
+        index += run;
+    }
+    output
 }
 
 fn split_tint(pattern: &str, number: f64) -> (String, Option<Tint>) {
@@ -121,6 +150,10 @@ fn scientific(number: f64, digits: usize) -> String {
     let mantissa = if mantissa.contains('.') { mantissa.trim_end_matches('0').trim_end_matches('.') } else { mantissa };
     let (sign, size) = exponent.strip_prefix('-').map_or(('+', exponent), |size| ('-', size));
     format!("{mantissa}E{sign}{size:0>2}")
+}
+
+pub fn is_percent(pattern: &str) -> bool {
+    mask_quoted(pattern).contains('%')
 }
 
 pub fn is_moment(pattern: &str) -> bool {
@@ -237,6 +270,8 @@ mod tests {
     #[test]
     fn editing_shows_what_can_be_typed_back() {
         assert_eq!(editable(&Value::Number(46_380.0), Some("d mmm"), true), "24/12/2026");
+        assert_eq!(show(&Value::Number(46_380.0), Some("dddd, d mmmm yyyy"), true).text, "Thứ Năm, 24 tháng 12 2026");
+        assert_eq!(show(&Value::Number(46_380.0), Some("ddd d mmm"), true).text, "T5 24 thg 12");
         assert_eq!(editable(&Value::Number(0.085), Some("0%"), true), "8,5%");
         assert_eq!(editable(&Value::Number(1234.5), Some("#,##0"), true), "1234,5");
     }

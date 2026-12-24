@@ -3,7 +3,8 @@ use crate::book::{Freeze, Line, Sheet, SheetId};
 use crate::cell::Cell;
 use crate::document::{Change, Document, Focus};
 use crate::error::SheetError;
-use crate::formula::{renamed, Axis, Structure};
+use crate::calc::rewritten_names;
+use crate::formula::{renamed, without_sheet, Axis, Structure};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -79,6 +80,10 @@ fn restructured(mut sheet: Sheet, structure: &Structure) -> Sheet {
 }
 
 impl Document {
+    pub(crate) fn renamed_names(&self, removed: Option<&SheetId>, rewrite: impl Fn(&str) -> String) -> Result<Option<Change>, SheetError> {
+        Ok(rewritten_names(&self.book, removed, rewrite)?.map(|names| Change::Resources(Some(names))))
+    }
+
     fn rewritten_elsewhere(&self, skipped: &SheetId, rewrite: impl Fn(&str, &str) -> String) -> Vec<Change> {
         let others = self.book.sheets.iter().filter(|(id, _)| *id != skipped);
         others
@@ -101,6 +106,7 @@ impl Document {
             copy_line_format(&mut next, &structure);
         }
         changes.push(Change::Sheet(id.clone(), Some(Box::new(next))));
+        changes.extend(self.renamed_names(None, |formula| structure.rewrite(formula, ""))?);
         let last = at + count - 1;
         let area = match axis {
             Axis::Rows => Area::new(at, 0, last, self.book.sheet(id)?.column_count - 1),
@@ -166,6 +172,7 @@ impl Document {
         }
         let mut changes = self.rewritten_elsewhere(id, |formula, _| renamed(formula, &old, name));
         changes.push(Change::Sheet(id.clone(), Some(Box::new(sheet))));
+        changes.extend(self.renamed_names(None, |formula| renamed(formula, &old, name))?);
         self.apply(Focus { sheet: id.clone(), area: Area::cell(0, 0) }, changes)
     }
 
@@ -175,7 +182,10 @@ impl Document {
         let next = visible[if index == 0 { 1 } else { index - 1 }].clone();
         let order = self.book.order.iter().filter(|other| *other != id).cloned().collect();
         let focus = Focus { sheet: next.clone(), area: Area::cell(0, 0) };
-        self.apply(focus, vec![Change::Order(order), Change::Sheet(id.clone(), None)])?;
+        let name = self.book.sheet(id)?.name.clone();
+        let mut changes = vec![Change::Order(order), Change::Sheet(id.clone(), None)];
+        changes.extend(self.renamed_names(Some(id), |formula| without_sheet(formula, &name))?);
+        self.apply(focus, changes)?;
         Ok(Some(next))
     }
 
@@ -202,6 +212,9 @@ impl Document {
     }
 
     pub fn merge(&mut self, id: &SheetId, area: Area, center: bool) -> Result<(), SheetError> {
+        if area.is_single() {
+            return Ok(());
+        }
         let mut merges = self.book.sheet(id)?.merges.clone();
         merges.retain(|merge| !merge.touches(&area));
         merges.push(area);

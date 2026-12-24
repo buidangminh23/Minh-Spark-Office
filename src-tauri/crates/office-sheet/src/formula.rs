@@ -1,4 +1,4 @@
-use crate::address::{column_name, parse_column, MAX_COLUMNS, MAX_ROWS};
+use crate::address::{column_name, parse_column, Area, MAX_COLUMNS, MAX_ROWS};
 use std::ops::Range;
 
 pub const REF_ERROR: &str = "#REF!";
@@ -21,6 +21,7 @@ pub struct Reference {
     pub start: Corner,
     pub end: Option<Corner>,
     pub text: Range<usize>,
+    pub from: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,19 +136,23 @@ fn reference_at(formula: &str, start: usize, end: usize, sheet: Option<String>) 
         let last = word_end(bytes, end + 1);
         let second = parse_corner(&formula[end + 1..last]).filter(|second| second.row.is_some() == first.row.is_some() && second.column.is_some() == first.column.is_some());
         if let (Some(second), false) = (second, matches!(bytes.get(last), Some(b'(' | b'!'))) {
-            return Some(Reference { sheet, start: first, end: Some(second), text: start..last });
+            return Some(Reference { sheet, start: first, end: Some(second), text: start..last, from: start });
         }
     }
     let whole = first.row.is_some() && first.column.is_some() && !matches!(bytes.get(end), Some(b'(' | b'!' | b'['));
-    whole.then_some(Reference { sheet, start: first, end: None, text: start..end })
+    whole.then_some(Reference { sheet, start: first, end: None, text: start..end, from: start })
 }
 
 pub fn references(formula: &str) -> Vec<Reference> {
     let bytes = formula.as_bytes();
     let mut found = Vec::new();
     let mut sheet = None;
+    let mut from = 0;
     let mut index = 0;
     while index < bytes.len() {
+        if sheet.is_none() {
+            from = index;
+        }
         match bytes[index] {
             b'"' => index = quoted_end(bytes, index),
             b'[' => index = bracket_end(bytes, index),
@@ -170,7 +175,7 @@ pub fn references(formula: &str) -> Vec<Reference> {
                 match reference_at(formula, index, end, sheet.take()) {
                     Some(reference) => {
                         index = reference.text.end;
-                        found.push(reference);
+                        found.push(Reference { from, ..reference });
                     }
                     None => index = end,
                 }
@@ -271,6 +276,60 @@ impl Structure<'_> {
     }
 }
 
+pub struct Relocation<'a> {
+    pub from: &'a str,
+    pub area: Area,
+    pub to: &'a str,
+    pub rows: i64,
+    pub columns: i64,
+}
+
+fn same_name(first: &str, second: &str) -> bool {
+    first == second || first.to_lowercase() == second.to_lowercase()
+}
+
+impl Relocation<'_> {
+    fn moved(&self, reference: &Reference) -> Option<Reference> {
+        let inside = |corner: Corner| corner.row.zip(corner.column).is_some_and(|(row, column)| self.area.contains(row.index, column.index));
+        if !inside(reference.start) || !reference.end.is_none_or(inside) {
+            return None;
+        }
+        let slide = |point: Option<Point>, by: i64, limit: u32| {
+            let point = point?;
+            let index = u32::try_from(i64::from(point.index) + by).ok().filter(|&index| index < limit)?;
+            Some(Point { index, ..point })
+        };
+        let corner = |corner: Corner| Corner { row: slide(corner.row, self.rows, MAX_ROWS), column: slide(corner.column, self.columns, MAX_COLUMNS) };
+        Some(Reference { start: corner(reference.start), end: reference.end.map(corner), ..reference.clone() })
+    }
+
+    pub fn rewrite(&self, formula: &str, before: &str, after: &str) -> String {
+        let mut output = String::with_capacity(formula.len() + 8);
+        let mut copied = 0;
+        for reference in references(formula) {
+            let sheet = reference.sheet.as_deref().unwrap_or(before);
+            let moved = if same_name(sheet, self.from) { self.moved(&reference) } else { None };
+            let target = if moved.is_some() { self.to } else { sheet };
+            if moved.is_none() && (reference.sheet.is_some() || same_name(target, after)) {
+                continue;
+            }
+            output.push_str(&formula[copied..reference.from]);
+            if reference.sheet.is_some() || !same_name(target, after) {
+                output.push_str(&quoted_sheet(target));
+                output.push('!');
+            }
+            moved.unwrap_or_else(|| reference.clone()).write(&mut output);
+            copied = reference.text.end;
+        }
+        output.push_str(&formula[copied..]);
+        output
+    }
+}
+
+pub fn without_sheet(formula: &str, removed: &str) -> String {
+    rewrite(formula, |reference| (!reference.sheet.as_deref().is_some_and(|sheet| same_name(sheet, removed))).then(|| reference.clone()))
+}
+
 pub fn quoted_sheet(name: &str) -> String {
     let mut letters = name.chars();
     let plain = letters.next().is_some_and(|first| first.is_ascii_alphabetic() || first == '_') && letters.all(|letter| letter.is_ascii_alphanumeric() || letter == '_');
@@ -296,7 +355,7 @@ pub fn renamed(formula: &str, old: &str, new: &str) -> String {
             _ => index + 1,
         };
         let token = &formula[index..end];
-        let name = if bytes[index] == b'\'' && token.len() > 1 { token[1..token.len() - 1].replace("''", "'") } else { token.to_owned() };
+        let name = token.strip_prefix('\'').and_then(|name| name.strip_suffix('\'')).map_or_else(|| token.to_owned(), |name| name.replace("''", "'"));
         if bytes.get(end) == Some(&b'!') && bytes[index] != b'"' && name.to_lowercase() == old {
             output.push_str(&quoted_sheet(new));
         } else {
@@ -331,9 +390,20 @@ mod tests {
     }
 
     #[test]
+    fn moved_cells_take_their_references_with_them() {
+        let within = Relocation { from: "Lương", area: Area::new(0, 0, 1, 0), to: "Lương", rows: 4, columns: 1 };
+        assert_eq!(within.rewrite("=A1+$A$2+A3+SUM(A1:A2)+SUM(A1:A3)", "Lương", "Lương"), "=B5+$B$6+A3+SUM(B5:B6)+SUM(A1:A3)");
+        assert_eq!(within.rewrite("=A1+'lương'!A1&\"A1\"", "Khác", "Khác"), "=A1+'Lương'!B5&\"A1\"");
+        let across = Relocation { to: "Tháng 1", rows: 0, columns: 0, ..within };
+        assert_eq!(across.rewrite("=A1+C1", "Lương", "Lương"), "='Tháng 1'!A1+C1");
+        assert_eq!(across.rewrite("=A1+C1+'Tháng 1'!D1", "Lương", "Tháng 1"), "=A1+'Lương'!C1+'Tháng 1'!D1");
+    }
+
+    #[test]
     fn renaming_quotes_names_that_need_it() {
         assert_eq!(renamed("=Sheet1!A1&\"Sheet1!A1\"", "sheet1", "Tháng 12"), "='Tháng 12'!A1&\"Sheet1!A1\"");
         assert_eq!(renamed("='Trang tính 1'!A1", "Trang tính 1", "Luong"), "=Luong!A1");
+        assert_eq!(renamed("='Lương đ", "Lương", "Luong"), "='Lương đ");
         assert_eq!(quoted_sheet("A1"), "'A1'");
         assert_eq!(quoted_sheet("RC"), "'RC'");
         assert_eq!(quoted_sheet("Report"), "Report");

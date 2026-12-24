@@ -15,7 +15,7 @@ const DEFAULT_COLUMNS: u32 = 26;
 const NEW_COLUMN_WIDTH: f64 = 96.0;
 const STYLE_ID_LENGTH: usize = 8;
 
-type Raw = BTreeMap<String, Box<RawValue>>;
+pub type Raw = BTreeMap<String, Box<RawValue>>;
 pub type SheetId = Arc<str>;
 pub type Style = Map<String, Json>;
 

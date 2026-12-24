@@ -2,16 +2,20 @@ use crate::address::Area;
 use crate::book::{Book, SheetId};
 use crate::cell::{Cell, Value};
 use crate::error::SheetError;
+use crate::formula::REF_ERROR;
 use ironcalc_base::cell::CellValue;
 use ironcalc_base::types::Cell as EngineCell;
 use ironcalc_base::Model;
+use serde_json::value::{to_raw_value, RawValue};
 use serde_json::Value as Json;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 const ENGINE_LOCALE: &str = "en";
 const FALLBACK_TIMEZONE: &str = "UTC";
+pub const RESOURCES: &str = "resources";
 const DEFINED_NAMES: &str = "SHEET_DEFINED_NAME_PLUGIN";
+const EVERY_SHEET: &str = "AllDefaultWorkbook";
 
 pub type Place = (SheetId, u32, u32);
 
@@ -183,7 +187,7 @@ fn write_cell(model: &mut Model<'static>, sheet: u32, row: u32, column: u32, cel
 }
 
 fn add_defined_names(model: &mut Model<'static>, book: &Book, order: &HashMap<SheetId, u32>) -> Result<(), SheetError> {
-    for name in defined_names(book)? {
+    for name in defined_names(book)?.into_iter().filter(|name| !name.formula.contains(REF_ERROR)) {
         let scope = name.sheet.as_ref().and_then(|id| order.get(id.as_str()).copied());
         model.new_defined_name(&name.name, scope, name.formula.trim_start_matches('=')).map_err(engine)?;
     }
@@ -202,12 +206,41 @@ pub fn defined_names(book: &Book) -> Result<Vec<DefinedName>, SheetError> {
     let text = |entry: &Json, key: &str| entry.get(key).and_then(Json::as_str).filter(|text| !text.is_empty()).map(str::to_owned);
     Ok(entries
         .values()
-        .filter_map(|entry| Some(DefinedName { name: text(entry, "name")?, formula: text(entry, "formulaOrRefString")?, sheet: text(entry, "localSheetId").filter(|id| book.sheets.contains_key(id.as_str())) }))
+        .filter_map(|entry| Some(DefinedName { name: text(entry, "name")?, formula: text(entry, "formulaOrRefString")?, sheet: text(entry, "localSheetId").filter(|id| id != EVERY_SHEET && book.sheets.contains_key(id.as_str())) }))
         .collect())
 }
 
+pub fn rewritten_names(book: &Book, removed: Option<&SheetId>, rewrite: impl Fn(&str) -> String) -> Result<Option<Box<RawValue>>, SheetError> {
+    let Some(raw) = book.workbook.get(RESOURCES) else { return Ok(None) };
+    let Some(mut entries) = serde_json::from_str::<Option<Vec<Json>>>(raw.get())? else { return Ok(None) };
+    let mut changed = false;
+    for entry in entries.iter_mut().filter(|entry| entry.get("name").and_then(Json::as_str) == Some(DEFINED_NAMES)) {
+        let Some(data) = entry.get_mut("data") else { continue };
+        let packed = data.as_str().map(serde_json::from_str::<Json>);
+        let mut names = match packed {
+            Some(Ok(names)) => names,
+            Some(Err(_)) => continue,
+            None => data.clone(),
+        };
+        let Json::Object(items) = &mut names else { continue };
+        let count = items.len();
+        items.retain(|_, item| removed.is_none_or(|sheet| item.get("localSheetId").and_then(Json::as_str) != Some(sheet)));
+        let mut touched = items.len() != count;
+        for formula in items.values_mut().filter_map(|item| item.get_mut("formulaOrRefString")) {
+            let Some(next) = formula.as_str().map(|text| (rewrite(text), text)).filter(|(next, text)| next != text).map(|(next, _)| next) else { continue };
+            *formula = Json::String(next);
+            touched = true;
+        }
+        if touched {
+            *data = if data.is_string() { Json::String(names.to_string()) } else { names };
+            changed = true;
+        }
+    }
+    Ok(if changed { Some(to_raw_value(&entries)?) } else { None })
+}
+
 pub fn resources(book: &Book) -> Result<Vec<(Arc<str>, Json)>, SheetError> {
-    let Some(raw) = book.workbook.get("resources") else { return Ok(Vec::new()) };
+    let Some(raw) = book.workbook.get(RESOURCES) else { return Ok(Vec::new()) };
     let entries: Option<Vec<Json>> = serde_json::from_str(raw.get())?;
     let read = |entry: Json| {
         let name = entry.get("name")?.as_str()?.into();

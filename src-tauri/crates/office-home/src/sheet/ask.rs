@@ -1,15 +1,16 @@
 use super::cells::span;
 use super::save::Goal;
-use super::EDIT_FAILED;
+use super::{Recovery, EDIT_FAILED};
 use crate::app::App;
 use crate::Ask;
 use office_sheet::{Axis, Document, NameProblem, SheetId};
+use std::path::{Path, PathBuf};
 
 const LARGEST_LINE: f64 = 2000.0;
 
 pub(super) enum Pending {
-    Leave { id: String, goal: Goal },
-    Recover { id: String, document: Box<Document> },
+    Leave { id: String, goal: Goal, given_up: Vec<String> },
+    Recover { id: String, document: Box<Document>, path: PathBuf },
     Web,
     SheetName(SheetId),
     Size(Axis),
@@ -34,13 +35,13 @@ impl App {
         sheets.set_ask(kind);
     }
 
-    pub(super) fn ask_to_leave(&self, id: &str, goal: Goal) {
+    pub(super) fn ask_to_leave(&self, id: &str, goal: Goal, given_up: Vec<String>) {
         if *self.desk.current.borrow() != id || !self.sheets().get_open() {
             self.pick_document(id);
         }
         let name = self.with_book_of(id, |book| book.meta.name.clone()).unwrap_or_default();
         let title = self.text.fill("Lưu thay đổi trong “{0}”?", &[&name]);
-        self.question(Ask::Leave, Pending::Leave { id: id.to_owned(), goal }, &title, "Nếu không lưu, những thay đổi từ lần lưu trước sẽ mất.");
+        self.question(Ask::Leave, Pending::Leave { id: id.to_owned(), goal, given_up }, &title, "Nếu không lưu, những thay đổi từ lần lưu trước sẽ mất.");
     }
 
     pub(super) fn offer_web(&self, feature: &str) {
@@ -89,10 +90,13 @@ impl App {
         }
         let value = self.sheets().get_ask_value();
         match (self.close_ask(), agreed) {
-            (Some(Pending::Leave { id, goal }), true) => self.save_then(&id, goal),
-            (Some(Pending::Leave { id, goal }), false) => self.discard_then(&id, goal),
-            (Some(Pending::Recover { id, document }), true) => self.recover(&id, *document),
-            (Some(Pending::Recover { id, .. }), false) => self.forget_copy(&id),
+            (Some(Pending::Leave { id, goal, given_up }), true) => self.save_then(&id, goal, given_up),
+            (Some(Pending::Leave { id, goal, mut given_up }), false) => {
+                given_up.push(id);
+                self.reach_without(goal, given_up);
+            }
+            (Some(Pending::Recover { id, document, path }), true) => self.recover(&id, *document, &path),
+            (Some(Pending::Recover { path, .. }), false) => Recovery::forget(&path),
             (Some(Pending::Web), true) => self.open_in_web(),
             (Some(Pending::SheetName(sheet)), true) => {
                 self.edit(|document, _, _| document.rename_sheet(&sheet, value.trim()));
@@ -125,12 +129,19 @@ impl App {
         });
     }
 
-    fn recover(&self, id: &str, mut document: Document) {
+    fn recover(&self, id: &str, mut document: Document, path: &Path) {
         document.mark_unsaved();
-        let swapped = self.with_book_of(id, |book| book.swap(document));
+        self.desk.clip.take();
+        let swapped = self.with_book_of(id, |book| {
+            book.recovered = true;
+            book.swap(document)
+        });
         if let Some(Err(error)) = swapped {
             eprintln!("recovery: {error}");
             return self.fail(EDIT_FAILED);
+        }
+        if self.keep_copy(id) {
+            Recovery::forget(path);
         }
         self.show_book();
         self.store_soon();
