@@ -510,7 +510,7 @@ button.symbol-cell.symbol-cell-invisible { padding: 0; font-size: 10px; font-wei
 .status-left { overflow: hidden; }
 .status-right { flex: none; gap: var(--doc-gap-1); }
 .status-right input[type='range'] { width: 96px; }
-.status-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 24px; font-size: 11px; color: var(--muted); padding: 0 var(--doc-gap-1); border-radius: 3px; }
+.status-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--doc-gap-1); min-height: 24px; font-size: 11px; color: var(--muted); padding: 0 var(--doc-gap-1); border-radius: 3px; }
 .status-btn:hover { background: #e9edf3; color: var(--ink); }
 .status-btn.zoom { min-width: 44px; }
 .status-icon { width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 3px; color: #586071; }
