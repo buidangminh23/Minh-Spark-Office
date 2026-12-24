@@ -8,6 +8,7 @@ import { STRUCTURE_GROUPS, SYMBOL_GROUPS, TEMPLATE_SUBJECTS, fieldToLatex, katex
 import { EQUATION_COLORS, EQUATION_SIZES, equationClassName, equationInlineStyle, normalizePresentation, type EquationAlign, type EquationPresentation } from '../equationStyle';
 import { createMathfield, type MathfieldLike } from '../mathliveLoader';
 import './mathType.css';
+import { moveTabFocus } from '../../../lib/tabList';
 
 type Panel = 'structure' | 'symbol' | 'template' | 'format';
 type Mode = 'visual' | 'latex';
@@ -47,9 +48,9 @@ function MathButton({ item, onPick, compact }: { item: MathItem; onPick: (item: 
 
 function GroupPicker({ groups, active, onChange }: { groups: MathGroup[]; active: string; onChange: (id: string) => void }) {
   return (
-    <div className="mt-groups" role="tablist">
+    <div className="mt-groups" role="tablist" onKeyDown={moveTabFocus}>
       {groups.map((group) => (
-        <button key={group.id} type="button" role="tab" aria-selected={active === group.id} className={`mt-group ${active === group.id ? 'active' : ''}`} onClick={() => onChange(group.id)}>
+        <button key={group.id} type="button" role="tab" aria-selected={active === group.id} tabIndex={active === group.id ? 0 : -1} className={`mt-group ${active === group.id ? 'active' : ''}`} onClick={() => onChange(group.id)}>
           {group.name}
         </button>
       ))}
@@ -183,9 +184,9 @@ export function EquationDialog({ onClose }: { onClose: () => void }) {
       width={880}
       actions={<><button className="btn" onClick={close}>Huỷ</button><button className="btn btn-primary" disabled={!latex.trim()} onClick={apply}>{editing ? 'Lưu' : 'Chèn'}</button></>}
     >
-      <div className="mt-panels" role="tablist">
+      <div className="mt-panels" role="tablist" onKeyDown={moveTabFocus}>
         {PANELS.map((item) => (
-          <button key={item.id} type="button" role="tab" aria-selected={panel === item.id} className={`comments-tab ${panel === item.id ? 'active' : ''}`} onClick={() => setPanel(item.id)}>
+          <button key={item.id} type="button" role="tab" aria-selected={panel === item.id} tabIndex={panel === item.id ? 0 : -1} className={`comments-tab ${panel === item.id ? 'active' : ''}`} onClick={() => setPanel(item.id)}>
             {item.name}
           </button>
         ))}

@@ -3,6 +3,9 @@ export type StrokeProfile = { stem: number; contrast: number };
 const MIN_RUNS = 4;
 const SANS_CONTRAST = 0.6;
 const BOLD_STEM = 0.125;
+const BLOCK_REACH = 6;
+const MIN_BLOCK_WEIGHT = 80;
+const CONTRAST_MARGIN = 0.06;
 
 function strokeMasses(coverage: Float32Array, width: number, height: number, isVertical: boolean): number[] {
   const masses: number[] = [];
@@ -34,11 +37,31 @@ export function strokeProfile(brightness: ArrayLike<number>, width: number, heig
   return { stem, contrast: bars[Math.floor(bars.length / 4)] / stem };
 }
 
-export function pageTypeface(lines: { profile: StrokeProfile | null; weight: number }[]): 'sans' | 'serif' {
+type ProfiledLine = { profile: StrokeProfile | null; weight: number };
+type PlacedLine = ProfiledLine & { x: number; y: number; width: number; height: number };
+
+function medianContrast(lines: ProfiledLine[]): number | null {
   const known = lines.flatMap(({ profile, weight }) => profile ? [{ contrast: profile.contrast, weight }] : []).sort((left, right) => left.contrast - right.contrast);
   let remaining = known.reduce((sum, { weight }) => sum + weight, 0) / 2;
-  for (const { contrast, weight } of known) if ((remaining -= weight) <= 0) return contrast >= SANS_CONTRAST ? 'sans' : 'serif';
-  return 'sans';
+  for (const { contrast, weight } of known) if ((remaining -= weight) <= 0) return contrast;
+  return null;
+}
+
+const familyOf = (contrast: number): 'sans' | 'serif' => contrast >= SANS_CONTRAST ? 'sans' : 'serif';
+
+export function pageTypeface(lines: ProfiledLine[]): 'sans' | 'serif' {
+  return familyOf(medianContrast(lines) ?? SANS_CONTRAST);
+}
+
+export function lineTypefaces(lines: PlacedLine[]): ('sans' | 'serif')[] {
+  const page = pageTypeface(lines);
+  return lines.map((line) => {
+    const block = lines.filter((other) => Math.min(line.x + line.width, other.x + other.width) - Math.max(line.x, other.x) > Math.min(line.width, other.width) * 0.5
+      && Math.abs(other.y - line.y) <= line.height * BLOCK_REACH);
+    if (block.reduce((sum, { profile, weight }) => sum + (profile ? weight : 0), 0) < MIN_BLOCK_WEIGHT) return page;
+    const contrast = medianContrast(block);
+    return contrast === null || Math.abs(contrast - SANS_CONTRAST) < CONTRAST_MARGIN ? page : familyOf(contrast);
+  });
 }
 
 export function isBoldStroke(profile: StrokeProfile | null, fontPixels: number): boolean {

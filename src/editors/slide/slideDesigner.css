@@ -196,7 +196,7 @@
   background: #F1F5F9;
   color: #64748B;
   font-size: 10px;
-  line-height: 20px;
+  line-height: 16px;
 }
 
 .ppt-designer-card-desc {
@@ -257,5 +257,5 @@
 }
 
 .ppt-designer-hint.is-muted {
-  color: #94A3B8;
+  color: #64748B;
 }

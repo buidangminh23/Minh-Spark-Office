@@ -15,6 +15,15 @@ export function createDocumentCloseRegistry() {
         if (index >= 0) closers.splice(index, 1);
       };
     },
+    flush() {
+      for (const closer of [...closers].reverse()) {
+        try {
+          void closer(false).catch(() => false);
+        } catch {
+          continue;
+        }
+      }
+    },
     save(close: boolean, allowEmpty = false): Promise<boolean> {
       if (pending && (pendingClose === close || closers.length <= 1)) return pending;
       const run = async () => {
@@ -48,6 +57,8 @@ export async function saveAndCloseActiveDocument(): Promise<boolean> {
 }
 
 export const saveActiveDocumentForExit = () => registry.save(false, true);
+
+export const flushOpenDocuments = () => registry.flush();
 
 export function useDocumentCloser(close: Closer) {
   const latest = useRef(close);

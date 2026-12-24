@@ -1,4 +1,5 @@
 export { SUPPORTED_IMAGE_EXTENSIONS, IMAGE_EXTENSIONS_PATTERN, IMAGE_ACCEPT_STRING, isImageFile, formatFileSize } from './imageFormatNames';
+import { readAsDataUrl } from './download';
 
 export function getImageMimeType(fileName: string): string {
   const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
@@ -75,19 +76,24 @@ export async function readImageFile(input: File | { name: string; bytes: Uint8Ar
     }
     throw new Error('Không đọc được trang ảnh.');
   }
-  const blob = ext === 'svgz' ? await (await import('./mediaConversionImage')).svgzImage(file, {})
+  let blob = ext === 'svgz' ? await (await import('./mediaConversionImage')).svgzImage(file, {})
     : ext === 'dib' ? (await import('./mediaConversionRaster')).dibAsBitmap(await file.arrayBuffer())
     : file.slice(0, size, getImageMimeType(file.name));
-  const dataUrl = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(blob);
-  });
+  let dataUrl = await readAsDataUrl(blob);
   const image = new Image();
   image.src = dataUrl;
   await image.decode().catch(() => { throw new Error('Không đọc được ảnh. Hãy kiểm tra định dạng và dữ liệu tệp.'); });
-  const { naturalWidth: width, naturalHeight: height } = image;
+  let { naturalWidth: width, naturalHeight: height } = image;
+  if (isSvg) {
+    const { svgPixelSize, svgWithPixelSize } = await import('./mediaConversionImage');
+    const { fittedImageSize } = await import('./mediaConversionRaster');
+    const size = svgPixelSize(await blob.text(), width, height);
+    if (size.width !== width || size.height !== height) {
+      ({ width, height } = fittedImageSize(size.width, size.height));
+      blob = new Blob([svgWithPixelSize(new Uint8Array(await blob.arrayBuffer()), width, height)], { type: blob.type });
+      dataUrl = await readAsDataUrl(blob);
+    }
+  }
   if (!width || !height) throw new Error('Kích thước ảnh không hợp lệ.');
   return { dataUrl, mimeType: blob.type, width, height, size, isSvg };
 }

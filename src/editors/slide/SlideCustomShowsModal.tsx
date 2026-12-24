@@ -1,5 +1,6 @@
 import { uid } from '../../lib/workbookBasics';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { usePopoverEscape } from '../../lib/popoverEscape';
 import { Presentation, X, Plus, Trash2 } from 'lucide-react';
 import type { SlideData } from '../../lib/slideTypes';
 
@@ -23,13 +24,25 @@ export function SlideCustomShowsModal({
   const shows = customShows;
   const [selectedShowId, setSelectedShowId] = useState<string>(shows[0]?.id || '');
   const [nameDraft, setNameDraft] = useState<{ id: string; value: string } | null>(null);
+  const discardingName = useRef(false);
+  usePopoverEscape(isOpen, () => {
+    discardingName.current = nameDraft !== null;
+    setNameDraft(null);
+    onClose();
+  });
 
-  if (!isOpen) return null;
+  if (!isOpen) {
+    return null;
+  }
 
   const currentShow = shows.find((s) => s.id === selectedShowId) || shows[0];
   const knownSlideIds = new Set(slides.map((s) => s.id));
   const existingIds = (show: { slideIds: string[] }) => show.slideIds.filter((id) => knownSlideIds.has(id));
   const commitName = () => {
+    if (discardingName.current) {
+      discardingName.current = false;
+      return;
+    }
     if (!nameDraft || !currentShow || nameDraft.id !== currentShow.id) return;
     const name = nameDraft.value.trim();
     setNameDraft(null);
@@ -126,7 +139,7 @@ export function SlideCustomShowsModal({
                     {shows.length > 0 && (
                       <button
                         type="button"
-                        style={{ border: 'none', background: 'transparent', color: '#94A3B8', cursor: 'pointer', padding: '2px' }}
+                        style={{ border: 'none', background: 'transparent', color: '#64748B', cursor: 'pointer', padding: '2px' }}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleDeleteShow(s.id);
@@ -153,11 +166,13 @@ export function SlideCustomShowsModal({
                   className="ppt-input"
                   style={{ width: '100%' }}
                   value={nameDraft?.id === currentShow.id ? nameDraft.value : currentShow.name}
-                  onChange={(e) => setNameDraft({ id: currentShow.id, value: e.target.value })}
+                  onChange={(e) => {
+                    discardingName.current = false;
+                    setNameDraft({ id: currentShow.id, value: e.target.value });
+                  }}
                   onBlur={commitName}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') commitName();
-                    else if (e.key === 'Escape') setNameDraft(null);
                   }}
                 />
               </div>

@@ -129,6 +129,13 @@ export function readSheetRange(sheet: SheetData, range: SheetRange): SheetCellRe
   return grid;
 }
 
+export function readSheetText(sheet: SheetData, range: SheetRange, display: (cell: CellValue) => string): string[][] {
+  return readSheetRange(sheet, range).map((cells, row) => cells.map((value, column) => {
+    const cell = sheet.cellData[range.startRow + row]?.[range.startColumn + column];
+    return typeof value === 'number' && cell ? display(cell).trim() : cellToText(value);
+  }));
+}
+
 export function cellToText(value: SheetCellResult): string {
   if (value === null) return '';
   if (typeof value === 'boolean') return value ? 'TRUE' : 'FALSE';
@@ -190,20 +197,21 @@ function cellToNumber(value: SheetCellResult, ref: string): number {
 export function buildChartFromGrid(
   grid: SheetCellResult[][],
   range: SheetRange,
-  previousSeries: ChartSeries[] = []
+  previousSeries: ChartSeries[] = [],
+  labels: string[][] = grid.map((row) => row.map(cellToText))
 ): ChartFromRange {
   if (grid.length < 2 || (grid[0]?.length ?? 0) < 2) {
     throw new SheetLinkError('Vùng dữ liệu biểu đồ cần ít nhất 2 hàng và 2 cột: hàng đầu là tên chuỗi, cột đầu là nhãn.');
   }
-  const header = grid[0];
-  const categories = grid.slice(1).map((row) => cellToText(row[0]));
-  const series = header.slice(1).map((nameCell, offset) => {
+  const header = labels[0];
+  const categories = labels.slice(1).map((row) => row[0]);
+  const series = header.slice(1).map((label, offset) => {
     const columnIndex = offset + 1;
     const values = grid.slice(1).map((row, rowOffset) => {
       const ref = `${columnIndexToLabel(range.startColumn + columnIndex)}${range.startRow + rowOffset + 2}`;
       return cellToNumber(row[columnIndex] ?? null, ref);
     });
-    const name = cellToText(nameCell) || `Chuỗi ${columnIndex}`;
+    const name = label || `Chuỗi ${columnIndex}`;
     const color = previousSeries[offset]?.color ?? FALLBACK_SERIES_COLORS[offset % FALLBACK_SERIES_COLORS.length];
     return { name, values, color };
   });

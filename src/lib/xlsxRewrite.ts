@@ -191,7 +191,9 @@ type HeaderText = { text: string; plain: boolean };
 export type TableResult = { xml: string; renamed: [string, string][]; name: string; headers: { row: number; column: number; text: string }[] } | null;
 
 const storedText = (text: string) => text.replace(/_x([0-9A-Fa-f]{4})_/g, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
-const tableText = (text: string) => text.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_').replace(/\r\n?|\n/g, '_x000a_');
+export const tableText = (text: string) => text.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_').replace(/\r\n?|\n/g, '_x000a_');
+
+export const tableColumnName = (tag: string) => storedText(readAttribute(tag, 'name') ?? '');
 
 export function rebuildTable(xml: string, context: ShiftContext, headerText: (row: number, column: number) => HeaderText): TableResult {
   const root = /<table\b[^>]*>/.exec(xml)?.[0];
@@ -214,7 +216,7 @@ export function rebuildTable(xml: string, context: ShiftContext, headerText: (ro
   for (let column = target.start.column; column <= target.end.column; column += 1) {
     const origin = context.own.columns.origin(column);
     const item = origin === null ? undefined : items[origin - source.start.column];
-    const before = item ? storedText(readAttribute(item, 'name') ?? '') : '';
+    const before = item ? tableColumnName(item) : '';
     const header = hasHeader ? headerText(target.start.row, column) : { text: before, plain: true };
     const base = header.text || `Cột${column - target.start.column + 1}`;
     let name = base;

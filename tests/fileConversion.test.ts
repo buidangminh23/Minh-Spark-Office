@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import JSZip from 'jszip';
-import { conversionTargets, conversionZip, convertFile, uniqueConversionNames } from '../src/lib/fileConversion.ts';
+import { blobZip } from '../src/lib/blobZip.ts';
+import { conversionTargets, convertFile, uniqueConversionNames } from '../src/lib/fileConversion.ts';
 import { conversionPlan, supportsOfficeLayout } from '../src/lib/officeLayoutRoutes.ts';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import * as XLSX from 'xlsx';
@@ -100,7 +101,13 @@ test('batch archive keeps every output when basenames collide and sanitizes path
   const renamed = uniqueConversionNames(files);
   assert.equal(new Set(renamed.map((file) => file.name.toLowerCase())).size, 4);
   assert.ok(renamed.every((file) => !file.name.includes('/') && !file.name.startsWith('.')));
-  const zip = await JSZip.loadAsync(await (await conversionZip(files)).arrayBuffer());
+  const zip = await JSZip.loadAsync(await (await blobZip(uniqueConversionNames(files))).arrayBuffer());
   assert.equal(Object.keys(zip.files).length, 4);
   assert.deepEqual(await Promise.all(Object.values(zip.files).map((file) => file.async('string'))), ['0', '1', '2', '3']);
+});
+
+test('batch names that differ only in Unicode form or case stay apart in the ZIP', () => {
+  const names = ['Báo cáo.pdf', 'Báo cáo.pdf'.normalize('NFD'), 'BÁO CÁO.pdf'];
+  const renamed = uniqueConversionNames(names.map((name) => ({ name, blob: new Blob(['x']) }))).map(({ name }) => name.normalize('NFC').toLowerCase());
+  assert.deepEqual(renamed, ['báo cáo.pdf', 'báo cáo (2).pdf', 'báo cáo (3).pdf']);
 });

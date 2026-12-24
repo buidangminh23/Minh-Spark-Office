@@ -18,6 +18,7 @@ const NARY_COMMANDS: Record<string, string> = { '∑': '\\sum', '∫': '\\int', 
 const mathChild = (el: Element, name: string) => Array.from(el.children).find((c) => c.localName === name) ?? null;
 const mathValue = (el: Element | null) => el?.getAttribute('m:val') ?? null;
 const plainName = (text: string) => text.trim().replace(/^\\text\{([A-Za-z]+)\}$/, '$1');
+const isStacked = (el: Element) => el.localName === 'f' && mathValue(mathChild(mathChild(el, 'fPr') ?? el, 'type')) === 'noBar';
 const scriptBase = (text: string) => (text.length > 1 && !/^\\[A-Za-z]+ ?$/.test(text) ? `{${text}}` : text);
 
 export function ommlToLatex(el: Element | null): string {
@@ -30,7 +31,7 @@ export function ommlToLatex(el: Element | null): string {
       if (normal && !/^(0|false|off)$/.test(mathValue(normal) ?? '') && /[\s\p{L}]/u.test(text)) return `\\text{${text.replace(/[\\{}%&#_$^~]/g, (char) => TEXT_ESCAPES[char] ?? `\\${char}`)}}`;
       return Array.from(text, (char) => LATEX_OF_SYMBOL.get(char) ?? LATEX_ESCAPES[char] ?? char).join('');
     }
-    case 'f': return `\\frac{${part('num')}}{${part('den')}}`;
+    case 'f': return isStacked(el) ? `\\begin{matrix}${part('num')} \\\\ ${part('den')}\\end{matrix}` : `\\frac{${part('num')}}{${part('den')}}`;
     case 'rad': {
       const degree = part('deg');
       return degree ? `\\sqrt[${degree}]{${part('e')}}` : `\\sqrt{${part('e')}}`;
@@ -48,7 +49,10 @@ export function ommlToLatex(el: Element | null): string {
       const props = mathChild(el, 'dPr') ?? el;
       const delimiter = (value: string | null) => (value === '' ? '.' : DELIMITERS[value ?? ''] ?? value);
       const separator = mathValue(mathChild(props, 'sepChr')) ?? '|';
-      const items = Array.from(el.children).filter((child) => child.localName === 'e').map(ommlToLatex);
+      const entries = Array.from(el.children).filter((child) => child.localName === 'e');
+      const only = entries.length === 1 ? Array.from(entries[0].children).filter((child) => child.localName !== 'ctrlPr') : [];
+      if (only.length === 1 && isStacked(only[0]) && (mathValue(mathChild(props, 'begChr')) ?? '(') === '(' && (mathValue(mathChild(props, 'endChr')) ?? ')') === ')') return `\\binom{${ommlToLatex(mathChild(only[0], 'num'))}}{${ommlToLatex(mathChild(only[0], 'den'))}}`;
+      const items = entries.map(ommlToLatex);
       return `\\left${delimiter(mathValue(mathChild(props, 'begChr')) ?? '(')}${items.join(separator === '|' ? '\\middle|' : (DELIMITERS[separator] ?? separator) || ' ')}\\right${delimiter(mathValue(mathChild(props, 'endChr')) ?? ')')}`;
     }
     case 'limLow': {

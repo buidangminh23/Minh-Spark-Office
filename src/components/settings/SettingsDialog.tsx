@@ -116,7 +116,7 @@ export function SettingsDialog({ onClose, onExportBackup, onImportBackup, initia
     <SettingsActionsContext.Provider value={actions}>
       <div className="st-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
         <section className="st-dialog" role="dialog" aria-modal="true" aria-labelledby="st-title" ref={dialog} tabIndex={-1}>
-          <aside className="st-nav">
+          <aside className="st-nav" aria-label="Mục cài đặt">
             <div className="st-brand">
               <img src="/logo-icon-256.webp" alt="" width="40" height="40" />
               <span>Minh Spark<br />Office</span>

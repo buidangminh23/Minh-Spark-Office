@@ -132,7 +132,7 @@ export function CameoButton() {
   };
   return (
     <button type="button" className="ppt-tool-btn-large" onClick={insert} title="Chèn camera trực tiếp (Cameo) vào trang">
-      <UserRound size={20} color="#16A34A" />
+      <UserRound size={20} color="#15803d" />
       <span>Cameo</span>
     </button>
   );
@@ -157,7 +157,7 @@ export function LinkButtons() {
         <span>Liên kết</span>
       </button>
       <button type="button" className="ppt-tool-btn-large" disabled={!x.selectedElement} onClick={() => x.openDialog('link')} title="Hành động khi bấm hoặc rê chuột">
-        <MousePointerClick size={20} color="#D97706" />
+        <MousePointerClick size={20} color="#b45309" />
         <span>Hành động</span>
       </button>
     </>

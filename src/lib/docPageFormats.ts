@@ -1,7 +1,9 @@
 import JSZip from 'jszip';
-import fontUrl from 'dejavu-fonts-ttf/ttf/DejaVuSans.ttf?url';
 import type { LinkRun, PageImage, TextRun } from '../editors/doc/pageRender';
 import type { PageSettings } from './storage';
+import { checkOutputBytes, conversionPacer } from './conversionLimits';
+import type { ConversionOptions } from './conversionTypes';
+import { embedPageImage, pdfUri, savedPdf, sealPdfPage } from './pdfLibPages';
 import { currentAuthorName } from './currentAuthor';
 
 const PT_PER_PX = 0.75;
@@ -11,34 +13,62 @@ const SQUEEZE_MIN = 20;
 const SQUEEZE_MAX = 300;
 const XPS_UNITS_PER_PX = 1;
 
-export async function buildPdf(input: { pages: PageImage[]; runs: TextRun[]; links: LinkRun[]; title: string; page: PageSettings }): Promise<Blob> {
+function orientedImageMatrix(orientation: number, width: number, height: number): [number, number, number, number, number, number] {
+  switch (orientation) {
+    case 2: return [-width, 0, 0, height, width, 0];
+    case 3: return [-width, 0, 0, -height, width, height];
+    case 4: return [width, 0, 0, -height, 0, height];
+    case 5: return [0, -height, -width, 0, width, height];
+    case 6: return [0, -height, width, 0, 0, height];
+    case 7: return [0, height, width, 0, 0, 0];
+    case 8: return [0, height, -width, 0, width, 0];
+    default: return [width, 0, 0, height, 0, 0];
+  }
+}
+
+function byPage<T extends { page: number }>(items: T[]): Map<number, T[]> {
+  const groups = new Map<number, T[]>();
+  for (const item of items) {
+    const group = groups.get(item.page);
+    if (group) group.push(item);
+    else groups.set(item.page, [item]);
+  }
+  return groups;
+}
+
+export async function buildPdf(input: { pages: (PageImage & { orientation?: number })[]; runs: TextRun[]; links: LinkRun[]; title: string; page: PageSettings }, options: ConversionOptions = {}): Promise<Blob> {
   const lib = await import('pdf-lib');
   const fontkit = (await import('@pdf-lib/fontkit')).default;
   const pdf = await lib.PDFDocument.create();
   pdf.registerFontkit(fontkit);
-  const font = input.runs.length ? await pdf.embedFont(await (await fetch(fontUrl)).arrayBuffer(), { subset: true }) : null;
+  const font = input.runs.length ? await pdf.embedFont(await (await fetch((await import('dejavu-fonts-ttf/ttf/DejaVuSans.ttf?url')).default)).arrayBuffer(), { subset: true }) : null;
   const properties = input.page.properties;
   pdf.setTitle(input.title);
   pdf.setAuthor(properties?.author || currentAuthorName());
   pdf.setCreator('23 Docs');
   pdf.setProducer('23 Docs');
-  pdf.setLanguage(input.page.language ?? 'vi');
+  pdf.setLanguage(input.page.language?.replace(/[^\w-]/g, '') || 'vi');
   if (properties?.subject) pdf.setSubject(properties.subject);
   if (properties?.keywords) pdf.setKeywords(properties.keywords.split(/[,;]/).map((word) => word.trim()).filter(Boolean));
   const glyphs = font ? new Set(font.getCharacterSet()) : null;
   const printable = (text: string) => [...text].map((character) => glyphs!.has(character.codePointAt(0)!) ? character : /\s/u.test(character) ? ' ' : '').join('');
+  const runs = byPage(input.runs);
+  const links = byPage(input.links);
+  const pace = conversionPacer(options);
+  let bytes = 0;
   for (const [index, image] of input.pages.entries()) {
+    await pace();
+    options.onProgress?.(`Đang ghi trang ${index + 1}/${input.pages.length} vào PDF…`);
     const width = image.cssWidth * PT_PER_PX;
     const height = image.cssHeight * PT_PER_PX;
     const page = pdf.addPage([width, height]);
-    const bytes = await image.blob.arrayBuffer();
-    const embedded = image.mime === 'image/png' ? await pdf.embedPng(bytes) : await pdf.embedJpg(bytes);
-    page.drawImage(embedded, { x: 0, y: 0, width, height });
+    const embedded = await embedPageImage(pdf, image);
+    page.pushOperators(lib.pushGraphicsState(), lib.concatTransformationMatrix(...orientedImageMatrix(image.orientation ?? 1, width, height)), lib.drawObject(page.node.newXObject('Image', embedded.ref)), lib.popGraphicsState());
     if (font) {
       const key = page.node.newFontDictionary(font.name, font.ref);
-      for (const run of input.runs) {
+      for (const run of runs.get(index) ?? []) {
         const text = printable(run.text);
-        if (run.page !== index || !text.trim()) continue;
+        if (!text.trim()) continue;
         const size = run.h * PT_PER_PX * FONT_SIZE_RATIO;
         const natural = font.widthOfTextAtSize(text, size);
         const squeeze = natural > 0 ? Math.min(SQUEEZE_MAX, Math.max(SQUEEZE_MIN, ((run.w * PT_PER_PX) / natural) * 100)) : 100;
@@ -56,19 +86,20 @@ export async function buildPdf(input: { pages: PageImage[]; runs: TextRun[]; lin
         );
       }
     }
-    for (const link of input.links) {
-      if (link.page !== index) continue;
+    for (const link of links.get(index) ?? []) {
       const annotation = pdf.context.obj({
         Type: 'Annot',
         Subtype: 'Link',
         Rect: [link.x * PT_PER_PX, height - (link.y + link.h) * PT_PER_PX, (link.x + link.w) * PT_PER_PX, height - link.y * PT_PER_PX],
         Border: [0, 0, 0],
-        A: { Type: 'Action', S: 'URI', URI: lib.PDFString.of(link.href) },
+        A: { Type: 'Action', S: 'URI', URI: pdfUri(lib, link.href) },
       });
       page.node.addAnnot(pdf.context.register(annotation));
     }
+    bytes += embedded.bytes + await sealPdfPage(pdf, page);
+    checkOutputBytes(bytes);
   }
-  return new Blob([(await pdf.save()) as BlobPart], { type: 'application/pdf' });
+  return new Blob([(await savedPdf(pdf)) as BlobPart], { type: 'application/pdf' });
 }
 
 const XPS_FIXED = 'http://schemas.microsoft.com/xps/2005/06';

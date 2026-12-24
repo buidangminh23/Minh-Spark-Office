@@ -67,7 +67,9 @@ export async function readCodeNames(zip: JSZip): Promise<{ workbook?: string; sh
 export async function addVbaProject(zip: JSZip, vbaProject: Uint8Array, codeNames: CodeNames): Promise<void> {
   zip.file('xl/vbaProject.bin', vbaProject);
   let types = await zip.file('[Content_Types].xml')!.async('string');
-  if (!/Extension="bin"/.test(types)) types = types.replace(/(<Types\b[^>]*>)/, `$1<Default Extension="bin" ContentType="${VBA_CONTENT_TYPE}"/>`);
+  if (!/Extension="bin"/i.test(types)) types = types.replace(/(<Types\b[^>]*>)/, `$1<Default Extension="bin" ContentType="${VBA_CONTENT_TYPE}"/>`);
+  const shared = /<Default\b[^>]*Extension="bin"[^>]*>/i.exec(types)?.[0] ?? '';
+  if (!shared.includes(`"${VBA_CONTENT_TYPE}"`) && !types.includes('PartName="/xl/vbaProject.bin"')) types = types.replace('</Types>', `<Override PartName="/xl/vbaProject.bin" ContentType="${VBA_CONTENT_TYPE}"/></Types>`);
   types = types.replace(PLAIN_MAIN_CONTENT_TYPE, MACRO_MAIN_CONTENT_TYPE);
   zip.file('[Content_Types].xml', types);
   let rels = await zip.file('xl/_rels/workbook.xml.rels')!.async('string');

@@ -26,7 +26,8 @@ const isSkipped = (element: Element | null) => !!element && (SKIP_TAGS.has(eleme
 
 function translateTextNode(node: Text, translate: Translate) {
   if (isSkipped(node.parentElement)) return;
-  const next = translate(node.nodeValue ?? '');
+  const phrase = node.parentElement?.dataset.phrase;
+  const next = (phrase ? translate(phrase) : null) ?? translate(node.nodeValue ?? '');
   if (next !== null && next !== node.nodeValue) node.nodeValue = next;
 }
 

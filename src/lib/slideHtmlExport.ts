@@ -1,6 +1,6 @@
 import type { PresentationData, SlideElement } from './slideTypes';
 import { getShapeDef, shapeDrawing, shapeMaskUrl } from './slideShapes';
-import { elementHref, elementMarkup, masterMarkup, withoutDuplicates } from './slideHtmlElements';
+import { elementHref, elementMarkup, masterMarkup, withRunDecoration, withoutDuplicates } from './slideHtmlElements';
 import { slideWatermarkSpec, watermarkCss } from './watermark';
 
 const DEFAULT_TITLE = 'Bài Thuyết Trình 23 Slides';
@@ -50,7 +50,7 @@ const PLAYER_SCRIPT = `
     if (!background || !background.value) return '#FFFFFF';
     if (background.type === 'image') {
       var value = String(background.value);
-      if (/^url\\(/i.test(value)) return value + ' center / cover no-repeat';
+      if (/^url\\(/i.test(value)) return value.slice(-1) !== ')' ? value : value + ' center / cover no-repeat';
       return 'url("' + value.replace(/["\\\\]/g, '') + '") center / cover no-repeat';
     }
     return background.value;
@@ -174,11 +174,22 @@ const PLAYER_SCRIPT = `
 
   stage.onclick = follow;
   renderSlide(0);
-  document.getElementById('prevBtn').onclick = function () { go(-1); };
-  document.getElementById('nextBtn').onclick = function () { go(1); };
+  function onStep(id, delta) {
+    var button = document.getElementById(id);
+    button.onclick = function (e) {
+      go(delta);
+      if (e && e.detail && button.blur) button.blur();
+    };
+  }
+  onStep('prevBtn', -1);
+  onStep('nextBtn', 1);
   window.onkeydown = function (e) {
-    if (['ArrowRight', ' ', 'PageDown', 'Enter'].indexOf(e.key) >= 0) go(1);
-    else if (['ArrowLeft', 'PageUp', 'Backspace'].indexOf(e.key) >= 0) go(-1);
+    var target = e.target;
+    if ((e.key === ' ' || e.key === 'Enter') && target && target.closest && target.closest('button,a,video,audio')) return;
+    var delta = ['ArrowRight', ' ', 'PageDown', 'Enter'].indexOf(e.key) >= 0 ? 1 : ['ArrowLeft', 'PageUp', 'Backspace'].indexOf(e.key) >= 0 ? -1 : 0;
+    if (!delta) return;
+    if (e.preventDefault) e.preventDefault();
+    go(delta);
   };
 })();
 `;
@@ -223,7 +234,8 @@ export function buildStandaloneHtml(presentation: PresentationData): string {
   const extras = slideExtras(presentation);
   const deck = {
     aspectRatio: presentation.aspectRatio,
-    slides: presentation.slides.map((slide, index) => ({ ...slide, elements: slide.elements.map((el, at) => {
+    slides: presentation.slides.map((slide, index) => ({ ...slide, elements: slide.elements.map((source, at) => {
+      const el = withRunDecoration(source);
       const kept = withoutDuplicates(el, extras[index].markup[at]);
       return kept === el || el.type !== 'shape' ? withShapeMask(kept) : kept;
     }) })),

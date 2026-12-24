@@ -1,3 +1,4 @@
+import { usableMarks } from './slideTextMarks';
 import type { SlideElement, SmartArtItem, TextFieldType } from './slideTypes';
 
 export type TextCase = 'sentence' | 'lower' | 'upper' | 'capitalize' | 'toggle';
@@ -52,6 +53,7 @@ export const FORMAT_KEYS = [
   'textOutline',
   'textGradient',
   'textGlow',
+  'textCaps',
   'fill',
   'fillType',
   'gradient',
@@ -95,6 +97,7 @@ const TEXT_KEYS = new Set<string>([
   'textOutline',
   'textGradient',
   'textGlow',
+  'textCaps',
 ]);
 
 export function extractFormat(el: SlideElement): ElementFormat {
@@ -117,8 +120,9 @@ export function formatPatchFor(target: SlideElement, format: ElementFormat): Par
   return patch as Partial<SlideElement>;
 }
 
-export function clearTextFormatting(): Partial<SlideElement> {
+export function clearTextFormatting(element?: SlideElement): Partial<SlideElement> {
   return {
+    ...(element?.textMarks?.length ? { textMarks: usableMarks(element).flatMap(({ start, text, equation }) => (equation ? [{ start, text, equation }] : [])) } : {}),
     fontWeight: 'normal',
     fontStyle: 'normal',
     textDecoration: 'none',
@@ -130,6 +134,7 @@ export function clearTextFormatting(): Partial<SlideElement> {
     textOutline: undefined,
     textGradient: undefined,
     textGlow: undefined,
+    textCaps: undefined,
   };
 }
 

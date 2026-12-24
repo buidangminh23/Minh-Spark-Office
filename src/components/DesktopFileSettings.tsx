@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from '../lib/desktop';
+import { usePopoverEscape } from '../lib/popoverEscape';
 
 export function DesktopFileSettings() {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
+  usePopoverEscape(open, () => setOpen(false));
   if (!isDesktop()) return null;
   const mac = /Mac/.test(navigator.platform);
   const windows = /Win/.test(navigator.platform);

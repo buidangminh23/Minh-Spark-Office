@@ -142,14 +142,14 @@ test('PowerPoint exports cached chart series without collapsing missing categori
   zip.file('ppt/charts/chart.xml', '<c:chartSpace><c:chart><c:plotArea><c:barChart><c:ser><c:tx><c:v>Tổng</c:v></c:tx><c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>Đợt 1</c:v></c:pt><c:pt idx="2"><c:v>Đợt 3</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numLit><c:pt idx="0"><c:v>30</c:v></c:pt><c:pt idx="2"><c:v>50</c:v></c:pt></c:numLit></c:val></c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>');
   const file = new File([await zip.generateAsync({ type: 'uint8array' })], 'Chart.pptx');
   const converted = await convertOfficeFile(file, 'json');
-  assert.deepEqual(JSON.parse(await converted.files[0].blob.text()), [['Trang chiếu 1'], ['Danh mục', 'Tổng'], ['Đợt 1', '30'], ['', ''], ['Đợt 3', '50']]);
+  assert.deepEqual(JSON.parse(await converted.files[0].blob.text()), [['Trang chiếu 1'], ['Danh mục', 'Tổng'], ['Đợt 1', 30], ['', ''], ['Đợt 3', 50]]);
   const chart = zip.file('ppt/charts/chart.xml')!;
   const flat = await chart.async('string');
   const levels = '<c:multiLvlStrRef><c:multiLvlStrCache><c:ptCount val="3"/><c:lvl><c:pt idx="0"><c:v>Khảo sát</c:v></c:pt><c:pt idx="2"><c:v>Kiểm tra</c:v></c:pt></c:lvl><c:lvl><c:pt idx="0"><c:v>Quý I</c:v></c:pt><c:pt idx="2"><c:v>Quý II</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef>';
   zip.file(chart.name, flat.replace(/<c:cat>.*?<\/c:cat>/, '<c:cat>' + levels + '</c:cat>'));
   const grouped = new File([await zip.generateAsync({ type: 'uint8array' })], 'Grouped.pptx');
   const rows = JSON.parse(await (await convertOfficeFile(grouped, 'json')).files[0].blob.text());
-  assert.deepEqual(rows.slice(2), [['Quý I / Khảo sát', '30'], ['Quý I', ''], ['Quý II / Kiểm tra', '50']]);
+  assert.deepEqual(rows.slice(2), [['Quý I / Khảo sát', 30], ['Quý I', ''], ['Quý II / Kiểm tra', 50]]);
 });
 
 test('binary Excel exports every sheet with merged cells, types, existing notes and original formula expressions', async () => {

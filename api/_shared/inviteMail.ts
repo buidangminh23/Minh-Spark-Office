@@ -14,11 +14,11 @@ export type FirestoreDocument = { fields?: Record<string, FirestoreValue> };
 
 export function parseSendRequest(body: unknown) {
   if (!body || typeof body !== 'object') return null;
-  const { teamId, inviteIds } = body as { teamId?: unknown; inviteIds?: unknown };
+  const { teamId, inviteIds, resend } = body as { teamId?: unknown; inviteIds?: unknown; resend?: unknown };
   if (typeof teamId !== 'string' || !TEAM_ID.test(teamId) || !Array.isArray(inviteIds)) return null;
   const ids = [...new Set(inviteIds)];
   if (!ids.length || ids.length > MAX_INVITES_PER_REQUEST || !ids.every((id) => typeof id === 'string' && INVITE_ID.test(id))) return null;
-  return { teamId, inviteIds: ids as string[] };
+  return { teamId, inviteIds: ids as string[], resend: resend === true };
 }
 
 export function toInviteRecord(teamId: string, id: string, document: FirestoreDocument): InviteRecord | null {

@@ -44,6 +44,8 @@ export type MosDomain = {
 export type MosTaskCheckResult = {
   passed: boolean;
   detail: string;
+  detailEn?: string;
+  manual?: boolean;
 };
 
 export type MosTaskSolution = {
@@ -72,7 +74,9 @@ export type MosTask<C extends FileContent = FileContent> = {
   instructionEn?: string;
   copyTokens?: string[];
   ribbonPath: string;
+  ribbonPathEn?: string;
   hint: string;
+  hintEn?: string;
   points: number;
   solution?: MosInlineSolution;
   applySampleSolution?: (content: C) => void;
@@ -124,6 +128,7 @@ export type MosTrackMeta = {
   examCode: string;
   title: string;
   subtitle: string;
+  subtitleEn: string;
   editorKind: 'doc' | 'sheet' | 'slide';
   appName: string;
   examMinutes: number;
@@ -138,6 +143,7 @@ export type MosVersionMeta = {
   label: string;
   short: string;
   uiSummary: string;
+  uiSummaryEn: string;
   submitLabel: string;
   projectFormat: 'slash' | 'of';
 };
@@ -147,10 +153,13 @@ export type MosTaskGrade = {
   projectId: string;
   domainId: string;
   title: string;
+  titleEn?: string;
   passed: boolean;
   earnedPoints: number;
   maxPoints: number;
   detail: string;
+  detailEn?: string;
+  manual?: boolean;
 };
 
 export type MosDomainScore = {
@@ -168,6 +177,7 @@ export type MosProjectGrade = {
   fileName: string;
   passedCount: number;
   totalCount: number;
+  manualCount?: number;
   tasks: MosTaskGrade[];
 };
 
@@ -191,6 +201,8 @@ export type MosAttemptRecord = {
   completedAt: number;
   domains: MosDomainScore[];
   projects: MosProjectGrade[];
+  config?: MosSessionConfig;
+  manualTasks?: number;
 };
 
 export type MosDrillQuestion = {
@@ -216,6 +228,7 @@ export type MosDrillSummary = {
 };
 
 export type MosSavedDraft = {
+  sessionId?: string;
   catalog?: unknown;
   config: MosSessionConfig;
   projectIndex: number;
@@ -235,3 +248,7 @@ export type MosProgress = {
   bestExamScore?: Record<string, number>;
   drillStats: Partial<Record<MosTrackId, { correct: number; total: number; runs: number; lastAt: number }>>;
 };
+
+export const MOS_EXAM_DOC_PREFIX = 'mos-live-';
+
+export const isExamDocument = (id: string): boolean => id.startsWith(MOS_EXAM_DOC_PREFIX);

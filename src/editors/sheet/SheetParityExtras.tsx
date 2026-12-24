@@ -1,3 +1,4 @@
+import { splitColumns } from '../../components/splitColumns';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Play, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { ParityDialog } from './SheetParityModals';
@@ -195,7 +196,7 @@ export function SmartArtModal({ onInsert, onClose }: { onInsert: (image: ImagePa
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
         {SMARTART_LAYOUTS.map((item) => <button key={item.id} className={`btn ${layout === item.id ? 'btn-sheet' : ''}`} onClick={() => setLayout(item.id)}>{item.label}</button>)}
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 10 }}>
+      <div className="split-grid" style={{ ...splitColumns('220px minmax(0, 1fr)'), gap: 10 }}>
         <textarea className="text-field" style={{ minHeight: 240 }} value={text} onChange={(e) => setText(e.target.value)} aria-label="Nội dung SmartArt" />
         <img src={preview.url} alt="Xem trước SmartArt" style={{ width: '100%', border: '1px solid #e2e8f0', borderRadius: 8 }} />
       </div>
@@ -391,7 +392,7 @@ export function NavigationModal({ entries, onClose }: { entries: NavigationEntry
           <div key={group}>
             <div style={{ fontSize: 11, fontWeight: 700, color: '#475569', margin: '8px 0 2px' }}>{group}</div>
             {shown.filter((entry) => entry.group === group).map((entry) => (
-              <button key={entry.id} className="sheet-popover-item" onClick={entry.go}><span>{entry.label}</span><span style={{ color: '#94a3b8', fontSize: 11 }}>{entry.detail}</span></button>
+              <button key={entry.id} className="sheet-popover-item" onClick={entry.go}><span>{entry.label}</span><span style={{ color: '#64748b', fontSize: 11 }}>{entry.detail}</span></button>
             ))}
           </div>
         ))}
@@ -411,7 +412,7 @@ export function CustomViewsModal({ views, onAdd, onShow, onDelete, onClose }: { 
       <div style={{ marginTop: 8 }}>
         {views.map((view) => (
           <div key={view.id} style={{ display: 'flex', gap: 4, alignItems: 'center', borderBottom: '1px solid #f1f5f9', padding: '4px 0' }}>
-            <span style={{ flex: 1 }}>{view.name} <span style={{ color: '#94a3b8', fontSize: 11 }}>{view.zoom}% · {view.selection}</span></span>
+            <span style={{ flex: 1 }}>{view.name} <span style={{ color: '#64748b', fontSize: 11 }}>{view.zoom}% · {view.selection}</span></span>
             <button className="btn" onClick={() => onShow(view)}>Hiện</button>
             <button className="btn" onClick={() => onDelete(view)}><Trash2 size={14} /></button>
           </div>
@@ -501,8 +502,8 @@ export function OfficeScriptsModal({ scripts, initialId, onSave, onDelete, onRun
         </>
       }
     >
-      <div style={{ display: 'grid', gridTemplateColumns: '200px 1fr', gap: 10 }}>
-        <div style={{ borderRight: '1px solid #e2e8f0', paddingRight: 8 }}>
+      <div className="split-grid" style={{ ...splitColumns('200px minmax(0, 1fr)'), gap: 10 }}>
+        <div className="split-list" style={{ overflow: 'auto', borderRight: '1px solid #e2e8f0', paddingRight: 8 }}>
           <button className="btn" style={{ width: '100%', marginBottom: 6 }} onClick={() => setCurrent({ id: crypto.randomUUID(), name: `Script ${scripts.length + 1}`, code: SCRIPT_TEMPLATE })}><Plus size={14} /><span>Script mới</span></button>
           {[...scripts, ...unsaved].map((script) => (
             <div key={script.id} style={{ display: 'flex', alignItems: 'center' }}>

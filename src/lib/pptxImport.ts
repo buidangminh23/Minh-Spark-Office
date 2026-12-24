@@ -10,12 +10,17 @@ import type {
   SlideElement,
   SlideTableCellStyle,
   SlideTextLink,
+  SlideTextMark,
+  SlideTextParagraph,
   SlideTransition,
   SlideLink,
   SlideTableMerge,
 } from './slideTypes';
 import { child, childrenOf, descendants, localName, parseXml, path, type XmlNode } from './miniXml';
 import { readSlideAnimations, shapeIdOf } from './pptxAnimations';
+import { dateText, isDateFormat } from './docxChartDates';
+import { NO_HIGHLIGHT, addTextMark } from './slideTextMarks';
+import { symbolText } from './wordSymbols';
 import { dateFieldFormat, shareHeaderFooter } from './pptxHeaderFooter';
 import { readTransitionEffect } from './pptxTransitions';
 import { css, DEFAULT_CLR_MAP, hexToRgb, parseTheme, readColor, readFill, readLine, rgbToHex, type ColorContext, type Fill, type Line, type Theme } from './drawingStyle';
@@ -24,6 +29,8 @@ import { tintRgb } from './ooxmlColor';
 import { arrowHead, customGeometry, presetGeometry, readAdjustments } from './shapeGeometry';
 import { exactShapeFromPrst, isFilledPath } from './slideShapes';
 import { safeSlideLinkUrl } from './slideTextLinks';
+import { linkedPictureSrc } from './linkedPictures';
+import { equationBodyXml, equationText, equationXml } from './slideEquations';
 import { SLIDE_ASPECTS, slideBaseWidth } from './settings/slideOptions';
 import type { HeaderFooterSettings, ShapeGeometry } from './slideTypes';
 import type { SlideWatermark } from './watermark';
@@ -44,6 +51,7 @@ export interface PptxImportReport {
 
 interface Rel {
   target: string;
+  linked?: string;
   type: string;
 }
 
@@ -70,6 +78,8 @@ interface Transform {
   mirror: boolean;
 }
 
+type Spacing = { points?: number; percent?: number };
+
 interface TextStyle {
   size?: number;
   bold?: boolean;
@@ -81,10 +91,17 @@ interface TextStyle {
   align?: string;
   bullet?: 'none' | 'char' | 'number';
   numbering?: { start: number; type: string };
+  bulletChar?: string;
+  bulletFont?: string;
+  spaceBefore?: Spacing;
+  spaceAfter?: Spacing;
+  rtl?: boolean;
   gradient?: string;
   outline?: string;
   glow?: string;
   highlight?: string;
+  baseline?: number;
+  caps?: 'none' | 'all' | 'small';
   spacing?: number;
   lineHeight?: number;
 }
@@ -165,6 +182,10 @@ async function readRels(zip: JSZip, partPath: string): Promise<Map<string, Rel>>
   const doc = await readXml(zip, relsPath);
   for (const node of descendants(doc, 'Relationship')) {
     if (node.attrs.TargetMode === 'External') {
+      if (/\/image$/.test(node.attrs.Type ?? '')) {
+        rels.set(node.attrs.Id, { target: '', type: node.attrs.Type, linked: node.attrs.Target ?? '' });
+        continue;
+      }
       const url = safeSlideLinkUrl(node.attrs.Target);
       if (/\/(hyperlink|video|audio)$/.test(node.attrs.Type ?? '') && url) rels.set(node.attrs.Id, { target: url, type: node.attrs.Type });
       continue;
@@ -196,9 +217,15 @@ function readXfrm(node: XmlNode | undefined): Xfrm | undefined {
   };
 }
 
+function sideScales(rotation: number, transform: Transform): [number, number] {
+  const angle = ((rotation % 180) + 180) % 180;
+  return angle >= 45 && angle < 135 ? [transform.sy, transform.sx] : [transform.sx, transform.sy];
+}
+
 function applyTransform(xfrm: Xfrm, transform: Transform): Xfrm {
-  const cx = xfrm.cx * transform.sx;
-  const cy = xfrm.cy * transform.sy;
+  const [scaleX, scaleY] = sideScales(xfrm.rot, transform);
+  const cx = xfrm.cx * scaleX;
+  const cy = xfrm.cy * scaleY;
   const centerX = xfrm.x + xfrm.cx / 2;
   const centerY = xfrm.y + xfrm.cy / 2;
   const mappedX = transform.a * centerX + transform.c * centerY + transform.e;
@@ -241,9 +268,10 @@ function groupTransform(parent: Transform, outer: Xfrm, chOff: { x: number; y: n
   const e = centerX + mx * rx + nx * ry;
   const f = centerY + my * rx + ny * ry;
   const own: Transform = { sx: scaleX, sy: scaleY, ...lin, e, f, angle: outer.rot + (outer.flipV ? 180 : 0), mirror: outer.flipH !== outer.flipV };
+  const [outerX, outerY] = sideScales(outer.rot, parent);
   return {
-    sx: parent.sx * scaleX,
-    sy: parent.sy * scaleY,
+    sx: outerX * scaleX,
+    sy: outerY * scaleY,
     a: parent.a * own.a + parent.c * own.b,
     b: parent.b * own.a + parent.d * own.b,
     c: parent.a * own.c + parent.c * own.d,
@@ -273,6 +301,8 @@ function readRunStyle(rPr: XmlNode | undefined, ctx: ColorContext): TextStyle {
   if (glow) style.glow = css({ ...glow, alpha: 1 });
   const highlight = readColor(child(rPr, 'a:highlight'), ctx);
   if (highlight) style.highlight = css(highlight);
+  if (rPr.attrs.baseline !== undefined) style.baseline = (parseFloat(rPr.attrs.baseline) || 0) / (rPr.attrs.baseline.endsWith('%') ? 1 : 1000);
+  if (rPr.attrs.cap === 'all' || rPr.attrs.cap === 'small' || rPr.attrs.cap === 'none') style.caps = rPr.attrs.cap;
   if (Number(rPr.attrs.spc)) style.spacing = Number(rPr.attrs.spc) / 100;
   const face = child(rPr, 'a:latin')?.attrs.typeface;
   if (face) style.font = face.startsWith('+mj') ? ctx.theme.majorFont : face.startsWith('+mn') ? ctx.theme.minorFont : face;
@@ -301,6 +331,13 @@ function soleDateField(txBody: XmlNode): string | undefined {
   return dateFieldFormat(fields[0].attrs.type, shown[0].text);
 }
 
+function readSpacing(node: XmlNode | undefined): Spacing | undefined {
+  const points = child(node, 'a:spcPts')?.attrs.val;
+  const percent = child(node, 'a:spcPct')?.attrs.val;
+  if (points) return { points: (parseInt(points, 10) || 0) / 100 };
+  return percent ? { percent: (parseFloat(percent) || 0) / (percent.endsWith('%') ? 100 : OOXML_PERCENT) } : undefined;
+}
+
 function readParagraphStyle(pPr: XmlNode | undefined, ctx: ColorContext): TextStyle {
   if (!pPr) return {};
   const style = readRunStyle(child(pPr, 'a:defRPr'), ctx);
@@ -311,7 +348,13 @@ function readParagraphStyle(pPr: XmlNode | undefined, ctx: ColorContext): TextSt
     style.bullet = 'number';
     style.numbering = { start: Math.max(1, parseInt(startAt ?? '1', 10) || 1), type: type ?? 'arabicPeriod' };
   }
-  else if (child(pPr, 'a:buChar') || child(pPr, 'a:buBlip')) style.bullet = 'char';
+  else if (child(pPr, 'a:buChar') || child(pPr, 'a:buBlip')) Object.assign(style, { bullet: 'char', bulletChar: child(pPr, 'a:buChar')?.attrs.char ?? '•' });
+  const bulletFont = child(pPr, 'a:buFont')?.attrs.typeface;
+  if (bulletFont) style.bulletFont = bulletFont;
+  const [before, after] = [readSpacing(child(pPr, 'a:spcBef')), readSpacing(child(pPr, 'a:spcAft'))];
+  if (before) style.spaceBefore = before;
+  if (after) style.spaceAfter = after;
+  if (pPr.attrs.rtl !== undefined) style.rtl = isOn(pPr.attrs.rtl);
   const spacing = path(pPr, 'a:lnSpc', 'a:spcPct')?.attrs.val;
   if (spacing) style.lineHeight = parseInt(spacing, 10) / 100000;
   return style;
@@ -368,6 +411,10 @@ function findPlaceholder(list: PlaceholderDef[] | undefined, type: string, idx: 
   return list.find((item) => masterType(item.type) === masterType(type));
 }
 
+const inheritedXfrm = (env: SlideEnv, placeholder: { type: string; idx?: string }) =>
+  findPlaceholder(env.layout?.placeholders, placeholder.type, placeholder.idx, false)?.xfrm ??
+  findPlaceholder(env.master?.placeholders, placeholder.type, undefined, true)?.xfrm;
+
 function mediaType(partPath: string): string | undefined {
   return IMAGE_TYPES[partPath.slice(partPath.lastIndexOf('.') + 1).toLowerCase()];
 }
@@ -419,6 +466,9 @@ function loadMedia(env: SlideEnv, partPath: string): Promise<string | null> {
 const WATERMARK_NAME = 'MinhWatermark';
 const OOXML_PERCENT = 100000;
 const OOXML_ANGLE = 60000;
+const EMU_PER_PIXEL = 9525;
+const isOn = (value: string | undefined) => value === '1' || value === 'true';
+const isOff = (value: string | undefined) => value === '0' || value === 'false';
 
 const watermarkLayout = (node: XmlNode) => {
   const rot = Number(path(node, 'p:spPr', 'a:xfrm')?.attrs.rot ?? 0) / OOXML_ANGLE;
@@ -469,7 +519,7 @@ function takeHeaderFooter(tree: XmlNode | undefined, env: SlideEnv, animated: Se
     const spPr = child(sp, 'p:spPr');
     const txBody = child(sp, 'p:txBody');
     if (!flag || settings[flag] || !txBody || animated.has(shapeIdOf(sp).id ?? '')) continue;
-    if (path(sp, 'p:nvSpPr', 'p:cNvPr')?.attrs.hidden === '1' || descendants(sp, 'a:hlinkClick').length || child(sp, 'p:style')) continue;
+    if (isOn(path(sp, 'p:nvSpPr', 'p:cNvPr')?.attrs.hidden) || descendants(sp, 'a:hlinkClick').length || child(sp, 'p:style')) continue;
     if (['a:solidFill', 'a:gradFill', 'a:blipFill', 'a:pattFill'].some((name) => child(spPr, name) || path(spPr, 'a:ln', name))) continue;
     const xfrm = readXfrm(child(spPr, 'a:xfrm')) ?? findPlaceholder(env.layout?.placeholders, ph!.attrs.type, ph!.attrs.idx, false)?.xfrm ?? findPlaceholder(env.master?.placeholders, ph!.attrs.type, undefined, true)?.xfrm;
     if (!xfrm || xfrm.rot || (xfrm.y + xfrm.cy / 2) / env.slideCy < FOOTER_BAND) continue;
@@ -524,8 +574,16 @@ function pxScale(env: SlideEnv): number {
   return env.canvasH / (env.slideCy / EMU_PER_PT);
 }
 
+type SourceRun = SlideTextMark & { style?: TextStyle; role?: 'link' | 'bullet' };
+type SourceParagraph = { start: number; text: string; style: TextStyle; level: number; size?: number; listed: boolean; first: boolean; last: boolean };
+
 interface TextResult {
   text: string;
+  runs: SourceRun[];
+  paragraphs: SourceParagraph[];
+  fallbackColor?: string;
+  fallbackFont: string;
+  textCaps?: 'all' | 'small';
   textLinks?: SlideTextLink[];
   style: TextStyle;
   anchor: 'top' | 'middle' | 'bottom';
@@ -537,6 +595,14 @@ interface TextResult {
 }
 
 const VERTICAL_TEXT: Record<string, SlideElement['textDirection']> = { vert: 'rotate-90', eaVert: 'rotate-90', vert270: 'rotate-270', wordArtVert: 'stacked', wordArtVertRtl: 'stacked' };
+
+function bulletSign({ bulletChar, bulletFont }: TextStyle): string | undefined {
+  const char = bulletChar ?? '•';
+  const sign = char.length === 1 && bulletFont ? symbolText(bulletFont, char.charCodeAt(0).toString(16)) : char;
+  return sign.length === 1 && sign.trim() && sign !== '•' && !/[\ue000-\uf8ff]/.test(sign) ? sign : undefined;
+}
+
+const equationOf = (part: XmlNode) => (part.name === 'a14:m' ? part : part.name === 'mc:AlternateContent' ? descendants(child(part, 'mc:Choice'), 'a14:m')[0] : undefined);
 
 function readTextBody(
   txBody: XmlNode | undefined,
@@ -554,7 +620,8 @@ function readTextBody(
   const ownList = child(txBody, 'a:lstStyle');
   const bodyPr = child(txBody, 'a:bodyPr');
 
-  const lines: { text: string; links: SlideTextLink[] }[] = [];
+  const lines: { text: string; links: SlideTextLink[]; marks: SourceRun[]; base: TextStyle; level: number; size?: number; listed: boolean }[] = [];
+  const caps = new Set<string>();
   let dominant: TextStyle | undefined;
   const counters: { start: number; type: string; value: number }[] = [];
   for (const paragraph of childrenOf(txBody, 'a:p')) {
@@ -570,15 +637,26 @@ function readTextBody(
     );
     let line = '';
     const links: SlideTextLink[] = [];
+    const marks: SourceRun[] = [];
+    let listed = false;
     let runStyle: TextStyle | undefined;
     for (const part of paragraph.children) {
-      if (part.name === 'a:br') {
+      const equation = equationOf(part);
+      if (equation) {
+        const value = equationText(equation);
+        marks.push({ start: line.length, text: value, equation: equationXml(equation) });
+        line += value;
+      } else if (part.name === 'a:br') {
         line += '\n';
       } else if (part.name === 'a:r' || part.name === 'a:fld') {
         let value = child(part, 'a:t')?.text ?? '';
         if (part.name === 'a:fld' && /slidenum/i.test(part.attrs.type ?? '')) value = String(env.slideNumber);
         const runProps = child(part, 'a:rPr');
-        if (value && !runStyle) runStyle = mergeStyles(readRunStyle(runProps, ctx), base);
+        const shown = value ? mergeStyles(readRunStyle(runProps, ctx), base) : undefined;
+        if (!runStyle) runStyle = shown;
+        if (value.trim()) caps.add(shown?.caps ?? 'none');
+        const source: SourceRun = { start: line.length, text: value, style: shown };
+        if (shown) marks.push(source);
         const click = child(runProps, 'a:hlinkClick');
         const rel = click && env.rels.get(click.attrs['r:id']);
         if (rel && value) {
@@ -586,6 +664,7 @@ function readTextBody(
           const slideId = rel.type.endsWith('/slide') ? env.slideIds.get(rel.target) : undefined;
           if (url || slideId) {
             const style = readRunStyle(runProps, ctx);
+            source.role = 'link';
             links.push({ start: line.length, text: value, url, slideId, tooltip: click.attrs.tooltip, color: style.color ?? `#${ctx.theme.colors.hlink ?? '0563C1'}`, underline: style.underline });
           }
         }
@@ -603,12 +682,14 @@ function readTextBody(
         label = numberLabel(value, type);
       } else delete counters[level];
       const prefix = `${'  '.repeat(level)}${label} `;
-      for (const link of links) link.start += prefix.length;
+      for (const item of [...links, ...marks]) item.start += prefix.length;
       line = prefix + line;
+      listed = true;
+      if (runStyle) marks.unshift({ start: 0, text: prefix, style: runStyle, role: 'bullet' });
     } else if (line.trim()) {
       counters.length = Math.min(counters.length, level);
     }
-    lines.push({ text: line, links });
+    lines.push({ text: line, links, marks, base, level, size: runStyle?.size ?? base.size, listed });
     if (!dominant && runStyle) dominant = runStyle;
   }
   while (lines.length > 0 && !lines[lines.length - 1].text.trim()) lines.pop();
@@ -622,14 +703,28 @@ function readTextBody(
   if (!style.color && fallbackColor) style.color = fallbackColor;
   if (!style.font) style.font = kind === 'title' ? ctx.theme.majorFont : ctx.theme.minorFont;
   let offset = 0;
+  const allCaps = caps.size === 1 ? [...caps][0] : 'none';
+  const textCaps = allCaps === 'all' || allCaps === 'small' ? allCaps : undefined;
+  const runs: SourceRun[] = [];
+  const paragraphs: SourceParagraph[] = [];
   const textLinks = lines.flatMap((line) => {
     const links = line.links.map((link) => ({ ...link, start: link.start + offset }));
-    offset += line.text.length + 1;
+    for (const run of line.marks) runs.push({ ...run, start: run.start + offset });
+    const { base, level, size, listed } = line;
+    line.text.split('\n').forEach((text, index, parts) => {
+      paragraphs.push({ start: offset, text, style: base, level, size, listed: listed && index === 0, first: index === 0, last: index === parts.length - 1 });
+      offset += text.length + 1;
+    });
     return links;
   });
   return {
     text: lines.map((line) => line.text).join('\n'),
     textLinks: textLinks.length ? textLinks : undefined,
+    runs,
+    paragraphs,
+    fallbackColor,
+    fallbackFont: kind === 'title' ? ctx.theme.majorFont : ctx.theme.minorFont,
+    textCaps,
     style,
     anchor: anchorName === 'ctr' ? 'middle' : anchorName === 'b' ? 'bottom' : 'top',
     fontScale: autofit ? parseInt(autofit, 10) / 100000 : 1,
@@ -640,15 +735,76 @@ function readTextBody(
   };
 }
 
-function textProps(result: TextResult, env: SlideEnv, defaultSize: number): Partial<SlideElement> {
+type TextAlign = NonNullable<SlideElement['textAlign']>;
+const ALIGNMENTS: Record<string, TextAlign> = { ctr: 'center', r: 'right', just: 'justify' };
+const tenth = (value: number) => Math.round(value * 10) / 10;
+const lineHeightOf = (style: TextStyle) => Math.round((style.lineHeight ?? 1) * 1.2 * 100) / 100;
+
+function runMarks(result: TextResult, sizeOf: (style: TextStyle) => number): SlideTextMark[] {
+  const box = result.style;
+  const faceOf = (style: TextStyle) => style.font ?? result.fallbackFont;
+  const colorOf = (style: TextStyle) => style.color ?? result.fallbackColor ?? '#000000';
+  const marks: SlideTextMark[] = [];
+  for (const { start, text, equation, style, role } of result.runs) {
+    if (!style) {
+      if (equation) addTextMark(marks, { start, text, equation });
+      continue;
+    }
+    const mark: SlideTextMark = { start, text };
+    const plain = role === undefined;
+    if (faceOf(style) !== faceOf(box)) mark.fontFamily = fontStack(faceOf(style));
+    if (sizeOf(style) !== sizeOf(box)) mark.fontSize = sizeOf(style);
+    if (role !== 'link' && (colorOf(style) !== colorOf(box) || (box.gradient && !style.gradient))) mark.color = colorOf(style);
+    if (role !== 'bullet' && (style.highlight ?? '') !== (box.highlight ?? '')) mark.highlight = style.highlight ?? NO_HIGHLIGHT;
+    if (Boolean(style.bold) !== Boolean(box.bold)) mark.bold = Boolean(style.bold);
+    if (Boolean(style.italic) !== Boolean(box.italic)) mark.italic = Boolean(style.italic);
+    if (plain && Boolean(style.underline) !== Boolean(box.underline)) mark.underline = Boolean(style.underline);
+    if (role !== 'bullet' && Boolean(style.strike) !== Boolean(box.strike)) mark.strike = Boolean(style.strike);
+    if (role !== 'bullet' && style.baseline) mark.baseline = style.baseline;
+    if (role !== 'bullet' && !result.textCaps && style.caps && style.caps !== 'none') mark.caps = style.caps;
+    if (Object.keys(mark).length > 2) addTextMark(marks, mark);
+  }
+  return marks;
+}
+
+function lineParagraphs(result: TextResult, textAlign: TextAlign, defaultAlign: TextAlign, defaultSize: number, scale: number): SlideTextParagraph[] {
+  return result.paragraphs.flatMap(({ start, text, style, level, size, listed, first, last }) => {
+    const align = style.align ? ALIGNMENTS[style.align] ?? 'left' : defaultAlign;
+    const space = (value: Spacing | undefined) => tenth((value?.points ?? (value?.percent ?? 0) * (size ?? defaultSize) * 1.2) * scale);
+    const [before, after] = [first ? space(style.spaceBefore) : 0, last ? space(style.spaceAfter) : 0];
+    const sign = listed && style.bullet === 'char' ? bulletSign(style) : undefined;
+    const number = listed && style.bullet === 'number' ? style.numbering : undefined;
+    const format = {
+      ...(align !== textAlign ? { textAlign: align } : {}),
+      ...(lineHeightOf(style) !== lineHeightOf(result.style) ? { lineHeight: lineHeightOf(style) } : {}),
+      ...(before > 0 ? { spaceBefore: before } : {}),
+      ...(after > 0 ? { spaceAfter: after } : {}),
+      ...(level > 0 && !listed && first && style.bullet !== 'char' && style.bullet !== 'number' && text.trim() ? { indentLevel: Math.min(8, level) } : {}),
+      ...(style.rtl ? { rtl: true } : {}),
+      ...(sign ? { bullet: sign } : {}),
+      ...(number && number.type !== 'arabicPeriod' ? { number: { type: number.type, start: number.start } } : {}),
+    };
+    return Object.keys(format).length ? [{ start, text, ...format }] : [];
+  });
+}
+
+const fontStack = (face: string) => `'${face}', 'Segoe UI', sans-serif`;
+
+function textProps(result: TextResult, env: SlideEnv, defaultSize: number, defaultAlign: TextAlign = 'left'): Partial<SlideElement> {
   const style = result.style;
-  const size = (style.size ?? defaultSize) * result.fontScale * pxScale(env);
-  const align = style.align === 'ctr' ? 'center' : style.align === 'r' ? 'right' : style.align === 'just' ? 'justify' : 'left';
+  const sizeOf = (item: TextStyle) => tenth((item.size ?? defaultSize) * result.fontScale * pxScale(env));
+  const align = style.align ? ALIGNMENTS[style.align] ?? 'left' : defaultAlign;
+  const sole = result.slideNumber || Boolean(result.dateFormat);
+  const textMarks = sole ? [] : runMarks(result, sizeOf);
+  const textParagraphs = sole ? [] : lineParagraphs(result, align, defaultAlign, defaultSize, pxScale(env));
   return {
     text: result.text,
     ...(result.textLinks && { textLinks: result.textLinks }),
-    fontFamily: `'${style.font ?? env.color.theme.minorFont}', 'Segoe UI', sans-serif`,
-    fontSize: Math.round(size * 10) / 10,
+    ...(textMarks.length ? { textMarks } : {}),
+    ...(textParagraphs.length ? { textParagraphs } : {}),
+    ...(result.textCaps && { textCaps: result.textCaps }),
+    fontFamily: fontStack(style.font ?? env.color.theme.minorFont),
+    fontSize: sizeOf(style),
     fontWeight: style.bold ? 'bold' : 'normal',
     fontStyle: style.italic ? 'italic' : 'normal',
     textDecoration: style.underline ? 'underline' : style.strike ? 'line-through' : 'none',
@@ -665,7 +821,7 @@ function textProps(result: TextResult, env: SlideEnv, defaultSize: number): Part
     ...(result.dateFormat ? { field: 'date' as const, fieldFormat: result.dateFormat } : {}),
     textAlign: align,
     verticalAlign: result.anchor,
-    lineHeight: Math.round((style.lineHeight ?? 1) * 1.2 * 100) / 100,
+    lineHeight: lineHeightOf(style),
   };
 }
 
@@ -728,25 +884,21 @@ function shapeGeometryOf(spPr: XmlNode | undefined, xfrm: Xfrm, line: Line | und
   };
 }
 
-async function shapeElement(
+async function shapeElements(
   sp: XmlNode,
   env: SlideEnv,
   transform: Transform,
   groupId: string | undefined,
   skipPlaceholders: boolean
-): Promise<SlideElement | undefined> {
+): Promise<SlideElement[]> {
   const connector = sp.name === 'p:cxnSp';
   const spPr = child(sp, 'p:spPr');
   const ph = path(sp, connector ? 'p:nvCxnSpPr' : 'p:nvSpPr', 'p:nvPr', 'p:ph');
   const placeholder = ph ? { type: ph.attrs.type ?? 'body', idx: ph.attrs.idx } : undefined;
-  if (placeholder && skipPlaceholders) return undefined;
+  if (placeholder && skipPlaceholders) return [];
   const ownXfrm = readXfrm(child(spPr, 'a:xfrm'));
-  const inherited = placeholder
-    ? findPlaceholder(env.layout?.placeholders, placeholder.type, placeholder.idx, false)?.xfrm ??
-      findPlaceholder(env.master?.placeholders, placeholder.type, undefined, true)?.xfrm
-    : undefined;
-  const rawXfrm = ownXfrm ?? inherited;
-  if (!rawXfrm) return undefined;
+  const rawXfrm = ownXfrm ?? (placeholder && inheritedXfrm(env, placeholder));
+  if (!rawXfrm) return [];
   const xfrm = applyTransform(rawXfrm, transform);
 
   const ctx = env.color;
@@ -772,11 +924,11 @@ async function shapeElement(
 
   const elbow = ELBOW_PRESETS.test(prst ?? '') && Math.min(xfrm.cx, xfrm.cy) > EMU_PER_PT;
   if ((connector && !elbow) || (prst && LINE_PRESETS.test(prst) && !elbow)) {
-    if (line?.none) return undefined;
-    return lineElement(env, xfrm, line, groupId);
+    if (line?.none) return [];
+    return [lineElement(env, xfrm, line, groupId)];
   }
 
-  const isTextBox = path(sp, 'p:nvSpPr', 'p:cNvSpPr')?.attrs.txBox === '1';
+  const isTextBox = isOn(path(sp, 'p:nvSpPr', 'p:cNvSpPr')?.attrs.txBox);
   const themeText = `#${ctx.theme.colors[ctx.clrMap.tx1 ?? 'dk1'] ?? '000000'}`;
   const text = readTextBody(
     child(sp, 'p:txBody'),
@@ -794,9 +946,22 @@ async function shapeElement(
     groupId,
   };
 
+  const defaultSize = placeholder && TITLE_TYPES.has(placeholder.type) ? 44 : 18;
+  const shapeText = (): Partial<SlideElement> | undefined => {
+    if (!text) return undefined;
+    const centred = !isTextBox && !placeholder;
+    const anchored = child(child(sp, 'p:txBody'), 'a:bodyPr')?.attrs.anchor;
+    return {
+      ...textProps(text, env, defaultSize, centred ? 'center' : 'left'),
+      ...(centred && !anchored ? { verticalAlign: 'middle' } : {}),
+    };
+  };
+
   if (fill?.kind === 'image') {
     const src = await mediaFromRel(env, env.rels, fill.relId);
-    if (src) return { ...base, type: 'image', src, objectFit: 'fill', borderRadius: 0, shapeShadow: false, flipH: xfrm.flipH || undefined, flipV: xfrm.flipV || undefined, imageMask: IMAGE_MASKS[prst ?? ''] };
+    const caption = shapeText();
+    const group = caption ? groupId ?? env.nextId().replace('el-', 'grp-') : groupId;
+    if (src) return [{ ...base, groupId: group, type: 'image', src, objectFit: 'fill', borderRadius: 0, shapeShadow: false, flipH: xfrm.flipH || undefined, flipV: xfrm.flipV || undefined, imageMask: IMAGE_MASKS[prst ?? ''] }, ...(caption ? [{ ...base, ...caption, id: env.nextId(), groupId: group, type: 'text' as const }] : [])];
   }
 
   const visibleFill = fill !== undefined && fill.kind !== 'none' && fill.kind !== 'image';
@@ -805,16 +970,15 @@ async function shapeElement(
   const exactShape = child(spPr, 'a:custGeom') ? undefined : exactShapeFromPrst(prst);
   const shapeType = geometry && !exactShape ? 'custom' : exactShape ?? 'rectangle';
   const plainBox = !geometry && (!prst || prst === 'rect');
-  const defaultSize = placeholder && TITLE_TYPES.has(placeholder.type) ? 44 : 18;
 
   if (!visibleFill && !visibleLine && plainBox) {
-    if (!text) return undefined;
-    return {
+    if (!text) return [];
+    return [{
       ...base,
       type: 'text',
       ...textProps(text, env, defaultSize),
       isTitle: placeholder ? TITLE_TYPES.has(placeholder.type) : undefined,
-    };
+    }];
   }
 
   const element: SlideElement = {
@@ -831,12 +995,8 @@ async function shapeElement(
     strokeWidth: visibleLine ? Math.max(0.5, Math.round(line.width * pxScale(env) * 10) / 10) : 0,
     borderStyle: line?.dash ?? 'solid',
   };
-  if (text) Object.assign(element, textProps(text, env, defaultSize));
-  if (text && !text.style.align) element.textAlign = isTextBox || placeholder ? 'left' : 'center';
-  if (text && !isTextBox && !placeholder && !child(sp, 'p:txBody')?.children.some((node) => node.name === 'a:bodyPr' && node.attrs.anchor)) {
-    element.verticalAlign = 'middle';
-  }
-  return element;
+  Object.assign(element, shapeText());
+  return [element];
 }
 
 function readSourceCrop(blipFill: XmlNode | undefined): { top: number; right: number; bottom: number; left: number } | undefined {
@@ -874,12 +1034,15 @@ function decodedName(name: string): string {
   }
 }
 
-async function readPictureMedia(pic: XmlNode, env: SlideEnv): Promise<{ kind: 'video' | 'audio' | 'online'; url: string; name: string } | undefined> {
+async function readPictureMedia(pic: XmlNode, env: SlideEnv): Promise<{ kind: 'video' | 'audio' | 'online'; url: string; name: string; trimStart?: number; trimTail?: number } | undefined> {
   const nvPr = path(pic, 'p:nvPicPr', 'p:nvPr');
   const file = child(nvPr, 'a:videoFile') ?? child(nvPr, 'a:audioFile');
   if (!nvPr || !file) return undefined;
   const kind = localName(file.name) === 'videoFile' ? 'video' : 'audio';
-  const embedded = descendants(nvPr, 'p14:media')[0]?.attrs['r:embed'];
+  const extension = descendants(nvPr, 'p14:media')[0];
+  const embedded = extension?.attrs['r:embed'];
+  const trim = child(extension, 'p14:trim')?.attrs;
+  const [trimStart, trimTail] = [trim?.st, trim?.end].map((value) => (parseFloat(value ?? '') || 0) / 1000);
   for (const id of [embedded, file.attrs['r:link']]) {
     const rel = id ? env.rels.get(id) : undefined;
     if (!rel) continue;
@@ -893,7 +1056,7 @@ async function readPictureMedia(pic: XmlNode, env: SlideEnv): Promise<{ kind: 'v
       env.report.skipped.push(`Tệp phương tiện ${name} quá lớn để mở trong bài`);
       return undefined;
     }
-    return { kind: mime.startsWith('audio/') ? 'audio' : kind, url: `data:${mime};base64,${await part.async('base64')}`, name };
+    return { kind: mime.startsWith('audio/') ? 'audio' : kind, url: `data:${mime};base64,${await part.async('base64')}`, name, ...(trimStart > 0 ? { trimStart } : {}), ...(trimTail > 0 ? { trimTail } : {}) };
   }
   return undefined;
 }
@@ -902,23 +1065,31 @@ async function pictureElement(
   pic: XmlNode,
   env: SlideEnv,
   transform: Transform,
-  groupId: string | undefined
+  groupId: string | undefined,
+  skipPlaceholders = false
 ): Promise<SlideElement | undefined> {
   const spPr = child(pic, 'p:spPr');
-  const rawXfrm = readXfrm(child(spPr, 'a:xfrm'));
+  const ph = path(pic, 'p:nvPicPr', 'p:nvPr', 'p:ph');
+  if (ph && skipPlaceholders) return undefined;
+  const rawXfrm = readXfrm(child(spPr, 'a:xfrm')) ?? (ph && inheritedXfrm(env, { type: ph.attrs.type ?? 'body', idx: ph.attrs.idx }));
   if (!rawXfrm) return undefined;
   const xfrm = applyTransform(rawXfrm, transform);
-  const src = await mediaFromRel(env, env.rels, path(pic, 'p:blipFill', 'a:blip')?.attrs['r:embed']);
+  const blip = path(pic, 'p:blipFill', 'a:blip');
+  const alt = path(pic, 'p:nvPicPr', 'p:cNvPr')?.attrs.descr;
+  const linked = env.rels.get(blip?.attrs['r:link'] ?? '')?.linked;
+  const embedded = await mediaFromRel(env, env.rels, blip?.attrs['r:embed']);
+  const src = embedded ?? (linked ? linkedPictureSrc(linked, alt ?? '', Math.round(xfrm.cx / EMU_PER_PIXEL), Math.round(xfrm.cy / EMU_PER_PIXEL)) : null);
   const media = await readPictureMedia(pic, env);
   if (media && media.kind !== 'online') {
     const base = { id: env.nextId(), ...percentBox(env, xfrm), rotation: xfrm.rot ? Math.round((((xfrm.rot % 360) + 360) % 360) * 10) / 10 : undefined, groupId };
     return media.kind === 'video'
-      ? { ...base, type: 'video', videoData: { url: media.url, poster: src ?? undefined } }
+      ? { ...base, type: 'video', videoData: { url: media.url, poster: embedded ?? undefined, ...(media.trimStart ? { trimStart: media.trimStart } : {}), ...(media.trimTail ? { trimTail: media.trimTail } : {}) } }
       : { ...base, type: 'audio', audioData: { url: media.url, name: media.name } };
   }
   if (!src) return undefined;
   const prst = child(spPr, 'a:prstGeom')?.attrs.prst;
   const crop = readSourceCrop(child(pic, 'p:blipFill'));
+  const alpha = parseInt(path(pic, 'p:blipFill', 'a:blip', 'a:alphaModFix')?.attrs.amt ?? '', 10) / OOXML_PERCENT;
   return {
     id: env.nextId(),
     type: 'image',
@@ -926,21 +1097,25 @@ async function pictureElement(
     ...(crop ? { crop: { top: crop.top * 100, right: crop.right * 100, bottom: crop.bottom * 100, left: crop.left * 100 } } : {}),
     rotation: xfrm.rot ? Math.round((((xfrm.rot % 360) + 360) % 360) * 10) / 10 : undefined,
     src,
-    alt: path(pic, 'p:nvPicPr', 'p:cNvPr')?.attrs.descr,
+    alt,
     objectFit: 'fill',
     borderRadius: 0,
     shapeShadow: false,
     flipH: xfrm.flipH || undefined,
     flipV: xfrm.flipV || undefined,
     imageMask: IMAGE_MASKS[prst ?? ''],
+    ...(alpha >= 0 && alpha < 1 ? { opacity: alpha } : {}),
     ...(media ? { link: { kind: 'url' as const, url: media.url } } : {}),
     groupId,
   };
 }
 
+const paragraphText = (paragraph: XmlNode) =>
+  paragraph.children.map((part) => (part.name === 'a:br' ? '\n' : descendants(part, 'a:t').map((node) => node.text).join(''))).join('');
+
 function cellText(cell: XmlNode): string {
   return childrenOf(child(cell, 'a:txBody'), 'a:p')
-    .map((paragraph) => descendants(paragraph, 'a:t').map((node) => node.text).join(''))
+    .map(paragraphText)
     .join('\n')
     .trim();
 }
@@ -1067,6 +1242,13 @@ function cachedValues(node: XmlNode | undefined): string[] {
   return Array.from({ length }, (_, index) => values[index] ?? '');
 }
 
+function cachedCategories(node: XmlNode | undefined, from1904: boolean): string[] {
+  const values = cachedValues(node);
+  const cache = descendants(node, 'c:numCache')[0] ?? child(node, 'c:numLit');
+  const code = child(cache, 'c:formatCode')?.text ?? descendants(cache, 'c:pt')[0]?.attrs.formatCode ?? '';
+  return isDateFormat(code) ? values.map((value) => dateText(value, from1904)) : values;
+}
+
 function chartText(node: XmlNode | undefined) {
   return descendants(node, 'a:t').map((run) => run.text).join('') || cachedValues(node)[0];
 }
@@ -1124,7 +1306,9 @@ async function chartElement(
   const series = plots.flatMap((owner) => childrenOf(owner, 'c:ser').map((node) => ({ node, owner })))
     .sort((a, b) => seriesOrder(a.node) - seriesOrder(b.node));
   const axisIds = (owner: XmlNode) => childrenOf(owner, 'c:axId').map((node) => node.attrs.val).sort().join(' ');
-  const categories = series.map(({ node }) => cachedValues(child(node, 'c:cat'))).find((values) => values.length) ?? [];
+  const calendar = descendants(doc, 'c:date1904')[0];
+  const from1904 = Boolean(calendar) && !/^(?:0|false)$/.test(calendar!.attrs.val ?? '1');
+  const categories = series.map(({ node }) => cachedCategories(child(node, 'c:cat'), from1904)).find((values) => values.length) ?? [];
   const grouping = child(plot, 'c:grouping')?.attrs.val;
   const chartSeries: ChartSeries[] = series.map(({ node: ser, owner }, index) => {
     const ownType = plotTypeOf(owner);
@@ -1260,6 +1444,11 @@ function rememberShape(node: XmlNode, element: SlideElement, env: SlideEnv): Sli
   return element;
 }
 
+function equationShape(alternate: XmlNode): XmlNode | undefined {
+  const shapes = child(alternate, 'mc:Choice')?.children ?? [];
+  return shapes.length === 1 && shapes[0].name === 'p:sp' && descendants(child(shapes[0], 'p:txBody'), 'a14:m').length ? shapes[0] : undefined;
+}
+
 async function treeElements(
   tree: XmlNode | undefined,
   env: SlideEnv,
@@ -1270,16 +1459,24 @@ async function treeElements(
   const elements: SlideElement[] = [];
   if (!tree) return elements;
   for (const raw of tree.children) {
-    const nodes =
-      raw.name === 'mc:AlternateContent'
-        ? (child(raw, 'mc:Fallback') ?? child(raw, 'mc:Choice'))?.children ?? []
-        : [raw];
+    const equation = raw.name === 'mc:AlternateContent' ? equationShape(raw) : undefined;
+    const fallback = child(raw, 'mc:Fallback');
+    if (equation) {
+      const pictured = descendants(fallback, 'a:blip').length ? await treeElements(fallback, env, transform, groupId, skipPlaceholders) : [];
+      const picture = pictured.length === 1 && pictured[0].type === 'image' ? pictured[0] : undefined;
+      if (picture) picture.equationBody = equationBodyXml(child(equation, 'p:txBody')!);
+      elements.push(...(picture ? [picture] : await treeElements({ ...raw, children: [equation] }, env, transform, groupId, skipPlaceholders)));
+      continue;
+    }
+    const nodes = raw.name === 'mc:AlternateContent' ? (fallback ?? child(raw, 'mc:Choice'))?.children ?? [] : [raw];
     for (const node of nodes) {
       if (node.name === 'p:sp' || node.name === 'p:cxnSp') {
-        const element = await shapeElement(node, env, transform, groupId, skipPlaceholders);
-        if (element) elements.push(rememberShape(node, element, env));
+        const parts = await shapeElements(node, env, transform, groupId, skipPlaceholders);
+        for (const part of parts) elements.push(rememberShape(node, part, env));
+        const shapeId = shapeIdOf(node).id;
+        if (shapeId && parts.length > 1) env.shapeIds?.set(shapeId, parts);
       } else if (node.name === 'p:pic') {
-        const element = await pictureElement(node, env, transform, groupId);
+        const element = await pictureElement(node, env, transform, groupId, skipPlaceholders);
         if (element) elements.push(rememberShape(node, element, env));
       } else if (node.name === 'p:graphicFrame') {
         const frames = await frameElements(node, env, transform, groupId);
@@ -1340,7 +1537,7 @@ function readTransition(root: XmlNode | undefined): SlideTransition {
   if (duration) transition.duration = Math.max(0.1, parseInt(duration, 10) / 1000);
   else transition.duration = node.attrs.spd === 'slow' ? 1.2 : node.attrs.spd === 'med' ? 0.75 : 0.5;
   if (node.attrs.advTm) transition.advanceAfterSeconds = parseInt(node.attrs.advTm, 10) / 1000;
-  if (node.attrs.advClick === '0') transition.advanceOnClick = false;
+  if (isOff(node.attrs.advClick)) transition.advanceOnClick = false;
   return transition;
 }
 
@@ -1374,7 +1571,7 @@ async function readNotes(zip: JSZip, notesPath: string | undefined, footers: Pic
   for (const sp of descendants(doc, 'p:sp')) {
     if (path(sp, 'p:nvSpPr', 'p:nvPr', 'p:ph')?.attrs.type !== 'body') continue;
     return childrenOf(child(sp, 'p:txBody'), 'a:p')
-      .map((paragraph) => descendants(paragraph, 'a:t').map((node) => node.text).join(''))
+      .map((paragraph) => paragraphText(paragraph).replace(/\r\n?/g, '\n'))
       .join('\n')
       .trim();
   }
@@ -1477,8 +1674,8 @@ export async function importPptxDetailed(
 
     const slideNode = root.children[0];
     const elements: SlideElement[] = [];
-    const hideBackground = slideNode?.attrs.showMasterSp === '0';
-    const showMaster = !hideBackground && layout?.root.children[0]?.attrs.showMasterSp !== '0';
+    const hideBackground = isOff(slideNode?.attrs.showMasterSp);
+    const showMaster = !hideBackground && !isOff(layout?.root.children[0]?.attrs.showMasterSp);
     const masterMap = env.color.clrMap;
     const layoutMap = { ...masterMap, ...colorMapOverride(layout?.root) };
     for (const layer of [showMaster ? master : undefined, hideBackground ? undefined : layout]) {
@@ -1526,18 +1723,23 @@ export async function importPptxDetailed(
       background,
       transition: readTransition(root),
       notes: await readNotes(zip, relByType(rels, '/notesSlide'), notesFooters),
-      hidden: slideNode?.attrs.show === '0' ? true : undefined,
+      hidden: isOff(slideNode?.attrs.show) ? true : undefined,
       ...(comments.length ? { comments } : {}),
       ...(sections.length ? { sectionId: sections.find((section) => section.slides.includes(slideNodes[index]?.attrs.id))?.id } : {}),
       elements,
     });
   }
 
+  const slideOfRel = (id: string | undefined) => slideIds.get(presentationRels.get(id ?? '')?.target ?? '');
+  const customShows = descendants(presentationDoc, 'p:custShow').flatMap((show, position) => {
+    const shown = descendants(show, 'p:sld').flatMap((node) => slideOfRel(node.attrs['r:id']) ?? []);
+    return shown.length ? [{ id: `imported-show-${position + 1}-${stamp}`, name: show.attrs.name ?? '', slideIds: shown }] : [];
+  });
   report.slides = slides.length;
   const headerFooter = shareHeaderFooter(slides, footers, notesFooters);
   report.skipped = [...new Set(report.skipped)];
   return {
-    presentation: { aspectRatio, themeId: 'office-classic', title: fileName, slides, ...(sections.length ? { sections: sections.map(({ id, name }) => ({ id, name })) } : {}), ...(watermark ? { watermark } : {}), ...(headerFooter ? { headerFooter } : {}) },
+    presentation: { aspectRatio, themeId: 'office-classic', title: fileName, slides, ...(customShows.length ? { customShows } : {}), ...(sections.length ? { sections: sections.map(({ id, name }) => ({ id, name })) } : {}), ...(watermark ? { watermark } : {}), ...(headerFooter ? { headerFooter } : {}) },
     report,
   };
 }

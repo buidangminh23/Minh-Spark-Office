@@ -7,7 +7,7 @@ export type OcrBox = { x0: number; y0: number; x1: number; y1: number };
 export type OcrWord = { text: string; bbox: OcrBox; confidence: number };
 export type OcrLine = OcrWord & { words: OcrWord[] };
 export type OcrEngine = 'vietocr' | 'tesseract';
-export type OcrPage = { text: string; width: number; height: number; confidence: number; lines: OcrLine[]; words: OcrWord[]; engine?: OcrEngine; angle?: number; fallbackReason?: string };
+export type OcrPage = { text: string; width: number; height: number; confidence: number; lines: OcrLine[]; words: OcrWord[]; engine?: OcrEngine; angle?: number; image?: GrayImage; fallbackReason?: string };
 
 const MAX_OCR_PIXELS = 25_000_000;
 const IDLE_TIMEOUT = 30_000;
@@ -232,7 +232,7 @@ export async function recognizeWithFallback(primary: () => Promise<OcrPage>, fal
   }
 }
 
-export function recognizeImage(source: string | Blob, options: ConversionOptions = {}): Promise<OcrPage> {
+export function recognizeImage(source: string | Blob, options: ConversionOptions & { keepImage?: boolean } = {}): Promise<OcrPage> {
   if (options.signal?.aborted) return Promise.reject(options.signal.reason ?? abortError());
   const task = queue.catch(() => {}).then(async () => {
     checkConversionAbort(options);
@@ -246,8 +246,8 @@ export function recognizeImage(source: string | Blob, options: ConversionOptions
       const gray = rgbaToGray(context.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
       canvas.width = canvas.height = 0;
       const fallback = () => recognizeWithTesseract(gray, options);
-      if (!shouldUseVietOcr()) return await fallback();
-      return await recognizeWithFallback(() => recognizeWithVietOcrPage(gray, options), fallback, options);
+      const page = shouldUseVietOcr() ? await recognizeWithFallback(() => recognizeWithVietOcrPage(gray, options), fallback, options) : await fallback();
+      return options.keepImage ? { ...page, image: gray } : page;
     } catch (error) {
       await releaseConversionOcr();
       if (options.signal?.aborted) throw options.signal.reason ?? abortError();

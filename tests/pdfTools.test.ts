@@ -97,16 +97,22 @@ test('PDF links keep their actual destination after page indices change', async 
   assert.equal(aloneDoc.getPage(0).node.Annots()?.size() ?? 0, 0);
 });
 
-test('PDF assembly rejects document structures it cannot transfer', async () => {
+test('PDF assembly carries form fields and rejects structures it cannot transfer', async () => {
   const doc = await PDFDocument.create();
+  const first = doc.addPage();
   doc.addPage();
-  doc.addPage();
-  doc.getForm().createTextField('Customer');
+  doc.getForm().createTextField('Customer').addToPage(first);
   const bytes = await doc.save();
-  await assert.rejects(mergePdfs([bytes, bytes]), /AcroForm/);
-  await assert.rejects(splitPdf(bytes, [{ label: '1', pages: [0] }]), /AcroForm/);
+  const names = async (source: Uint8Array) => (await PDFDocument.load(source)).getForm().getFields().map((field) => field.getName());
+  assert.deepEqual(await names((await mergePdfs([bytes, bytes])).bytes), ['Customer', 'Customer_2']);
+  const [kept, other] = await splitPdf(bytes, [{ label: '1', pages: [0] }, { label: '2', pages: [1] }]);
+  assert.deepEqual([await names(kept), await names(other)], [['Customer'], []]);
   const [whole] = await splitPdf(bytes, [{ label: '1-2', pages: [0, 1] }]);
   assert.deepEqual(whole, bytes);
+  doc.catalog.set(PDFName.of('OCProperties'), doc.context.obj({ OCGs: [] }));
+  const layered = await doc.save();
+  await assert.rejects(mergePdfs([layered, layered]), /OCProperties/);
+  await assert.rejects(splitPdf(layered, [{ label: '1', pages: [0] }]), /OCProperties/);
 });
 
 test('compressPdf never reports a saving it did not make', async () => {

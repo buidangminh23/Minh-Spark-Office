@@ -18,6 +18,7 @@ import { ReferencesTab, ReviewTab } from './tabs/ReviewTabs';
 import MailingsTab from './tabs/MailingsTab';
 import { HelpTab, ViewTab } from './tabs/ViewTabs';
 import { useDocFeatures } from './tabs/useDocFeatures';
+import { useDialogKeys } from '../../../components/useDialogKeys';
 import { pageDimensions } from './Paper';
 import { disposeMirrors } from '../viewMirror';
 
@@ -234,9 +235,10 @@ function ImmersiveReader({ onClose }: { onClose: () => void }) {
     });
     setSpeaking('playing');
   };
+  const keys = useDialogKeys(() => undefined);
   const band = settings.focusLines * settings.size * 1.9;
   return (
-    <div className={`immersive-reader theme-${settings.theme}`} role="dialog" aria-modal="true" aria-label="Trình đọc chân thực" onMouseMove={(event) => setPointerY(event.clientY)}>
+    <section {...keys} className={`immersive-reader theme-${settings.theme}`} role="dialog" aria-modal="true" aria-label="Trình đọc chân thực" onMouseMove={(event) => setPointerY(event.clientY)}>
       <header className="immersive-bar">
         <Glasses size={16} />
         <strong>{title}</strong>
@@ -281,7 +283,7 @@ function ImmersiveReader({ onClose }: { onClose: () => void }) {
           <div className="immersive-mask" style={{ top: pointerY + band / 2, bottom: 0 }} />
         </>
       )}
-    </div>
+    </section>
   );
 }
 

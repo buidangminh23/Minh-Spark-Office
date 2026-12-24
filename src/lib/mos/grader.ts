@@ -1,9 +1,11 @@
 import bundledCatalog from './catalog-v1.json';
 import { parseMosCatalog, type MosCatalog } from './catalog';
 import type { FileContent } from '../storage';
+import { gradeDetailEn } from './englishContent';
 import { buildGeneratedExcelBank } from './excelExamBank';
 import { MOS_EXCEL_EXPERT_PROJECTS } from './excelExpertProjects';
 import { MOS_EXCEL_ASSOCIATE_PROJECTS } from './excelProjects';
+import { resolveSharedFormulas } from './formulaReview';
 import { buildGeneratedPptBank } from './pptExamBank';
 import { MOS_PPT_EXPERT_PROJECTS } from './pptExpertProjects';
 import { MOS_PPT_ASSOCIATE_PROJECTS } from './pptProjects';
@@ -19,6 +21,7 @@ import type {
   MosProject,
   MosProjectGrade,
   MosSessionConfig,
+  MosTaskCheckResult,
   MosTaskGrade,
   MosTrackId,
   MosTrackMeta,
@@ -39,6 +42,7 @@ export const MOS_VERSIONS: ReadonlyArray<MosVersionMeta> = [
     label: 'Microsoft 365 Apps',
     short: 'MOS 365',
     uiSummary: 'Office 365 Fluent UI + Compass 365 Navy',
+    uiSummaryEn: 'Office 365 Fluent UI + Compass 365 Navy',
     submitLabel: 'Submit Project',
     projectFormat: 'of',
   },
@@ -47,6 +51,7 @@ export const MOS_VERSIONS: ReadonlyArray<MosVersionMeta> = [
     label: 'Office 2019',
     short: 'MOS 2019',
     uiSummary: 'Office 2019 Colorful + Thanh xanh chuẩn phòng thi',
+    uiSummaryEn: 'Office 2019 Colorful + blue exam bar',
     submitLabel: 'Grade Project',
     projectFormat: 'slash',
   },
@@ -55,6 +60,7 @@ export const MOS_VERSIONS: ReadonlyArray<MosVersionMeta> = [
     label: 'Office 2016',
     short: 'MOS 2016',
     uiSummary: 'Office 2016 Colorful + Thanh xám thép cổ điển',
+    uiSummaryEn: 'Office 2016 Colorful + classic steel-gray bar',
     submitLabel: 'Submit Project',
     projectFormat: 'of',
   },
@@ -78,6 +84,30 @@ export const MOS_FORMAT_LABELS: Record<MosExamFormat, string> = {
   'weak-review': 'Ôn lại câu chưa đạt',
   custom: 'Đề thi tuỳ chỉnh',
 };
+
+export const MOS_FORMAT_LABELS_EN: Record<MosExamFormat, string> = {
+  'certiport-exam': 'Certiport-style mock exam',
+  'guided-training': 'Guided practice',
+  'speed-sprint': 'Speed sprint',
+  'domain-focus': 'Skill domain practice',
+  'single-project': 'Single project practice',
+  'weak-review': 'Review of missed tasks',
+  custom: 'Custom exam',
+};
+
+export function sessionLabel(
+  item: { format: MosExamFormat; examNumber?: MosExamNumber; label: string; projectIds: readonly string[] },
+  storedLang: MosLang,
+  lang: MosLang,
+): string {
+  if (storedLang === lang || item.projectIds.some((id) => id.startsWith('imported-'))) return item.label;
+  const name = (lang === 'en' ? MOS_FORMAT_LABELS_EN : MOS_FORMAT_LABELS)[item.format];
+  return item.examNumber ? `${name} · ${lang === 'en' ? 'Exam' : 'Đề'} ${item.examNumber}` : name;
+}
+
+export function sessionInLanguage(config: MosSessionConfig, lang: MosLang): MosSessionConfig {
+  return { ...config, label: sessionLabel(config, config.lang, lang), lang };
+}
 
 const EXAM_CODES: Record<MosVersion, Record<MosTrackId, Record<MosLevel, string>>> = {
   '365': {
@@ -107,6 +137,7 @@ export const MOS_TRACKS: ReadonlyArray<MosTrackMeta> = [
     examCode: 'MO-110 / MO-100 / 77-725',
     title: 'MOS Word',
     subtitle: 'Thực hành trực tiếp trên 23 Docs',
+    subtitleEn: 'Practice directly in 23 Docs',
     editorKind: 'doc',
     appName: '23 Docs',
     examMinutes: 50,
@@ -120,6 +151,7 @@ export const MOS_TRACKS: ReadonlyArray<MosTrackMeta> = [
     examCode: 'MO-210 / MO-200 / 77-727',
     title: 'MOS Excel',
     subtitle: 'Thực hành trực tiếp trên 23 Sheets',
+    subtitleEn: 'Practice directly in 23 Sheets',
     editorKind: 'sheet',
     appName: '23 Sheets',
     examMinutes: 50,
@@ -133,6 +165,7 @@ export const MOS_TRACKS: ReadonlyArray<MosTrackMeta> = [
     examCode: 'MO-310 / MO-300 / 77-729',
     title: 'MOS PowerPoint',
     subtitle: 'Thực hành trực tiếp trên 23 Slides',
+    subtitleEn: 'Practice directly in 23 Slides',
     editorKind: 'slide',
     appName: '23 Slides',
     examMinutes: 50,
@@ -326,7 +359,11 @@ export function buildPresetSession(
   const available = projectsForExam(track, version, level, examNumber);
   const versionPool = projectsForVersion(track, version, level);
   const allTrack = ALL_MOS_PROJECTS.filter((p) => p.track === track);
-  const examTag = options.examNumber ? ` · Đề ${examNumber}` : '';
+  const english = lang === 'en';
+  const examTag = options.examNumber ? (english ? ` · Exam ${examNumber}` : ` · Đề ${examNumber}`) : '';
+  const formatLabel = (english ? MOS_FORMAT_LABELS_EN : MOS_FORMAT_LABELS)[format];
+  const titleOf = (project: MosProject | undefined) => (english ? project?.titleEn : undefined) ?? project?.title ?? '';
+  const chosen = options.projectId ? projectById(options.projectId, customProjects) : available[0];
 
   if (format === 'certiport-exam') {
     return {
@@ -342,7 +379,7 @@ export function buildPresetSession(
       allowHints: false,
       allowLiveCheck: false,
       passingScore: MOS_PASSING_SCORE,
-      label: `${MOS_FORMAT_LABELS[format]}${examTag} (${examCodeFor(track, version, level)})`,
+      label: `${formatLabel}${examTag} (${examCodeFor(track, version, level)})`,
     };
   }
 
@@ -360,12 +397,11 @@ export function buildPresetSession(
       allowHints: true,
       allowLiveCheck: true,
       passingScore: MOS_PASSING_SCORE,
-      label: `${MOS_FORMAT_LABELS[format]}${examTag} (${available.length} dự án)`,
+      label: `${formatLabel}${examTag} (${available.length} ${english ? 'projects' : 'dự án'})`,
     };
   }
 
   if (format === 'speed-sprint') {
-    const picked = (options.projectId ? projectById(options.projectId, customProjects) : available[0]) ?? available[0];
     return {
       track,
       version,
@@ -374,12 +410,12 @@ export function buildPresetSession(
       format,
       mode: 'exam',
       lang,
-      projectIds: [picked.id],
+      projectIds: chosen ? [chosen.id] : [],
       timeLimitSec: 15 * 60,
       allowHints: false,
       allowLiveCheck: false,
       passingScore: MOS_PASSING_SCORE,
-      label: `Thi nhanh 15 phút · ${picked.title}`,
+      label: `${english ? '15-minute sprint' : 'Thi nhanh 15 phút'} · ${titleOf(chosen)}`,
     };
   }
 
@@ -406,7 +442,7 @@ export function buildPresetSession(
       passingScore: MOS_PASSING_SCORE,
       focusDomainIds: selectedDomains,
       focusTaskIds: focusTasks,
-      label: `Luyện miền kỹ năng${examTag} (${focusTasks.length} câu)`,
+      label: english ? `Skill domain practice${examTag} (${focusTasks.length} tasks)` : `Luyện miền kỹ năng${examTag} (${focusTasks.length} câu)`,
     };
   }
 
@@ -414,7 +450,7 @@ export function buildPresetSession(
     const weakSet = new Set(options.weakTaskIds ?? []);
     const pool = [...allTrack, ...(customProjects ?? []).filter((p) => p.track === track)];
     const matching = pool.filter((project) => project.tasks.some((task) => weakSet.has(task.id)));
-    const targetProjects = matching.length > 0 ? matching : [available[0]];
+    const targetProjects = matching.length > 0 || weakSet.size > 0 ? matching : available.slice(0, 1);
     const targetTaskIds = matching.length > 0
       ? targetProjects.flatMap((p) => p.tasks.filter((t) => weakSet.has(t.id)).map((t) => t.id))
       : undefined;
@@ -432,11 +468,12 @@ export function buildPresetSession(
       allowLiveCheck: true,
       passingScore: MOS_PASSING_SCORE,
       focusTaskIds: targetTaskIds,
-      label: targetTaskIds ? `Ôn lại câu chưa đạt (${targetTaskIds.length} câu)` : 'Ôn luyện dự án ưu tiên',
+      label: targetTaskIds
+        ? (english ? `Review of missed tasks (${targetTaskIds.length} tasks)` : `Ôn lại câu chưa đạt (${targetTaskIds.length} câu)`)
+        : (english ? 'Priority project practice' : 'Ôn luyện dự án ưu tiên'),
     };
   }
 
-  const single = (options.projectId ? projectById(options.projectId, customProjects) : available[0]) ?? available[0];
   return {
     track,
     version,
@@ -445,12 +482,12 @@ export function buildPresetSession(
     format: 'single-project',
     mode: 'training',
     lang,
-    projectIds: [single.id],
+    projectIds: chosen ? [chosen.id] : [],
     timeLimitSec: null,
     allowHints: true,
     allowLiveCheck: true,
     passingScore: MOS_PASSING_SCORE,
-    label: single.title,
+    label: titleOf(chosen),
   };
 }
 
@@ -461,7 +498,13 @@ export function tasksForProjectInSession(project: MosProject, focusTaskIds?: str
   return filtered.length > 0 ? filtered : project.tasks;
 }
 
+const readyForGrading = (content: FileContent): FileContent => (content.kind === 'sheet' ? resolveSharedFormulas(content) : content);
+
 export function gradeSingleTask(project: MosProject, taskId: string, content: FileContent): MosTaskGrade {
+  return gradePreparedTask(project, taskId, readyForGrading(content));
+}
+
+function gradePreparedTask(project: MosProject, taskId: string, content: FileContent): MosTaskGrade {
   const task = project.tasks.find((item) => item.id === taskId);
   if (!task) {
     return {
@@ -473,36 +516,43 @@ export function gradeSingleTask(project: MosProject, taskId: string, content: Fi
       earnedPoints: 0,
       maxPoints: 0,
       detail: 'Không tìm thấy nhiệm vụ cần chấm.',
+      detailEn: 'The task to grade could not be found.',
     };
   }
-  let result: { passed: boolean; detail: string };
+  let result: MosTaskCheckResult;
   try {
-    result = (task.check as (c: FileContent) => { passed: boolean; detail: string })(content);
+    result = (task.check as (c: FileContent) => MosTaskCheckResult)(content);
   } catch {
-    result = { passed: false, detail: 'Không chấm được nhiệm vụ này với nội dung hiện tại.' };
+    result = { passed: false, detail: 'Không chấm được nhiệm vụ này với nội dung hiện tại.', detailEn: 'This task could not be graded with the current content.' };
   }
   return {
     taskId: task.id,
     projectId: project.id,
     domainId: task.domainId,
     title: task.title,
+    titleEn: task.titleEn,
     passed: result.passed,
-    earnedPoints: result.passed ? task.points : 0,
-    maxPoints: task.points,
+    earnedPoints: result.passed && !result.manual ? task.points : 0,
+    maxPoints: result.manual ? 0 : task.points,
     detail: result.detail,
+    detailEn: gradeDetailEn(result, task),
+    ...(result.manual ? { manual: true } : {}),
   };
 }
 
 export function gradeProject(project: MosProject, content: FileContent, focusTaskIds?: string[]): MosProjectGrade {
   const selectedTasks = tasksForProjectInSession(project, focusTaskIds);
-  const tasks = selectedTasks.map((task) => gradeSingleTask(project, task.id, content));
-  const passedCount = tasks.filter((item) => item.passed).length;
+  const prepared = readyForGrading(content);
+  const tasks = selectedTasks.map((task) => gradePreparedTask(project, task.id, prepared));
+  const manualCount = tasks.filter((item) => item.manual).length;
+  const passedCount = tasks.filter((item) => item.passed && !item.manual).length;
   return {
     projectId: project.id,
     projectTitle: project.title,
     fileName: project.fileName,
     passedCount,
-    totalCount: tasks.length,
+    totalCount: tasks.length - manualCount,
+    ...(manualCount > 0 ? { manualCount } : {}),
     tasks,
   };
 }
@@ -523,7 +573,9 @@ export function gradeExamAttempt(params: {
     return gradeProject(project, content, config.focusTaskIds);
   });
 
-  const allTasks = projects.flatMap((p) => p.tasks);
+  const everyTask = projects.flatMap((p) => p.tasks);
+  const allTasks = everyTask.filter((t) => !t.manual);
+  const manualTasks = everyTask.length - allTasks.length;
   const earned = allTasks.reduce((sum, t) => sum + t.earnedPoints, 0);
   const max = allTasks.reduce((sum, t) => sum + t.maxPoints, 0);
   const score = max > 0 ? Math.round((earned / max) * MOS_MAX_SCORE) : 0;
@@ -560,12 +612,14 @@ export function gradeExamAttempt(params: {
     passingScore: config.passingScore,
     projectIds: targetProjects.map((p) => p.id),
     score,
-    passed: score >= config.passingScore,
+    passed: score >= config.passingScore && manualTasks === 0,
     passedTasks,
     totalTasks,
     durationSec: Math.max(1, Math.round(durationSec)),
     completedAt: Date.now(),
     domains,
     projects,
+    config,
+    ...(manualTasks > 0 ? { manualTasks } : {}),
   };
 }

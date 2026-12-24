@@ -120,7 +120,7 @@ Vietnamese and English OCR runs through bundled Tesseract workers, WASM and lang
 
 Identity conversion preserves original DOCX/PPTX/XLSX/ODS bytes. DOTX to DOCX and PPSX/POTX to PPTX preserve the package while updating its document content type. Table extraction preserves text identifiers, merged cell positions and supported column widths. Other Office document conversions reconstruct content and can change fonts, pagination, charts, SmartArt, media, macros and advanced formatting. Legacy DOC/PPT input is not advertised. Image decoding varies by browser, particularly HEIC and TIFF; animated images use a single frame. The interface describes these limits instead of claiming lossless conversion.
 
-Each batch accepts up to 20 files and 200 MB total input/output. Office input is limited to 50 MB per file, PDF/images to 100 MB, and PDF processing to 200 pages. Cancellation and bounded image dimensions protect the device. OCR assets ship with both web and desktop builds and include their licenses and pinned sources.
+Each batch accepts up to 20 files with 200 MB of input and 1 GB of output. Office input is limited to 50 MB per file and PDF/images to 100 MB. There is no page, frame or picture limit: pages are processed one at a time, and a single result is limited to 1 GB, or 200 MB for PDFs assembled in memory. Cancellation and bounded image dimensions protect the device. OCR assets ship with both web and desktop builds and include their licenses and pinned sources.
 
 ## Google authentication
 

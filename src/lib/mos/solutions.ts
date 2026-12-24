@@ -1,6 +1,7 @@
+import { solutionEn } from './englishContent';
 import { EXCEL_SOLUTIONS } from './excelSolutions';
 import { PPT_SOLUTIONS } from './pptSolutions';
-import type { MosInlineSolution, MosProject, MosTask, MosTaskSolution } from './types';
+import type { MosInlineSolution, MosLang, MosProject, MosTask, MosTaskSolution } from './types';
 import { WORD_SOLUTIONS, type RawSolutionEntry } from './wordSolutions';
 
 const ALL_SOLUTIONS: Record<string, RawSolutionEntry> = {
@@ -8,6 +9,8 @@ const ALL_SOLUTIONS: Record<string, RawSolutionEntry> = {
   ...EXCEL_SOLUTIONS,
   ...PPT_SOLUTIONS,
 };
+
+type SolvableTask = Pick<MosTask, 'id' | 'title' | 'titleEn' | 'instruction' | 'instructionEn' | 'ribbonPath' | 'ribbonPathEn' | 'hint' | 'hintEn' | 'copyTokens' | 'solution'>;
 
 export function registerMosSolutions(entries: Record<string, MosInlineSolution>): void {
   Object.assign(ALL_SOLUTIONS, entries);
@@ -18,6 +21,15 @@ export function hasAuthoredSolution(task: Pick<MosTask, 'id' | 'solution'>): boo
 }
 
 export function solutionForTask(
+  task: SolvableTask,
+  project?: Pick<MosProject, 'fileName' | 'track'>,
+  lang: MosLang = 'vi',
+): MosTaskSolution {
+  const solution = vietnameseSolution(task, project);
+  return lang === 'en' && project ? solutionEn(task, project.track, project.fileName, solution) : solution;
+}
+
+function vietnameseSolution(
   task: Pick<MosTask, 'id' | 'ribbonPath' | 'hint' | 'copyTokens' | 'solution'>,
   project?: Pick<MosProject, 'fileName'>,
 ): MosTaskSolution {

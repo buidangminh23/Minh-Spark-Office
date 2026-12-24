@@ -4,6 +4,7 @@ import type { SlideAspect, SlideData } from '../../lib/slideTypes';
 import { ToneDot } from './slideIcons';
 import { diffSlide } from './slidePaneLogic';
 import { slideBaseWidth } from '../../lib/settings/slideOptions';
+import { usePopoverEscape } from '../../lib/popoverEscape';
 
 interface SlideDiffModalProps {
   isOpen: boolean;
@@ -15,6 +16,7 @@ interface SlideDiffModalProps {
 }
 
 export function SlideDiffModal(props: SlideDiffModalProps) {
+  usePopoverEscape(props.isOpen, props.onClose);
   return props.isOpen ? <SlideDiffView {...props} /> : null;
 }
 

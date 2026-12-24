@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Search, Users } from 'lucide-react';
+import { useAccount } from '../Authentication';
 import { SuiteLogo } from '../SuiteLogo';
 import { useWorkspace, type FileMeta } from '../../lib/storage';
 import { relativeTime } from '../../lib/download';
+import { loadCurrentContent } from '../../lib/unsavedChanges';
 import { teamErrorMessage, type TeamStore } from '../../lib/teamStore';
 import { LIVE_ITEM_KINDS, TEAM_ITEM_KINDS, type TeamItem, type TeamItemKind, type TeamItemType } from '../../lib/teams';
 import { TmButton, TmField, TmModal } from './TeamParts';
@@ -21,6 +23,7 @@ export function PublishDialog({ store, teamId, type: initialType, files, categor
   onDone: (message: string) => void;
 }) {
   const workspace = useWorkspace();
+  const { user } = useAccount();
   const [type, setType] = useState<TeamItemType>(initialType);
   const candidates = useMemo(() => files
     .filter((file) => !file.deletedAt && ((type === 'document' ? LIVE_ITEM_KINDS : TEAM_ITEM_KINDS) as string[]).includes(file.kind) && (!replacing || file.kind === replacing.kind))
@@ -46,10 +49,10 @@ export function PublishDialog({ store, teamId, type: initialType, files, categor
     setBusy(true);
     setError('');
     try {
-      const content = await workspace.loadContent(selected.id);
+      const content = await loadCurrentContent(user?.uid ?? null, selected, workspace.loadContent);
       if (!content) throw new Error('team/source-missing');
       if (replacing) {
-        await store.replaceItemContent(replacing, content, { name, description, category });
+        await store.replaceItemContent(replacing, content, { name, description, category }, { resetLive: true });
         onDone(`Đã cập nhật nội dung ${noun} “${name.trim()}”.`);
       } else {
         await store.publishItem(teamId, { type, name, kind: selected.kind as TeamItemKind, description, category, content });
@@ -92,7 +95,7 @@ export function PublishDialog({ store, teamId, type: initialType, files, categor
           <div className="tm-file-pick" role="listbox" aria-labelledby="tm-publish-files-label">
             {visible.length ? visible.map((file) => (
               <button key={file.id} type="button" role="option" aria-selected={selected?.id === file.id} className={`tm-file-option ${selected?.id === file.id ? 'is-active' : ''}`} onClick={() => pick(file)}>
-                <SuiteLogo kind={file.kind} size={28} />
+                <SuiteLogo kind={file.kind} size={28} decorative={false} />
                 <span><strong>{file.name}</strong><small>Sửa {relativeTime(file.updatedAt)}</small></span>
               </button>
             )) : <p className="tm-muted">{candidates.length ? 'Không có tài liệu khớp.' : 'Kho của bạn chưa có văn bản, bảng tính hay bài thuyết trình nào.'}</p>}

@@ -9,7 +9,7 @@ const BINARY_THRESHOLD = 0.3;
 const BOX_THRESHOLD = 0.5;
 const UNCLIP_RATIO = 1.6;
 const MIN_SIDE = 3;
-const MAX_CANDIDATES = 1500;
+const MAX_BOXES = 6000;
 const LINE_GROUP_PIXELS = 10;
 
 export function detectorInput(image: GrayImage): DetectorInput {
@@ -58,7 +58,7 @@ export function boxesFromProbability(probability: Float32Array, width: number, h
   const stack: number[] = [];
   const boxes: DetectedBox[] = [];
   let label = 0;
-  for (let start = 0; start < mask.length && label < MAX_CANDIDATES; start++) {
+  for (let start = 0; start < mask.length && boxes.length < MAX_BOXES; start++) {
     if (!mask[start] || labels[start]) continue;
     label++;
     labels[start] = label;

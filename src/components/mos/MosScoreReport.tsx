@@ -3,17 +3,19 @@ import {
   Award,
   BookOpenCheck,
   CheckCircle2,
+  HelpCircle,
   ChevronDown,
   Printer,
   RotateCcw,
   Sparkles,
   Target,
-  X,
   XCircle,
 } from 'lucide-react';
-import { MOS_MAX_SCORE, projectById, trackMeta } from '../../lib/mos/grader';
+import { gradeDetailEn } from '../../lib/mos/englishContent';
+import { domainsForTrack, MOS_MAX_SCORE, projectById, sessionLabel, trackMeta } from '../../lib/mos/grader';
 import { solutionForTask } from '../../lib/mos/solutions';
-import type { MosAttemptRecord, MosProject } from '../../lib/mos/types';
+import type { MosAttemptRecord, MosLang, MosProject } from '../../lib/mos/types';
+import { MosDialog } from './MosDialog';
 import { MosSolutionCard } from './MosSolutionCard';
 
 function formatDuration(sec: number): string {
@@ -27,6 +29,7 @@ const RING_C = 2 * Math.PI * RING_R;
 
 export function MosScoreReport({
   attempt,
+  lang,
   customProjects,
   onClose,
   onRetryProject,
@@ -34,17 +37,22 @@ export function MosScoreReport({
   onRetake,
 }: {
   attempt: MosAttemptRecord;
+  lang: MosLang;
   customProjects?: ReadonlyArray<MosProject>;
   onClose: () => void;
   onRetryProject: (projectId: string) => void;
   onReviewFailed?: (failedTaskIds: string[]) => void;
   onRetake: () => void;
 }) {
+  const t = (vi: string, en: string) => (lang === 'en' ? en : vi);
   const track = trackMeta(attempt.track);
+  const domainNames = new Map(domainsForTrack(attempt.track).map((domain) => [domain.id, domain.nameEn]));
+  const manualTasks = attempt.manualTasks ?? 0;
+  const verdict = attempt.passed ? 'is-pass' : 'is-fail';
   const scorePct = Math.max(0, Math.min(100, (attempt.score / MOS_MAX_SCORE) * 100));
   const passPct = Math.max(0, Math.min(100, (attempt.passingScore / MOS_MAX_SCORE) * 100));
   const failedTaskIds = useMemo(
-    () => attempt.projects.flatMap((p) => p.tasks.filter((t) => !t.passed).map((t) => t.taskId)),
+    () => attempt.projects.flatMap((p) => p.tasks.filter((task) => !task.passed && !task.manual).map((task) => task.taskId)),
     [attempt.projects],
   );
 
@@ -70,10 +78,10 @@ export function MosScoreReport({
     const start = performance.now();
     let frame = 0;
     const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
+      const progress = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
       setDisplayScore(Math.round(attempt.score * eased));
-      if (t < 1) frame = requestAnimationFrame(tick);
+      if (progress < 1) frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => {
@@ -101,182 +109,187 @@ export function MosScoreReport({
   const dashOffset = ringReady ? RING_C * (1 - scorePct / 100) : RING_C;
 
   return (
-    <div className="mos-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <section className="mos-modal mos-modal-lg mos-report-modal" role="dialog" aria-modal="true" aria-label="Phiếu điểm bài thi MOS">
-        <header className="mos-modal-head">
-          <h2>Phiếu điểm & Đáp án chi tiết · {track.title} ({attempt.examCode})</h2>
-          <button type="button" className="mos-modal-close" aria-label="Đóng phiếu điểm" onClick={onClose}>
-            <X size={18} />
-          </button>
-        </header>
+    <MosDialog
+      label={t('Phiếu điểm bài thi MOS', 'MOS exam score report')}
+      title={`${t('Phiếu điểm & Đáp án chi tiết', 'Score Report & Detailed Answers')} · ${track.title} (${attempt.examCode})`}
+      closeLabel={t('Đóng phiếu điểm', 'Close score report')}
+      className="mos-modal-lg mos-report-modal"
+      onClose={onClose}
+    >
 
-        <div className="mos-modal-body">
-          <div className={`mos-report-banner ${attempt.passed ? 'is-pass' : 'is-fail'}`}>
-            {attempt.passed && (
-              <div className="mos-celebrate-burst" aria-hidden="true">
-                <span /><span /><span /><span /><span /><span />
-              </div>
-            )}
-            <div className="mos-report-verdict">
-              <div className="mos-verdict-icon" aria-hidden="true">
-                {attempt.passed ? <Award size={26} /> : <XCircle size={26} />}
-              </div>
-              <div>
-                <h3>
-                  {attempt.passed ? (
-                    <span className="mos-verdict-title-row">
-                      <Sparkles size={18} /> ĐẠT CHUẨN CHỨNG CHỈ MOS
-                    </span>
-                  ) : 'CHƯA ĐẠT NGƯỠNG ĐIỂM CHUẨN'}
-                </h3>
-                <p>
-                  {attempt.formatLabel} · MOS {attempt.version} · Hoàn thành {attempt.passedTasks}/{attempt.totalTasks} nhiệm vụ trong {formatDuration(attempt.durationSec)}
-                </p>
-              </div>
+      <div className="mos-modal-body">
+        <div className={`mos-report-banner ${verdict}`}>
+          {attempt.passed && (
+            <div className="mos-celebrate-burst" aria-hidden="true">
+              <span /><span /><span /><span /><span /><span />
             </div>
-
-            <div className="mos-report-score-wrap">
-              <div className="mos-score-ring" aria-hidden="true">
-                <svg viewBox="0 0 92 92" width="84" height="84">
-                  <circle className="mos-ring-track" cx="46" cy="46" r={RING_R} />
-                  <circle
-                    className={`mos-ring-fill ${attempt.passed ? 'is-pass' : 'is-fail'}`}
-                    cx="46"
-                    cy="46"
-                    r={RING_R}
-                    strokeDasharray={RING_C}
-                    strokeDashoffset={dashOffset}
-                  />
-                </svg>
-                <div className="mos-ring-center">
-                  <strong>{displayScore}</strong>
-                  <span>/ {MOS_MAX_SCORE}</span>
-                </div>
-              </div>
-              <div className="mos-report-score-meta">
-                <span>Chuẩn đạt</span>
-                <strong>{attempt.passingScore} đ</strong>
-              </div>
+          )}
+          <div className="mos-report-verdict">
+            <div className="mos-verdict-icon" aria-hidden="true">
+              {attempt.passed ? <Award size={26} /> : <XCircle size={26} />}
+            </div>
+            <div>
+              <h3>
+                {attempt.passed ? (
+                  <span className="mos-verdict-title-row">
+                    <Sparkles size={18} /> {t('ĐẠT CHUẨN CHỨNG CHỈ MOS', 'MOS PASSING STANDARD MET')}
+                  </span>
+                ) : manualTasks > 0 && attempt.score >= attempt.passingScore
+                    ? t('CÒN CÂU CẦN TỰ ĐỐI CHIẾU', 'SOME TASKS NEED A MANUAL CHECK')
+                    : attempt.totalTasks === 0
+                      ? t('ĐỀ NÀY CẦN TỰ ĐỐI CHIẾU', 'THIS EXAM NEEDS A MANUAL CHECK')
+                      : t('CHƯA ĐẠT NGƯỠNG ĐIỂM CHUẨN', 'BELOW THE PASSING SCORE')}
+              </h3>
+              <p>
+                {sessionLabel({ ...attempt, label: attempt.formatLabel }, attempt.config?.lang ?? 'vi', lang)} · MOS {attempt.version} · {t(`Hoàn thành ${attempt.passedTasks}/${attempt.totalTasks} nhiệm vụ trong`, `${attempt.passedTasks}/${attempt.totalTasks} tasks correct in`)} {formatDuration(attempt.durationSec)}
+                  {manualTasks > 0 && ` · ${t(`${manualTasks} câu cần tự đối chiếu, không tính vào điểm`, `${manualTasks} tasks to check manually, not scored`)}`}
+              </p>
             </div>
           </div>
 
-          <div className="mos-gauge" aria-label={`Điểm số ${attempt.score} trên ${MOS_MAX_SCORE}`}>
-            <div className="mos-gauge-track">
-              <div
-                className={`mos-gauge-fill ${attempt.passed ? 'is-pass' : 'is-fail'}`}
-                style={{ width: `${ringReady ? scorePct : 0}%` }}
-              />
-              <div className="mos-gauge-marker" style={{ left: `${passPct}%` }}>
-                <span>Ngưỡng đạt {attempt.passingScore}</span>
+          <div className="mos-report-score-wrap">
+            <div className="mos-score-ring" aria-hidden="true">
+              <svg viewBox="0 0 92 92" width="84" height="84">
+                <circle className="mos-ring-track" cx="46" cy="46" r={RING_R} />
+                <circle
+                  className={`mos-ring-fill ${verdict}`}
+                  cx="46"
+                  cy="46"
+                  r={RING_R}
+                  strokeDasharray={RING_C}
+                  strokeDashoffset={dashOffset}
+                />
+              </svg>
+              <div className="mos-ring-center">
+                <strong>{displayScore}</strong>
+                <span>/ {MOS_MAX_SCORE}</span>
               </div>
             </div>
-          </div>
-
-          <div>
-            <div className="mos-panel-head" style={{ marginBottom: 10 }}>
-              <h3>Phân tích theo miền kỹ năng (Section Analysis)</h3>
-              <span>{new Date(attempt.completedAt).toLocaleString('vi-VN')}</span>
-            </div>
-            <div className="mos-domain-list" style={{ ['--mos-accent' as string]: track.accent }}>
-              {attempt.domains.map((domain) => (
-                <div key={domain.domainId} className="mos-domain-row">
-                  <div className="mos-domain-top">
-                    <strong>{domain.code} · {domain.name}</strong>
-                    <span>{domain.passedCount}/{domain.totalCount} ({domain.percent}%)</span>
-                  </div>
-                  <div className="mos-domain-bar">
-                    <i style={{ width: `${ringReady ? domain.percent : 0}%` }} />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="mos-panel-head" style={{ marginBottom: 10 }}>
-              <h3>Chi tiết chấm tự động & Đáp án từng bước</h3>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {failedTaskIds.length > 0 && (
-                  <button type="button" className="mos-btn" onClick={toggleAllFailed}>
-                    <BookOpenCheck size={14} /> {allFailedOpen ? 'Thu gọn đáp án' : `Mở đáp án ${failedTaskIds.length} câu sai`}
-                  </button>
-                )}
-              </div>
-            </div>
-            <div className="mos-audit-list">
-              {attempt.projects.map((project) => {
-                const fullProject = projectById(project.projectId, customProjects);
-                return (
-                  <div key={project.projectId} className="mos-audit-proj">
-                    <div className="mos-audit-proj-head">
-                      <strong>{project.projectTitle} · {project.passedCount}/{project.totalCount} câu đạt</strong>
-                      <button type="button" className="mos-btn" onClick={() => onRetryProject(project.projectId)}>
-                        <RotateCcw size={14} /> Luyện lại dự án này
-                      </button>
-                    </div>
-                    {project.tasks.map((task, idx) => {
-                      const taskDef = fullProject?.tasks.find((t) => t.id === task.taskId);
-                      const solution = taskDef ? solutionForTask(taskDef, fullProject) : null;
-                      const isOpen = Boolean(openSolutions[task.taskId]);
-                      return (
-                        <div key={task.taskId} className={`mos-audit-item ${isOpen ? 'is-expanded' : ''}`}>
-                          <div className="mos-audit-row">
-                            {task.passed
-                              ? <CheckCircle2 size={18} color="#16a34a" style={{ flex: 'none', marginTop: 2 }} />
-                              : <XCircle size={18} color="#dc2626" style={{ flex: 'none', marginTop: 2 }} />}
-                            <div className="mos-audit-row-main">
-                              <strong>Câu {idx + 1}: {task.title}</strong>
-                              <span>{task.detail}</span>
-                            </div>
-                            {solution && (
-                              <button
-                                type="button"
-                                className={`mos-audit-sol-btn ${isOpen ? 'is-open' : ''}`}
-                                aria-expanded={isOpen}
-                                onClick={() => toggleSolution(task.taskId)}
-                              >
-                                <BookOpenCheck size={13} />
-                                <span>{isOpen ? 'Ẩn đáp án' : 'Xem đáp án'}</span>
-                                <ChevronDown size={14} className="mos-chevron" />
-                              </button>
-                            )}
-                          </div>
-                          {solution && (
-                            <div className={`mos-accordion ${isOpen ? 'is-open' : ''}`}>
-                              <div className="mos-accordion-inner">
-                                <div className="mos-audit-sol-wrap">
-                                  <MosSolutionCard solution={solution} compact />
-                                </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })}
+            <div className="mos-report-score-meta">
+              <span>{t('Chuẩn đạt', 'Passing score')}</span>
+              <strong>{attempt.passingScore}{t(' đ', '')}</strong>
             </div>
           </div>
         </div>
 
-        <footer className="mos-modal-foot">
-          <button type="button" className="mos-btn" onClick={() => window.print()}>
-            <Printer size={15} /> In phiếu điểm
+        <div className="mos-gauge" aria-label={t(`Điểm số ${attempt.score} trên ${MOS_MAX_SCORE}`, `Score ${attempt.score} out of ${MOS_MAX_SCORE}`)}>
+          <div className="mos-gauge-track">
+            <div
+              className={`mos-gauge-fill ${verdict}`}
+              style={{ width: `${ringReady ? scorePct : 0}%` }}
+            />
+            <div className="mos-gauge-marker" style={{ left: `${passPct}%` }}>
+              <span>{t('Ngưỡng đạt', 'Pass mark')} {attempt.passingScore}</span>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div className="mos-panel-head" style={{ marginBottom: 10 }}>
+            <h3>{t('Phân tích theo miền kỹ năng (Section Analysis)', 'Section Analysis')}</h3>
+            <span>{new Date(attempt.completedAt).toLocaleString(t('vi-VN', 'en-GB'))}</span>
+          </div>
+          <div className="mos-domain-list" style={{ ['--mos-accent' as string]: track.accent }}>
+            {attempt.domains.map((domain) => (
+              <div key={domain.domainId} className="mos-domain-row">
+                <div className="mos-domain-top">
+                  <strong>{domain.code} · {t(domain.name, domainNames.get(domain.domainId) ?? domain.name)}</strong>
+                  <span>{domain.passedCount}/{domain.totalCount} ({domain.percent}%)</span>
+                </div>
+                <div className="mos-domain-bar">
+                  <i style={{ width: `${ringReady ? domain.percent : 0}%` }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <div className="mos-panel-head" style={{ marginBottom: 10 }}>
+            <h3>{t('Chi tiết chấm tự động & Đáp án từng bước', 'Grading Details & Step-by-step Answers')}</h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {failedTaskIds.length > 0 && (
+                <button type="button" className="mos-btn" onClick={toggleAllFailed}>
+                  <BookOpenCheck size={14} /> {allFailedOpen ? t('Thu gọn đáp án', 'Collapse answers') : t(`Mở đáp án ${failedTaskIds.length} câu sai`, `Show answers for ${failedTaskIds.length} missed tasks`)}
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="mos-audit-list">
+            {attempt.projects.map((project) => {
+              const fullProject = projectById(project.projectId, customProjects);
+              return (
+                <div key={project.projectId} className="mos-audit-proj">
+                  <div className="mos-audit-proj-head">
+                    <strong>{t(project.projectTitle, fullProject?.titleEn ?? project.projectTitle)} · {project.passedCount}/{project.totalCount} {t('câu đạt', 'tasks passed')}{project.manualCount ? ` · ${project.manualCount} ${t('câu tự đối chiếu', 'to check manually')}` : ''}</strong>
+                    <button type="button" className="mos-btn" disabled={!fullProject} title={fullProject ? undefined : t('Dự án này không còn trên máy', 'This project is no longer on this device')} onClick={() => onRetryProject(project.projectId)}>
+                      <RotateCcw size={14} /> {t('Luyện lại dự án này', 'Practice this project again')}
+                    </button>
+                  </div>
+                  {project.tasks.map((task, idx) => {
+                    const taskDef = fullProject?.tasks.find((item) => item.id === task.taskId);
+                    const solution = taskDef ? solutionForTask(taskDef, fullProject, lang) : null;
+                    const isOpen = Boolean(openSolutions[task.taskId]);
+                    return (
+                      <div key={task.taskId} className={`mos-audit-item ${isOpen ? 'is-expanded' : ''}`}>
+                        <div className="mos-audit-row">
+                          {task.manual
+                            ? <HelpCircle size={18} style={{ flex: 'none', marginTop: 2, color: 'var(--ws-muted)' }} />
+                            : task.passed
+                            ? <CheckCircle2 size={18} color="#15803d" style={{ flex: 'none', marginTop: 2 }} />
+                            : <XCircle size={18} color="#dc2626" style={{ flex: 'none', marginTop: 2 }} />}
+                          <div className="mos-audit-row-main">
+                            <strong>{t('Câu', 'Task')} {idx + 1}: {t(task.title, task.titleEn ?? taskDef?.titleEn ?? task.title)}</strong>
+                            <span>{t(task.detail, gradeDetailEn(task, taskDef ?? { ...task, instruction: task.titleEn ?? task.title }))}</span>
+                          </div>
+                          {solution && (
+                            <button
+                              type="button"
+                              className={`mos-audit-sol-btn ${isOpen ? 'is-open' : ''}`}
+                              aria-expanded={isOpen}
+                              onClick={() => toggleSolution(task.taskId)}
+                            >
+                              <BookOpenCheck size={13} />
+                              <span>{isOpen ? t('Ẩn đáp án', 'Hide answer') : t('Xem đáp án', 'Show answer')}</span>
+                              <ChevronDown size={14} className="mos-chevron" />
+                            </button>
+                          )}
+                        </div>
+                        {solution && (
+                          <div className={`mos-accordion ${isOpen ? 'is-open' : ''}`}>
+                            <div className="mos-accordion-inner">
+                              <div className="mos-audit-sol-wrap">
+                                <MosSolutionCard solution={solution} lang={lang} compact />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      <footer className="mos-modal-foot">
+        <button type="button" className="mos-btn" onClick={() => window.print()}>
+          <Printer size={15} /> {t('In phiếu điểm', 'Print report')}
+        </button>
+        {failedTaskIds.length > 0 && onReviewFailed && (
+          <button type="button" className="mos-btn" onClick={() => onReviewFailed(failedTaskIds)}>
+            <Target size={15} /> {t(`Ôn ngay ${failedTaskIds.length} câu vừa sai`, `Review ${failedTaskIds.length} missed tasks`)}
           </button>
-          {failedTaskIds.length > 0 && onReviewFailed && (
-            <button type="button" className="mos-btn" onClick={() => onReviewFailed(failedTaskIds)}>
-              <Target size={15} /> Ôn ngay {failedTaskIds.length} câu vừa sai
-            </button>
-          )}
-          <button type="button" className="mos-btn" onClick={onRetake}>
-            <RotateCcw size={15} /> Thi lại bài này
-          </button>
-          <button type="button" className="mos-btn mos-btn-primary" onClick={onClose}>
-            Về trang Ôn thi MOS
-          </button>
-        </footer>
-      </section>
-    </div>
+        )}
+        <button type="button" className="mos-btn" onClick={onRetake}>
+          <RotateCcw size={15} /> {t('Thi lại bài này', 'Retake this exam')}
+        </button>
+        <button type="button" className="mos-btn mos-btn-primary" onClick={onClose}>
+          {t('Về trang Ôn thi MOS', 'Back to MOS practice')}
+        </button>
+      </footer>
+    </MosDialog>
   );
 }

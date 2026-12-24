@@ -16,9 +16,9 @@ test('a newer copy with different content is a real change', () => {
   assert.equal(hasRealUnsavedChanges(copy, meta, saved), true);
 });
 
-test('an older copy is never offered, even when it differs', () => {
+test('an older copy is still offered when it differs', () => {
   const copy = { meta, content: { ...saved, pdfDataUrl: 'x' } as unknown as FileContent, at: 500 };
-  assert.equal(hasRealUnsavedChanges(copy, meta, saved), false);
+  assert.equal(hasRealUnsavedChanges(copy, meta, saved), true);
 });
 
 test('sameContent compares nested data and binary bytes, and treats unknown objects as different', () => {

@@ -305,9 +305,9 @@ export function AtMentionMenu() {
   const items = useMemo(() => [
     { id: 'date-today', label: `Ngày hôm nay (${todayStr})`, keywords: 'date ngay hom nay today', icon: <Calendar size={15} color="#2563eb" />, run: () => editor.chain().focus().insertSmartChip({ kind: 'date', value: todayStr }).run() },
     { id: 'status-draft', label: 'Trạng thái: Bản nháp', keywords: 'status draft ban nhap trang thai', icon: <FileText size={15} color="#64748b" />, run: statusChip('Bản nháp') },
-    { id: 'status-inprogress', label: 'Trạng thái: Đang làm', keywords: 'status inprogress dang lam trang thai', icon: <Clock size={15} color="#d97706" />, run: statusChip('Đang làm') },
+    { id: 'status-inprogress', label: 'Trạng thái: Đang làm', keywords: 'status inprogress dang lam trang thai', icon: <Clock size={15} color="#b45309" />, run: statusChip('Đang làm') },
     { id: 'status-pending', label: 'Trạng thái: Chờ ký duyệt', keywords: 'status pending cho ky duyet trang thai', icon: <AlertTriangle size={15} color="#ea580c" />, run: statusChip('Chờ ký duyệt') },
-    { id: 'status-approved', label: 'Trạng thái: Đã duyệt', keywords: 'status approved da duyet xong ok trang thai', icon: <CheckCircle2 size={15} color="#16a34a" />, run: statusChip('Đã duyệt') },
+    { id: 'status-approved', label: 'Trạng thái: Đã duyệt', keywords: 'status approved da duyet xong ok trang thai', icon: <CheckCircle2 size={15} color="#15803d" />, run: statusChip('Đã duyệt') },
     { id: 'person', label: 'Người…', keywords: 'person contact signer nguoi ky dai dien', icon: <UserCheck size={15} color="#4f46e5" />, run: () => void insertChip(ctx, 'person') },
     { id: 'place', label: 'Địa điểm…', keywords: 'place dia diem noi', icon: <Globe size={15} color="#0284c7" />, run: () => void insertChip(ctx, 'place') },
   ], [editor, ctx, todayStr]);

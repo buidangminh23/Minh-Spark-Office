@@ -1,4 +1,4 @@
-import type { SlideData } from './slideTypes';
+import type { SlideData, SlideElement } from './slideTypes';
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -13,12 +13,14 @@ export interface SlideTextMatch {
   count: number;
 }
 
+const searchableTexts = (el: SlideElement): string[] => [el.text ?? '', ...(el.tableData ?? []).flat()];
+
 export function findInSlides(slides: SlideData[], find: string, matchCase: boolean): SlideTextMatch[] {
   if (!find) return [];
   return slides.flatMap((slide, slideIndex) =>
-    slide.elements.flatMap((el) => {
-      const count = el.text ? countOccurrences(el.text, find, matchCase) : 0;
-      return count > 0 ? [{ slideIndex, text: el.text!, count }] : [];
+    slide.elements.flatMap(searchableTexts).flatMap((text) => {
+      const count = countOccurrences(text, find, matchCase);
+      return count > 0 ? [{ slideIndex, text, count }] : [];
     }),
   );
 }

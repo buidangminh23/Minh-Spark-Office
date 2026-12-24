@@ -1,8 +1,14 @@
 /* Microsoft PowerPoint / 23 Slides Fluent UI styling */
 
 :root {
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
   --ppt-accent: #D83B01;
-  --ppt-accent-hover: #EA4A10;
+  --ppt-accent-hover: #C23400;
   --ppt-accent-active: #B82D0E;
   --ppt-accent-light: #FFEDE6;
   --ppt-ribbon-bg: #F3F4F6;
@@ -66,7 +72,7 @@
 
 .ppt-back-btn:hover {
   background: #F1F5F9;
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
 }
 
 .ppt-file-name-wrap {
@@ -76,6 +82,7 @@
 }
 
 .ppt-file-name-input {
+  height: 32px;
   font-size: 15px;
   font-weight: 600;
   color: #0F172A;
@@ -106,7 +113,8 @@
   font-size: 12px;
   color: #64748B;
   background: #F8FAFC;
-  padding: 4px 8px;
+  min-height: 24px;
+  padding: 0 8px;
   border-radius: 12px;
   border: 1px solid #E2E8F0;
 }
@@ -137,7 +145,7 @@
 }
 
 .ppt-quick-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.55;
   cursor: default;
 }
 
@@ -216,7 +224,7 @@
 }
 
 .ppt-ribbon-tab.is-active {
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
   font-weight: 600;
 }
 
@@ -265,7 +273,7 @@
 
 .ppt-group-footer {
   font-size: 11px;
-  color: #94A3B8;
+  color: #64748B;
   font-weight: 500;
   text-align: center;
   margin-top: 2px;
@@ -297,7 +305,7 @@
 .ppt-tool-btn.is-active {
   background: var(--ppt-accent-light);
   border-color: var(--ppt-accent);
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
 }
 
 .ppt-tool-btn-large {
@@ -327,7 +335,7 @@
 .ppt-tool-btn-large.is-active {
   background: var(--ppt-accent-light);
   border-color: var(--ppt-accent);
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
 }
 
 .ppt-select {
@@ -526,7 +534,7 @@
   pointer-events: none;
   transform-origin: top left;
 }
-
+
 .ppt-thumb-scale {
   position: absolute;
   top: 0;
@@ -573,7 +581,7 @@
 
 .ppt-thumb-mini-btn:hover {
   background: #F1F5F9;
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
 }
 
 /* Center Presentation Stage */
@@ -649,7 +657,7 @@
 }
 
 .ppt-tool-btn:disabled {
-  opacity: 0.4;
+  opacity: 0.55;
   cursor: default;
   background: transparent;
   border-color: transparent;
@@ -700,7 +708,7 @@
 .ppt-shape-gallery-grid button:hover {
   background: var(--ppt-accent-light);
   border-color: var(--ppt-accent);
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
 }
 
 /* Resize Handles */
@@ -963,8 +971,9 @@
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 6px;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 8px;
   border-radius: 4px;
 }
 
@@ -1077,8 +1086,10 @@
   background: transparent;
   border: none;
   color: #E2E8F0;
-  padding: 6px;
-  border-radius: 50%;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 16px;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -1328,7 +1339,7 @@
 
 .ppt-ruler-label {
   font-size: 9px;
-  color: #64748B;
+  color: #566378;
   font-family: monospace;
   margin-top: 2px;
 }
@@ -1708,7 +1719,7 @@
 .ppt-ctx-item kbd {
   margin-left: auto;
   font-size: 10px;
-  color: #94A3B8;
+  color: #64748B;
   font-family: inherit;
 }
 
@@ -1722,7 +1733,7 @@
   padding: 4px 14px;
   font-size: 11px;
   font-weight: 600;
-  color: #94A3B8;
+  color: #64748B;
   text-transform: uppercase;
 }
 
@@ -1810,6 +1821,11 @@
 }
 
 .ppt-dialog-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   background: transparent;
   border: none;
   color: #64748B;
@@ -1980,8 +1996,9 @@
   gap: 6px;
   background: var(--ppt-accent);
   color: #FFFFFF;
-  border: none;
-  padding: 8px 18px;
+  border: 1px solid transparent;
+  min-height: 36px;
+  padding: 0 16px;
   border-radius: 6px;
   font-size: 13px;
   font-weight: 600;
@@ -2005,7 +2022,8 @@
   background: #FFFFFF;
   color: #475569;
   border: 1px solid #CBD5E1;
-  padding: 8px 18px;
+  min-height: 36px;
+  padding: 0 16px;
   border-radius: 6px;
   font-size: 13px;
   font-weight: 600;
@@ -2176,7 +2194,7 @@
   font-size: 10px;
   font-weight: 700;
   background: #FFEDE6;
-  color: #D83B01;
+  color: #B82D0E;
   padding: 2px 6px;
   border-radius: 4px;
 }
@@ -2248,7 +2266,7 @@
   align-items: center;
   gap: 12px;
   font-size: 13px;
-  color: #94A3B8;
+  color: #64748B;
 }
 
 .ppt-ai-step-row.is-done {
@@ -2269,7 +2287,7 @@
 }
 
 .ppt-ai-step-row.is-done .ppt-step-bullet {
-  background: #10B981;
+  background: #047857;
   color: #FFFFFF;
 }
 
@@ -2699,7 +2717,7 @@
 
 .ppt-anim-empty-state span {
   font-size: 11px;
-  color: #94A3B8;
+  color: #64748B;
   line-height: 1.4;
 }
 
@@ -2774,7 +2792,7 @@
 .ppt-anim-more-btn {
   background: transparent;
   border: none;
-  color: #94A3B8;
+  color: #64748B;
   padding: 4px;
   border-radius: 4px;
   cursor: pointer;
@@ -2947,7 +2965,7 @@
 }
 
 .ppt-gallery-card-btn.is-active .ppt-gallery-card-label {
-  color: #D83B01;
+  color: #B82D0E;
   font-weight: 600;
 }
 
@@ -2990,7 +3008,8 @@
 }
 
 .ppt-stepper-btn {
-  padding: 2px 6px;
+  height: 22px;
+  padding: 0 6px;
   border: none;
   background: #F8FAFC;
   color: #334155;
@@ -3128,7 +3147,7 @@
 }
 
 .ppt-gallery-scroll-btn:disabled {
-  color: #CBD5E1;
+  color: #64748B;
   cursor: not-allowed;
 }
 
@@ -3183,8 +3202,8 @@
   margin-top: 4px;
 }
 
-.ppt-gallery-group-header.is-entrance { color: #16A34A; }
-.ppt-gallery-group-header.is-emphasis { color: #D97706; }
+.ppt-gallery-group-header.is-entrance { color: #15803D; }
+.ppt-gallery-group-header.is-emphasis { color: #B45309; }
 .ppt-gallery-group-header.is-exit { color: #DC2626; }
 .ppt-gallery-group-header.is-motion-path { color: #7C3AED; }
 
@@ -3302,6 +3321,11 @@
 }
 
 .ppt-dialog-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
   border: none;
   background: transparent;
   color: #64748B;
@@ -3517,7 +3541,7 @@
   font-size: 10px;
   font-weight: 600;
   text-transform: uppercase;
-  color: #94A3B8;
+  color: #64748B;
   margin-top: var(--space-1-5);
   letter-spacing: 0.5px;
 }
@@ -3608,7 +3632,7 @@
   background: transparent;
   border: none;
   border-bottom: 2px solid transparent;
-  color: #64748B;
+  color: #566378;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -3895,7 +3919,7 @@
 }
 
 .ppt-ss-context-menu button:disabled {
-  color: #94A3B8;
+  color: #64748B;
   cursor: default;
 }
 

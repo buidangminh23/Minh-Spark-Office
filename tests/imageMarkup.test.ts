@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { flattenEncoding, isMarkupBlank, screenOffsetToImagePoint, type ImageView } from '../src/editors/image/markupMath';
+import { flattenEncoding, markupTouchesImage, screenOffsetToImagePoint, type ImageView, type MarkupShape } from '../src/editors/image/markupMath';
 
 function cssTransform(x: number, y: number, view: ImageView) {
   const localX = (x - view.width / 2) * (view.flipX ? -1 : 1);
@@ -41,11 +41,14 @@ test('a horizontal flip mirrors clicks back onto the drawn side', () => {
   assert.ok(close(point.x, 90) && close(point.y, 50));
 });
 
-test('isMarkupBlank detects any visible pixel', () => {
-  const pixels = new Uint8ClampedArray(4 * 16);
-  assert.equal(isMarkupBlank(pixels), true);
-  pixels[4 * 7 + 3] = 1;
-  assert.equal(isMarkupBlank(pixels), false);
+test('only marks that reach the picture count as an edit', () => {
+  const shape = (tool: MarkupShape['tool'], points: MarkupShape['points'], text?: string): MarkupShape => ({ tool, color: '#ef4444', size: 4, points, text });
+  assert.equal(markupTouchesImage(shape('pen', [{ x: 10, y: 10 }]), 100, 50), true);
+  assert.equal(markupTouchesImage(shape('pen', [{ x: -200, y: 10 }, { x: -150, y: 12 }]), 100, 50), false);
+  assert.equal(markupTouchesImage(shape('pen', [{ x: -200, y: 10 }, { x: 20, y: 12 }]), 100, 50), true);
+  assert.equal(markupTouchesImage(shape('rect', [{ x: 10, y: 10 }, { x: 10, y: 10 }]), 100, 50), false);
+  assert.equal(markupTouchesImage(shape('text', [{ x: 10, y: 20 }], 'ABC'), 100, 50), true);
+  assert.equal(markupTouchesImage(shape('text', [{ x: 10, y: 400 }], 'ABC'), 100, 50), false);
 });
 
 test('flattenEncoding keeps lossy photos lossy and everything else lossless', () => {

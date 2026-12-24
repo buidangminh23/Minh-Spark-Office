@@ -47,6 +47,12 @@ export function parseCssColor(color: string | undefined | null): string | null {
   return NAMED_COLORS[value] ?? null;
 }
 
+export function cssAlpha(color: string | undefined | null): number {
+  const alpha = /^rgba?\([^)]*[,/]\s*([\d.]+)(%?)\s*\)$/i.exec((color ?? '').trim());
+  if (!alpha || (color!.match(/-?\d*\.?\d+%?/g)?.length ?? 0) < 4) return 1;
+  return Math.min(1, Number(alpha[1]) / (alpha[2] ? 100 : 1));
+}
+
 export function approximateGradientColor(gradient: string | undefined | null): string | null {
   const stops = (gradient ?? '').match(CSS_COLOR_PATTERN) ?? [];
   const colors = stops.map((stop) => parseCssColor(stop)).filter((hex): hex is string => hex !== null);

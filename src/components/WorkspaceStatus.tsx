@@ -3,6 +3,7 @@ import { createDraftWorkspaceStorage, useWorkspace, type FileMeta } from '../lib
 import { copySourceFile } from '../lib/sourceFiles';
 import { syncedWorkspace } from '../lib/workspaces';
 import { tabFrameId, tabHost } from '../lib/documentTabs';
+import { usePopoverEscape } from '../lib/popoverEscape';
 import { useAccount } from './Authentication';
 import { useUi } from './ui';
 import type { SyncStatus } from '../lib/syncTypes';
@@ -45,6 +46,7 @@ export function WorkspaceStatus() {
   const [drafts, setDrafts] = useState<FileMeta[] | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  usePopoverEscape(drafts !== null, () => { if (!busy) setDrafts(null); });
   useEffect(() => { setDrafts(null); setSelected(new Set()); }, [user?.uid]);
   useEffect(() => {
     const open = async () => {

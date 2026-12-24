@@ -1,9 +1,11 @@
 import type { WorkSheet } from 'xlsx';
+import { exchangedDate } from './exchangeLocale';
 
 type Engine = typeof import('xlsx');
 type Value = string | boolean | number | null;
 const utf8 = new TextEncoder();
 const BLANK_DATE = -31;
+const DAY_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const invalid = () => new Error('Cấu trúc bảng DBF không hợp lệ hoặc phiên bản chưa được hỗ trợ.');
 
 export async function readDbf(buffer: ArrayBuffer, xlsx: Engine) {
@@ -51,7 +53,7 @@ export async function readDbf(buffer: ArrayBuffer, xlsx: Engine) {
   return book;
 }
 
-export function writeDbf(sheet: WorkSheet, xlsx: Engine) {
+export function writeDbf(sheet: WorkSheet, xlsx: Engine, date1904 = false) {
   const range = xlsx.utils.decode_range(sheet['!ref'] || 'A1');
   const columns = range.e.c - range.s.c + 1;
   if (columns > 255) throw new Error('Một bảng DBF chỉ hỗ trợ tối đa 255 trường.');
@@ -62,6 +64,12 @@ export function writeDbf(sheet: WorkSheet, xlsx: Engine) {
     if (cell.t === 'd' || cell.t === 'e' || cell.t === 'n' && cell.z && xlsx.SSF.is_date(String(cell.z))) return xlsx.utils.format_cell(cell);
     return cell.v ?? null;
   };
+  const day = (row: number, col: number): string | null => {
+    const cell = sheet[xlsx.utils.encode_cell({ r: row, c: col + range.s.c })];
+    if (cell?.t !== 'n' || !Number.isInteger(cell.v)) return null;
+    const date = exchangedDate(cell, xlsx, date1904);
+    return date && DAY_ONLY.test(date) ? date.replaceAll('-', '') : null;
+  };
   const heads = Array.from({ length: columns }, (_, c) => get(range.s.r, c));
   const hasHeaders = heads.every(v => v == null || typeof v === 'string') && heads.some(v => typeof v === 'string' && v.trim());
   const validNames = heads.every(v => typeof v === 'string' && /^[A-Z_][A-Z0-9_]{0,9}$/i.test(v)) &&
@@ -70,7 +78,7 @@ export function writeDbf(sheet: WorkSheet, xlsx: Engine) {
   const used = new Set<string>();
   const fields = heads.map((original, col) => {
     let width = 1;
-    let allNumbers = true, allFlags = true, seen = false;
+    let allNumbers = true, allFlags = true, allDays = true, seen = false;
     let decimals = 0;
     for (let row = start; row <= range.e.r; row++) {
       const value = get(row, col);
@@ -80,9 +88,10 @@ export function writeDbf(sheet: WorkSheet, xlsx: Engine) {
       width = Math.max(width, utf8.encode(text).length);
       allNumbers &&= typeof value === 'number' && Number.isFinite(value) && !/[eE]/.test(text);
       allFlags &&= typeof value === 'boolean';
+      allDays &&= day(row, col) !== null;
       if (typeof value === 'number') decimals = Math.max(decimals, (text.split('.')[1] ?? '').length);
     }
-    const type = seen && allFlags ? 'L' : seen && allNumbers && width <= 20 && decimals <= 15 ? 'N' : 'C';
+    const type = seen && allFlags ? 'L' : seen && allDays ? 'D' : seen && allNumbers && width <= 20 && decimals <= 15 ? 'N' : 'C';
     if (width > 254) throw new Error('Một giá trị vượt giới hạn 254 byte của trường DBF. Hãy chọn XML hoặc XLSX để giữ nguyên văn bản.');
     const normalized = hasHeaders ? String(original ?? '').normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'D').replace(/\W+/g, '_') : '';
     const stem = /^[a-z_]/i.test(normalized) ? normalized.slice(0, 10) : 'FIELD_' + (col + 1);
@@ -92,7 +101,7 @@ export function writeDbf(sheet: WorkSheet, xlsx: Engine) {
       name = stem.slice(0, 10 - suffix.length) + suffix;
     }
     used.add(name.toUpperCase());
-    return { name, width: type === 'L' ? 1 : width, type, decimals: type === 'N' ? decimals : 0 };
+    return { name, width: type === 'L' ? 1 : type === 'D' ? 8 : width, type, decimals: type === 'N' ? decimals : 0 };
   });
   const records = Math.max(0, range.e.r - start + 1);
   const header = 33 + fields.length * 32;
@@ -120,7 +129,7 @@ export function writeDbf(sheet: WorkSheet, xlsx: Engine) {
     let at = header + (row - start) * stride + 1;
     for (const [col, f] of fields.entries()) {
       const value = get(row, col);
-      const text = f.type === 'L' ? value == null ? '?' : value ? 'T' : 'F' : String(value ?? '');
+      const text = f.type === 'L' ? value == null ? '?' : value ? 'T' : 'F' : f.type === 'D' ? day(row, col) ?? '' : String(value ?? '');
       const bytes = utf8.encode(text);
       unicode ||= bytes.length !== text.length;
       data.set(bytes, f.type === 'N' ? at + f.width - bytes.length : at);

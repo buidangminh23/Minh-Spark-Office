@@ -1,6 +1,9 @@
 import { basePage, type DocContent } from '../storage';
 import type { MosWordProject } from './types';
-import { collectNodes, foldText, fullDocText, hasMarkOnText, heading, nodeText, para } from './wordHelpers';
+import {
+  blockWithText, collectNodes, foldText, fullDocText, hasBookmarkAt, hasColumns, hasContinuousLineNumbers, hasEquation, hasMarkOnText, hasPageBreakBefore, heading, markedRuns,
+  hiddenPageNumbers, nodeText, para, sameUrl, showsPageNumbers,
+} from './wordHelpers';
 
 export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
   {
@@ -48,7 +51,7 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         check: (content) => {
           const isLandscape = content.page.orientation === 'landscape';
           const m = content.page.margins;
-          const isNarrow = m.top <= 56 && m.bottom <= 56 && m.left <= 56 && m.right <= 56;
+          const isNarrow = [m.top, m.bottom, m.left, m.right].every((side) => side >= 40 && side <= 56);
           if (isLandscape && isNarrow) return { passed: true, detail: 'Đã thiết lập hướng Ngang và lề Hẹp đúng chuẩn.' };
           const issues: string[] = [];
           if (!isLandscape) issues.push('hướng giấy vẫn đang là Dọc');
@@ -178,8 +181,7 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         points: 20,
         check: (content) => {
           const cols = content.page.columns ?? 1;
-          const hasColSection = collectNodes(content.json).some((n) => n.type === 'columnSection' && Number(n.attrs?.columns) === 2);
-          return cols === 2 || hasColSection
+          return hasColumns(content, 2)
             ? { passed: true, detail: 'Đã áp dụng bố cục 2 cột.' }
             : { passed: false, detail: `Bố cục hiện tại đang là ${cols} cột, cần thiết lập 2 cột.` };
         },
@@ -198,7 +200,7 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         check: (content) => {
           const header = content.page.header ?? '';
           const hasHeader = foldText(header).includes('minh spark academy');
-          const hasNum = Boolean(content.page.pageNumbers);
+          const hasNum = showsPageNumbers(content);
           if (hasHeader && hasNum) return { passed: true, detail: `Đầu trang “${header}” và số trang đã được bật.` };
           const issues: string[] = [];
           if (!hasHeader) issues.push('Đầu trang chưa chứa “Minh Spark Academy”');
@@ -240,7 +242,7 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         hint: 'Mở thẻ Tham chiếu (References) → bấm Chèn chú thích và nhập nội dung giải thích.',
         points: 20,
         check: (content) => {
-          const notes = collectNodes(content.json).filter((n) => n.type === 'footnote' && String(n.attrs?.text ?? '').trim().length > 0);
+          const notes = collectNodes(content.json).filter((n) => n.type === 'footnote' && (n.attrs?.kind ?? 'foot') !== 'end' && String(n.attrs?.text ?? '').trim().length > 0);
           return notes.length > 0
             ? { passed: true, detail: `Đã chèn ${notes.length} chú thích vào tài liệu.` }
             : { passed: false, detail: 'Chưa có chú thích cuối trang nào được chèn.' };
@@ -304,18 +306,18 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         domainId: 'word-manage',
         title: 'Ngắt trang và bật số dòng liên tục',
         titleEn: 'Insert Page Break and Continuous Line Numbers',
-        instruction: 'Chèn ít nhất một Ngắt trang (Page Break) để tách Phần 2 sang trang mới, đồng thời bật Số dòng (Line Numbers) chế độ Liên tục.',
+        instruction: 'Chèn ít nhất một Ngắt trang (Page Break) ngay trước “Phần 2: Quy trình ứng phó sự cố” để sang trang mới, đồng thời bật Số dòng (Line Numbers) chế độ Liên tục.',
         instructionEn: 'Insert a Page Break before Part 2 and turn on Continuous Line Numbers.',
         ribbonPath: 'Bố cục → Ngắt → Trang · Bố cục → Số dòng → Liên tục',
         hint: 'Đặt con trỏ trước dòng “Phần 2”, bấm Bố cục → Ngắt → Trang (hoặc Ctrl+Enter). Sau đó bấm Bố cục → Số dòng → Liên tục.',
         points: 20,
         check: (content) => {
-          const hasBreak = collectNodes(content.json).some((n) => n.type === 'pageBreak');
-          const hasLines = Boolean(content.page.lineNumbers);
+          const hasBreak = hasPageBreakBefore(content, 'Phần 2: Quy trình ứng phó sự cố');
+          const hasLines = hasContinuousLineNumbers(content);
           if (hasBreak && hasLines) return { passed: true, detail: 'Đã chèn ngắt trang và bật đánh số dòng.' };
           const issues: string[] = [];
-          if (!hasBreak) issues.push('chưa chèn Ngắt trang');
-          if (!hasLines) issues.push('chưa bật Số dòng');
+          if (!hasBreak) issues.push('chưa chèn Ngắt trang ngay trước “Phần 2”');
+          if (!hasLines) issues.push('chưa bật Số dòng chế độ Liên tục');
           return { passed: false, detail: `Chưa đạt: ${issues.join('; ')}.` };
         },
       },
@@ -350,11 +352,11 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         points: 20,
         check: (content) => {
           const nodes = collectNodes(content.json);
-          const hasOrdered = nodes.some((n) => n.type === 'orderedList' && (n.content?.length ?? 0) >= 3);
+          const hasOrdered = nodes.some((n) => n.type === 'orderedList' && ['bao cao ngay', 'co lap thiet bi', 'lap bien ban'].every((step) => foldText(nodeText(n)).includes(step)) && (n.content?.length ?? 0) >= 3);
           const hasHighlight = hasMarkOnText(content, 'highlight', 'bat buoc');
           if (hasOrdered && hasHighlight) return { passed: true, detail: 'Đã tạo danh sách đánh số 3 mục và tô sáng từ “bắt buộc”.' };
           const issues: string[] = [];
-          if (!hasOrdered) issues.push('chưa có danh sách đánh số tối thiểu 3 mục');
+          if (!hasOrdered) issues.push('3 bước ứng phó sự cố chưa nằm trong một danh sách đánh số');
           if (!hasHighlight) issues.push('từ “bắt buộc” chưa được tô sáng');
           return { passed: false, detail: `Chưa đạt: ${issues.join('; ')}.` };
         },
@@ -464,16 +466,16 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         domainId: 'word-tables',
         title: 'Tạo danh sách dấu đầu dòng (Bullet List)',
         titleEn: 'Create a 3-item bulleted list',
-        instruction: 'Chuyển 3 dòng tính năng nổi bật thành Danh sách dấu đầu dòng (Bullet List) gồm ít nhất 3 mục.',
+        instruction: 'Chuyển 3 dòng tính năng nổi bật thành Dấu đầu dòng (Bullet List) gồm ít nhất 3 mục.',
         instructionEn: 'Convert the three key feature lines into a Bulleted List with at least 3 items.',
         ribbonPath: 'Trang chủ → Dấu đầu dòng',
         hint: 'Bôi chọn 3 dòng tính năng nổi bật rồi bấm biểu tượng Dấu đầu dòng (Bullet List) trên thẻ Trang chủ.',
         points: 20,
         check: (content) => {
-          const ok = collectNodes(content.json).some((n) => n.type === 'bulletList' && (n.content?.length ?? 0) >= 3);
+          const ok = collectNodes(content.json).some((n) => n.type === 'bulletList' && ['tu dong bat tat den', 'canh bao ro ri', 'ho tro dieu khien'].every((line) => foldText(nodeText(n)).includes(line)) && (n.content?.length ?? 0) >= 3);
           return ok
             ? { passed: true, detail: 'Đã tạo danh sách dấu đầu dòng từ 3 mục trở lên.' }
-            : { passed: false, detail: 'Chưa có danh sách dấu đầu dòng tối thiểu 3 mục.' };
+            : { passed: false, detail: '3 dòng tính năng nổi bật chưa nằm trong một danh sách dấu đầu dòng.' };
         },
       },
       {
@@ -487,7 +489,7 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         hint: 'Đặt con trỏ vào dòng “Khách hàng chia sẻ…” bấm nút Trích dẫn. Bôi chọn “28%” rồi nhấn Ctrl+B.',
         points: 20,
         check: (content) => {
-          const hasQuote = collectNodes(content.json).some((n) => n.type === 'blockquote');
+          const hasQuote = collectNodes(content.json).some((n) => n.type === 'blockquote' && foldText(nodeText(n)).includes('khach hang chia se'));
           const hasBold = hasMarkOnText(content, 'bold', '28%');
           if (hasQuote && hasBold) return { passed: true, detail: 'Đã tạo khối Trích dẫn và in đậm con số 28%.' };
           const issues: string[] = [];
@@ -505,10 +507,10 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         instructionEn: 'Insert a document Footer containing “Hotline 1900 2026”.',
         copyTokens: ['Hotline 1900 2026'],
         ribbonPath: 'Bố cục → Đầu/chân trang → Chân trang',
-        hint: 'Vào Bố cục → Đầu/chân trang, nhập “Hotline 1900 2026” vào ô Chân trang rồi bấm Lưu.',
+        hint: 'Vào Bố cục → Đầu/chân trang, nhập “Hotline 1900 2026” vào ô Chân trang rồi bấm Áp dụng.',
         points: 20,
         check: (content) =>
-          foldText(content.page.footer ?? '').includes('1900 2026')
+          foldText(content.page.footer ?? '').includes('hotline 1900 2026')
             ? { passed: true, detail: `Đã thiết lập chân trang “${content.page.footer}”.` }
             : { passed: false, detail: 'Chân trang chưa chứa “Hotline 1900 2026”.' },
       },
@@ -593,12 +595,10 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         hint: 'Bôi chọn “Career Portal”, mở thẻ Chèn → Liên kết (hoặc Ctrl+K) → dán https://office.minhspark.com rồi lưu.',
         points: 20,
         check: (content) => {
-          const hasLink = collectNodes(content.json).some(
-            (n) => n.type === 'text' && Array.isArray(n.marks) && n.marks.some((m) => m.type === 'link' && String(m.attrs?.href ?? '').includes('minhspark')),
-          );
+          const hasLink = markedRuns(content, 'link', (attrs) => sameUrl(attrs.href, 'https://office.minhspark.com')).length > 0;
           return hasLink
             ? { passed: true, detail: 'Đã gắn siêu liên kết tới office.minhspark.com.' }
-            : { passed: false, detail: 'Chưa thấy siêu liên kết chứa địa chỉ minhspark trong tài liệu.' };
+            : { passed: false, detail: 'Chưa thấy siêu liên kết tới đúng địa chỉ “https://office.minhspark.com”.' };
         },
       },
       {
@@ -676,16 +676,16 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         domainId: 'word-format',
         title: 'Tạo chữ cái lớn đầu đoạn (Drop Cap)',
         titleEn: 'Apply Drop Cap to opening paragraph',
-        instruction: 'Áp dụng kiểu Chữ lớn đầu đoạn (Drop Cap) cho đoạn mở đầu bắt đầu bằng “Quý IV ghi nhận”.',
+        instruction: 'Áp dụng kiểu Chữ hoa lớn (Drop Cap) cho đoạn mở đầu bắt đầu bằng “Quý IV ghi nhận”.',
         instructionEn: 'Apply a Drop Cap to the opening paragraph starting with “Quý IV ghi nhận”.',
-        ribbonPath: 'Chèn → Chữ lớn đầu đoạn (Drop Cap)',
-        hint: 'Đặt con trỏ trong đoạn “Quý IV ghi nhận…”, mở thẻ Chèn → Chữ lớn đầu đoạn → chọn Thả trong đoạn (Dropped) hoặc Ra lề.',
+        ribbonPath: 'Chèn → Chữ hoa lớn (Drop Cap)',
+        hint: 'Đặt con trỏ trong đoạn “Quý IV ghi nhận…”, mở thẻ Chèn → Chữ hoa lớn → chọn Trong đoạn (Dropped) hoặc Trên lề.',
         points: 20,
         check: (content) => {
-          const ok = collectNodes(content.json).some((n) => n.type === 'paragraph' && Boolean(n.attrs?.dropCap));
+          const ok = Boolean(blockWithText(content, 'IV ghi nhận')?.attrs?.dropCap);
           return ok
             ? { passed: true, detail: 'Đã áp dụng Drop Cap cho đoạn mở đầu.' }
-            : { passed: false, detail: 'Chưa có đoạn văn nào được bật Chữ lớn đầu đoạn (Drop Cap).' };
+            : { passed: false, detail: 'Đoạn “Quý IV ghi nhận…” chưa được bật Chữ hoa lớn (Drop Cap).' };
         },
       },
       {
@@ -700,9 +700,9 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         hint: 'Đặt con trỏ tại tiêu đề “Sự kiện cuối năm”, mở thẻ Chèn → Dấu trang → nhập tên dấu trang (ví dụ SuKienCuoiNam) rồi lưu.',
         points: 20,
         check: (content) =>
-          collectNodes(content.json).some((n) => n.type === 'bookmark')
+          hasBookmarkAt(content, 'Sự kiện cuối năm')
             ? { passed: true, detail: 'Đã gắn Dấu trang (Bookmark) trong tài liệu.' }
-            : { passed: false, detail: 'Chưa thấy Dấu trang (Bookmark) nào trong tài liệu.' },
+            : { passed: false, detail: 'Mục “Sự kiện cuối năm” chưa có Dấu trang (Bookmark).' },
       },
       {
         id: 'w6a-t3',
@@ -728,8 +728,8 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
       {
         id: 'w6a-t4',
         domainId: 'word-format',
-        title: 'In nghiêng và đổi màu chữ cụm từ nổi bật',
-        titleEn: 'Italicize and recolor Office 23',
+        title: 'In nghiêng cụm từ nổi bật',
+        titleEn: 'Italicize Office 23',
         instruction: 'Áp dụng kiểu In nghiêng (Italic) cho cụm từ “Office 23” trong đoạn mở đầu.',
         instructionEn: 'Apply Italic formatting to “Office 23” in the opening paragraph.',
         ribbonPath: 'Trang chủ → Nghiêng (Ctrl+I)',
@@ -798,7 +798,7 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         hint: 'Mở thẻ Chèn (Insert) → bấm Công thức → chọn một công thức dựng sẵn hoặc nhập công thức mới rồi chèn.',
         points: 20,
         check: (content) =>
-          collectNodes(content.json).some((n) => n.type === 'equation')
+          hasEquation(content)
             ? { passed: true, detail: 'Đã chèn đối tượng Công thức toán học.' }
             : { passed: false, detail: 'Chưa thấy công thức toán học nào được chèn.' },
       },
@@ -813,9 +813,9 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         hint: 'Bôi chọn chữ số “2” trong H2O hoặc CO2 rồi bấm biểu tượng x₂ (Chỉ số dưới) trên thẻ Trang chủ.',
         points: 20,
         check: (content) =>
-          hasMarkOnText(content, 'subscript', '2')
+          markedRuns(content, 'subscript').some((run) => run.text.trim() === '2' && /(H|CO)$/.test(run.before))
             ? { passed: true, detail: 'Đã áp dụng chỉ số dưới cho số 2 trong công thức hoá học.' }
-            : { passed: false, detail: 'Chưa thấy chữ số “2” nào được định dạng Chỉ số dưới (Subscript).' },
+            : { passed: false, detail: 'Chữ số “2” trong H2O hoặc CO2 chưa được định dạng Chỉ số dưới (Subscript).' },
       },
       {
         id: 'w7a-t3',
@@ -844,13 +844,15 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         titleEn: 'Format page numbers as Roman numerals',
         instruction: 'Đổi kiểu hiển thị Số trang sang định dạng La Mã (Roman) trong hộp thoại Đầu/chân trang.',
         instructionEn: 'Change the Page Number format to Roman numerals.',
-        ribbonPath: 'Bố cục → Đầu/chân trang → Kiểu số trang: La Mã',
-        hint: 'Mở Bố cục → Đầu/chân trang, chọn Kiểu số trang là La Mã (i, ii, iii) và lưu.',
+        ribbonPath: 'Bố cục → Đầu/chân trang → Định dạng: La Mã',
+        hint: 'Mở Bố cục → Đầu/chân trang, chọn ô Định dạng là La Mã (i, ii, iii) rồi bấm Áp dụng.',
         points: 20,
         check: (content) =>
-          content.page.pageNumberFormat === 'roman'
+          content.page.pageNumberFormat === 'roman' && showsPageNumbers(content)
             ? { passed: true, detail: 'Đã đổi số trang sang định dạng La Mã.' }
-            : { passed: false, detail: `Định dạng số trang hiện là “${content.page.pageNumberFormat ?? 'plain'}”, cần chọn Roman (La Mã).` },
+            : content.page.pageNumberFormat === 'roman'
+              ? hiddenPageNumbers
+              : { passed: false, detail: `Định dạng số trang hiện là “${content.page.pageNumberFormat ?? 'plain'}”, cần chọn Roman (La Mã).` },
       },
       {
         id: 'w7a-t5',
@@ -863,10 +865,10 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         hint: 'Đặt con trỏ vào dòng “Công thức tính công suất điện”, mở thẻ Bố cục → bấm nút Giữ với đoạn sau ở nhóm Đoạn liền.',
         points: 20,
         check: (content) => {
-          const ok = collectNodes(content.json).some((n) => (n.type === 'heading' || n.type === 'paragraph') && Boolean(n.attrs?.keepNext));
+          const ok = Boolean(blockWithText(content, 'Công thức tính công suất điện')?.attrs?.keepNext);
           return ok
             ? { passed: true, detail: 'Đã bật tuỳ chọn Giữ với đoạn sau (Keep with next).' }
-            : { passed: false, detail: 'Chưa có tiêu đề hoặc đoạn văn nào bật Giữ với đoạn sau.' };
+            : { passed: false, detail: 'Tiêu đề “Công thức tính công suất điện” chưa bật Giữ với đoạn sau.' };
         },
       },
     ],

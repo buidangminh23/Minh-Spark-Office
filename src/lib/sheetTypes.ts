@@ -1,6 +1,7 @@
 import type { VbaProjectData } from './vbaProject';
 import type { FormButtonMap, FormImageMap } from './formButtons';
 import type { ShownRules } from './xlsxShownRules';
+import type { SourceDataTable } from './xlsxCellParts';
 import type { Outlines, SheetPageSetup } from './xlsxPageSetup';
 
 export type ColorStyle = { rgb?: string };
@@ -48,7 +49,7 @@ export type SheetData = {
   hidden?: number;
   cellData: Record<number, Record<number, CellValue>>;
   rowData: Record<number, { h?: number; hd?: number; ia?: number; ah?: number; custom?: Record<string, unknown> }>;
-  columnData: Record<number, { w?: number; hd?: number; custom?: Record<string, unknown> }>;
+  columnData: Record<number, { w?: number; hd?: number; s?: CellStyle | string | null; custom?: Record<string, unknown> }>;
   mergeData: { startRow: number; endRow: number; startColumn: number; endColumn: number }[];
   freeze?: { xSplit: number; ySplit: number; startRow: number; startColumn: number };
   showGridlines?: number;
@@ -56,9 +57,11 @@ export type SheetData = {
   custom?: Record<string, unknown>;
 };
 
-export type SourcePackage = { archive: string; sheets: Record<string, string>; order: string[]; tagged?: Record<string, [number, number]>; displayed?: ShownRules };
+export type SourcePackage = { archive: string; sheets: Record<string, string>; order: string[]; tagged?: Record<string, [number, number]>; displayed?: ShownRules; dataTables?: Record<string, SourceDataTable[]> };
 
 export type ImportTruncation = { sheet: string; rows: number; columns: number; keptRows: number; keptColumns: number };
+
+export type SheetNamedTable = { name: string; source?: string; sheetId: string; range: string; color?: string; totals?: boolean; resized?: boolean; columns?: Record<string, string> };
 
 export type WorkbookData = {
   id: string;
@@ -77,6 +80,7 @@ export type WorkbookData = {
   formButtons?: FormButtonMap;
   formImages?: FormImageMap;
   sourcePackage?: SourcePackage;
+  tables?: SheetNamedTable[];
   pageSetup?: SheetPageSetup;
   outlines?: Outlines;
 };

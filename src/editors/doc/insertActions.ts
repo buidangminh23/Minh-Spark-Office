@@ -1,6 +1,6 @@
 import type { JSONContent } from '@tiptap/react';
 import { importDocx } from '../../lib/docxConvertLazy';
-import { importDocxFull } from '../../lib/docxImport';
+import { extractHtmlBody, importDocxFull } from '../../lib/docxImport';
 import { decodeDelimitedBytes } from '../../lib/delimitedTable';
 import { readWithSheetJs } from '../../lib/sheetJsReader';
 import { pickFile } from '../../lib/download';
@@ -133,7 +133,7 @@ export async function insertTextFromFile(ctx: DocCtx) {
     const lower = file.name.toLowerCase();
     let content: string;
     if (lower.endsWith('.docx')) content = (await importDocxFull(await file.arrayBuffer()).catch(async () => ({ html: await importDocx(await file.arrayBuffer()) }))).html;
-    else if (lower.endsWith('.html') || lower.endsWith('.htm')) content = (await file.text()).replace(/^[\s\S]*<body[^>]*>|<\/body>[\s\S]*$/gi, '');
+    else if (lower.endsWith('.html') || lower.endsWith('.htm')) content = extractHtmlBody(await file.text());
     else content = plainTextHtml(decodeDelimitedBytes(await file.arrayBuffer()).text);
     ctx.editor.chain().focus().insertContent(content).run();
     ctx.ui.toast(`Đã chèn nội dung “${file.name}” tại con trỏ`);

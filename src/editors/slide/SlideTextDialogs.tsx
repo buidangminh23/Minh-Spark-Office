@@ -165,7 +165,7 @@ export function ParagraphDialog({ onClose }: CloseProps) {
 
 export function ReplaceFontsDialog({ onClose }: CloseProps) {
   const x = useSlideExtras();
-  const used = useMemo(() => Array.from(new Set(x.presentation.slides.flatMap((s) => s.elements.filter(carriesFont).map((e) => fontLabel(e.fontFamily))))).sort(), [x.presentation.slides]);
+  const used = useMemo(() => Array.from(new Set(x.presentation.slides.flatMap((s) => s.elements.filter(carriesFont).flatMap((e) => [e.fontFamily, ...(e.textMarks ?? []).flatMap((mark) => mark?.fontFamily ?? [])].map(fontLabel))))).sort(), [x.presentation.slides]);
   const [from, setFrom] = useState(used[0] ?? 'Segoe UI');
   const [to, setTo] = useState(SLIDE_FONTS[1]);
   const apply = () => {

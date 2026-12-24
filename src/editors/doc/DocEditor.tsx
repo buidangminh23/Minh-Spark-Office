@@ -1,4 +1,6 @@
 import { useLiveFields } from '../../lib/live/useLiveFields';
+import { mergePage, sharedPage, writePageChanges } from '../../lib/live/livePage';
+import { seedDocument } from '../../lib/live/liveSeed';
 import { SuiteLogo } from '../../components/SuiteLogo';
 import { DomScrollBar } from '../sheet/SheetScrollBar';
 import { useAccount } from '../../components/Authentication';
@@ -7,7 +9,7 @@ import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
-import { useEditor, type Editor } from '@tiptap/react';
+import { createDocument, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Table, TableRow } from '@tiptap/extension-table';
 import TaskList from '@tiptap/extension-task-list';
@@ -22,6 +24,10 @@ import CharacterCount from '@tiptap/extension-character-count';
 import { ArrowLeft, BookOpen, CheckCircle2, Clock, History, MessageSquare, Search, Share2, X } from 'lucide-react';
 
 import { CommentMark, Footnote, FontSizeStep, LayoutImage, MergeField, PageBreak, ParagraphFormat, ShadedTableCell, ShadedTableHeader } from './extensions';
+import { HeadingNumbers } from './headingNumbering';
+import { AtomCaret } from './atomCaret';
+import { ListSeries } from './listSeries';
+import { DocTableView } from './tableView';
 import { AutoCorrect, Bibliography, Bookmark, Citation, ColumnSection, CrossRef, DocIndex, DocRefs, EndnoteList, Equation, FigureList, IndexEntry, ListStyles, SmartChip, TableExtras, TableOfContents, TextBox, TextStyleExtras, setRefs } from './extensionsExtra';
 import { ALL_DIRECTIONS, TableTools } from './resizeObjects';
 import { Pagination } from './pagination';
@@ -43,6 +49,7 @@ import { flattenForExport } from './docFlatten';
 import { basePage, useWorkspace, type CommentItem, type DocContent, type FileMeta, type PageSettings } from '../../lib/storage';
 import { useUi } from '../../components/ui';
 import { useExternalRename } from '../../lib/externalRename';
+import { isExamDocument } from '../../lib/mos/types';
 import 'katex/dist/katex.min.css';
 import './docEditor.css';
 import './ui/insert.css';
@@ -95,6 +102,7 @@ import { DocPrintDialog } from './ui/DocPrintDialog';
 import SafeBoundary from './ui/SafeBoundary';
 import { AUTO_TITLE_SCAN_BLOCKS, deriveDocTitle, isDefaultDocName, type TitleBlock } from './autoTitle';
 import { useDocumentCloser } from '../../lib/documentCloser';
+import { createEditTracker } from '../../lib/editTracker';
 import { getSettings, useSetting } from '../../lib/appSettings';
 import { AutoSaveToggle } from '../../components/AutoSaveToggle';
 import { FormattingMarks } from './formattingMarks';
@@ -177,7 +185,8 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
     autoTitleRef.current = false;
     setTitle(name);
   });
-  const [page, setPageState] = useState<PageSettings>({ ...basePage(), ...content.page });
+  const [page, setPageState] = useState<PageSettings>(() => ({ ...basePage(), ...((live && sharedPage(live.ydoc.getMap(LIVE_META))) ?? content.page) }));
+  const syncedPage = useRef(page);
   const [comments, setCommentsState] = useState<CommentItem[]>(content.comments ?? []);
   const [view, setViewState] = useState<ViewState>(loadView);
   const [tab, setTab] = useState<TabId>('home');
@@ -190,7 +199,7 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
   const [savedStatus, setSavedStatus] = useState<'saved' | 'saving' | 'unsaved'>(startUnsaved ? 'unsaved' : 'saved');
   const autoSave = useSetting('autoSave');
   const [revision, setRevision] = useState(0);
-  const changeRevision = useRef(0);
+  const [edits] = useState(() => createEditTracker(startUnsaved));
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [pages, setPages] = useState({ count: 1, current: 1 });
   const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
@@ -203,11 +212,10 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
   painterRef.current = painter;
 
   const markDirty = useCallback(() => {
-    changeRevision.current++;
-    setRevision(changeRevision.current);
+    setRevision(edits.edit());
     setSavedStatus('saving');
     dirtySinceVersion.current = true;
-  }, []);
+  }, [edits]);
 
   const editorRef = useRef<Editor | null>(null);
   useEffect(joinShapeClipboard, []);
@@ -215,12 +223,12 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ link: { openOnClick: false, autolink: true, defaultProtocol: 'https' }, heading: { levels: [1, 2, 3, 4, 5, 6] }, ...(live ? { undoRedo: false as const } : {}) }),
-      Table.configure({ resizable: true }),
+      Table.configure({ resizable: true, View: DocTableView }),
       TableRow,
       ShadedTableHeader,
       ShadedTableCell,
       TaskList,
-      TaskItem.configure({ nested: true }),
+      TaskItem.configure({ nested: true, a11y: { checkboxLabel: (node) => (node.textContent ? `Việc cần làm: ${node.textContent}` : 'Việc cần làm') } }),
       Highlight.configure({ multicolor: true }),
       LayoutImage.configure({ inline: true, allowBase64: true, resize: { enabled: true, directions: [...ALL_DIRECTIONS], alwaysPreserveAspectRatio: false, minWidth: 8, minHeight: 8 } }),
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
@@ -248,6 +256,9 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
       EndnoteList,
       TextStyleExtras,
       ListStyles,
+      ListSeries,
+      AtomCaret,
+      HeadingNumbers.configure({ live: live ? { ydoc: live.ydoc, awareness: live.awareness } : null }),
       TableExtras,
       TableTools,
       TextBox,
@@ -272,6 +283,7 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
       ...VIEW_EXTENSIONS,
       ...(live ? [Collaboration.configure({ document: live.ydoc, field: 'default' }), CollaborationCaret.configure({ provider: { awareness: live.awareness }, user: live.user })] : []),
     ],
+    parseOptions: { preserveWhitespace: true },
     content: live ? undefined : content.json || { type: 'doc', content: [{ type: 'paragraph' }] },
     editable: !live?.readOnly,
     editorProps: {
@@ -396,18 +408,25 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
   latest.current = { meta, title, page, comments, onSave };
   useEffect(() => {
     if (!editor) return;
-    void stampSourceFile(meta.id, (source) => docStamp(source, editor.getJSON(), latest.current.page, flattenForExport(editor)));
+    void stampSourceFile(meta.id, (source) => docStamp(source, editor.getJSON(), latest.current.page, flattenForExport(editor, { realNotes: true })));
   }, [editor, meta.id]);
 
   const persist = useCallback(async (explicit = false) => {
-    const savedRevision = changeRevision.current;
+    const savedRevision = edits.current();
+    const toFile = explicit || getSettings().autoSave;
     const { meta: m, title: t, page: p, comments: c, onSave: save } = latest.current;
     const saved = await save({ ...m, name: t, updatedAt: Date.now(), size: JSON.stringify(editor.getJSON()).length, preview: editor.getText().slice(0, 160) }, { kind: 'doc', json: editor.getJSON(), page: p, comments: c }, explicit);
-    if (saved && changeRevision.current === savedRevision) setSavedStatus(explicit || getSettings().autoSave ? 'saved' : 'unsaved');
+    if (saved) edits.stored(savedRevision, toFile);
+    if (saved && edits.current() === savedRevision) setSavedStatus(toFile ? 'saved' : 'unsaved');
     return saved;
-  }, [editor]);
+  }, [editor, edits]);
 
-  useDocumentCloser((close) => persist(false).then((saved) => { if (saved && close) onBack(); return saved; }));
+  const finish = async (close: boolean) => {
+    const saved = !edits.needsSave(getSettings().autoSave) || await persist(false);
+    if (saved && close) onBack();
+    return saved;
+  };
+  useDocumentCloser(finish);
 
   const saveNow = useCallback(async () => {
     if (await persist(true)) ui.toast('Đã lưu tài liệu');
@@ -421,7 +440,7 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
 
   useEffect(() => {
     if (savedStatus === 'saved') return;
-    const flush = () => { void persist(false); };
+    const flush = () => { if (edits.needsSave(getSettings().autoSave)) void persist(false); };
     const beforeUnload = (event: BeforeUnloadEvent) => {
       flush();
       event.preventDefault();
@@ -445,12 +464,7 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
     const binding = liveRef.current;
     if (!binding || !binding.seed || seeded.current) return;
     seeded.current = true;
-    editor.commands.setContent(content.json || { type: 'doc', content: [{ type: 'paragraph' }] });
-    const shared = binding.ydoc.getMap(LIVE_META);
-    binding.ydoc.transact(() => {
-      shared.set('page', { ...basePage(), ...content.page });
-      shared.set('comments', content.comments ?? []);
-    });
+    seedDocument(binding.ydoc, createDocument(content.json || { type: 'doc', content: [{ type: 'paragraph' }] }, editor.schema), { ...basePage(), ...content.page }, content.comments ?? []);
     binding.onSeeded();
   }, [editor, content]);
 
@@ -459,8 +473,15 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
     if (!binding) return;
     const shared = binding.ydoc.getMap(LIVE_META);
     const pull = () => {
-      const remotePage = shared.get('page') as PageSettings | undefined;
-      if (remotePage) setPageState((current) => (sameJson(current, remotePage) ? current : { ...basePage(), ...remotePage }));
+      const saved = sharedPage(shared);
+      if (!saved) return;
+      const before = syncedPage.current;
+      const remote = { ...basePage(), ...saved };
+      syncedPage.current = remote;
+      setPageState((current) => {
+        const next = mergePage(before, current, remote);
+        return sameJson(current, next) ? current : next;
+      });
     };
     pull();
     shared.observe(pull);
@@ -470,8 +491,9 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
   useEffect(() => {
     const binding = liveRef.current;
     if (!binding || binding.readOnly) return;
-    const shared = binding.ydoc.getMap(LIVE_META);
-    if (!sameJson(shared.get('page'), page)) shared.set('page', page);
+    const before = syncedPage.current;
+    syncedPage.current = page;
+    writePageChanges(binding.ydoc.getMap(LIVE_META), before, page);
   }, [page]);
 
   useLiveFields({
@@ -576,7 +598,7 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
     onNewDocument: onNewDocument ?? (() => ui.toast('Mở danh sách tệp để tạo tài liệu mới')),
     onOpenFile: onOpenFile ?? (() => undefined),
     onOpenSaved: onOpenSaved ?? (() => ui.toast('Đã lưu tệp mới trong danh sách tệp')),
-    onBack: () => { void persist(false).then((saved) => { if (saved) onBack(); }); },
+    onBack: () => { void finish(true); },
   };
   ctxRef.current = ctx;
 
@@ -687,7 +709,7 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
 
   return (
     <DocContext.Provider value={ctx}>
-      <div className={`editor-shell doc-editor ${reading ? 'reading' : ''} ${view.focusMode ? 'focus-mode' : ''} ${view.dark ? 'doc-dark' : ''} ${shellClasses(docSettings)}`}>
+      <div className={`editor-shell doc-editor ${reading ? 'reading' : ''} ${view.focusMode ? 'focus-mode' : ''} ${view.dark && !isExamDocument(meta.id) ? 'doc-dark' : ''} ${shellClasses(docSettings)}`}>
         <PrintStyles />
         {view.focusMode && <button className="btn focus-exit" onClick={() => setView({ focusMode: false })}><X size={14} /> Thoát tập trung (Esc)</button>}
         {reading ? (
@@ -701,7 +723,7 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
           <>
             <header className="editor-top">
               <div className="editor-title-group">
-                <button className="icon-btn" onClick={() => { void persist(false).then((saved) => { if (saved) onBack(); }); }} title="Về danh sách tệp" aria-label="Quay lại"><ArrowLeft size={18} /></button>
+                <button className="icon-btn" onClick={() => { void finish(true); }} title="Về danh sách tệp" aria-label="Quay lại"><ArrowLeft size={18} /></button>
                 <SuiteLogo kind="doc" size={32} decorative={false} />
                 <input className="editor-title-input" value={title} aria-label="Tên tài liệu" onChange={(e) => { autoTitleRef.current = false; setTitle(e.target.value); markDirty(); }} onBlur={handleTitleBlur} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
                 {live ? live.bar : (

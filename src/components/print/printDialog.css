@@ -13,6 +13,8 @@
   width: min(1240px, 100%);
   height: min(860px, calc(100dvh - 32px));
   background: #fff;
+  color: var(--ink);
+  color-scheme: light;
   border-radius: 12px;
   box-shadow: var(--shadow-lg);
   overflow: hidden;
@@ -27,7 +29,7 @@
 
 .mp-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--mp-gap-1);
   padding: var(--mp-gap-3) var(--mp-gap-3) 0;
@@ -219,6 +221,7 @@
 
 .mp-preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #e8ebf1; }
 .mp-preview-bar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -228,13 +231,13 @@
   background: #f6f7fa;
   border-top: 1px solid var(--line);
 }
-.mp-nav { display: flex; align-items: center; gap: var(--mp-gap-1); font-size: 13px; font-variant-numeric: tabular-nums; }
+.mp-nav { flex: none; white-space: nowrap; display: flex; align-items: center; gap: var(--mp-gap-1); font-size: 13px; font-variant-numeric: tabular-nums; }
 .mp-nav .icon-btn:disabled { opacity: 0.35; cursor: default; }
 .mp-page-input { width: 48px; min-height: 32px; padding: 4px; text-align: center; }
 .mp-zoom { display: flex; align-items: center; gap: var(--mp-gap-1); font-size: 12px; color: var(--ink-secondary); }
 .mp-zoom input[type='range'] { width: 120px; }
 .mp-zoom-value { min-width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
-.mp-zoom .mp-check { margin-right: var(--mp-gap-2); font-size: 12px; }
+.mp-zoom .mp-check { white-space: nowrap; margin-right: var(--mp-gap-2); font-size: 12px; }
 
 .mp-stage {
   flex: 1 1 auto;
@@ -296,6 +299,9 @@
 @media (max-width: 420px) {
   .mp-backdrop { padding: 0; }
   .mp-dialog { height: 100dvh; border-radius: 0; }
+  .mp-preview-bar { flex-wrap: wrap; justify-content: center; }
+  .mp-zoom { min-width: 0; }
+  .mp-zoom input[type='range'] { flex: 1 1 64px; width: 64px; min-width: 0; }
   .mp-head, .mp-print-row, .mp-scroll { padding-left: var(--mp-gap-2); padding-right: var(--mp-gap-2); }
 }
 

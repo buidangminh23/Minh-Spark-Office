@@ -1,3 +1,4 @@
+import { usePopoverEscape } from '../../lib/popoverEscape';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Shapes } from 'lucide-react';
 import { shapesByCategory } from '../../lib/slideShapes';
@@ -25,18 +26,14 @@ export function SlideShapeGallery({ onPick, title = 'Tất cả hình dạng', l
       if (target && (popoverRef.current?.contains(target) || buttonRef.current?.contains(target))) return;
       setAnchor(null);
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setAnchor(null);
-    };
     window.addEventListener('pointerdown', close, true);
-    window.addEventListener('keydown', onKey);
     window.addEventListener('resize', close);
     return () => {
       window.removeEventListener('pointerdown', close, true);
-      window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', close);
     };
   }, [anchor]);
+  usePopoverEscape(anchor !== null, () => setAnchor(null));
 
   const toggle = () => {
     if (anchor) {
@@ -62,7 +59,7 @@ export function SlideShapeGallery({ onPick, title = 'Tất cả hình dạng', l
         aria-haspopup="true"
         aria-expanded={Boolean(anchor)}
       >
-        <Shapes size={large ? 22 : 16} />
+        <Shapes size={large ? 20 : 16} />
         {label ? <span>{label}</span> : <ChevronDown size={10} />}
       </button>
       {anchor && (

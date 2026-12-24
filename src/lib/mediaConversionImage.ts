@@ -1,6 +1,6 @@
 import { checkConversionAbort, type ConversionOptions } from './conversionTypes';
 import type { ImageFrame } from './mediaConversionFrames';
-import { MAX_IMAGE_PAGES, checkImageSize, dibAsBitmap } from './mediaConversionRaster';
+import { checkImageSize, checkSourceImageSize, dibAsBitmap, fittedImageSize } from './mediaConversionRaster';
 import { getImageMimeType } from './imageFormats';
 
 function canvasFor(width: number, height: number) {
@@ -33,8 +33,9 @@ function frameCanvas({ width, height, data, orientation }: ImageFrame, flatten: 
   return output.canvas;
 }
 
+export type SourceCanvas = { canvas: HTMLCanvasElement; scale: number };
 type WorkerReply = { done?: boolean; error?: string; frame?: ImageFrame };
-async function* decodedCanvases(file: File, format: string, options: ConversionOptions, flatten: boolean) {
+async function* decodedCanvases(file: File, format: string, options: ConversionOptions, flatten: boolean): AsyncGenerator<SourceCanvas> {
   const buffer = await file.arrayBuffer();
   checkConversionAbort(options);
   const worker = new Worker(new URL('./mediaConversionFrameWorker.ts', import.meta.url), { type: 'module' });
@@ -56,7 +57,7 @@ async function* decodedCanvases(file: File, format: string, options: ConversionO
       if (reply.done) return;
       if (!reply.frame) throw new Error(reply.error || 'Không giải mã được trang ảnh.');
       first = false;
-      yield frameCanvas(reply.frame, flatten);
+      yield { canvas: frameCanvas(reply.frame, flatten), scale: reply.frame.scale ?? 1 };
     }
   } finally { worker.terminate(); }
 }
@@ -78,6 +79,27 @@ export async function svgzImage(file: File, options: ConversionOptions) {
   return new Blob(chunks, { type: 'image/svg+xml' });
 }
 
+const SVG_ROOT = /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/i;
+
+export function svgPixelSize(source: string, width: number, height: number) {
+  const root = SVG_ROOT.exec(source)?.[0] ?? '';
+  const attribute = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(root)?.slice(1).find((value) => value !== undefined)?.trim();
+  const isFixed = (size?: string) => !!size && !size.endsWith('%') && size !== 'auto';
+  const [, , boxWidth, boxHeight] = (attribute('viewBox') ?? '').split(/[\s,]+/).map(Number);
+  if (!(boxWidth > 0 && boxHeight > 0) || isFixed(attribute('width')) || isFixed(attribute('height')) || /(?:^|[;\s])(?:width|height)\s*:/.test(attribute('style') ?? '')) return { width, height };
+  const grow = width && height ? Math.max(1, boxWidth / width, boxHeight / height) : 0;
+  return grow ? { width: Math.round(width * grow), height: Math.round(height * grow) } : { width: Math.ceil(boxWidth), height: Math.ceil(boxHeight) };
+}
+
+export function svgWithPixelSize(bytes: Uint8Array, width: number, height: number) {
+  let source = '';
+  for (let offset = 0; offset < bytes.length; offset += 32_768) source += String.fromCharCode(...bytes.subarray(offset, offset + 32_768));
+  const sized = source.replace(SVG_ROOT, (root) => root
+    .replace(/\s(?:width|height)\s*=\s*(?:"[^"]*"|'[^']*')/g, '')
+    .replace(/^<svg/i, (tag) => `${tag} width="${width}" height="${height}"`));
+  return Uint8Array.from(sized, (character) => character.charCodeAt(0));
+}
+
 export async function validatedImageCopy(file: File, target: string, options: ConversionOptions) {
   const bytes = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
   const view = new DataView(bytes.buffer);
@@ -92,7 +114,7 @@ export async function validatedImageCopy(file: File, target: string, options: Co
     case 'tiff': valid = starts(73, 73, 42, 0) || starts(77, 77, 0, 42) || starts(73, 73, 43, 0) || starts(77, 77, 0, 43); break;
     case 'gif': valid = ['GIF87a', 'GIF89a'].includes(ascii(0, 6)); break;
     case 'ico': valid = starts(0, 0, 1, 0) && bytes.length >= 6 && view.getUint16(4, true) > 0 && file.size >= 6 + 16 * view.getUint16(4, true); break;
-    case 'dib': valid = bytes.length >= 12 && [12, 40, 52, 56, 108, 124].includes(view.getUint32(0, true)) && file.size > view.getUint32(0, true); break;
+    case 'dib': valid = starts(66, 77) && file.size >= 26 || bytes.length >= 12 && [12, 40, 52, 56, 108, 124].includes(view.getUint32(0, true)) && file.size > view.getUint32(0, true); break;
     case 'avif': case 'heif': case 'heic': {
       if (bytes.length < 16 || ascii(4, 4) !== 'ftyp') break;
       const end = Math.min(bytes.length, view.getUint32(0));
@@ -153,7 +175,11 @@ async function animationData(file: File, ext: string) {
 }
 
 export type FrameTiming = { index: number; count: number; delay: number; repeat: number };
-export async function* imageCanvases(file: File, options: ConversionOptions, flatten: boolean, warnings: string[], keepTiming?: (frame: FrameTiming) => void): AsyncGenerator<HTMLCanvasElement> {
+export async function* imageCanvases(file: File, options: ConversionOptions, flatten: boolean, warnings: string[]): AsyncGenerator<HTMLCanvasElement> {
+  for await (const { canvas } of sourceImages(file, options, flatten, warnings)) yield canvas;
+}
+
+export async function* sourceImages(file: File, options: ConversionOptions, flatten: boolean, warnings: string[], keepTiming?: (frame: FrameTiming) => void, largeStill?: () => Promise<SourceCanvas>): AsyncGenerator<SourceCanvas> {
   const ext = file.name.split('.').pop()!.toLowerCase();
   if (['heic', 'heif', 'tif', 'tiff'].includes(ext)) {
     yield* decodedCanvases(file, ext.startsWith('tif') ? 'tiff' : 'heif', options, flatten);
@@ -171,18 +197,22 @@ export async function* imageCanvases(file: File, options: ConversionOptions, fla
           checkConversionAbort(options);
           await Promise.all([decoder.tracks.ready, decoder.completed]);
           const count = decoder.tracks.selectedTrack?.frameCount;
-          if (!count || count > MAX_IMAGE_PAGES) throw new Error('Ảnh động phải có từ 1 đến 200 khung hình.');
+          if (!count) throw new Error('Không đọc được khung hình nào trong ảnh động.');
           for (let index = 0; index < count; index++) {
             checkConversionAbort(options);
             const { image } = await decoder.decode({ frameIndex: index });
-            const { canvas, context } = canvasFor(image.displayWidth, image.displayHeight);
+            const { displayWidth, displayHeight } = image;
+            checkSourceImageSize(displayWidth, displayHeight);
+            const { width, height, scale } = fittedImageSize(displayWidth, displayHeight);
+            const { canvas, context } = canvasFor(width, height);
+            context.imageSmoothingQuality = 'high';
             try {
               if (flatten) { context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height); }
-              context.drawImage(image, 0, 0);
+              context.drawImage(image, 0, 0, width, height);
               const repeats = decoder.tracks.selectedTrack!.repetitionCount;
               keepTiming?.({ index, count, delay: (image.duration ?? 100_000) / 1000, repeat: Number.isFinite(repeats) ? repeats || -1 : 0 });
             } finally { image.close(); }
-            yield canvas;
+            yield { canvas, scale };
           }
           if (!keepTiming) warnings.push('Mỗi khung hình động được xuất thành một trang hoặc ảnh tĩnh theo đúng thứ tự. Thời lượng phát không được lưu.');
           return;
@@ -191,6 +221,7 @@ export async function* imageCanvases(file: File, options: ConversionOptions, fla
       warnings.push('Trình duyệt này chỉ đọc được khung hình đầu tiên của ảnh động. Chọn định dạng gốc để giữ toàn bộ chuyển động.');
     }
   }
+  if (largeStill) { yield await largeStill(); return; }
   const blob = ext === 'svgz' ? await svgzImage(file, options) : ext === 'dib' ? dibAsBitmap(await file.arrayBuffer()) : file.slice(0, file.size, getImageMimeType(file.name));
   const source = URL.createObjectURL(blob);
   const image = new Image();
@@ -217,9 +248,14 @@ export async function* imageCanvases(file: File, options: ConversionOptions, fla
       yield* decodedCanvases(file, 'avif', options, flatten);
       return;
     }
-    const { canvas, context } = canvasFor(image.naturalWidth, image.naturalHeight);
-    if (flatten) { context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height); }
-    context.drawImage(image, 0, 0);
-    yield canvas;
+    const natural = { width: image.naturalWidth, height: image.naturalHeight };
+    const size = ext === 'svg' || ext === 'svgz' ? svgPixelSize(await blob.text(), natural.width, natural.height) : natural;
+    checkSourceImageSize(size.width, size.height);
+    const { width, height, scale } = fittedImageSize(size.width, size.height);
+    const { canvas, context } = canvasFor(width, height);
+    if (flatten) { context.fillStyle = '#fff'; context.fillRect(0, 0, width, height); }
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(image, 0, 0, width, height);
+    yield { canvas, scale };
   } finally { image.src = ''; URL.revokeObjectURL(source); }
 }

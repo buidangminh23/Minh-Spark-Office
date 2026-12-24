@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { emptySheet, exportSheetToCsv, importSpreadsheet } from '../src/lib/xlsxConvert';
-import { columnDotUsage, inferDelimitedRows } from '../src/lib/delimitedTable';
+import { columnConvention, inferDelimitedRows } from '../src/lib/delimitedTable';
 import type { WorkbookData } from '../src/lib/sheetTypes';
 
 const csvSheet = async (text: string | Uint8Array, name = 'data.csv') => {
@@ -13,7 +13,7 @@ const csvSheet = async (text: string | Uint8Array, name = 'data.csv') => {
 };
 
 test('opening a CSV types grouped numbers, percentages and dates and keeps codes as text', async () => {
-  const { sheet, pattern } = await csvSheet('code,qty,amount,share,iso,vn\n007,"1,234","1,234.50",50%,2026-01-05,25/12/2026\n12345678901234567890,2,3,4%,x,y\n');
+  const { sheet, pattern } = await csvSheet('code,qty,amount,share,iso,vn\n007,"1,234","1,234.50",50%,2026-01-05,25/12/2026\n12345678901234567890,2.5,3,4%,x,y\n');
   assert.deepEqual(sheet.cellData[1][0], { v: '007', t: 1 });
   assert.deepEqual(sheet.cellData[2][0], { v: '12345678901234567890', t: 1 });
   assert.equal(sheet.cellData[1][1].v, 1234);
@@ -37,13 +37,13 @@ test('a semicolon CSV reads one column of dot-grouped numbers consistently', asy
   assert.deepEqual(lone.sheet.cellData[1][0], { v: '1.500', t: 1 });
 });
 
-test('column dot usage needs proof before it reads an ambiguous value as a number', () => {
-  assert.equal(columnDotUsage(['1.234', '1.234.567'], ';'), 'thousands');
-  assert.equal(columnDotUsage(['1.234', '1.234.567'], ','), undefined);
-  assert.equal(columnDotUsage(['1.234', '2.5'], ','), 'decimal');
-  assert.equal(columnDotUsage(['1.234', '5.678'], ';'), undefined);
-  assert.equal(columnDotUsage(['1.234.567', '2.5'], ';'), undefined);
-  const typed = inferDelimitedRows([['1.234'], ['1.234.567']], 1, ';');
+test('a column needs proof before an ambiguous separator is read', () => {
+  assert.equal(columnConvention(['1.234', '1.234.567']).decimal, ',');
+  assert.equal(columnConvention(['1.234', '2.5']).decimal, '.');
+  assert.equal(columnConvention(['1,234', '0,5']).decimal, ',');
+  assert.equal(columnConvention(['1.234', '5.678']).decimal, undefined);
+  assert.equal(columnConvention(['1.234.567', '2.5']).decimal, undefined);
+  const typed = inferDelimitedRows([['1.234'], ['1.234.567']], 1);
   assert.deepEqual(typed.map((row) => row[0]), [{ kind: 'number', value: 1234, format: '#,##0' }, { kind: 'number', value: 1234567, format: '#,##0' }]);
 });
 

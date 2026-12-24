@@ -74,7 +74,10 @@ export async function buildPptxKeepingSource(
     const { mergePresentation, planSlides } = await import('./pptxPreserve');
     const shapeIds: PptxShapeIds = new Map();
     const plan = planSlides(slides, plain.slides.map((slide) => contentSignature(slide)));
-    const merged = await mergePresentation(source.bytes, await build(plain, shapeIds), plan);
+    const { keepSourceCharts } = await import('./pptxSourceCharts');
+    const generated = await keepSourceCharts(source.bytes, await build(plain, shapeIds), plain,
+      plan.flatMap((step, index) => (step.from === 'generated' ? [index] : [])), (slideId, elementId) => shapeIds.get(shapeKey(slideId, elementId)));
+    const merged = await mergePresentation(source.bytes, generated, plan);
     return await writePptxComments(merged, presentation.slides.map((slide, index) => plan[index].from === 'source'
       ? { slide, keep: !tracked, shapeOf: sourceShape(slide) }
       : { slide, shapeOf: (elementId) => shapeIds.get(shapeKey(slide.id, elementId)) }));

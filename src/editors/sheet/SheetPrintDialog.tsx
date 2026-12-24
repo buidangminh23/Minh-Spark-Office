@@ -140,7 +140,7 @@ export function SheetPrintDialog({ workbook, activeSheetId, title, activeRangeA1
             exportSheetToStyledHtml(workbook, sheet, {
               title,
               showGridlines: gridlines,
-              printArea: scope === 'active' ? printArea : '',
+              printArea: scope === 'active' ? printArea : settings.printAreas?.[sheet.id],
               fitToPage: false,
               pageBreakRows: settings.pageBreaks?.[sheet.id],
               showHeadings: headings,
@@ -154,7 +154,7 @@ export function SheetPrintDialog({ workbook, activeSheetId, title, activeRangeA1
       setMeasured(result);
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [sheetIds, workbook, title, gridlines, printArea, scope, settings.signedBy, settings.signedRole, settings.signedAt, settings.pageBreaks, headings]);
+  }, [sheetIds, workbook, title, gridlines, printArea, scope, settings.signedBy, settings.signedRole, settings.signedAt, settings.pageBreaks, settings.printAreas, headings]);
 
   const source: PrintSource = useMemo(
     () => ({

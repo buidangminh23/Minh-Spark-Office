@@ -1,4 +1,6 @@
-import { memo, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { usePopoverEscape } from '../../lib/popoverEscape';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Plus,
   EyeOff,
@@ -96,6 +98,10 @@ const LAYOUT_OPTIONS: Array<{ layout: SlideLayout; label: string; desc: string }
   { layout: 'blank', label: 'Trang chiếu Trống', desc: 'Khung vẽ tự do không có bố cục mẫu sẵn' },
 ];
 
+const LAYOUT_MENU_WIDTH = 260;
+const LAYOUT_MENU_HEIGHT = 520;
+const LAYOUT_MENU_MARGIN = 8;
+
 export function SlideThumbnails({
   slides,
   activeSlideIndex,
@@ -115,21 +121,35 @@ export function SlideThumbnails({
   const cardAspect = `${slideBaseWidth(aspectRatio)} / ${SLIDE_BASE_HEIGHT}`;
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const layoutPanelRef = useRef<HTMLDivElement>(null);
+  const [menuPlace, setMenuPlace] = useState<{ left: number; top: number; width: number; maxHeight: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!layoutMenuOpen) return;
+    const place = () => {
+      const anchor = menuRef.current?.getBoundingClientRect();
+      if (!anchor) return;
+      const width = Math.min(LAYOUT_MENU_WIDTH, window.innerWidth - 2 * LAYOUT_MENU_MARGIN);
+      const maxHeight = Math.min(LAYOUT_MENU_HEIGHT, window.innerHeight - 2 * LAYOUT_MENU_MARGIN);
+      setMenuPlace({
+        left: Math.max(LAYOUT_MENU_MARGIN, Math.min(anchor.left, window.innerWidth - width - LAYOUT_MENU_MARGIN)),
+        top: Math.max(LAYOUT_MENU_MARGIN, Math.min(anchor.bottom + 6, window.innerHeight - maxHeight - LAYOUT_MENU_MARGIN)),
+        width,
+        maxHeight,
+      });
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => window.removeEventListener('resize', place);
+  }, [layoutMenuOpen]);
   useEffect(() => {
     if (!layoutMenuOpen) return;
     const closeOutside = (event: PointerEvent) => {
-      if (!menuRef.current?.contains(event.target as Node)) setLayoutMenuOpen(false);
-    };
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setLayoutMenuOpen(false);
+      if (!menuRef.current?.contains(event.target as Node) && !layoutPanelRef.current?.contains(event.target as Node)) setLayoutMenuOpen(false);
     };
     window.addEventListener('pointerdown', closeOutside, true);
-    window.addEventListener('keydown', closeOnEscape);
-    return () => {
-      window.removeEventListener('pointerdown', closeOutside, true);
-      window.removeEventListener('keydown', closeOnEscape);
-    };
+    return () => window.removeEventListener('pointerdown', closeOutside, true);
   }, [layoutMenuOpen]);
+  usePopoverEscape(layoutMenuOpen, () => setLayoutMenuOpen(false));
   const listRef = useRef<HTMLDivElement>(null);
   const { drag, onPointerDown, consumeClick } = useThumbReorder(listRef, onMoveSlide);
   const dropAt = drag && finalSlideIndex(drag.from, drag.insertBefore) !== drag.from ? drag.insertBefore : -1;
@@ -147,19 +167,21 @@ export function SlideThumbnails({
             <Plus size={14} /> Mới
           </button>
 
-          {layoutMenuOpen && (
+          {layoutMenuOpen && menuPlace && createPortal(
             <div
+              ref={layoutPanelRef}
+              role="menu"
+              aria-label="Bố cục trang chiếu"
               style={{
-                position: 'absolute',
-                top: '100%',
-                left: 0,
-                marginTop: '6px',
+                position: 'fixed',
+                ...menuPlace,
+                overflowY: 'auto',
+                boxSizing: 'border-box',
                 background: '#FFFFFF',
                 borderRadius: '8px',
                 boxShadow: '0 10px 25px rgba(0,0,0,0.2)',
                 border: '1px solid #E2E8F0',
-                width: '260px',
-                zIndex: 100,
+                zIndex: 1000,
                 padding: '6px',
               }}
             >
@@ -169,6 +191,8 @@ export function SlideThumbnails({
               {LAYOUT_OPTIONS.map((opt) => (
                 <button
                   key={opt.layout}
+                  type="button"
+                  role="menuitem"
                   style={{
                     display: 'flex',
                     flexDirection: 'column',
@@ -192,7 +216,8 @@ export function SlideThumbnails({
                   <span style={{ fontSize: '11px', color: '#64748B', marginTop: '2px' }}>{opt.desc}</span>
                 </button>
               ))}
-            </div>
+            </div>,
+            document.body,
           )}
         </div>
       </div>

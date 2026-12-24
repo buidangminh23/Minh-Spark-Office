@@ -70,7 +70,7 @@ test('inferDelimitedValue types numbers and booleans but keeps codes as text', (
   assert.deepEqual(inferDelimitedValue('-12.5'), { v: -12.5, t: 2 });
   assert.deepEqual(inferDelimitedValue('0'), { v: 0, t: 2 });
   assert.deepEqual(inferDelimitedValue('0.125'), { v: 0.125, t: 2 });
-  assert.deepEqual(inferDelimitedValue('1e3'), { v: 1000, t: 2 });
+  assert.deepEqual(inferDelimitedValue('1e3'), { v: '1e3', t: 1 });
   assert.deepEqual(inferDelimitedValue('TRUE'), { v: 1, t: 3 });
   assert.deepEqual(inferDelimitedValue('false'), { v: 0, t: 3 });
   assert.deepEqual(inferDelimitedValue('0123'), { v: '0123', t: 1 });

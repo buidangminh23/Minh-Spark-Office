@@ -7,12 +7,15 @@ import type {
   MosProgress,
   MosProject,
   MosSavedDraft,
+  MosSessionConfig,
   MosTrackId,
   MosVersion,
 } from './types';
 
 const STORAGE_PREFIX = 'office23-mos-progress';
 const DRAFT_PREFIX = 'office23-mos-draft';
+const DRAFT_INDEX_PREFIX = 'office23-mos-drafts';
+const LEGACY_SESSION_ID = 'legacy';
 const MAX_ATTEMPTS = 60;
 
 export function emptyProgress(): MosProgress {
@@ -30,8 +33,26 @@ function storageKey(uid: string | null): string {
   return `${STORAGE_PREFIX}:${uid ?? 'guest'}`;
 }
 
-function draftKey(uid: string | null): string {
-  return `${DRAFT_PREFIX}:${uid ?? 'guest'}`;
+function draftKey(uid: string | null, sessionId: string): string {
+  const base = `${DRAFT_PREFIX}:${uid ?? 'guest'}`;
+  return sessionId === LEGACY_SESSION_ID ? base : `${base}:${sessionId}`;
+}
+
+function draftIndexKey(uid: string | null): string {
+  return `${DRAFT_INDEX_PREFIX}:${uid ?? 'guest'}`;
+}
+
+function draftSessionIds(uid: string | null): string[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(draftIndexKey(uid)) ?? '[]');
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function newMosSessionId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
 export function examScoreKey(
@@ -73,30 +94,32 @@ export function saveMosProgress(uid: string | null, progress: MosProgress): void
 
 export function saveMosDraft(uid: string | null, draft: MosSavedDraft): boolean {
   if (typeof localStorage === 'undefined') return false;
+  const sessionId = draft.sessionId ?? LEGACY_SESSION_ID;
+  const known = sessionId === LEGACY_SESSION_ID || draftSessionIds(uid).includes(sessionId);
   try {
-    localStorage.setItem(draftKey(uid), JSON.stringify(draft));
+    localStorage.setItem(draftKey(uid, sessionId), JSON.stringify(draft));
+    if (!known) localStorage.setItem(draftIndexKey(uid), JSON.stringify([...draftSessionIds(uid), sessionId]));
     return true;
   } catch {
+    if (!known) localStorage.removeItem(draftKey(uid, sessionId));
     return false;
   }
 }
 
-export function persistMosDraft(uid: string | null, draft: MosSavedDraft | null): boolean {
-  if (!draft) {
-    clearMosDraft(uid);
-    return true;
-  }
-  return saveMosDraft(uid, draft);
+export function persistMosDraft(uid: string | null, draft: MosSavedDraft | null, sessionId?: string): boolean {
+  if (draft) return saveMosDraft(uid, draft);
+  clearMosDraft(uid, sessionId);
+  return true;
 }
 
-export function loadMosDraft(uid: string | null): MosSavedDraft | null {
-  if (typeof localStorage === 'undefined') return null;
+function readDraft(uid: string | null, sessionId: string): MosSavedDraft | null {
   try {
-    const raw = localStorage.getItem(draftKey(uid));
+    const raw = localStorage.getItem(draftKey(uid, sessionId));
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<MosSavedDraft>;
     if (!parsed.config || !Array.isArray(parsed.config.projectIds) || parsed.config.projectIds.length === 0) return null;
     return {
+      sessionId,
       ...(parsed.catalog ? { catalog: parsed.catalog } : {}),
       config: parsed.config,
       projectIndex: typeof parsed.projectIndex === 'number' ? parsed.projectIndex : 0,
@@ -112,10 +135,32 @@ export function loadMosDraft(uid: string | null): MosSavedDraft | null {
   }
 }
 
-export function clearMosDraft(uid: string | null): void {
+export function listMosDrafts(uid: string | null): MosSavedDraft[] {
+  if (typeof localStorage === 'undefined') return [];
+  return [LEGACY_SESSION_ID, ...draftSessionIds(uid)]
+    .map((sessionId) => readDraft(uid, sessionId))
+    .filter((draft): draft is MosSavedDraft => Boolean(draft))
+    .sort((a, b) => b.savedAt - a.savedAt);
+}
+
+export function loadMosDraft(uid: string | null): MosSavedDraft | null {
+  return listMosDrafts(uid)[0] ?? null;
+}
+
+export function sameMosExam(a: MosSessionConfig, b: MosSessionConfig): boolean {
+  const signature = (config: MosSessionConfig) => JSON.stringify([config.format, config.mode, config.projectIds, config.focusTaskIds ?? []]);
+  return signature(a) === signature(b);
+}
+
+export function clearMosDraft(uid: string | null, sessionId?: string): void {
   if (typeof localStorage === 'undefined') return;
+  const known = draftSessionIds(uid);
+  const removed = sessionId ? [sessionId] : [LEGACY_SESSION_ID, ...known];
   try {
-    localStorage.removeItem(draftKey(uid));
+    for (const id of removed) localStorage.removeItem(draftKey(uid, id));
+    const left = known.filter((id) => !removed.includes(id));
+    if (left.length > 0) localStorage.setItem(draftIndexKey(uid), JSON.stringify(left));
+    else localStorage.removeItem(draftIndexKey(uid));
   } catch {
     return;
   }
@@ -126,6 +171,7 @@ export function recordMosAttempt(current: MosProgress, attempt: MosAttemptRecord
   const failedSet = new Set(current.failedTaskIds);
   for (const project of attempt.projects) {
     for (const task of project.tasks) {
+      if (task.manual) continue;
       if (task.passed) {
         passedSet.add(task.taskId);
         failedSet.delete(task.taskId);
@@ -136,7 +182,8 @@ export function recordMosAttempt(current: MosProgress, attempt: MosAttemptRecord
   }
   const bestMockScore = { ...current.bestMockScore };
   const bestExamScore = { ...(current.bestExamScore ?? {}) };
-  if (attempt.mode === 'exam') {
+  const fullExam = attempt.format === 'certiport-exam' && !attempt.projectIds.some((id) => id.startsWith('imported-'));
+  if (fullExam) {
     bestMockScore[attempt.track] = Math.max(bestMockScore[attempt.track] ?? 0, attempt.score);
     const vKey = examScoreKey(attempt.version, attempt.track, attempt.level);
     bestExamScore[vKey] = Math.max(bestExamScore[vKey] ?? 0, attempt.score);

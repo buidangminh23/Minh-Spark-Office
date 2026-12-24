@@ -29,8 +29,9 @@ function protectRules(source: Raster, box: Box, background: number): Uint8Array 
   const height = box.y1 - box.y0;
   const protectedPixels = new Uint8Array(width * height);
   const margin = Math.max(8, Math.ceil(height));
-  const x0 = Math.max(0, box.x0 - margin);
-  const x1 = Math.min(source.width, box.x1 + margin);
+  const horizontalMinimum = Math.max(24, Math.ceil(height * 2.5));
+  const x0 = Math.max(0, box.x0 - horizontalMinimum);
+  const x1 = Math.min(source.width, box.x1 + horizontalMinimum);
   const y0 = Math.max(0, box.y0 - margin);
   const y1 = Math.min(source.height, box.y1 + margin);
   const dark = (x: number, y: number) => luminance(pixelColor(source.data, y * source.width + x)) < background - 32;
@@ -39,7 +40,6 @@ function protectRules(source: Raster, box: Box, background: number): Uint8Array 
       for (let px = Math.max(box.x0, x - 1); px < Math.min(box.x1, x + 2); px++) protectedPixels[(py - box.y0) * width + px - box.x0] = 1;
     }
   };
-  const horizontalMinimum = Math.max(24, Math.ceil(height * 2.5));
   for (let y = box.y0; y < box.y1; y++) {
     let start = x0;
     for (let x = x0; x <= x1; x++) {
@@ -72,8 +72,19 @@ function matchingInk(color: Color, reference: Color): boolean {
   return chroma.reduce((sum, value, index) => sum + Math.abs(value - referenceChroma[index]), 0) < 0.8;
 }
 
+function isInkBlend(color: Color, paper: Color, ink: Color): boolean {
+  const axis = [0, 1, 2].map((channel) => ink[channel] - paper[channel]);
+  const offset = [0, 1, 2].map((channel) => color[channel] - paper[channel]);
+  const length = axis.reduce((sum, value) => sum + value * value, 0);
+  if (length < 900) return false;
+  const ratio = Math.min(1, Math.max(0, axis.reduce((sum, value, channel) => sum + value * offset[channel], 0) / length));
+  return Math.hypot(...offset.map((value, channel) => value - axis[channel] * ratio)) < BLEND_DISTANCE;
+}
+
 type InkSample = { color: Color; column: number };
 const COVERAGE_COLUMNS = 24;
+const BLEND_DISTANCE = 28;
+const EDGE_REACH = 2;
 const RULE_REACH = 5;
 const RULE_INK = 1;
 const NEIGHBOR_INK = 2;
@@ -176,18 +187,59 @@ function foreignInk(source: Raster, box: Box, inkMask: Uint8Array, protectedPixe
   return foreign;
 }
 
-export function prepareEditableBackground(source: Raster, inputLines: InputLine[], pageWidth: number, pageHeight: number): { pixels: Uint8ClampedArray; lines: EditablePdfLine[]; warnings: string[] } {
+function inverted(source: Raster): Raster {
+  const data = source.data.slice();
+  for (let index = 0; index < data.length; index++) if (index % 4 !== 3) data[index] = 255 - data[index];
+  return { width: source.width, height: source.height, data };
+}
+
+function isLightOnDark(source: Raster, box: Box): boolean {
+  const width = box.x1 - box.x0, height = box.y1 - box.y0;
+  const step = Math.max(1, Math.floor(Math.sqrt(width * height / 10_000)));
+  const samples: number[] = [];
+  for (let y = box.y0; y < box.y1; y += step) for (let x = box.x0; x < box.x1; x += step) samples.push(luminance(pixelColor(source.data, y * source.width + x)));
+  samples.sort((left, right) => left - right);
+  const paper = samples[Math.floor(samples.length * 0.35)];
+  return paper < 160 && samples[Math.floor(samples.length * 0.95)] - paper >= 60 && paper - samples[Math.floor(samples.length * 0.05)] < 30;
+}
+
+type Prepared = { pixels: Uint8ClampedArray; lines: EditablePdfLine[]; warnings: string[] };
+
+export function prepareEditableBackground(source: Raster, inputLines: InputLine[], pageWidth: number, pageHeight: number): Prepared {
+  checkRaster(source, pageWidth, pageHeight);
+  const boxOf = ({ bbox }: InputLine): Box => ({ x0: Math.max(0, Math.floor(bbox.x0)), y0: Math.max(0, Math.floor(bbox.y0)), x1: Math.min(source.width, Math.ceil(bbox.x1)), y1: Math.min(source.height, Math.ceil(bbox.y1)) });
+  const isLight = inputLines.map((line) => {
+    const box = boxOf(line);
+    return Object.values(box).every(Number.isFinite) && box.x1 > box.x0 && box.y1 > box.y0 && isLightOnDark(source, box);
+  });
+  const entries = inputLines.map((line, index) => ({ line, index }));
+  const dark = eraseLines(source, entries.filter(({ index }) => !isLight[index]), pageWidth, pageHeight);
+  if (!isLight.includes(true)) return dark;
+  const light = eraseLines(inverted({ width: source.width, height: source.height, data: dark.pixels }), entries.filter(({ index }) => isLight[index]), pageWidth, pageHeight);
+  const order = new Map(inputLines.map((_, index) => [`line-${index + 1}`, index]));
+  return {
+    pixels: inverted({ width: source.width, height: source.height, data: light.pixels }).data,
+    lines: [...dark.lines, ...light.lines.map((line) => ({ ...line, color: line.color.map((value) => 1 - value) as Color }))]
+      .sort((left, right) => order.get(left.id)! - order.get(right.id)!),
+    warnings: [...new Set([...dark.warnings, ...light.warnings])],
+  };
+}
+
+function checkRaster(source: Raster, pageWidth: number, pageHeight: number): void {
   if (!Number.isInteger(source.width) || !Number.isInteger(source.height) || source.width < 1 || source.height < 1 || source.width * source.height > 25_000_000 || source.data.length !== source.width * source.height * 4) throw new Error('Ảnh OCR không hợp lệ.');
   if (![pageWidth, pageHeight].every((value) => Number.isFinite(value) && value > 0)) throw new Error('Kích thước trang OCR không hợp lệ.');
+}
+
+function eraseLines(source: Raster, entries: { line: InputLine; index: number }[], pageWidth: number, pageHeight: number): Prepared {
   const pixels = source.data.slice();
   const lines: EditablePdfLine[] = [];
   const warnings = new Set<string>();
-  const boxes = inputLines.map((input): Box | null => !input.text.trim() || !Object.values(input.bbox).every(Number.isFinite) ? null
+  const boxes = entries.map(({ line: input }): Box | null => !input.text.trim() || !Object.values(input.bbox).every(Number.isFinite) ? null
     : { x0: Math.max(0, Math.floor(input.bbox.x0)), y0: Math.max(0, Math.floor(input.bbox.y0)), x1: Math.min(source.width, Math.ceil(input.bbox.x1)), y1: Math.min(source.height, Math.ceil(input.bbox.y1)) });
   const pageBackground = paperLuminance(source);
   const separated = separateLines(source, boxes);
-  for (const [index, input] of inputLines.entries()) {
-    const found = boxes[index];
+  for (const [position, { line: input, index }] of entries.entries()) {
+    const found = boxes[position];
     if (!found || found.x1 <= found.x0 || found.y1 <= found.y0) continue;
     const box = trimTableRules(source, found, pageBackground);
     const width = box.x1 - box.x0;
@@ -222,11 +274,11 @@ export function prepareEditableBackground(source: Raster, inputLines: InputLine[
       const offset = (y - box.y0) * width + x - box.x0;
       if (protectedPixels[offset] || (foreign[offset] && !(foreign[offset] === NEIGHBOR_INK && separated.has(found)))) continue;
       const color = pixelColor(source.data, y * source.width + x);
-      if (!matchingInk(color, ink)) { if (inkMask[offset]) retainedColored++; continue; }
       const paper = interpolate(top[x - box.x0], bottom[x - box.x0], (y - box.y0 + radius / 2) / (height + radius));
+      if (!matchingInk(color, ink) && !isInkBlend(color, paper, ink)) { if (inkMask[offset]) retainedColored++; continue; }
       if (luminance(paper) - luminance(color) < 5) continue;
       let nearInk = false;
-      for (let dy = -1; dy <= 1 && !nearInk; dy++) for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -EDGE_REACH; dy <= EDGE_REACH && !nearInk; dy++) for (let dx = -EDGE_REACH; dx <= EDGE_REACH; dx++) {
         const sx = x - box.x0 + dx, sy = y - box.y0 + dy;
         if (sx >= 0 && sx < width && sy >= 0 && sy < height && inkMask[sy * width + sx] && foreign[sy * width + sx] !== RULE_INK) { nearInk = true; break; }
       }

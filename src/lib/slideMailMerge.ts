@@ -2,7 +2,7 @@ import { duplicateComments } from './slideComments';
 import type { SlideData, SlideElement } from './slideTypes';
 import { detectDelimiter, parseDelimited } from './delimitedTable';
 import { remapAnimationTriggers } from './slideEffects';
-import { updateTextLinks } from './slideTextLinks';
+import { movedTextRanges } from './slideTextMarks';
 
 export type MergeRecord = Record<string, string>;
 export interface MergeTable {
@@ -45,7 +45,7 @@ function mergeElement(el: SlideElement, id: string, record: MergeRecord): SlideE
   const next: SlideElement = { ...el, id };
   if (el.text) {
     next.text = fillMergeTags(el.text, record);
-    if (el.textLinks?.length && next.text !== el.text) next.textLinks = updateTextLinks(el.text, next.text, el.textLinks);
+    Object.assign(next, movedTextRanges(el, el.text, next.text));
   }
   if (el.tableData) next.tableData = el.tableData.map((row) => row.map((cell) => fillMergeTags(cell, record)));
   return next;

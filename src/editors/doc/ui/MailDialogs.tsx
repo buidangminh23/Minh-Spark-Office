@@ -234,7 +234,7 @@ export function EmailMergeDialog({ onClose }: { onClose: () => void }) {
       <Modal title="Mở thư trong ứng dụng email" subtitle="Mỗi thư mở thành một thư nháp trong ứng dụng email mặc định. Bấm Gửi trong ứng dụng đó." icon={<MailOpen size={20} />} onClose={onClose} width={680}
         actions={<><button className="btn" onClick={onClose}>Đóng</button><button className="btn btn-primary" disabled={next < 0} onClick={() => openMail(next)}>{next < 0 ? 'Đã mở hết' : `Mở thư ${next + 1}/${queue.length}`}</button></>}>
         <div className="merge-results">
-          {queue.map((item, i) => <button key={i} type="button" className={`merge-result ${item.opened ? 'done' : ''}`} onClick={() => openMail(i)}>{item.opened ? <CheckCircle2 size={14} color="#16a34a" /> : <Mail size={14} />} <strong>{item.mail.to}</strong> · {item.mail.subject}</button>)}
+          {queue.map((item, i) => <button key={i} type="button" className={`merge-result ${item.opened ? 'done' : ''}`} onClick={() => openMail(i)}>{item.opened ? <CheckCircle2 size={14} color="#15803d" /> : <Mail size={14} />} <strong>{item.mail.to}</strong> · {item.mail.subject}</button>)}
         </div>
       </Modal>
     );

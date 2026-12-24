@@ -1,18 +1,28 @@
 import type * as XLSX from 'xlsx';
+import { dateTextSerial } from './delimitedTable';
 
-type CellValue = string | number | boolean | null;
+type CellValue = string | number | boolean | null | XLSX.CellObject;
 type SourceSheet = { name: string; rows: unknown[] };
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2})?$/;
+const CLOCK = /^([01]\d|2[0-3]):([0-5]\d):([0-5]\d)$/;
 const boundsError = () => new Error('Bảng JSON vượt giới hạn 50.000 hàng, 512 cột hoặc 250.000 ô. Hãy chia nhỏ tệp.');
+
+function significand(number: string) {
+  const [mantissa, exponent = '0'] = number.toLowerCase().replace('-', '').split('e');
+  const [whole, fraction = ''] = mantissa.split('.');
+  const digits = (whole + fraction).replace(/^0+/, '');
+  const trimmed = digits.replace(/0+$/, '');
+  return `${trimmed}e${trimmed ? Number(exponent) - fraction.length + digits.length - trimmed.length : 0}`;
+}
 
 function jsonValue(input: string): unknown {
   const tokens = /"(?:[^"\\]|\\.)*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
   try {
     return JSON.parse(input.replace(tokens, (token) => {
       if (token.startsWith('"')) return token;
-      const digits = token.split(/[eE]/)[0].replace(/[-.]/g, '').replace(/^0+/, '');
       const value = Number(token);
-      return digits.length > 15 || !Number.isFinite(value) || (value === 0 && digits.length > 0) ? JSON.stringify(token) : token;
+      return Number.isFinite(value) && significand(token) === significand(String(value)) ? token : JSON.stringify(token);
     }));
   } catch {
     throw new Error('JSON không hợp lệ. Hãy kiểm tra dấu ngoặc, dấu phẩy và dấu ngoặc kép.');
@@ -36,6 +46,15 @@ function cellValue(value: unknown): CellValue {
   const text = typeof value === 'string' ? value : JSON.stringify(value);
   if (text.length > 32767) throw new Error('Một giá trị JSON dài hơn 32.767 ký tự. Hãy chia nhỏ nội dung ô trước khi xuất.');
   return text;
+}
+
+function typedValue(value: unknown): CellValue {
+  if (typeof value !== 'string') return cellValue(value);
+  const clock = CLOCK.exec(value);
+  if (clock) return { t: 'n', v: (+clock[1] * 3600 + +clock[2] * 60 + +clock[3]) / 86400, z: 'hh:mm:ss' };
+  const day = ISO_DAY.exec(value);
+  const date = day && dateTextSerial(value);
+  return date ? { t: 'n', v: date.serial, z: day[1] ? 'yyyy-mm-dd"T"hh:mm:ss' : 'yyyy-mm-dd' } : cellValue(value);
 }
 
 export function readJsonWorkbook(buffer: ArrayBuffer, xlsx: typeof XLSX): XLSX.WorkBook {
@@ -63,7 +82,7 @@ export function readJsonWorkbook(buffer: ArrayBuffer, xlsx: typeof XLSX): XLSX.W
       if (!headers.length) throw new Error('Các bản ghi JSON không có trường dữ liệu.');
       columns = headers.length;
       table.push(headers.map(cellValue));
-      for (const row of rows) table.push(headers.map((key) => Object.hasOwn(row, key) ? cellValue(row[key]) : null));
+      for (const row of rows) table.push(headers.map((key) => Object.hasOwn(row, key) ? typedValue(row[key]) : null));
     } else {
       const arrays = rows.every(Array.isArray);
       if (!arrays && rows.some((row) => Array.isArray(row) || record(row))) throw new Error('Các hàng JSON phải cùng dạng mảng, bản ghi hoặc giá trị đơn.');
@@ -71,7 +90,7 @@ export function readJsonWorkbook(buffer: ArrayBuffer, xlsx: typeof XLSX): XLSX.W
         const values = Array.isArray(row) ? row : [row];
         columns = Math.max(columns, values.length);
         if (columns > 512 || columns * rows.length + cells > 250_000) throw boundsError();
-        table.push(values.map(cellValue));
+        table.push(values.map(typedValue));
       }
     }
     cells += table.length * columns;

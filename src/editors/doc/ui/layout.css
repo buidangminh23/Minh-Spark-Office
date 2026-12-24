@@ -43,7 +43,6 @@
 .doc-paper.effect-soft .tiptap img { -webkit-mask-image: radial-gradient(ellipse at center, #000 62%, transparent 100%); mask-image: radial-gradient(ellipse at center, #000 62%, transparent 100%); }
 .doc-paper.effect-soft .tiptap .doc-textbox { box-shadow: 0 0 12px 6px rgba(148, 163, 184, 0.45); border-color: transparent !important; }
 
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .style-gallery { flex: 1 0 auto; display: flex; align-items: stretch; height: 74px; border: 1px solid var(--line, #d7dce5); border-radius: 6px; background: #fff; overflow: hidden; }
 .style-strip { flex: 1 0 min(46vw, 508px); display: flex; gap: 4px; width: min(46vw, 508px); padding: 3px; overflow-x: auto; scrollbar-width: none; }
@@ -78,7 +77,7 @@
 .watermark-tile { position: relative; height: 84px; overflow: hidden; background: #fff; border: 1px solid #e3e7ef; border-radius: 3px; cursor: pointer; }
 .watermark-tile:hover { border-color: #7fa3e0; }
 .watermark-tile.on { border-color: var(--accent-doc, #2b579a); }
-.watermark-tile span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-45deg); font-size: 9px; font-weight: 800; white-space: nowrap; color: #94a3b8; }
+.watermark-tile span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-35deg); font-size: 8px; font-weight: 800; white-space: nowrap; color: #64748b; }
 
 .spinner-column { display: flex; flex-direction: column; gap: 2px; justify-content: center; }
 .spinner-head { font-size: 11px; font-weight: 600; color: #586071; }

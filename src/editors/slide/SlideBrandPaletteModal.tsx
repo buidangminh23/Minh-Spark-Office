@@ -3,6 +3,7 @@ import { brandTheme } from './slidePaneLogic';
 import { useCloseDelay } from './useCloseDelay';
 import { Palette, Sparkles, Check, X } from 'lucide-react';
 import type { SlideTheme } from '../../lib/slideTypes';
+import { usePopoverEscape } from '../../lib/popoverEscape';
 
 interface SlideBrandPaletteModalProps {
   isOpen: boolean;
@@ -72,6 +73,7 @@ export function SlideBrandPaletteModal({
   const [customLight, setCustomLight] = useState(PRESET_PALETTES[0].lightNeutral);
   const [isSuccess, closeSoon] = useCloseDelay(isOpen, onClose, 1000);
 
+  usePopoverEscape(isOpen, onClose);
   if (!isOpen) return null;
 
   const handleSelectPreset = (p: PalettePreset) => {

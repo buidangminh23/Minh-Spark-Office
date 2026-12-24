@@ -1,3 +1,4 @@
+import { usePopoverEscape } from '../../lib/popoverEscape';
 import { resizeTable, updateTableHeader } from '../../lib/slideTable';
 import { TableRibbonGroups } from './SlideTableTools';
 import type { SlideTableTools } from './useSlideTableTools';
@@ -622,6 +623,18 @@ export function SlideRibbon(props: SlideRibbonProps) {
   const [showFullTransGallery, setShowFullTransGallery] = useState(false);
   const [showFullAnimGallery, setShowFullAnimGallery] = useState(false);
   const [showTriggerDropdown, setShowTriggerDropdown] = useState(false);
+  usePopoverEscape(
+    showLayoutDropdown || showTransOptionsDropdown || showAnimOptionsDropdown || showAddAnimDropdown || showFullTransGallery || showFullAnimGallery || showTriggerDropdown,
+    () => {
+      setShowLayoutDropdown(false);
+      setShowTransOptionsDropdown(false);
+      setShowAnimOptionsDropdown(false);
+      setShowAddAnimDropdown(false);
+      setShowFullTransGallery(false);
+      setShowFullAnimGallery(false);
+      setShowTriggerDropdown(false);
+    },
+  );
   const currentTriggerElementId = selectedElement?.animations?.find((anim) => anim.triggerElementId)?.triggerElementId;
   const [transGalleryScrollPos, setTransGalleryScrollPos] = useState(0);
   const [animGalleryScrollPos, setAnimGalleryScrollPos] = useState(0);
@@ -664,8 +677,8 @@ export function SlideRibbon(props: SlideRibbonProps) {
   const slideFeatures: FeatureItem[] = [
     { id: 'qr', group: 'Chèn nhanh', label: 'Mã QR', description: 'Mã QR để khán giả mở liên kết của buổi thuyết trình', icon: <QrCode size={16} color="#1E293B" />, run: () => onAddQrCode('https://office.minhspark.com') },
     { id: 'code', group: 'Chèn nhanh', label: 'Khối code', description: 'Mã nguồn có đánh số dòng và nút sao chép', icon: <Code2 size={16} color="#2563EB" />, run: () => onAddCode?.('typescript') },
-    { id: 'countdown', group: 'Tương tác khán giả', label: 'Đồng hồ đếm ngược', description: 'Đếm giờ có chuông báo khi hết giờ', icon: <Timer size={16} color="#D97706" />, run: () => onAddCountdown?.() },
-    { id: 'poll', group: 'Tương tác khán giả', label: 'Bình chọn trực tiếp', description: 'Thẻ bình chọn kèm mã QR cho khán giả', icon: <Vote size={16} color="#16A34A" />, run: () => onAddLivePoll?.() },
+    { id: 'countdown', group: 'Tương tác khán giả', label: 'Đồng hồ đếm ngược', description: 'Đếm giờ có chuông báo khi hết giờ', icon: <Timer size={16} color="#b45309" />, run: () => onAddCountdown?.() },
+    { id: 'poll', group: 'Tương tác khán giả', label: 'Bình chọn trực tiếp', description: 'Thẻ bình chọn kèm mã QR cho khán giả', icon: <Vote size={16} color="#15803d" />, run: () => onAddLivePoll?.() },
     { id: 'mail-merge', group: 'Dữ liệu', label: 'Trộn thư', description: 'Nhân bản hàng loạt slide từ Excel hoặc CSV', icon: <Users size={16} color="#D83B01" />, run: () => onOpenMailMerge?.() },
     { id: 'sheets-link', group: 'Dữ liệu', label: 'Dữ liệu từ 23 Sheets', description: 'Liên kết số liệu sống từ sổ tính .xlsx', icon: <FileSpreadsheet size={16} color="#059669" />, run: () => onOpenLiveSheetsLink?.() },
     { id: 'brand', group: 'Nhận diện', label: 'Bảng màu thương hiệu', description: 'Lấy 5 màu từ logo và áp cho cả bài', icon: <Palette size={16} color="#7C3AED" />, run: () => onOpenBrandPalette?.() },
@@ -814,7 +827,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                     <button onClick={() => onAddSlide('title-content')}>Tiêu đề & Nội dung</button>
                     <button onClick={() => onAddSlide('section')}>Tiêu đề mục</button>
                     <button onClick={() => onAddSlide('two-content')}>Hai nội dung</button>
-                    <button onClick={() => onAddSlide('comparison')}>So sánh</button>
+                    <button data-phrase="Bố cục So sánh" onClick={() => onAddSlide('comparison')}>So sánh</button>
                     <button onClick={() => onAddSlide('title-only')}>Chỉ có tiêu đề</button>
                     <button onClick={() => onAddSlide('blank')}>Trống</button>
                     <button onClick={() => onAddSlide('content-caption')}>Nội dung có chú thích</button>
@@ -829,7 +842,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
               <div className="ppt-group-content" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <select
-                    className="ppt-select"
+                    className="ppt-select" aria-label="Phông chữ"
                     style={{ width: '130px' }}
                     value={selectedElement?.fontFamily || 'Segoe UI'}
                     onChange={(e) => onUpdateSelectedElement({ fontFamily: e.target.value })}
@@ -1107,7 +1120,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
             <div className="ppt-ribbon-group">
               <div className="ppt-group-content">
                 <button className="ppt-tool-btn-large" onClick={() => onAddChart('column')} title="Biểu đồ Cột">
-                  <BarChart3 size={20} color="#F59E0B" />
+                  <BarChart3 size={20} color="#b45309" />
                   <span>Cột</span>
                 </button>
                 <button className="ppt-tool-btn-large" onClick={() => onAddChart('line')} title="Biểu đồ Đường">
@@ -1155,7 +1168,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                   onClick={() => onAddMath?.()}
                   title="Chèn công thức toán học LaTeX"
                 >
-                  <Sigma size={20} color="#D97706" />
+                  <Sigma size={20} color="#b45309" />
                   <span>Công thức</span>
                 </button>
                 <SymbolButton />
@@ -1297,7 +1310,8 @@ export function SlideRibbon(props: SlideRibbonProps) {
                     key={th.id}
                     className="ppt-theme-card-btn"
                     style={{
-                      border: th.id === currentThemeId ? '2px solid #D83B01' : '1px solid #CBD5E1',
+                      border: `1px solid ${th.id === currentThemeId ? '#D83B01' : '#CBD5E1'}`,
+                      boxShadow: th.id === currentThemeId ? 'inset 0 0 0 1px #D83B01' : undefined,
                       background: th.backgroundColor,
                     }}
                     onClick={() => onApplyTheme(th.id)}
@@ -1564,7 +1578,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                         className="ppt-select-control"
                         value={transitionSound}
                         onChange={(e) => onChangeTransitionSound?.(e.target.value as TransitionSound)}
-                        title="Âm thanh khi chuyển trang chiếu"
+                        aria-label="Âm thanh khi chuyển trang chiếu" title="Âm thanh khi chuyển trang chiếu"
                       >
                         {TRANSITION_SOUNDS.map((snd) => (
                           <option key={snd.id} value={snd.id}>
@@ -1954,7 +1968,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                         </button>
                       ))}
 
-                      <div style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 700, color: '#D97706' }}>
+                      <div style={{ padding: '4px 10px', fontSize: '11px', fontWeight: 700, color: '#b45309' }}>
                         <ToneDot tone="emphasis" /> NHẤN MẠNH (EMPHASIS)
                       </div>
                       {ANIMATIONS_CATALOGUE.filter((a) => a.category === 'emphasis').map((a) => (
@@ -2087,7 +2101,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                   onClick={onToggleAnimationPainter}
                   title="Sao chép hoạt hình từ đối tượng này sang đối tượng khác (Animation Painter)"
                 >
-                  <Paintbrush size={20} color="#F59E0B" />
+                  <Paintbrush size={20} color="#b45309" />
                   <span>Sao chép</span>
                 </button>
               </div>
@@ -2107,7 +2121,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                       className="ppt-select-control"
                       value={currentAnimation?.trigger || 'on-click'}
                       onChange={(e) => onUpdateAnimationTiming?.({ trigger: e.target.value as AnimationTrigger })}
-                      title="Thời điểm bắt đầu hoạt hình"
+                      aria-label="Thời điểm bắt đầu hoạt hình" title="Thời điểm bắt đầu hoạt hình"
                     >
                       <option value="on-click">Khi bấm chuột</option>
                       <option value="with-previous">Cùng trước đó</option>
@@ -2187,7 +2201,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                 <span style={{ width: '1px', height: '54px', background: '#E2E8F0', margin: '0 4px' }} />
 
                 {/* Reorder Buttons */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                <div className="ppx-col">
                   <button
                     className="ppt-tool-btn"
                     onClick={() => onReorderAnimation?.('earlier')}
@@ -2327,7 +2341,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                   onClick={onToggleNotes}
                   title="Bật hoặc đóng bảng ghi chú cho diễn giả bên dưới"
                 >
-                  <FileText size={20} color="#F59E0B" />
+                  <FileText size={20} color="#b45309" />
                   <span>Ghi chú Diễn giả</span>
                 </button>
               </div>

@@ -1,5 +1,8 @@
 import type { ChartKind } from '../doc/insertCharts';
 import { proofreadText } from '../doc/docTools';
+import { detectDelimiter, parseDelimited } from '../../lib/delimitedTable';
+import { parseArea, tokenizeFormula } from '../../lib/xlsxFormula';
+import { coerceNumeric } from './sheetUtils';
 export { expandHeaderFooter, type HeaderFooterContext } from '../../lib/print/headerFooter';
 
 export const CALC_RESULT_MUTATION = 'formula.mutation.set-formula-calculation-result';
@@ -82,7 +85,8 @@ export function pivotChartRaw(values: unknown[][], categoryColumn: number, value
     const key = cellText(row[categoryColumn]) || '(Trống)';
     const bucket = groups.get(key) ?? valueColumns.map(() => []);
     valueColumns.forEach((column, i) => {
-      if (isNumeric(row[column])) bucket[i].push(Number(cellText(row[column]).replace(/,/g, '')));
+      const number = coerceNumeric(row[column]) ?? (isNumeric(row[column]) ? Number(cellText(row[column]).replace(/,/g, '')) : Number.NaN);
+      if (Number.isFinite(number)) bucket[i].push(number);
     });
     groups.set(key, bucket);
   }
@@ -161,18 +165,6 @@ export function checkErrors(cells: ErrorCheckCell[]): ErrorCheckIssue[] {
 
 export type FormulaStep = { label: string; expression: string };
 
-const REF_PATTERN = /(?<![\w.$])(?:(?:'[^']+'|[A-Za-z_][\w.]*)!)?\$?[A-Z]{1,3}\$?\d+(?::\$?[A-Z]{1,3}\$?\d+)?(?![\w(!])/g;
-
-const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
-const replaceReference = (expression: string, ref: string, value: string): string => {
-  const pattern = new RegExp(`(?<![A-Za-z0-9_$.!])${escapeRegExp(ref)}(?![A-Za-z0-9_(!])`, 'g');
-  return expression
-    .split(/("[^"]*")/)
-    .map((part, index) => (index % 2 ? part : part.replace(pattern, () => value)))
-    .join('');
-};
-
 const formatStepValue = (value: unknown): string => {
   if (Array.isArray(value)) {
     const flat = value.flat();
@@ -188,13 +180,11 @@ const formatStepValue = (value: unknown): string => {
 export function evaluateFormulaSteps(formula: string, resolve: (ref: string) => unknown, result: unknown): FormulaStep[] {
   const body = formula.startsWith('=') ? formula : `=${formula}`;
   const steps: FormulaStep[] = [{ label: 'Công thức gốc', expression: body }];
-  const refs = [...new Set(body.replace(/"[^"]*"/g, (m) => ' '.repeat(m.length)).match(REF_PATTERN) ?? [])];
-  let current = body;
-  for (const ref of refs) {
-    const replaced = replaceReference(current, ref, formatStepValue(resolve(ref)));
-    if (replaced === current) continue;
-    current = replaced;
-    steps.push({ label: `Thay ${ref} bằng giá trị`, expression: current });
+  const tokens = tokenizeFormula(body).map((token) => ({ ...token, ref: token.kind === 'ref' && parseArea(token.text.slice(token.prefix!.length)) ? token.text : '' }));
+  for (const ref of new Set(tokens.map((token) => token.ref).filter(Boolean))) {
+    const value = formatStepValue(resolve(ref));
+    for (const token of tokens) if (token.ref === ref) token.text = value;
+    steps.push({ label: `Thay ${ref} bằng giá trị`, expression: tokens.map((token) => token.text).join('') });
   }
   steps.push({ label: 'Kết quả', expression: formatStepValue(result) });
   return steps;
@@ -264,36 +254,5 @@ export function rangesFromIndexes(indexes: number[]): { start: number; count: nu
   return runs;
 }
 
-export const parseCsv = (text: string): string[][] => {
-  const firstLine = text.split('\n')[0] ?? '';
-  const delimiter = (firstLine.match(/;/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? ';' : (firstLine.match(/\t/g)?.length ?? 0) > (firstLine.match(/,/g)?.length ?? 0) ? '\t' : ',';
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = '';
-  let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch === '"' && text[i + 1] === '"') {
-        field += '"';
-        i++;
-      } else if (ch === '"') quoted = false;
-      else field += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === delimiter) {
-      row.push(field);
-      field = '';
-    } else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && text[i + 1] === '\n') i++;
-      row.push(field);
-      rows.push(row);
-      row = [];
-      field = '';
-    } else field += ch;
-  }
-  if (field || row.length) {
-    row.push(field);
-    rows.push(row);
-  }
-  return rows.filter((r) => r.some((cell) => cell.trim()));
-};
+export const parseCsv = (text: string): string[][] =>
+  parseDelimited(text, detectDelimiter(text, 'csv')).filter((row) => row.some((cell) => cell.trim()));

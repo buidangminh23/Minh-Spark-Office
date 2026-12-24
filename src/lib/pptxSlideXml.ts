@@ -1,14 +1,40 @@
-import { animatedText, animationTimingXml, slideAnimationTargets } from './pptxAnimationExport';
+import { animatedText, animationTimingXml, mediaTiming, slideAnimationTargets } from './pptxAnimationExport';
 import { parseCssColor } from './pptxColor';
 import { FOOTER_NAMES, dateFieldRun, footerPlaceholder, numberFieldRun } from './pptxHeaderFooter';
+import { linkedPictureTarget } from './linkedPictures';
 import { transitionXml } from './pptxTransitions';
+import { safeEquation, safeEquationBody, withEquationFallback } from './slideEquations';
 import { elementAnimations } from './slideEffects';
 import { safeSlideLinkUrl } from './slideTextLinks';
 import { activeGeometry, parseSimplePath } from './slideShapes';
+import { runFormat, usableMarks } from './slideTextMarks';
 import type { ShapeGeometry, SlideData, SlideElement, SlideLink } from './slideTypes';
 
 const TOKEN = 'MinhElement';
 export const elementToken = (index: number) => `${TOKEN}${index}`;
+export const capsToken = (caps: 'all' | 'small') => `x-caps-${caps}`;
+export const equationToken = (index: number) => `x-equation-${index}`;
+
+const TOKEN_LANG = /lang="x-(caps|equation)-(\w+)"(?: altLang="en-US")?/g;
+const EQUATION_RUN = /<a:r><a:rPr lang="x-equation-(\d+)"(?:(?!<\/a:r>)[\s\S])*<\/a:r>/g;
+
+const plainTokens = (xml: string) => xml.replace(TOKEN_LANG, (_, kind: string, value: string) => `lang="en-US"${kind === 'caps' ? ` cap="${value}"` : ''}`);
+
+function applyEquations(xml: string, el: SlideElement): string {
+  let found = false;
+  const choice = xml.replace(EQUATION_RUN, (source, index: string) => {
+    const equation = safeEquation(el.textMarks?.[Number(index)]?.equation);
+    found ||= Boolean(equation);
+    return equation || source;
+  });
+  const fallback = plainTokens(xml);
+  if (found) return withEquationFallback(plainTokens(choice), fallback);
+  const body = el.type === 'image' ? safeEquationBody(el.equationBody) : '';
+  const frame = body && /<a:xfrm\b[\s\S]*?<\/a:xfrm>/.exec(xml)?.[0];
+  const identity = frame && /<p:cNvPr\b[^>]*?(?=\/?>)/.exec(xml)?.[0];
+  if (!identity) return fallback;
+  return withEquationFallback(`<p:sp><p:nvSpPr>${identity}/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${frame}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>${body}</p:sp>`, fallback);
+}
 
 const OFFICE_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const SHAPES = /<p:(sp|pic|graphicFrame|cxnSp)>[\s\S]*?<\/p:\1>/g;
@@ -84,6 +110,10 @@ export function gradientFillXml(gradient: string | undefined, opacity = 1): stri
 }
 
 const SOLID = /<a:solidFill>[\s\S]*?<\/a:solidFill>/;
+const LEVEL_STEP_EMU = 28 * 12700;
+
+const applyLevels = (xml: string, el: SlideElement) =>
+  el.textParagraphs?.length ? xml.replace(/ lvl="(\d)" indent="0" marL="0"/g, (_, level: string) => ` lvl="${level}" indent="0" marL="${Number(level) * LEVEL_STEP_EMU}"`) : xml;
 
 function applyShapeGradient(xml: string, el: SlideElement): string {
   if (el.type !== 'shape' || el.fillType === 'none') return xml;
@@ -95,16 +125,18 @@ function applyShapeGradient(xml: string, el: SlideElement): string {
 function applyTextGradient(xml: string, el: SlideElement): string {
   const fill = el.text ? gradientFillXml(el.textGradient) : null;
   if (!fill) return xml;
+  const own = new Set(usableMarks(el).flatMap((mark) => parseCssColor(runFormat(mark).color) ?? []));
   return xml.replace(/<a:(rPr|endParaRPr)\b[^>]*>[\s\S]*?<\/a:\1>/g, (run) => {
     const outline = /<a:ln\b[^>]*>[\s\S]*?<\/a:ln>/.exec(run)?.[0] ?? '';
     const rest = outline ? run.replace(outline, '<minh/>') : run;
+    if (own.has(/<a:srgbClr val="(\w+)"/.exec(SOLID.exec(rest)?.[0] ?? '')?.[1] ?? '')) return run;
     return rest.replace(SOLID, () => fill).replace('<minh/>', () => outline);
   });
 }
 
 const SHOW_JUMPS: Partial<Record<SlideLink['kind'], string>> = { next: 'nextslide', prev: 'previousslide', first: 'firstslide', last: 'lastslide', end: 'endshow' };
 
-type Relate = (type: 'hyperlink' | 'slide', target: string) => string;
+type Relate = (type: 'hyperlink' | 'slide' | 'image', target: string) => string;
 
 function linkXml(link: SlideLink, slides: SlideData[], relate: Relate): string {
   const tooltip = link.tooltip ? ` tooltip="${escapeXml(link.tooltip)}"` : '';
@@ -151,16 +183,26 @@ function geometryXml(geometry: ShapeGeometry): string {
   return `<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l="l" t="t" r="r" b="b"/><a:pathLst>${paths.join('')}</a:pathLst></a:custGeom>`;
 }
 
+function trimmedVideo(xml: string, video: SlideElement['videoData']): string {
+  const ms = (seconds: number | undefined) => Math.max(0, Math.round((Number(seconds) || 0) * 1000));
+  const [start, tail] = [ms(video?.trimStart), ms(video?.trimTail)];
+  if (!start && !tail) return xml;
+  return xml.replace(/<p14:media\b([^>]*?)\/>/, (_, attributes: string) => `<p14:media${attributes}><p14:trim${start ? ` st="${start}"` : ''}${tail ? ` end="${tail}"` : ''}/></p14:media>`);
+}
+
 function applyElement(xml: string, el: SlideElement, id: string, slides: SlideData[], relate: Relate): string {
-  let result = applyTextGradient(applyShapeGradient(applyIdentity(xml, el, id, slides, relate), el), el);
+  let result = applyLevels(applyTextGradient(applyShapeGradient(applyIdentity(xml, el, id, slides, relate), el), el), el);
   if (el.field === 'slide-number') result = numberFieldRun(result);
   if (el.field === 'date') result = dateFieldRun(result, el.fieldFormat);
   const geometry = el.type === 'shape' ? activeGeometry(el) : undefined;
   if (geometry) result = result.replace(/<a:prstGeom\b[\s\S]*?<\/a:prstGeom>/, () => geometryXml(geometry));
   if (el.type === 'audio') result = result.replace(/<a:videoFile\b/, '<a:audioFile');
+  if (el.type === 'video') result = trimmedVideo(result, el.videoData);
   if (el.textColumns && el.textColumns > 1) result = result.replace(/<a:bodyPr\b/, `<a:bodyPr numCol="${Math.min(16, Math.round(el.textColumns))}" spcCol="228600"`);
+  const linked = el.type === 'image' ? linkedPictureTarget(el) : '';
+  if (linked) result = result.replace(/<a:blip\b[^>]*>/, (tag) => tag.replace(/\br:embed="[^"]*"/, () => `r:link="${relate('image', linked)}"`));
   const mask = el.type === 'image' ? MASK_SHAPES[el.imageMask ?? ''] : undefined;
-  return mask ? result.replace(/<a:prstGeom prst="rect">/, `<a:prstGeom prst="${mask}">`) : result;
+  return applyEquations(mask ? result.replace(/<a:prstGeom prst="rect">/, `<a:prstGeom prst="${mask}">`) : result, el);
 }
 
 type Segment = { xml: string; id: number; element?: SlideElement };
@@ -201,7 +243,7 @@ export function finishSlideXml({ xml, rels, slide, slides, ratio, dateFormat }: 
   let nextRel = Math.max(0, ...[...rels.matchAll(/\bId="rId(\d+)"/g)].map((match) => Number(match[1]))) + 1;
   const relate: Relate = (type, target) => {
     const id = `rId${nextRel++}`;
-    const entry = `<Relationship Id="${id}" Type="${OFFICE_REL}/${type}" Target="${escapeXml(target)}"${type === 'hyperlink' ? ' TargetMode="External"' : ''}/>`;
+    const entry = `<Relationship Id="${id}" Type="${OFFICE_REL}/${type}" Target="${escapeXml(target)}"${type !== 'slide' ? ' TargetMode="External"' : ''}/>`;
     relationships = relationships.replace('</Relationships>', () => `${entry}</Relationships>`);
     return id;
   };
@@ -236,11 +278,12 @@ export function finishSlideXml({ xml, rels, slide, slides, ratio, dateFormat }: 
   }
   let position = 0;
   let result = xml.replace(SHAPES, () => parts[position++]);
+  relationships = relationships.replace(/<Relationship\b[^>]*\/image"[^>]*\/>/g, (tag) => (result.includes(`"${/\bId="([^"]*)"/.exec(tag)?.[1]}"`) ? tag : ''));
   const background = slide.background?.type === 'image' ? null : gradientFillXml(slide.background?.value);
   if (background) result = result.replace(/(<p:bg><p:bgPr>)<a:solidFill>[\s\S]*?<\/a:solidFill>/, (_, before: string) => before + background);
   const transition = transitionXml(slide.transition);
   if (transition && !result.includes('<p:transition')) result = result.replace('</p:sld>', () => `${transition}</p:sld>`);
-  const timing = animationTimingXml(slideAnimationTargets(slide.elements, tokenOf), ids, ratio);
+  const timing = animationTimingXml(slideAnimationTargets(slide.elements, tokenOf), ids, ratio, segments.flatMap(({ element, id, xml: source }) => (element && source.includes('ppaction://media') ? mediaTiming(element, id) ?? [] : [])));
   if (timing && !result.includes('<p:timing')) result = result.replace('</p:sld>', () => `${timing}</p:sld>`);
   const shapeIds = new Map<string, number>();
   for (const { element, id } of segments) if (element && !shapeIds.has(element.id)) shapeIds.set(element.id, id);

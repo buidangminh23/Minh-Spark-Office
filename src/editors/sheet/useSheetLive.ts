@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type MutableRefObject, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { createElement } from 'react';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
@@ -6,9 +6,11 @@ import type { createUniver } from '@univerjs/presets';
 import type { CellStyle, CellValue, WorkbookData } from '../../lib/sheetTypes';
 import type { SheetContent } from '../../lib/storage';
 import { parseJson, readFlat, type FlatState } from '../../lib/live/flatSync';
+import { createPartKeeper, goneParts, PART_RETRY_MS, SHEET_PARTS } from '../../lib/live/deletedParts';
 import { keepConcurrentWrites } from '../../lib/live/concurrentWrites';
 import { writeLocalChanges } from '../../lib/live/localChanges';
 import { cellKey, flattenWorkbook, isStyleKey, mergeSheetText, onlyCellChanges, SHEET_MAP, staleCells, styleKeyOfCell, unflattenWorkbook, type CellChange } from '../../lib/live/sheetSync';
+import { onPageLeaving } from '../../lib/live/pageLeaving';
 import { readRemotePresence, useLocalUser, type LiveUser } from '../../lib/live/presence';
 import { getLanguage } from '../../lib/i18n/language';
 import { restoreAuthoredRowHeights } from './fitWrappedRows';
@@ -111,7 +113,8 @@ export function useSheetLive(options: {
   releaseRef.current = options.onBeforeReload;
   const applying = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const synced = useRef<{ ydoc: Y.Doc; state: FlatState } | null>(null);
+  const synced = useRef<{ ydoc: Y.Doc; api: UniverApi | null; state: FlatState } | null>(null);
+  const [keeper] = useState(() => createPartKeeper(SHEET_PARTS));
 
   const currentState = useCallback((): FlatState | null => {
     const workbook = apiRef.current?.getActiveWorkbook();
@@ -124,12 +127,15 @@ export function useSheetLive(options: {
 
   const flush = useCallback(() => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-    if (!ydoc || readOnly || synced.current?.ydoc !== ydoc) return;
+    if (!ydoc || readOnly || synced.current?.ydoc !== ydoc || synced.current.api !== apiRef.current) return;
     const local = currentState();
     if (!local) return;
+    keeper.track(synced.current.state, local);
     writeLocalChanges(ydoc.getMap(SHEET_MAP), synced.current.state, local, LOCAL_ORIGIN, { merge: mergeSheetText, keep: isStyleKey, require: styleKeyOfCell });
-    synced.current = { ydoc, state: local };
-  }, [ydoc, readOnly, currentState]);
+    synced.current = { ydoc, api: synced.current.api, state: local };
+  }, [ydoc, readOnly, apiRef, currentState, keeper]);
+
+  useEffect(() => onPageLeaving(() => { if (timer.current) flush(); }), [flush]);
 
   useLocalUser(awareness ?? null, live?.user ?? null);
 
@@ -159,6 +165,18 @@ export function useSheetLive(options: {
     const map = ydoc.getMap(SHEET_MAP);
     const pending = new Set<string>();
     let retry: ReturnType<typeof setTimeout> | null = null;
+    let later: ReturnType<typeof setTimeout> | null = null;
+    const putBack = (ids?: string[]) => {
+      if (readOnly) return false;
+      const shared = readFlat(map);
+      const kept = keeper.restore(shared, ids);
+      return Boolean(kept && writeLocalChanges(map, shared, kept, LOCAL_ORIGIN));
+    };
+    const finish = () => {
+      later = null;
+      if (timer.current) flush();
+      if (putBack() && !retry) reload();
+    };
     const reload = () => {
       retry = null;
       if (editingRef.current) { retry = setTimeout(reload, RELOAD_RETRY_MS); return; }
@@ -170,7 +188,7 @@ export function useSheetLive(options: {
         reloadLiveWorkbook(api, content.workbook, releaseRef.current);
       } finally { applying.current = false; }
       const state = currentState();
-      if (state) synced.current = { ydoc, state };
+      if (state) synced.current = { ydoc, api, state };
       reloadedRef.current(api);
     };
     const show = (cells: CellChange[]) => {
@@ -183,7 +201,11 @@ export function useSheetLive(options: {
     };
     const pull = (event: Y.YMapEvent<unknown>, transaction: Y.Transaction) => {
       if (transaction.origin === LOCAL_ORIGIN) return;
+      const losses = goneParts(SHEET_PARTS, event);
       if (timer.current) flush();
+      if (synced.current) keeper.bury(synced.current.state, losses, transaction);
+      putBack(losses.gone);
+      if (!readOnly && !later && keeper.waiting(readFlat(map))) later = setTimeout(finish, PART_RETRY_MS);
       event.keysChanged.forEach((key) => pending.add(key));
       const cells = onlyCellChanges(pending);
       if (retry) return;
@@ -195,10 +217,10 @@ export function useSheetLive(options: {
       pending.clear();
       reload();
     };
-    if (synced.current?.ydoc !== ydoc) {
+    if (synced.current?.ydoc !== ydoc || synced.current.api !== api) {
       const state = currentState();
       if (state) {
-        synced.current = { ydoc, state };
+        synced.current = { ydoc, api, state };
         const missed = map.size ? staleCells(state, readFlat(map)) : [];
         if (missed) show(missed);
         else reload();
@@ -206,8 +228,8 @@ export function useSheetLive(options: {
     } else if (!readOnly && !timer.current) timer.current = setTimeout(flush, WRITE_DELAY_MS);
     const release = keepConcurrentWrites(map, mergeSheetText);
     map.observe(pull);
-    return () => { map.unobserve(pull); release(); if (retry) clearTimeout(retry); };
-  }, [ydoc, apiRef, epoch, editingRef, readOnly, flush, currentState]);
+    return () => { map.unobserve(pull); release(); if (retry) clearTimeout(retry); if (later) clearTimeout(later); };
+  }, [ydoc, apiRef, epoch, editingRef, readOnly, flush, currentState, keeper]);
 
   useEffect(() => {
     const api = apiRef.current;

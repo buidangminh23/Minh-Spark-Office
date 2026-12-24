@@ -1,3 +1,4 @@
+import { usePopoverEscape } from '../lib/popoverEscape';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { LayoutGrid, Search } from 'lucide-react';
@@ -49,16 +50,10 @@ export function FeatureMenu({ items, className, labelClass, activeClass = 'activ
       if (panelRef.current?.contains(target) || buttonRef.current?.contains(target)) return;
       setOpen(false);
     };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
     document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
+    return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
+  usePopoverEscape(open, () => setOpen(false));
 
   const groups = useMemo(() => {
     const needle = normalize(query.trim());

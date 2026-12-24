@@ -8,6 +8,7 @@ import {
 import type { SlideComment, SlideData, SlideElement } from '../../lib/slideTypes';
 import { buildPptxFile } from '../../lib/pptxExport';
 import { downloadBlob } from '../../lib/download';
+import { placeOnTop } from '../../lib/slideArrange';
 import { slideBaseWidth } from '../../lib/settings/slideOptions';
 import { DropButton, MenuItem, MenuTitle, RibbonGroup } from './ribbonParts';
 import { newElementId, useSlideExtras } from './slideExtrasContext';
@@ -65,7 +66,7 @@ export function SlideShowExtras() {
           <span>Thiết lập trình chiếu</span>
         </button>
         <button type="button" className="ppt-tool-btn-large" onClick={() => x.launchShow({ fromCurrent: false, rehearse: true })} title="Diễn tập và ghi thời gian từng trang">
-          <AlarmClock size={20} color="#D97706" />
+          <AlarmClock size={20} color="#b45309" />
           <span>Diễn tập thời gian</span>
         </button>
         <DropButton large icon={<CircleDot size={20} color="#DC2626" />} label="Ghi" title="Ghi bài thuyết trình kèm camera" onMain={() => x.launchShow({ fromCurrent: true, recording: true })} menuWidth={240}>
@@ -139,7 +140,7 @@ export function RecordTab({ fileName }: { fileName: string }) {
   const resetToCameo = () => {
     const height = 20 * (slideBaseWidth(x.presentation.aspectRatio) / 540);
     const cameo: SlideElement = { id: newElementId('cameo'), type: 'cameo', x: 74, y: 100 - height - 6, width: 20, height, cameoData: { shape: 'circle', mirror: true }, stroke: '#FFFFFF', strokeWidth: 3, name: 'Cameo' };
-    x.commit((p) => ({ ...p, slides: p.slides.map((s, i) => (i === x.activeSlideIndex ? { ...s, elements: [...s.elements.filter((el) => !narrations(s).includes(el)), cameo] } : s)) }));
+    x.commit((p) => ({ ...p, slides: p.slides.map((s, i) => (i === x.activeSlideIndex ? { ...s, elements: placeOnTop(s.elements.filter((el) => !narrations(s).includes(el)), [cameo]) } : s)) }));
     x.toast('Đã thay bản ghi trên trang này bằng Cameo trực tiếp');
   };
   const preview = () => {
@@ -156,13 +157,13 @@ export function RecordTab({ fileName }: { fileName: string }) {
     <>
       <RibbonGroup label="Xem trước">
         <button type="button" className="ppt-tool-btn-large" disabled={current.length === 0} onClick={preview} title="Nghe lại lời thuyết minh của trang này">
-          <Play size={20} color="#16A34A" />
+          <Play size={20} color="#15803d" />
           <span>Xem trước</span>
         </button>
       </RibbonGroup>
       <RibbonGroup label="Camera">
         <button type="button" className="ppt-tool-btn-large" onClick={insertCameo} title="Chèn Cameo (camera trực tiếp)">
-          <UserRound size={20} color="#16A34A" />
+          <UserRound size={20} color="#15803d" />
           <span>Cameo</span>
         </button>
       </RibbonGroup>
@@ -251,7 +252,7 @@ export function ReviewExtras({ onOpenDiff }: { onOpenDiff: () => void }) {
         </button>
       </RibbonGroup>
       <RibbonGroup label="Trợ năng">
-        <DropButton large icon={<Accessibility size={20} color="#16A34A" />} label="Trợ năng" title="Kiểm tra trợ năng (F7)" onMain={() => x.togglePane('accessibility')} menuWidth={220}>
+        <DropButton large icon={<Accessibility size={20} color="#15803d" />} label="Trợ năng" title="Kiểm tra trợ năng (F7)" onMain={() => x.togglePane('accessibility')} menuWidth={220}>
           {(close) => (
             <>
               <MenuItem icon={<ListChecks size={14} />} label="Kiểm tra trợ năng" onClick={() => { close(); x.togglePane('accessibility'); }} />
@@ -273,7 +274,7 @@ export function ReviewExtras({ onOpenDiff }: { onOpenDiff: () => void }) {
       </RibbonGroup>
       <RibbonGroup label="Hoạt động">
         <button type="button" className="ppt-tool-btn-large" disabled={unread === 0} onClick={markAllRead} title="Đánh dấu tất cả nhận xét là đã đọc">
-          <CheckCheck size={20} color="#16A34A" />
+          <CheckCheck size={20} color="#15803d" />
           <span>Đã đọc hết</span>
         </button>
         <button type="button" className="ppt-tool-btn-large" onClick={onOpenDiff} title="So sánh thay đổi giữa các phiên bản trang">
@@ -327,11 +328,11 @@ export function ViewExtras() {
           <span>Dàn ý</span>
         </button>
         <button type="button" className={`ppt-tool-btn-large ${x.viewMode === 'notes' ? 'is-active' : ''}`} onClick={() => x.setViewMode('notes')} title="Trang ghi chú">
-          <NotebookPen size={20} color="#16A34A" />
+          <NotebookPen size={20} color="#15803d" />
           <span>Trang ghi chú</span>
         </button>
         <button type="button" className={`ppt-tool-btn-large ${x.viewMode === 'reading' ? 'is-active' : ''}`} onClick={() => x.launchShow({ fromCurrent: true, windowed: true })} title="Dạng xem Đọc: trình chiếu trong cửa sổ">
-          <BookOpenCheck size={20} color="#D97706" />
+          <BookOpenCheck size={20} color="#b45309" />
           <span>Dạng xem Đọc</span>
         </button>
       </RibbonGroup>

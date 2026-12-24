@@ -109,12 +109,11 @@ export function TipsRibbonButton({ className, activeClass = 'active' }: { classN
       type="button"
       className={`${className} ${open ? activeClass : ''}`}
       title="Mẹo dùng phím tắt và tính năng"
-      aria-label="Mẹo dùng phím tắt và tính năng"
       aria-pressed={open}
       onMouseDown={(event) => event.preventDefault()}
       onClick={toggle}
     >
-      <Lightbulb size={20} color="#d97706" />
+      <Lightbulb size={20} color="#b45309" />
       <span>Tips</span>
     </button>
   );

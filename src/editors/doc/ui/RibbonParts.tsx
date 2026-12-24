@@ -1,3 +1,4 @@
+import { usePopoverEscape } from '../../../lib/popoverEscape';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowDownRight, ChevronDown } from 'lucide-react';
 
@@ -27,7 +28,7 @@ type BtnProps = { icon: ReactNode; label?: ReactNode; title: string; onClick: ()
 
 export function Big({ icon, label, title, onClick, active, disabled }: BtnProps) {
   return (
-    <button type="button" className={`ribbon-btn-large ${active ? 'active' : ''}`} title={title} aria-label={title} aria-pressed={active} disabled={disabled} onMouseDown={keepFocus} onClick={onClick}>
+    <button type="button" className={`ribbon-btn-large ${active ? 'active' : ''}`} title={title} aria-pressed={active} disabled={disabled} onMouseDown={keepFocus} onClick={onClick}>
       {icon}
       {label && <span>{label}</span>}
     </button>
@@ -36,7 +37,7 @@ export function Big({ icon, label, title, onClick, active, disabled }: BtnProps)
 
 export function Small({ icon, label, title, onClick, active, disabled }: BtnProps) {
   return (
-    <button type="button" className={`ribbon-btn-small ${active ? 'active' : ''} ${label ? 'with-label' : ''}`} title={title} aria-label={title} aria-pressed={active} disabled={disabled} onMouseDown={keepFocus} onClick={onClick}>
+    <button type="button" className={`ribbon-btn-small ${active ? 'active' : ''} ${label ? 'with-label' : ''}`} title={title} aria-label={label ? undefined : title} aria-pressed={active} disabled={disabled} onMouseDown={keepFocus} onClick={onClick}>
       {icon}
       {label && <span>{label}</span>}
     </button>
@@ -74,14 +75,10 @@ export function usePopover() {
     const close = (event: MouseEvent) => {
       if (ref.current && !ref.current.contains(event.target as globalThis.Node)) setOpen(false);
     };
-    const escape = (event: KeyboardEvent) => event.key === 'Escape' && setOpen(false);
     document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', escape);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', escape);
-    };
+    return () => document.removeEventListener('mousedown', close);
   }, [open]);
+  usePopoverEscape(open, () => setOpen(false));
   return { open, setOpen, ref };
 }
 

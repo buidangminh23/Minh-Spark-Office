@@ -1,5 +1,6 @@
+import { usePopoverEscape } from '../../lib/popoverEscape';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, SquareArrowOutDownRight } from 'lucide-react';
+import { ChevronDown, SquareArrowOutDownRight, X } from 'lucide-react';
 
 export function RibbonGroup({ label, onLauncher, launcherTitle, children, column }: { label: string; onLauncher?: () => void; launcherTitle?: string; children: ReactNode; column?: boolean }) {
   return (
@@ -45,16 +46,10 @@ export function useOutsideClose(open: boolean, close: () => void) {
     const handle = (event: PointerEvent) => {
       if (ref.current && !ref.current.contains(event.target as Node)) close();
     };
-    const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close();
-    };
     document.addEventListener('pointerdown', handle, true);
-    document.addEventListener('keydown', key);
-    return () => {
-      document.removeEventListener('pointerdown', handle, true);
-      document.removeEventListener('keydown', key);
-    };
+    return () => document.removeEventListener('pointerdown', handle, true);
   }, [open, close]);
+  usePopoverEscape(open, close);
   return ref;
 }
 
@@ -175,7 +170,7 @@ export function Dialog({ title, onClose, children, footer, wide, width }: { titl
         <div className="ppt-dialog-header">
           <span style={{ fontWeight: 700 }}>{title}</span>
           <button type="button" className="ppt-dialog-close-btn" onClick={onClose} aria-label="Đóng">
-            ×
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
         <div className="ppt-dialog-body ppx-dialog-body">{children}</div>

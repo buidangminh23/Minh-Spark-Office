@@ -1,3 +1,4 @@
+import { restyled } from './slideTextMarks';
 import type {
   AnimationCategory,
   ElementAnimation,
@@ -1161,7 +1162,7 @@ export function dimPlayedElements(elements: SlideElement[], steps: TimelineStep[
   const dimmed = elements.map((element) => {
     const color = colors.get(element.id);
     if (!color) return element;
-    if (element.type === 'text') return { ...element, color, textGradient: undefined };
+    if (element.type === 'text') return restyled(element, { color, textGradient: undefined });
     if (element.type === 'shape' && element.fillType !== 'none') return { ...element, fill: color, fillType: 'solid' as const };
     return element;
   });

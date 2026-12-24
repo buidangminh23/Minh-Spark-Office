@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
 import { workspaceLifecycle } from '../lib/workspaceLifecycle';
+import { useDialogKeys } from './useDialogKeys';
 
 type Field = { name: string; label: string; type?: 'text' | 'password' | 'number' | 'textarea' | 'select' | 'checkbox'; value?: string | number | boolean; options?: { value: string; label: string }[]; placeholder?: string; min?: number; max?: number };
 
@@ -37,6 +38,10 @@ function DialogView({ request, onDone }: { request: DialogRequest; onDone: (valu
   const [values, setValues] = useState<Record<string, string | boolean>>(() => Object.fromEntries((request.fields ?? []).map((field) => [field.name, field.type === 'checkbox' ? Boolean(field.value) : String(field.value ?? '')])));
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const keys = useDialogKeys(() => {
+    if (request.cancelText !== null) onDone(null);
+    else if (!request.validate && !request.fields?.length && !request.danger) onDone(values);
+  });
   const firstInput = useRef<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement | null>(null);
 
   useEffect(() => {
@@ -66,10 +71,10 @@ function DialogView({ request, onDone }: { request: DialogRequest; onDone: (valu
 
   return (
     <div className="dialog-backdrop" onMouseDown={(event) => event.target === event.currentTarget && request.cancelText !== null && onDone(null)}>
-      <section className={`dialog ${request.wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="dialog-title"
+      <section {...keys} style={{ outline: 'none' }} className={`dialog ${request.wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby="dialog-title"
         onKeyDown={(event) => {
-          if (event.key === 'Escape' && request.cancelText !== null) onDone(null);
-          if (event.key === 'Enter' && !(event.target instanceof HTMLTextAreaElement) && !(event.target instanceof HTMLButtonElement)) { event.preventDefault(); void submit(); }
+          keys.onKeyDown(event);
+          if (event.key === 'Enter' && !event.repeat && !(event.target instanceof HTMLTextAreaElement) && !(event.target instanceof HTMLButtonElement)) { event.preventDefault(); void submit(); }
         }}>
         {request.cancelText !== null && <button className="dialog-close icon-btn" onClick={() => onDone(null)} aria-label="Đóng"><X size={18} /></button>}
         <h2 id="dialog-title">{request.title}</h2>

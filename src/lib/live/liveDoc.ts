@@ -3,12 +3,14 @@ import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
 import * as syncProtocol from 'y-protocols/sync';
 import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness';
-import { doc, getDoc, onSnapshot, runTransaction, serverTimestamp, Timestamp, writeBatch, type Firestore } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, runTransaction, serverTimestamp, Timestamp, writeBatch, type DocumentData, type Firestore } from 'firebase/firestore';
 import { lockExpired } from './meshSignals';
 import type { LivePeer, PeerMesh } from './peerMesh';
 import { MAX_CHUNKS } from '../cloudCodec';
 import { withTimeout } from '../desktopClose';
 import { createLiveRecovery, type LiveRecovery } from './liveRecovery';
+import { SHEET_MAP } from './sheetSync';
+import { SLIDE_MAP } from './slideSync';
 
 export const CHANNEL_SYNC = 0;
 export const CHANNEL_AWARENESS = 1;
@@ -20,12 +22,16 @@ const DELETE_BATCH = 400;
 const LOCK_STALE_MS = 60_000;
 const SLOW_SAVE_MS = 5_000;
 const DESTROY_SAVE_MS = 10_000;
+export const EDIT_SETTLE_MS = 250;
 const ORIGIN_REMOTE = 'live-remote';
 const ORIGIN_PERSIST = 'live-persist';
 const ORIGIN_RECOVERY = 'live-recovery';
 
 export type SaveState = 'saved' | 'pending' | 'saving' | 'error' | 'readonly';
 export type OpenResult = 'loaded' | 'seed' | 'wait';
+
+const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+const holdsContent = (ydoc: Y.Doc) => ydoc.getXmlFragment('default').length > 0 || ydoc.getMap(SHEET_MAP).size > 0 || ydoc.getMap(SLIDE_MAP).size > 0;
 
 export function toBase64(bytes: Uint8Array) {
   let binary = '';
@@ -48,9 +54,10 @@ export function splitChunks(text: string, size = CHUNK_CHARS) {
 
 class StaleHead extends Error {}
 
-export function createLiveDocument(db: Firestore, path: { teamId: string; itemId: string }, mesh: PeerMesh, options: { canWrite: boolean; userName: string; uid: string; recovery?: LiveRecovery }) {
+export function createLiveDocument(db: Firestore, path: { teamId: string; itemId: string; epoch?: number }, mesh: PeerMesh, options: { canWrite: boolean; userName: string; uid: string; recovery?: LiveRecovery }) {
   const ydoc = new Y.Doc();
   const awareness = new Awareness(ydoc);
+  const epochField = path.epoch ? { epoch: path.epoch } : {};
   const itemPath = ['teams', path.teamId, 'items', path.itemId] as const;
   const headRef = doc(db, ...itemPath, 'live', 'head');
   const lockRef = doc(db, ...itemPath, 'live', 'lock');
@@ -58,7 +65,7 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
   const stateListeners = new Set<(state: SaveState, savedAt: number) => void>();
   const appListeners = new Set<(message: unknown, from: LivePeer) => void>();
   const stops: Array<() => void> = [];
-  const recovery = options.recovery ?? createLiveRecovery(path.teamId, path.itemId);
+  const recovery = options.recovery ?? createLiveRecovery(path.teamId, path.itemId, path.epoch);
   let recoveryKept = false;
   let recoveryStale = false;
   let savingSince = 0;
@@ -76,9 +83,11 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
     stateListeners.forEach((listener) => listener(state, savedAt));
   };
 
+  const ownHead = (data: DocumentData | undefined) => ((Number(data?.epoch) || 0) === (path.epoch ?? 0) ? data : undefined);
+
   const readHead = async () => {
     const snapshot = await getDoc(headRef);
-    const data = snapshot.data();
+    const data = ownHead(snapshot.data());
     if (!data || typeof data.revision !== 'string') return null;
     return { revision: data.revision, chunkCount: Number(data.chunkCount) || 0, updatedBy: String(data.updatedBy ?? '') };
   };
@@ -183,11 +192,11 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
     try {
       await runTransaction(db, async (transaction) => {
         const current = await transaction.get(headRef);
-        const data = current.data();
+        const data = ownHead(current.data());
         const currentRevision = typeof data?.revision === 'string' ? data.revision : null;
         if (currentRevision !== expected) throw new StaleHead();
         previous = currentRevision ? { revision: currentRevision, chunkCount: Number(data?.chunkCount) || 0 } : null;
-        transaction.set(headRef, { revision, chunkCount: chunks.length, bytes: encoded.length, updatedBy: mesh.peerId, updatedByUid: options.uid, updatedByName: options.userName.slice(0, 120), at: serverTimestamp() });
+        transaction.set(headRef, { revision, chunkCount: chunks.length, bytes: encoded.length, updatedBy: mesh.peerId, updatedByUid: options.uid, updatedByName: options.userName.slice(0, 120), at: serverTimestamp(), ...epochField });
       });
     } catch (error) {
       if (error instanceof StaleHead) {
@@ -251,11 +260,11 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
     try {
       return await runTransaction(db, async (transaction) => {
         const head = await transaction.get(headRef);
-        if (head.exists()) return false;
+        if (ownHead(head.data())) return false;
         const lock = await transaction.get(lockRef);
         const at = lock.data()?.at;
         if (lock.exists() && at instanceof Timestamp && !lockExpired(at.toMillis(), mesh.serverNow(), LOCK_STALE_MS)) return false;
-        transaction.set(lockRef, { peerId: mesh.peerId, uid: options.uid, at: serverTimestamp() });
+        transaction.set(lockRef, { peerId: mesh.peerId, uid: options.uid, at: serverTimestamp(), ...epochField });
         return true;
       });
     } catch (error) {
@@ -265,10 +274,18 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
   };
 
   const open = async (): Promise<OpenResult> => {
-    const head = await readHead();
-    if (head) { await applyHead(head); await restoreRecovery(); return 'loaded'; }
-    if (options.canWrite && await claimSeed()) return 'seed';
-    return 'wait';
+    let head = await readHead();
+    while (head) {
+      try { await applyHead(head); await restoreRecovery(); return 'loaded'; }
+      catch (error) {
+        const latest = error instanceof Error && error.message === 'live/missing-chunk' ? await readHead() : null;
+        if (!latest || latest.revision === head.revision) throw error;
+        head = latest;
+      }
+    }
+    if (!options.canWrite || !(await claimSeed())) return 'wait';
+    await restoreRecovery();
+    return holdsContent(ydoc) ? 'loaded' : 'seed';
   };
 
   const sendSyncStep1 = (target?: string) => {
@@ -318,7 +335,7 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
       mesh.send(CHANNEL_AWARENESS, encodeAwarenessUpdate(awareness, [...awareness.getStates().keys()]), peer.peerId);
     }));
     stops.push(onSnapshot(headRef, (snapshot) => {
-      const data = snapshot.data();
+      const data = ownHead(snapshot.data());
       if (!data || typeof data.revision !== 'string' || data.revision === baseRevision) return;
       if (String(data.updatedBy ?? '') === mesh.peerId) return;
       void adoptRemoteSave({ revision: data.revision, chunkCount: Number(data.chunkCount) || 0 }).catch((error) => console.warn('live: head refresh failed', error));
@@ -330,20 +347,36 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
       else if (anyDirty && Date.now() - dirtySince >= 90_000) void save();
     }, 5_000);
     stops.push(() => clearInterval(tick));
-    const flush = () => { if (document.visibilityState === 'hidden' && localDirty) void save(); };
+    const keepAndSave = () => { if (localDirty) void keepRecovery().then(() => save()).then(() => { if (!localDirty) return dropRecovery(); }); };
+    const flush = () => { if (document.visibilityState === 'hidden') keepAndSave(); };
+    const leave = (event: BeforeUnloadEvent) => {
+      if (!localDirty) return;
+      keepAndSave();
+      if (mesh.status() !== 'online') event.preventDefault();
+    };
     document.addEventListener('visibilitychange', flush);
     stops.push(() => document.removeEventListener('visibilitychange', flush));
+    if (typeof window !== 'undefined') {
+      window.addEventListener('beforeunload', leave);
+      window.addEventListener('pagehide', keepAndSave);
+      stops.push(() => { window.removeEventListener('beforeunload', leave); window.removeEventListener('pagehide', keepAndSave); });
+    }
     sendSyncStep1();
   };
 
-  const destroy = async () => {
+  const destroy = async (replaced = false) => {
     if (destroyed) return;
-    if (localDirty || saving) await saveWithin(DESTROY_SAVE_MS).catch(() => false);
+    awareness.setLocalState(null);
+    await (replaced ? pause(EDIT_SETTLE_MS) : Promise.resolve());
+    if (destroyed) return;
+    if (replaced) {
+      if (!localDirty && !saving) await dropRecovery();
+      else localDirty = true;
+    } else if (localDirty || saving) await saveWithin(DESTROY_SAVE_MS).catch(() => false);
     if (localDirty) await keepRecovery();
     if (destroyed) return;
     destroyed = true;
     stops.forEach((stop) => stop());
-    awareness.setLocalState(null);
     awareness.destroy();
     ydoc.destroy();
   };

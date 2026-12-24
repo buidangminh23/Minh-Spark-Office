@@ -1,5 +1,5 @@
 import { child, childrenOf, descendants, localName, path, type XmlNode } from './miniXml';
-import { applyColorModifier } from './ooxmlColor';
+import { applyColorModifier, hslToRgb } from './ooxmlColor';
 
 const EMU_PER_PT = 12700;
 
@@ -15,7 +15,7 @@ export interface ColorContext {
   clrMap: Record<string, string>;
 }
 
-const PRESET_COLORS: Record<string, string> = {
+export const PRESET_COLORS: Record<string, string> = {
   aliceblue: 'F0F8FF',
   antiquewhite: 'FAEBD7',
   aqua: '00FFFF',
@@ -221,7 +221,10 @@ export function readColorNode(node: XmlNode | undefined, ctx: ColorContext, phCo
   else if (kind === 'prstClr') hex = presetColor(node.attrs.val ?? '');
   else if (kind === 'scrgbClr') {
     const part = (name: string) => (parseInt(node.attrs[name] ?? '0', 10) / 100000) * 255;
-    hex = rgbToHex([part('r'), part('g'), part('b')]);
+    hex = rgbToHex(applyColorModifier([part('r'), part('g'), part('b')], { name: 'gamma' }));
+  } else if (kind === 'hslClr') {
+    const part = (name: string, whole: number) => (parseInt(node.attrs[name] ?? '0', 10) || 0) / whole;
+    hex = rgbToHex(hslToRgb([part('hue', 21600000), part('sat', 100000), part('lum', 100000)]));
   } else if (kind === 'schemeClr') {
     if (key === 'phClr') {
       if (!phColor) return undefined;

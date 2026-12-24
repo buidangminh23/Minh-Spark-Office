@@ -111,7 +111,7 @@ export function PreflightDialog({ onClose }: { onClose: () => void }) {
             }}
           >
             {stats.leftMarginOk ? (
-              <CheckCircle2 size={24} color="#16a34a" />
+              <CheckCircle2 size={24} color="#15803d" />
             ) : (
               <AlertTriangle size={24} color="#ea580c" />
             )}
@@ -151,7 +151,7 @@ export function PreflightDialog({ onClose }: { onClose: () => void }) {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderBottom: '1px solid #f1f5f9' }}>
               <span>Chuẩn lề Nghị định 30/2020/NĐ-CP:</span>
               {stats.isDecree30Margins || fixedMargins ? (
-                <span style={{ color: '#16a34a', fontWeight: 600 }}>Đúng chuẩn (trên 20-25, dưới 20-25, trái 30-35, phải 15-20 mm)</span>
+                <span style={{ color: '#15803d', fontWeight: 600 }}>Đúng chuẩn (trên 20-25, dưới 20-25, trái 30-35, phải 15-20 mm)</span>
               ) : (
                 <button
                   className="btn"
@@ -357,7 +357,7 @@ export function DocToSlideDialog({ onClose }: { onClose: () => void }) {
         <div style={{ margin: '16px 0' }}>
           {created ? (
             <div style={{ textAlign: 'center', padding: 20, background: '#f0fdf4', borderRadius: 8, border: '1px solid #bbf7d0' }}>
-              <CheckCircle2 size={36} color="#16a34a" style={{ marginBottom: 8 }} />
+              <CheckCircle2 size={36} color="#15803d" style={{ marginBottom: 8 }} />
               <div style={{ fontWeight: 600, fontSize: 15, color: '#166534' }}>
                 Đã tạo bài thuyết trình thành công!
               </div>
@@ -378,7 +378,7 @@ export function DocToSlideDialog({ onClose }: { onClose: () => void }) {
                     <span style={{ flex: 1, textOverflow: 'ellipsis', overflow: 'hidden', whiteSpace: 'nowrap' }}>
                       {sec.title}
                     </span>
-                    <span style={{ color: '#94a3b8', fontSize: 12 }}>({sec.bullets.length} ý)</span>
+                    <span style={{ color: '#64748b', fontSize: 12 }}>({sec.bullets.length} ý)</span>
                   </div>
                 ))}
               </div>
