@@ -27,6 +27,7 @@ component Page inherits Rectangle {
         changed width => { Docs.resized(self.width, self.height); }
         changed height => { Docs.resized(self.width, self.height); }
         init => { Docs.resized(self.width, self.height); }
+        Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Docs.picture; image-fit: fill; }
         typist := Typist {
             x: clamp(Docs.caret.x, 0px, area.width - 1px);
             y: clamp(Docs.caret.y, 0px, area.height - 1px);
@@ -38,7 +39,6 @@ component Page inherits Rectangle {
             }
             typed(text) => { Docs.typed(text); }
         }
-        Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Docs.picture; image-fit: fill; }
         Rectangle {
             visible: Docs.caret-shown && typist.focused && root.lit;
             x: Docs.caret.x;

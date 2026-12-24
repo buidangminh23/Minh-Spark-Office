@@ -6,6 +6,7 @@ use serde_json::json;
 
 const PER_CM: f64 = 96.0 / 2.54;
 const WIDEST_CM: f64 = 15.0;
+const LINK_KINDS: [&str; 5] = ["http:", "https:", "mailto:", "tel:", "#"];
 const MOST_ROWS: usize = 200;
 const MOST_COLUMNS: usize = 20;
 const LEAST_WIDTH_CM: f64 = 2.0;
@@ -18,11 +19,18 @@ fn shown_cm(pixels: f64) -> String {
     ((pixels / PER_CM * 100.0).round() / 100.0).to_string().replace('.', ",")
 }
 
+fn is_mail(address: &str) -> bool {
+    let Some((name, host)) = address.split_once('@') else { return false };
+    let dotted = host.split_once('.').is_some_and(|(site, end)| !site.is_empty() && !end.is_empty());
+    !name.is_empty() && dotted && !host.contains('@') && !address.contains(char::is_whitespace)
+}
+
 fn with_scheme(address: &str) -> String {
     let address = address.trim();
-    if address.contains(':') || address.starts_with('#') {
+    let known = |start: &&str| address.get(..start.len()).is_some_and(|begin| begin.eq_ignore_ascii_case(start));
+    if LINK_KINDS.iter().any(known) {
         address.to_owned()
-    } else if address.contains('@') && !address.contains('/') {
+    } else if is_mail(address) {
         format!("mailto:{address}")
     } else {
         format!("https://{address}")
@@ -31,12 +39,16 @@ fn with_scheme(address: &str) -> String {
 
 impl App {
     pub(super) fn ask_link(&self) {
+        self.look_at_doc(|writing, _| {
+            writing.document.pick_link();
+        });
         let Some((address, empty)) = self.with_writing(|writing| {
             let marks = writing.document.typing_marks();
             (marks.attr(MarkKind::Link, "href").unwrap_or_default(), writing.document.selection().is_empty())
         }) else {
             return;
         };
+        let linked = !address.is_empty();
         let mut fields = vec![text_field("Địa chỉ liên kết", &address)];
         if empty {
             fields.push(text_field("Chữ hiển thị (bỏ trống thì dùng địa chỉ)", ""));
@@ -46,8 +58,11 @@ impl App {
             text: String::new(),
             agree: "Áp dụng",
             fields,
-            submit: Box::new(|app, fields| {
+            submit: Box::new(move |app, fields| {
                 if fields[0].value.trim().is_empty() {
+                    if linked {
+                        return Ok(Box::new(|app| app.change_doc(office_doc::Document::remove_link)));
+                    }
                     return Err(app.text.t("Nhập địa chỉ liên kết."));
                 }
                 let address = with_scheme(&fields[0].value);
@@ -155,6 +170,9 @@ mod tests {
         assert_eq!(with_scheme(" example.com/a "), "https://example.com/a");
         assert_eq!(with_scheme("a@example.com"), "mailto:a@example.com");
         assert_eq!(with_scheme("http://example.com"), "http://example.com");
+        assert_eq!(with_scheme("example.com:8080/a"), "https://example.com:8080/a");
+        assert_eq!(with_scheme("javascript:alert(1)"), "https://javascript:alert(1)");
+        assert_eq!(with_scheme("TEL:123"), "TEL:123");
     }
 
     #[test]

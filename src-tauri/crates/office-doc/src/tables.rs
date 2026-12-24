@@ -3,6 +3,7 @@ use crate::fields::Fields;
 use crate::node::{Blocks, Kind, Node};
 use crate::tree::{self, joined, node_at, Path};
 use serde_json::Value as Json;
+use std::ops::Range;
 use std::sync::Arc;
 
 pub const NARROWEST_COLUMN: f64 = 24.0;
@@ -52,7 +53,7 @@ impl Grid {
         self.spots.iter().find(|spot| spot.row == row && spot.index == index).copied()
     }
 
-    fn covering(&self, row: usize, column: usize) -> Option<Spot> {
+    pub fn covering(&self, row: usize, column: usize) -> Option<Spot> {
         self.spots.iter().find(|spot| (spot.row..spot.row + spot.rows).contains(&row) && (spot.column..spot.column + spot.columns).contains(&column)).copied()
     }
 
@@ -70,7 +71,7 @@ pub fn widths(cell: &Node) -> Vec<f64> {
     listed.and_then(|widths| Some(widths.as_array()?.iter().map(|width| width.as_f64().unwrap_or(0.0)).collect())).unwrap_or_default()
 }
 
-fn cell_mut<'a>(table: &'a mut Node, spot: &Spot) -> Option<&'a mut Node> {
+pub(crate) fn cell_mut<'a>(table: &'a mut Node, spot: &Spot) -> Option<&'a mut Node> {
     let row = Arc::make_mut(table.children_mut()?.get_mut(spot.row)?);
     row.children_mut()?.get_mut(spot.index).map(Arc::make_mut)
 }
@@ -84,7 +85,7 @@ fn set_widths(cell: &mut Node, widths: Vec<f64>) {
     cell.set("colwidth", &if known { widths.into_iter().map(whole).collect() } else { Json::Null });
 }
 
-fn insert_row(table: &mut Node, at: usize) {
+pub(crate) fn insert_row(table: &mut Node, at: usize) {
     let grid = Grid::of(table);
     let model = if at == 0 { 0 } else { at - 1 };
     let whole_header = table.children()[model].children().iter().all(|cell| cell.kind == Kind::HeaderCell);
@@ -127,7 +128,7 @@ fn delete_row(table: &mut Node, at: usize) {
     rows.remove(at);
 }
 
-fn insert_column(table: &mut Node, at: usize) {
+pub(crate) fn insert_column(table: &mut Node, at: usize) {
     let grid = Grid::of(table);
     let mut row = grid.rows;
     while row > 0 {
@@ -174,18 +175,39 @@ pub(crate) struct Inside {
     pub table: Path,
     pub spot: Spot,
     pub grid: Grid,
+    pub rows: Range<usize>,
+    pub columns: Range<usize>,
+    pub spots: Vec<Spot>,
+}
+
+impl Inside {
+    fn doomed_rows(&self) -> Range<usize> {
+        if self.spots.len() == 1 { self.spot.row..self.spot.row + 1 } else { self.rows.clone() }
+    }
+
+    fn doomed_columns(&self) -> Range<usize> {
+        if self.spots.len() == 1 { self.spot.column..self.spot.column + 1 } else { self.columns.clone() }
+    }
 }
 
 impl Document {
     pub(crate) fn inside_table(&self) -> Option<Inside> {
-        let cell = tree::enclosing(&self.blocks, &self.selection.head.path, Kind::is_cell)?;
+        let picked = self.picked_cells();
+        let cell = match &picked {
+            Some(picked) => self.selection.head.path[..picked.table.len() + 2].to_vec(),
+            None => tree::enclosing(&self.blocks, &self.selection.head.path, Kind::is_cell)?,
+        };
         let table = cell[..cell.len() - 2].to_vec();
         let grid = Grid::of(node_at(&self.blocks, &table)?);
         let spot = grid.at(cell[cell.len() - 2], cell[cell.len() - 1])?;
-        Some(Inside { table, spot, grid })
+        let (rows, columns, spots) = match picked {
+            Some(picked) => (picked.rows, picked.columns, picked.spots),
+            None => (spot.row..spot.row + spot.rows, spot.column..spot.column + spot.columns, vec![spot]),
+        };
+        Some(Inside { table, spot, grid, rows, columns, spots })
     }
 
-    fn change_table(&mut self, change: impl FnOnce(&mut Node, &Inside)) {
+    pub(crate) fn change_table(&mut self, change: impl FnOnce(&mut Node, &Inside)) {
         let Some(inside) = self.inside_table() else { return };
         self.transact(StepKind::Other, |document| {
             let first = inside.table[0];
@@ -209,25 +231,25 @@ impl Document {
     }
 
     pub fn add_row(&mut self, below: bool) {
-        self.change_table(|table, inside| insert_row(table, if below { inside.spot.row + inside.spot.rows } else { inside.spot.row }));
+        self.change_table(|table, inside| insert_row(table, if below { inside.rows.end } else { inside.rows.start }));
     }
 
     pub fn add_column(&mut self, after: bool) {
-        self.change_table(|table, inside| insert_column(table, if after { inside.spot.column + inside.spot.columns } else { inside.spot.column }));
+        self.change_table(|table, inside| insert_column(table, if after { inside.columns.end } else { inside.columns.start }));
     }
 
     pub fn delete_row(&mut self) {
-        if self.inside_table().is_some_and(|inside| inside.grid.rows == 1) {
+        if self.inside_table().is_some_and(|inside| inside.doomed_rows().len() == inside.grid.rows) {
             return self.delete_table();
         }
-        self.change_table(|table, inside| delete_row(table, inside.spot.row));
+        self.change_table(|table, inside| inside.doomed_rows().rev().for_each(|row| delete_row(table, row)));
     }
 
     pub fn delete_column(&mut self) {
-        if self.inside_table().is_some_and(|inside| inside.grid.columns == 1) {
+        if self.inside_table().is_some_and(|inside| inside.doomed_columns().len() == inside.grid.columns) {
             return self.delete_table();
         }
-        self.change_table(|table, inside| delete_column(table, inside.spot.column));
+        self.change_table(|table, inside| inside.doomed_columns().rev().for_each(|column| delete_column(table, column)));
     }
 
     pub fn delete_table(&mut self) {
@@ -251,8 +273,10 @@ impl Document {
 
     pub fn set_cell_color(&mut self, color: Option<&str>) {
         self.change_table(|table, inside| {
-            if let Some(cell) = cell_mut(table, &inside.spot) {
-                cell.set("backgroundColor", &color.map_or(Json::Null, Json::from));
+            for spot in &inside.spots {
+                if let Some(cell) = cell_mut(table, spot) {
+                    cell.set("backgroundColor", &color.map_or(Json::Null, Json::from));
+                }
             }
         });
     }
@@ -283,7 +307,7 @@ impl Document {
         Some(joined(&inside.table, &[spot.row, spot.index]))
     }
 
-    fn enter_cell(&mut self, cell: &[usize]) {
+    pub(crate) fn enter_cell(&mut self, cell: &[usize]) {
         let end = self.end_of(cell);
         self.place(end.path, end.offset);
     }

@@ -134,13 +134,7 @@ pub(crate) fn restyled(node: &mut Node, style: &BlockStyle) {
 
 impl Document {
     pub(crate) fn covered_ranges(&self) -> Vec<(Path, Range<usize>)> {
-        let (start, end) = self.selection.ordered();
-        let range = |(path, node): (Path, &Arc<Node>)| {
-            let from = if path == start.path { start.offset } else { 0 };
-            let to = if path == end.path { end.offset } else { node.inline()?.len() };
-            Some((path, from..to))
-        };
-        tree::leaves(&self.blocks, &start.path, &end.path).filter_map(range).collect()
+        self.covered_leaves().into_iter().filter(|(_, node, _)| node.inline().is_some()).map(|(path, _, range)| (path, range)).collect()
     }
 
     pub(crate) fn restyle(&mut self, change: impl Fn(&Marks) -> Marks) {

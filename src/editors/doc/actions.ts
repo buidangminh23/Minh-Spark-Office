@@ -89,7 +89,7 @@ export const editLink = async (ctx: DocCtx) => {
   else if (!/^(https?:|mailto:|tel:|#)/i.test(url)) url = `https://${url}`;
   const text = String(res.text ?? '').trim();
   if (text && text !== selected) editor.chain().focus().insertContentAt({ from, to }, { type: 'text', text, marks: [{ type: 'link', attrs: { href: url } }] }).run();
-  else if (from === to) editor.chain().focus().insertContent({ type: 'text', text: url, marks: [{ type: 'link', attrs: { href: url } }] }).run();
+  else if (from === to && !current) editor.chain().focus().insertContent({ type: 'text', text: url, marks: [{ type: 'link', attrs: { href: url } }] }).run();
   else editor.chain().focus().extendMarkRange('link').setLink({ href: url }).run();
 };
 

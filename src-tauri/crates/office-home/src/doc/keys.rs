@@ -143,6 +143,12 @@ impl App {
     }
 
     pub(super) fn type_in_doc(&self, text: &str) {
-        self.change_doc(|document| document.type_text(text));
+        self.change_doc(|document| {
+            if text.contains(['\n', '\r']) {
+                document.paste_text(text);
+            } else {
+                document.type_text(text);
+            }
+        });
     }
 }

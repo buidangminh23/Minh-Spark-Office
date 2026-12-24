@@ -239,6 +239,7 @@ component Stage inherits Rectangle {
         changed width => { Slides.resized(self.width, self.height); }
         changed height => { Slides.resized(self.width, self.height); }
         init => { Slides.resized(self.width, self.height); }
+        Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Slides.picture; image-fit: fill; }
         typist := Typist {
             x: clamp(Slides.caret.x, 0px, area.width - 1px);
             y: clamp(Slides.caret.y, 0px, area.height - 1px);
@@ -250,7 +251,6 @@ component Stage inherits Rectangle {
             }
             typed(text) => { Slides.typed(text); }
         }
-        Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Slides.picture; image-fit: fill; }
         TouchArea {
             mouse-cursor: Slides.cursor == SlideCursor.move ? MouseCursor.move : Slides.cursor == SlideCursor.text ? MouseCursor.text : Slides.cursor == SlideCursor.turn ? MouseCursor.grab : Slides.cursor == SlideCursor.falling ? MouseCursor.nwse-resize : Slides.cursor == SlideCursor.rising ? MouseCursor.nesw-resize : Slides.cursor == SlideCursor.tall ? MouseCursor.ns-resize : Slides.cursor == SlideCursor.wide ? MouseCursor.ew-resize : MouseCursor.default;
             changed mouse-x => { if (!self.pressed) { Slides.hover(self.mouse-x, self.mouse-y); } }

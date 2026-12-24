@@ -10,7 +10,7 @@ const DOUBLE: u32 = 2;
 const TRIPLE: u32 = 3;
 const TRIPLE_WITHIN: Duration = Duration::from_millis(400);
 const SCROLL_EVERY: Duration = Duration::from_millis(40);
-const LINK_STARTS: [&str; 3] = ["http://", "https://", "mailto:"];
+const LINK_STARTS: [&str; 4] = ["http://", "https://", "mailto:", "tel:"];
 
 fn is_link(address: &str) -> bool {
     let address = address.to_lowercase();

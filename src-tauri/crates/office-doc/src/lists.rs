@@ -137,8 +137,7 @@ impl Document {
     }
 
     pub(crate) fn covered(&self) -> Vec<Path> {
-        let (start, end) = self.selection.ordered();
-        tree::leaves(&self.blocks, &start.path, &end.path).filter(|(_, node)| node.kind.is_text()).map(|leaf| leaf.0).collect()
+        self.covered_leaves().into_iter().filter(|(_, node, _)| node.kind.is_text()).map(|leaf| leaf.0).collect()
     }
 
     fn item_of(&self, path: &[usize]) -> Option<Path> {
@@ -246,9 +245,13 @@ impl Document {
 
     pub fn toggle_quote(&mut self) {
         self.transact(StepKind::Other, |document| {
-            for group in document.groups() {
-                let quoted = kind_at(&document.blocks, &group.holder) == Some(Kind::Quote);
-                document.on_group(&group, if quoted { unquote } else { quote });
+            let groups = document.groups();
+            let quoted = |group: &Group| kind_at(&document.blocks, &group.holder) == Some(Kind::Quote);
+            let (inside, outside): (Vec<Group>, Vec<Group>) = groups.into_iter().partition(quoted);
+            if outside.is_empty() {
+                inside.iter().for_each(|group| document.on_group(group, unquote));
+            } else {
+                outside.iter().for_each(|group| document.on_group(group, quote));
             }
         });
     }

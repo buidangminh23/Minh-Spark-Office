@@ -7,7 +7,9 @@ publish = false
 [dependencies]
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+html5ever = "0.39"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+markup5ever_rcdom = "0.39"
 office-paint = { path = "../office-paint" }
 parley = "0.12"
 serde = "1"

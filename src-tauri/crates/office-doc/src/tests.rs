@@ -46,11 +46,11 @@ pub fn place(document: &mut Document, path: &[usize], offset: usize) {
     document.select(Selection::caret(Position::new(path.to_vec(), offset)));
 }
 
-fn select(document: &mut Document, from: (&[usize], usize), to: (&[usize], usize)) {
+pub fn select(document: &mut Document, from: (&[usize], usize), to: (&[usize], usize)) {
     document.select(Selection { anchor: Position::new(from.0.to_vec(), from.1), head: Position::new(to.0.to_vec(), to.1) });
 }
 
-fn outline(node: &Node) -> String {
+pub fn outline(node: &Node) -> String {
     let inner = node.children().iter().map(|child| outline(child)).collect::<Vec<_>>().join(" ");
     match node.inline() {
         Some(inline) => format!("{}:{}", node.kind.name(), inline.text),
@@ -434,4 +434,56 @@ fn page_settings_are_undoable() {
     document.set_page("orientation", &"landscape".into());
     assert_eq!(document.page().text("orientation").as_deref(), Some("landscape"));
     undone(&mut document, &before);
+}
+
+#[test]
+fn a_caret_in_a_link_picks_the_whole_link() {
+    let mut document = paragraphs(&["xem trang này"]);
+    select(&mut document, (&[0], 4), (&[0], 9));
+    document.set_link("https://a.vn");
+    place(&mut document, &[0], 6);
+    document.pick_link();
+    assert_eq!((document.selection().anchor.offset, document.selection().head.offset), (4, 9));
+    place(&mut document, &[0], 6);
+    document.remove_link();
+    assert!(document.blocks()[0].inline().unwrap().runs.iter().all(|run| !run.marks.has(MarkKind::Link)));
+}
+
+#[test]
+fn half_steps_of_indent_are_kept() {
+    let mut document = doc(json!([{"type": "paragraph", "attrs": {"indent": 1.5}, "content": [{"type": "text", "text": "a"}]}]));
+    place(&mut document, &[0], 0);
+    document.indent(true);
+    assert_eq!(document.blocks()[0].number("indent"), Some(2.5));
+}
+
+#[test]
+fn quoting_over_an_edge_keeps_one_level() {
+    let mut document = paragraphs(&["a", "b", "c"]);
+    place(&mut document, &[0], 0);
+    document.toggle_quote();
+    select(&mut document, (&[0, 0], 0), (&[1], 1));
+    document.toggle_quote();
+    let quoted = shape(&document);
+    assert!(!quoted.contains("blockquote[blockquote") && quoted.contains("paragraph:c"));
+    assert!(quoted.matches("blockquote").count() > 0 && !quoted.starts_with("paragraph:a"));
+}
+
+#[test]
+fn find_keeps_its_place_after_letters_that_change_length() {
+    let document = paragraphs(&["\u{130}\u{130} abc"]);
+    let found = document.find(&Query { text: "abc".into(), ..Query::default() });
+    assert_eq!((found[0].anchor.offset, found[0].head.offset), (5, 8));
+}
+
+#[test]
+fn typing_after_a_pause_is_its_own_step() {
+    let mut document = paragraphs(&[""]);
+    place(&mut document, &[0], 0);
+    document.type_text("a");
+    document.type_text("b");
+    std::thread::sleep(std::time::Duration::from_millis(600));
+    document.type_text("c");
+    document.undo();
+    assert_eq!(shape(&document), "paragraph:ab");
 }

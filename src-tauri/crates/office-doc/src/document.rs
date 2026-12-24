@@ -11,8 +11,10 @@ use serde_json::value::RawValue;
 use serde_json::Value as Json;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const UNDO_STEPS: usize = 100;
+const ONE_STEP_WITHIN: Duration = Duration::from_millis(500);
 const RETYPED_BY_KEYBOARD: usize = 8;
 const NEVER_SAVED: u64 = u64::MAX;
 
@@ -54,6 +56,7 @@ struct Step {
     retyped: usize,
     before: Selection,
     after: Selection,
+    at: Instant,
 }
 
 pub enum Opened {
@@ -234,10 +237,11 @@ impl Document {
         let after = self.selection.clone();
         if let Some(last) = self.undo.last_mut().filter(|last| continues(last, kind, &before, &changes)) {
             last.after = after;
+            last.at = Instant::now();
             last.retyped = if last.kind == kind { 0 } else { last.retyped + 1 };
             return;
         }
-        self.undo.push(Step { changes, kind, retyped: 0, before, after });
+        self.undo.push(Step { changes, kind, retyped: 0, before, after, at: Instant::now() });
         if self.undo.len() > UNDO_STEPS {
             self.undo.remove(0);
         }
@@ -354,5 +358,5 @@ fn continues(last: &Step, kind: StepKind, before: &Selection, changes: &[Change]
     let [Change::Blocks { at, len: 1, with }] = changes else { return false };
     let Some(Change::Blocks { at: known, len: 1, .. }) = last.changes.last() else { return false };
     let retypes = last.kind == StepKind::Typing && kind == StepKind::Deleting && last.retyped < RETYPED_BY_KEYBOARD;
-    kind != StepKind::Other && (kind == last.kind || retypes) && at == known && with.len() == 1 && before.is_empty() && last.after == *before
+    kind != StepKind::Other && last.at.elapsed() < ONE_STEP_WITHIN && (kind == last.kind || retypes) && at == known && with.len() == 1 && before.is_empty() && last.after == *before
 }

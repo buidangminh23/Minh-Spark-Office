@@ -1,3 +1,4 @@
+use crate::Path;
 use crate::document::{Document, Selection};
 use crate::flow::QUOTE_BAR;
 use crate::inline::Picture;
@@ -51,6 +52,7 @@ struct Ink<'a, 'b> {
     surface: &'a mut Surface<'b>,
     pictures: &'a mut Pictures,
     selection: &'a Selection,
+    cells: Option<Vec<Path>>,
     marks: &'a [Selection],
     current: Option<&'a Selection>,
 }
@@ -119,7 +121,7 @@ impl View {
     fn paint_units(&mut self, painter: &mut Painter, places: Range<usize>) {
         let mut pictures = std::mem::take(&mut self.pictures);
         let current = self.current_mark.and_then(|index| self.marks.get(index));
-        let mut ink = Ink { fonts: painter.fonts, surface: painter.surface, pictures: &mut pictures, selection: painter.document.selection(), marks: &self.marks, current };
+        let mut ink = Ink { fonts: painter.fonts, surface: painter.surface, pictures: &mut pictures, selection: painter.document.selection(), cells: painter.document.picked_cells().map(|picked| picked.paths()), marks: &self.marks, current };
         let shown: Vec<Shown> = self.places[places].iter().filter_map(|place| self.shown(place)).collect();
         for shown in &shown {
             ink.background(shown);
@@ -283,6 +285,9 @@ impl Ink<'_, '_> {
     }
 
     fn selected(&self, path: &[usize]) -> Option<Range<usize>> {
+        if let Some(cells) = &self.cells {
+            return cells.iter().any(|cell| path.starts_with(cell)).then_some(0..usize::MAX);
+        }
         let (start, end) = self.selection.ordered();
         range_in(path, start, end)
     }

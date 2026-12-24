@@ -43,7 +43,7 @@ impl App {
 
     fn keep_clip(&self, clip: Option<Clip>) -> bool {
         let Some(clip) = clip else { return false };
-        if !self.desk.board.borrow_mut().put(clip.text(), self.threaded) {
+        if !self.desk.board.borrow_mut().put_styled(clip.text(), clip.html(), self.threaded) {
             self.fail("Không ghi được vào bộ nhớ tạm.");
             return false;
         }
@@ -55,10 +55,24 @@ impl App {
     fn paste_in_doc(&self, styled: bool) {
         let text = self.text_on_board();
         let copied = self.doc_screen.copied.borrow();
-        match (&*copied, text) {
-            (Some(copied), text) if styled && copied.mark == text => self.change_doc(|document| document.paste(&copied.clip)),
-            (_, Some(text)) => self.change_doc(|document| document.paste_text(&text)),
-            _ => {}
+        if let Some(copied) = copied.as_ref().filter(|copied| styled && copied.mark == text) {
+            return self.change_doc(|document| document.paste(&copied.clip));
         }
+        if styled && self.paste_page() {
+            return;
+        }
+        if let Some(text) = text {
+            self.change_doc(|document| document.paste_text(&text));
+        }
+    }
+
+    fn paste_page(&self) -> bool {
+        let html = self.desk.board.borrow_mut().take_html(self.threaded);
+        let Some((clip, skipped)) = html.as_deref().and_then(Clip::from_html) else { return false };
+        self.change_doc(|document| document.paste(&clip));
+        if skipped > 0 {
+            self.tell(&self.text.fill("Đã dán, bỏ qua {0} ảnh không đọc được.", &[&skipped.to_string()]));
+        }
+        true
     }
 }

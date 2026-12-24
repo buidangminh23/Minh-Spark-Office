@@ -5,7 +5,8 @@ use office_doc::Document;
 use slint::SharedString;
 use std::rc::Rc;
 
-const IMAGE_ENDINGS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+const IMAGE_ENDINGS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+const GIF: &str = "image/gif";
 const LANDSCAPE: &str = "landscape";
 const PORTRAIT: &str = "portrait";
 
@@ -21,7 +22,7 @@ impl App {
             Act::InsertTable => self.put_table(value),
             Act::PageBreak => self.change_doc(Document::insert_page_break),
             Act::Rule => self.change_doc(Document::insert_rule),
-            Act::InsertImage => self.pick_then("PNG, JPG, WebP, GIF", &IMAGE_ENDINGS, true, |app, files| {
+            Act::InsertImage => self.pick_then("PNG, JPG, WebP", &IMAGE_ENDINGS, true, |app, files| {
                 for (name, bytes) in files {
                     app.add_doc_picture(&name, &bytes);
                 }
@@ -33,6 +34,9 @@ impl App {
 
     pub(super) fn add_doc_picture(&self, name: &str, bytes: &[u8]) {
         let Some(kind) = crate::slide::image_type(bytes) else { return self.fail(&self.text.fill("\"{0}\" không phải tệp ảnh đọc được.", &[name])) };
+        if kind == GIF {
+            return self.fail(&self.text.fill("\"{0}\" là ảnh GIF. Docs chỉ nhận PNG, JPG và WebP.", &[name]));
+        }
         let source = office_slide::data_url(kind, bytes);
         self.change_doc(|document| document.insert_image(&source, name, None));
     }

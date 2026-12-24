@@ -40,17 +40,19 @@ fn base_letter(letter: char) -> char {
 }
 
 impl Query {
-    fn folded(&self, text: &str) -> Vec<(char, usize)> {
-        let mut letters = Vec::with_capacity(text.len());
+    fn folded(&self, text: &str) -> Vec<(char, Range<usize>)> {
+        let mut letters: Vec<(char, Range<usize>)> = Vec::with_capacity(text.len());
         for (at, letter) in text.char_indices() {
-            if !self.match_accents && is_combining_mark(letter) {
+            let end = at + letter.len_utf8();
+            if is_combining_mark(letter) && !self.match_accents {
+                letters.iter_mut().rev().take_while(|entry| entry.1.end == at).for_each(|entry| entry.1.end = end);
                 continue;
             }
             let letter = if self.match_accents { letter } else { base_letter(letter) };
             if self.match_case {
-                letters.push((letter, at));
+                letters.push((letter, at..end));
             } else {
-                letters.extend(letter.to_lowercase().map(|letter| (letter, at)));
+                letters.extend(letter.to_lowercase().filter(|letter| self.match_accents || !is_combining_mark(*letter)).map(|letter| (letter, at..end)));
             }
         }
         letters
@@ -63,8 +65,10 @@ impl Query {
         let mut at = 0;
         while !wanted.is_empty() && at + wanted.len() <= letters.len() {
             let next = at + wanted.len();
-            let range = letters[at].1..letters.get(next).map_or(text.len(), |letter| letter.1);
-            if letters[at..next].iter().map(|letter| letter.0).eq(wanted.iter().copied()) && self.fits(text, &range) {
+            let range = letters[at].1.start..letters[next - 1].1.end;
+            let whole = (at == 0 || letters[at - 1].1 != letters[at].1) && letters.get(next).is_none_or(|after| after.1 != letters[next - 1].1);
+            let marked = text[range.end..].starts_with(is_combining_mark);
+            if whole && !marked && letters[at..next].iter().map(|letter| letter.0).eq(wanted.iter().copied()) && self.fits(text, &range) {
                 found.push(range);
                 at = next;
             } else {

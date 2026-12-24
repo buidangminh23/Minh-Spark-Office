@@ -201,3 +201,21 @@ fn the_brush_carries_the_look_to_other_words() {
     assert!(bench.app.editor().get_tools().bold);
     assert!(!bench.app.editor().get_tools().painter);
 }
+
+#[test]
+fn what_other_programs_copy_keeps_its_format() {
+    let (bench, _) = writing();
+    let html = "<p>Một <b>đậm</b></p><table><tr><td>ô</td></tr></table><img src='https://a.vn/a.png'>";
+    assert!(bench.app.desk.board.borrow_mut().put_styled("Một đậm", html.to_owned(), false));
+    bench.app.act_on_doc(Act::Paste, "");
+    assert!(words(&bench).contains("Một đậm"));
+    assert!(bench.app.with_writing(|writing| writing.document.blocks().iter().any(|block| block.kind == office_doc::Kind::Table)).unwrap());
+}
+
+#[test]
+fn several_lines_typed_at_once_become_paragraphs() {
+    let (bench, _) = writing();
+    let before = bench.app.with_writing(|writing| writing.document.blocks().len()).unwrap();
+    bench.app.type_in_doc("a\nb\nc");
+    assert_eq!(bench.app.with_writing(|writing| writing.document.blocks().len()).unwrap(), before + 2);
+}

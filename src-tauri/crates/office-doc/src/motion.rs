@@ -126,8 +126,9 @@ impl View {
     }
 
     fn line_edge(&mut self, head: &Position, upstream: bool, fonts: &mut Fonts, end: bool) -> Position {
-        self.ensure(head.path[0]..head.path[0] + 1, fonts);
-        let spots = self.spots(self.places_of(head.path[0]));
+        let Some(slot) = head.path.first().copied() else { return head.clone() };
+        self.ensure(slot..slot + 1, fonts);
+        let spots = self.spots(self.places_of(slot));
         let Some(text) = spots.iter().find(|spot| spot.path == head.path).and_then(|spot| spot.unit.text()) else { return head.clone() };
         let Some(area) = text.caret(head.offset, upstream) else { return head.clone() };
         let index = text.line_at(area.y + area.height / 2.0);

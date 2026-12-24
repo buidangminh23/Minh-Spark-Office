@@ -4,6 +4,7 @@ use crate::format::suited;
 use crate::inline::{Inline, OBJECT};
 use crate::node::{Blocks, Body, Kind, Node};
 use crate::tree::{self, children_at, children_mut, node_at, Position};
+use std::ops::Range;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -18,7 +19,30 @@ pub struct Clip {
     text: String,
 }
 
+pub(crate) fn text_of(blocks: &[Arc<Node>], between: &str) -> String {
+    let line = |node: &Arc<Node>| node.inline().map_or_else(|| text_of(node.children(), between), |inline| words_of(&inline.text));
+    blocks.iter().map(line).collect::<Vec<_>>().join(between)
+}
+
 impl Clip {
+    pub fn from_html(html: &str) -> Option<(Self, usize)> {
+        let (blocks, skipped) = crate::html::read(html);
+        let text = text_of(&blocks, "\n");
+        let content = match &blocks[..] {
+            [] => return None,
+            [only] if only.kind == Kind::Paragraph && only.attrs.is_none() => Content::Inline(only.inline()?.clone()),
+            _ => Content::Blocks(blocks),
+        };
+        Some((Self { content, text }, skipped))
+    }
+
+    pub fn html(&self) -> String {
+        match &self.content {
+            Content::Inline(inline) => crate::html::write_inline(inline),
+            Content::Blocks(blocks) => crate::html::write(blocks),
+        }
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -38,14 +62,11 @@ fn words_of(text: &str) -> String {
 
 impl Document {
     pub fn selected_text(&self) -> String {
-        let (start, end) = self.selection.ordered();
-        let line = |(path, node): (tree::Path, &Arc<Node>)| {
-            let Some(inline) = node.inline() else { return String::new() };
-            let from = if path == start.path { start.offset } else { 0 };
-            let to = if path == end.path { end.offset } else { inline.len() };
-            words_of(&inline.text[from..to])
-        };
-        tree::leaves(&self.blocks, &start.path, &end.path).map(line).collect::<Vec<_>>().join("\n")
+        if let Some(text) = self.picked_text() {
+            return text;
+        }
+        let line = |(_, node, range): &(tree::Path, Arc<Node>, Range<usize>)| node.inline().map_or_else(String::new, |inline| words_of(&inline.text[range.clone()]));
+        self.covered_leaves().iter().map(line).collect::<Vec<_>>().join("\n")
     }
 
     pub fn copy(&self) -> Option<Clip> {
@@ -64,9 +85,8 @@ impl Document {
     fn selected_blocks(&self, start: &Position, end: &Position) -> Blocks {
         let depth = shared(&start.path, &end.path);
         let holder = &start.path[..depth];
-        let kind = node_at(&self.blocks, holder).map(|node| node.kind);
-        if matches!(kind, Some(Kind::Table | Kind::Row)) {
-            return self.covered_ranges().iter().filter_map(|(path, range)| Some(Node::text(Kind::Paragraph, node_at(&self.blocks, path)?.inline()?.slice(range.clone())))).collect();
+        if let Some(table) = self.picked_table() {
+            return vec![table];
         }
         let mut blocks: Blocks = children_at(&self.blocks, holder)[start.path[depth]..=end.path[depth]].to_vec();
         if let Some(last) = blocks.last_mut() {
@@ -89,6 +109,13 @@ impl Document {
 
     pub fn paste(&mut self, clip: &Clip) {
         self.transact(StepKind::Other, |document| {
+            if let Content::Blocks(blocks) = &clip.content {
+                if let [table] = &blocks[..] {
+                    if table.kind == Kind::Table && document.fill_cells(table) {
+                        return;
+                    }
+                }
+            }
             document.delete_selection();
             match &clip.content {
                 Content::Inline(inline) => document.insert_inline(inline.clone()),

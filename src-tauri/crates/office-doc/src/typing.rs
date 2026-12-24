@@ -59,6 +59,10 @@ impl Document {
         if self.selection.is_empty() {
             return false;
         }
+        if let Some(picked) = self.picked_cells() {
+            self.transact(StepKind::Deleting, |document| document.empty_cells(&picked));
+            return true;
+        }
         let (start, end) = self.selection.ordered();
         let (start, end) = (start.clone(), end.clone());
         self.transact(StepKind::Deleting, |document| {
@@ -255,12 +259,29 @@ impl Document {
     fn indent_by(&mut self, change: f64) {
         self.format_blocks(|node| {
             let indent = (node.number("indent").unwrap_or(0.0) + change).clamp(0.0, MOST_INDENT);
-            node.set("indent", &Json::from(indent as i64));
+            node.set("indent", &if indent.fract() == 0.0 { Json::from(indent as i64) } else { Json::from(indent) });
         });
     }
 
     pub fn remove_link(&mut self) {
+        let before = self.selection.clone();
+        self.pick_link();
         self.restyle(|marks| marks.without(MarkKind::Link));
+        self.select(before);
+    }
+
+    pub fn pick_link(&mut self) -> bool {
+        let head = self.selection.head.clone();
+        let Some(inline) = tree::node_at(&self.blocks, &head.path).and_then(|node| node.inline()).filter(|_| self.selection.is_empty()) else { return false };
+        let link = |run: &crate::inline::Run| run.marks.attr(MarkKind::Link, "href");
+        let runs: Vec<_> = inline.ranges().map(|(range, run)| (range, link(run))).collect();
+        let Some(at) = runs.iter().position(|(range, link)| link.is_some() && range.start <= head.offset && head.offset <= range.end) else { return false };
+        let same = |entry: &&(std::ops::Range<usize>, Option<String>)| entry.1 == runs[at].1;
+        let from = runs[..=at].iter().rev().take_while(same).last().map_or(head.offset, |entry| entry.0.start);
+        let to = runs[at..].iter().take_while(same).last().map_or(head.offset, |entry| entry.0.end);
+        let place = |offset| Position::new(head.path.clone(), offset);
+        self.select(crate::Selection { anchor: place(from), head: place(to) });
+        true
     }
 }
 

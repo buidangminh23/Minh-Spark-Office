@@ -1,3 +1,4 @@
+mod cells;
 mod clip;
 mod cut;
 mod document;
@@ -7,6 +8,7 @@ mod fields;
 mod find;
 mod flow;
 mod format;
+mod html;
 mod inline;
 mod lists;
 mod locate;

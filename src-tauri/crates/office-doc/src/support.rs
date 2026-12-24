@@ -45,7 +45,7 @@ pub enum Missing {
 
 pub type Found = BTreeSet<Missing>;
 
-const PICTURE_TYPES: [&str; 4] = ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/jpg;base64,", "data:image/webp;base64,"];
+pub(crate) const PICTURE_TYPES: [&str; 4] = ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/jpg;base64,", "data:image/webp;base64,"];
 
 pub fn unknown_node(name: &str) -> Missing {
     match name {
