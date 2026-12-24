@@ -8,7 +8,6 @@ use crate::view::{TextKey, View, HEADER_HEIGHT, HEADER_WIDTH};
 use office_paint::{Alignment, Color, Fonts, Rect, Span, Surface, TextBlock, TextOptions, TextStyle};
 use serde_json::Value as Json;
 use std::ops::RangeInclusive;
-use std::rc::Rc;
 use std::sync::Arc;
 
 const GRID: Color = Color::rgb(226, 229, 234);
@@ -34,7 +33,7 @@ struct Placed {
     row: u32,
     column: u32,
     rect: Rect,
-    look: Rc<Look>,
+    look: Arc<Look>,
     merged: bool,
 }
 
@@ -224,7 +223,7 @@ impl View {
         room
     }
 
-    fn block(&mut self, painter: &mut Painter, request: &Request) -> Rc<TextBlock> {
+    fn block(&mut self, painter: &mut Painter, request: &Request) -> Arc<TextBlock> {
         let scale = painter.surface.scale();
         let mut style = request.look.text.clone();
         if let Some(tint) = request.tint {
@@ -240,11 +239,11 @@ impl View {
         let fonts = &mut *painter.fonts;
         if let Some(rich) = request.rich {
             let spans = rich_spans(rich, &request.text, &style);
-            return Rc::new(fonts.layout(&request.text, &style, &spans, options, scale));
+            return Arc::new(fonts.layout(&request.text, &style, &spans, options, scale));
         }
         let key = TextKey {
             text: request.text.clone(),
-            style: Rc::as_ptr(&request.look) as usize,
+            style: Arc::as_ptr(&request.look) as usize,
             width: request.width.map_or(0, f32::to_bits),
             scale: scale.to_bits(),
             tint: request.tint.map_or(0, |tint| tint as u8 + 1),
@@ -365,7 +364,7 @@ impl View {
 }
 
 struct DrawnText {
-    block: Rc<TextBlock>,
+    block: Arc<TextBlock>,
     x: f32,
     y: f32,
     clip: Rect,
@@ -375,7 +374,7 @@ struct DrawnText {
 #[derive(Clone)]
 struct Request<'a> {
     text: Arc<str>,
-    look: Rc<Look>,
+    look: Arc<Look>,
     width: Option<f32>,
     align: Horizontal,
     tint: Option<Tint>,

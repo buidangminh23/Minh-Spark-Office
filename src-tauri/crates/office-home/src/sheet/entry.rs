@@ -5,12 +5,12 @@ use std::ops::Range;
 const BEFORE_REFERENCE: &[char] = &['=', '+', '-', '*', '/', '^', '&', '(', ',', ';', '<', '>', ':'];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Mode {
+pub(crate) enum Mode {
     Replace,
     Edit,
 }
 
-pub(super) struct Typing {
+pub(crate) struct Typing {
     pub sheet: SheetId,
     pub area: Area,
     pub mode: Mode,
@@ -44,12 +44,12 @@ fn spread(text: &str, from: Area, row: u32, column: u32) -> String {
 }
 
 impl App {
-    pub(super) fn is_typing(&self) -> bool {
-        self.desk.typing.borrow().is_some()
+    pub(crate) fn is_typing(&self) -> bool {
+        self.grid.typing.borrow().is_some()
     }
 
     pub(super) fn typing_mode(&self) -> Option<Mode> {
-        self.desk.typing.borrow().as_ref().map(|typing| typing.mode)
+        self.grid.typing.borrow().as_ref().map(|typing| typing.mode)
     }
 
     pub(super) fn start_entry(&self, mode: Mode) {
@@ -68,7 +68,7 @@ impl App {
             self.put_caret(before.len());
         }
         self.with_book(|book| book.view.reveal(area.top, area.left));
-        self.desk.typing.replace(Some(Typing { sheet, area, mode, before, pointed: None }));
+        self.grid.typing.replace(Some(Typing { sheet, area, mode, before, pointed: None }));
         self.show_place();
     }
 
@@ -76,7 +76,7 @@ impl App {
         if !self.is_typing() {
             self.start_entry(Mode::Replace);
         }
-        if let Some(typing) = self.desk.typing.borrow_mut().as_mut() {
+        if let Some(typing) = self.grid.typing.borrow_mut().as_mut() {
             typing.pointed = None;
         }
     }
@@ -102,8 +102,8 @@ impl App {
         }
     }
 
-    pub(super) fn commit_entry(&self) {
-        let Some(typing) = self.desk.typing.take() else { return };
+    pub(crate) fn commit_entry(&self) {
+        let Some(typing) = self.grid.typing.take() else { return };
         let text = self.sheets().get_entry();
         self.leave_entry(&typing);
         if text != typing.before {
@@ -115,7 +115,7 @@ impl App {
     }
 
     pub(super) fn commit_everywhere(&self) {
-        let Some(typing) = self.desk.typing.take() else { return };
+        let Some(typing) = self.grid.typing.take() else { return };
         let text = self.sheets().get_entry().to_string();
         self.leave_entry(&typing);
         self.edit(|document, sheet, picked| {
@@ -136,12 +136,12 @@ impl App {
         if let Some(Err(error)) = shown {
             eprintln!("sheet: {error}");
         }
-        let sheets = self.sheets();
-        sheets.set_focus_turn(sheets.get_focus_turn().wrapping_add(1));
+        let editor = self.editor();
+        editor.set_focus_turn(editor.get_focus_turn().wrapping_add(1));
     }
 
     pub(super) fn cancel_entry(&self) {
-        let Some(typing) = self.desk.typing.take() else { return };
+        let Some(typing) = self.grid.typing.take() else { return };
         self.leave_entry(&typing);
         self.show_book();
     }
@@ -157,7 +157,7 @@ impl App {
     }
 
     pub(super) fn can_point(&self, caret: usize) -> bool {
-        let typing = self.desk.typing.borrow();
+        let typing = self.grid.typing.borrow();
         let Some(typing) = typing.as_ref() else { return false };
         typing.pointed.is_some() || takes_reference(&self.sheets().get_entry(), caret)
     }
@@ -167,7 +167,7 @@ impl App {
         let Some((sheet, name)) = named else { return };
         let mut text = self.sheets().get_entry().to_string();
         let end = {
-            let mut typing = self.desk.typing.borrow_mut();
+            let mut typing = self.grid.typing.borrow_mut();
             let Some(typing) = typing.as_mut() else { return };
             let place = typing.pointed.clone().unwrap_or(caret..caret);
             let label = if typing.sheet == sheet { area.label() } else { format!("{name}!{}", area.label()) };

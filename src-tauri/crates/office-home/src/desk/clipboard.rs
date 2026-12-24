@@ -1,5 +1,5 @@
 #[derive(Default)]
-pub(super) struct Board {
+pub(crate) struct Board {
     system: Option<arboard::Clipboard>,
     own: String,
 }

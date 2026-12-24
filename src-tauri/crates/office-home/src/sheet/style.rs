@@ -261,7 +261,7 @@ impl App {
             Act::Left => self.set_style("ht", &json!(1)),
             Act::Center => self.set_style("ht", &json!(2)),
             Act::Right => self.set_style("ht", &json!(3)),
-            Act::Wrap => self.set_style("tb", &if self.sheets().get_tools().wrap { Json::Null } else { json!(WRAPPED) }),
+            Act::Wrap => self.set_style("tb", &if self.editor().get_tools().wrap { Json::Null } else { json!(WRAPPED) }),
             Act::Merge => self.merge(),
             Act::MergeAcross => drop(self.edit(|document, sheet, picked| merge_lanes(document, sheet, picked.area, Axis::Rows))),
             Act::MergeDown => drop(self.edit(|document, sheet, picked| merge_lanes(document, sheet, picked.area, Axis::Columns))),

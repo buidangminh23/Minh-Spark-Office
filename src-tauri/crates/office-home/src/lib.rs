@@ -1,8 +1,10 @@
 mod actions;
 mod app;
+mod desk;
 mod drafts;
 mod library;
 mod messages;
+mod pdf;
 mod prefs;
 mod sheet;
 pub mod remote;
@@ -12,7 +14,7 @@ mod text;
 
 pub use app::{App, Launch};
 pub use prefs::Preferences;
-pub use sheet::Recovery;
+pub use desk::Recovery;
 
 use office_core::Core;
 use slint::ComponentHandle;
@@ -42,7 +44,7 @@ fn build(options: Options, threaded: bool) -> Result<Rc<App>, slint::PlatformErr
     }
     home.global::<Shell>().set_version(options.version.into());
     let app = App::new(home, options.core, &options.preferences, options.launch, threaded);
-    app.keep_sheets(options.preferences.auto_save, options.auto_save_changed, options.recovery);
+    app.keep_documents(options.preferences.auto_save, options.auto_save_changed, options.recovery);
     actions::connect(&app);
     Ok(app)
 }

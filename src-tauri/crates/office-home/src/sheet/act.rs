@@ -1,12 +1,12 @@
 use super::cells::within_used;
 use super::entry::Mode;
 use super::keys::Press;
-use super::save::Goal;
 use super::Book;
 use crate::app::App;
+use crate::desk::{wire, EDIT_FAILED};
 use crate::{Act, Dialog, Sheets};
 use office_sheet::{Area, Axis, Document, Focus, Paste, SheetError, SheetId};
-use slint::ComponentHandle;
+use slint::ModelRc;
 use std::rc::Rc;
 
 const ZOOM_STEP: f32 = 0.1;
@@ -32,7 +32,7 @@ impl Book {
         Ok(())
     }
 
-    pub(super) fn swap(&mut self, document: Document) -> Result<(), SheetError> {
+    pub(crate) fn swap(&mut self, document: Document) -> Result<(), SheetError> {
         let focus = Focus { sheet: self.view.sheet.clone(), area: self.view.picked.area };
         self.document = document;
         self.view.outlined = None;
@@ -41,32 +41,18 @@ impl Book {
 }
 
 impl App {
-    pub(super) fn act(&self, act: Act, value: &str) {
-        if self.shell().get_dialog() == Dialog::Opening {
-            return;
-        }
+    pub(crate) fn act_on_sheet(&self, act: Act, value: &str) -> bool {
         let points = matches!(act, Act::PickSheet) && self.can_point(self.sheets().get_entry().len());
         if !points && (act != Act::Total || !self.is_typing()) {
             self.commit_entry();
         }
-        let done = self.file_act(act, value) || self.clipboard_act(act) || self.font_act(act, value) || self.layout_act(act, value) || self.cell_act(act, value) || self.sheet_act(act, value) || self.view_act(act, value);
-        debug_assert!(done || act == Act::None, "no handler for {act:?}");
+        self.file_act(act) || self.clipboard_act(act) || self.font_act(act, value) || self.layout_act(act, value) || self.cell_act(act, value) || self.sheet_act(act, value) || self.view_act(act, value)
     }
 
-    fn file_act(&self, act: Act, value: &str) -> bool {
+    fn file_act(&self, act: Act) -> bool {
         match act {
-            Act::Full => self.offer_web(value),
-            Act::Blank => self.request(vec![super::NEW_REQUEST.to_owned()]),
-            Act::Home => self.show_home(),
-            Act::PickTab => self.pick_document(value),
-            Act::Close => {
-                let id = if value.is_empty() { self.desk.current.borrow().clone() } else { value.to_owned() };
-                self.reach(Goal::Drop(id));
-            }
-            Act::Save => self.save_now(),
             Act::Undo => self.step_back(Document::undo),
             Act::Redo => self.step_back(Document::redo),
-            Act::AutoSave => self.toggle_auto_save(),
             Act::ExportCsv => self.export_csv(),
             _ => return false,
         }
@@ -88,8 +74,8 @@ impl App {
             Act::PasteValues => self.paste(Paste::Values),
             Act::PasteFormats => self.paste(Paste::Formats),
             Act::Painter => {
-                let brush = if self.desk.brush.take().is_some() { None } else { self.with_book(|book| book.document.copy(&book.view.sheet, book.view.picked.area, false).ok()).flatten() };
-                self.desk.brush.replace(brush);
+                let brush = if self.grid.brush.take().is_some() { None } else { self.with_book(|book| book.document.copy(&book.view.sheet, book.view.picked.area, false).ok()).flatten() };
+                self.grid.brush.replace(brush);
                 self.show_place();
             }
             _ => return false,
@@ -101,26 +87,26 @@ impl App {
         let clip = self.with_book(|book| {
             let clip = book.document.copy(&book.view.sheet, book.view.picked.area, cut)?;
             book.view.outlined = Some((clip.sheet.clone(), clip.area));
-            Ok::<_, SheetError>((book.meta.id.clone(), clip))
+            Ok::<_, SheetError>(clip)
         });
-        let Some(Ok((id, clip))) = clip else { return self.fail(super::EDIT_FAILED) };
+        let Some(Ok(clip)) = clip else { return self.fail(EDIT_FAILED) };
         if !self.desk.board.borrow_mut().put(&clip.text, self.threaded) {
             self.fail("Chưa chép được vào bộ nhớ tạm của máy. Hãy thử lại.");
         }
-        self.desk.clip.replace(Some((id, clip)));
+        self.grid.clip.replace(Some((self.desk.current.borrow().clone(), clip)));
         self.show_place();
     }
 
     fn paste(&self, mode: Paste) {
         let text = self.desk.board.borrow_mut().take(self.threaded);
-        let own = self.desk.clip.borrow_mut().take_if(|(id, clip)| *id == *self.desk.current.borrow() && text.as_ref().is_none_or(|text| *text == clip.text.replace("\r\n", "\n")));
+        let own = self.grid.clip.borrow_mut().take_if(|(id, clip)| *id == *self.desk.current.borrow() && text.as_ref().is_none_or(|text| *text == clip.text.replace("\r\n", "\n")));
         let pasted = match (own, text) {
             (Some((id, clip)), _) => {
                 let pasted = self.edit(|document, sheet, picked| document.paste(&clip, sheet, picked.area, mode));
                 if clip.cut {
                     self.with_book(|book| book.view.outlined = None);
                 } else {
-                    self.desk.clip.replace(Some((id, clip)));
+                    self.grid.clip.replace(Some((id, clip)));
                 }
                 pasted
             }
@@ -261,14 +247,14 @@ impl App {
 
     fn view_act(&self, act: Act, value: &str) -> bool {
         let sheets = self.sheets();
+        let editor = self.editor();
         match act {
             Act::Freeze | Act::Unfreeze => self.freeze(value),
             Act::Gridlines => {
                 self.edit(|document, sheet, _| document.show_gridlines(sheet, !document.sheet(sheet)?.gridlines));
             }
-            Act::FormulaBar => sheets.set_formula_bar(!sheets.get_formula_bar()),
-            Act::StatusBar => sheets.set_status_bar(!sheets.get_status_bar()),
-            Act::FullScreen => self.home.window().set_fullscreen(!self.home.window().is_fullscreen()),
+            Act::FormulaBar => editor.set_formula_bar(!editor.get_formula_bar()),
+            Act::StatusBar => editor.set_status_bar(!editor.get_status_bar()),
             Act::ZoomIn => self.zoom_by(ZOOM_STEP),
             Act::ZoomOut => self.zoom_by(-ZOOM_STEP),
             Act::ZoomReset => self.set_zoom(1.0),
@@ -310,15 +296,6 @@ impl App {
     }
 }
 
-fn wire<A: 'static>(app: &Rc<App>, action: impl Fn(&App, A) + 'static) -> impl Fn(A) + 'static {
-    let weak = Rc::downgrade(app);
-    move |given| {
-        if let Some(app) = weak.upgrade() {
-            action(&app, given);
-        }
-    }
-}
-
 fn connect_entry(app: &Rc<App>, sheets: &Sheets) {
     let run = wire(app, |app, ()| app.commit_entry());
     sheets.on_commit_entry(move || run(()));
@@ -329,7 +306,6 @@ fn connect_entry(app: &Rc<App>, sheets: &Sheets) {
     let run = wire(app, |app, ()| app.entry_edited());
     sheets.on_edited(move || run(()));
     sheets.on_go_to(wire(app, |app, address: slint::SharedString| app.go_to(&address)));
-    sheets.on_rename(wire(app, |app, name: slint::SharedString| app.rename_document(&name)));
     let weak = Rc::downgrade(app);
     sheets.on_key(move |text, control, shift, alt, caret| weak.upgrade().is_some_and(|app| app.shell().get_dialog() == Dialog::Opening || app.key(&text, Press { control, shift, alt, caret: usize::try_from(caret).unwrap_or_default() })));
 }
@@ -349,17 +325,9 @@ fn connect_grid(app: &Rc<App>, sheets: &Sheets) {
 
 pub(crate) fn connect(app: &Rc<App>) {
     let sheets = app.sheets();
-    app.attach_models();
-    let run = wire(app, |app, (act, value): (Act, slint::SharedString)| app.act(act, &value));
-    sheets.on_act(move |act, value| run((act, value)));
-    let run = wire(app, |app, (popup, x, y)| app.show_popup(popup, x, y));
-    sheets.on_show_popup(move |popup, x, y| run((popup, x, y)));
-    sheets.on_show_ribbon(wire(app, App::show_ribbon));
+    sheets.set_tabs(ModelRc::from(app.grid.tabs.clone()));
     sheets.on_find_next(wire(app, App::find_next));
     sheets.on_replace(wire(app, App::replace));
-    sheets.on_answer(wire(app, App::answer));
-    let run = wire(app, |app, ()| app.cancel_ask());
-    sheets.on_cancel_ask(move || run(()));
     connect_entry(app, &sheets);
     connect_grid(app, &sheets);
 }

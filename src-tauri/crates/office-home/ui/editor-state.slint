@@ -1,0 +1,180 @@
+import { Words } from "state.slint";
+export enum Act {
+    none, full, blank, home, close, pick-tab, save, undo, redo, auto-save, export-csv,
+    paste, paste-values, paste-formats, cut, copy, painter,
+    font, size, bigger, smaller, bold, italic, underline, strike, border, fill, ink,
+    top, middle, bottom, left, center, right, wrap, merge, merge-across, merge-down, unmerge,
+    number, more-decimals, fewer-decimals, style, table,
+    rows-above, rows-below, columns-left, columns-right, delete-rows, delete-columns,
+    row-height, column-width, auto-fit, hide-rows, show-rows, hide-columns, show-columns,
+    pick-sheet, add-sheet, duplicate-sheet, delete-sheet, rename-sheet, hide-sheet, show-sheet, sheet-left, sheet-right, tab-color,
+    total, fill-down, fill-right, series, sort-up, sort-down, find,
+    clear-all, clear-content, clear-formats, freeze, unfreeze,
+    gridlines, formula-bar, status-bar, full-screen, zoom-in, zoom-out, zoom-reset, zoom-to,
+    export-file, import-file, properties, first-page, previous-page, next-page, last-page, go-to-page, fit-width, turn-left, turn-right, thumbs, copy-text,
+    blank-page, image-page, merge-files, number-pages, rotate-pages, delete-pages, extract-pages, split, crop, compress, export-text,
+}
+
+export enum Kind { doc, sheet, slide, pdf }
+
+export enum Popup {
+    none, paste, font, size, borders, fill, ink, merge, number, style, table, insert, delete, cells, total, filling, clear, freeze,
+    sheets, tab-color, on-cell, on-row, on-column, on-tab, zoom,
+}
+
+export enum ItemKind { large, small, compact, choice, sum }
+export enum SaveState { saved, saving, unsaved }
+export enum Ask { none, leave, recover, web, form }
+
+export struct RibbonItem {
+    kind: ItemKind,
+    label: string,
+    hint: string,
+    icon: image,
+    tint: color,
+    act: Act,
+    value: string,
+    popup: Popup,
+    width: length,
+}
+
+export struct RibbonGroup {
+    title: string,
+    large: [RibbonItem],
+    upper: [RibbonItem],
+    lower: [RibbonItem],
+    after: [RibbonItem],
+}
+
+export struct PopupRow {
+    label: string,
+    act: Act,
+    value: string,
+    title: bool,
+    line: bool,
+    on: bool,
+    back: color,
+    ink: color,
+    strong: bool,
+}
+
+export struct Swatch {
+    value: string,
+    color: color,
+}
+
+export struct DocumentTab {
+    id: string,
+    name: string,
+    active: bool,
+    kind: Kind,
+}
+
+export struct HeaderButton {
+    label: string,
+    icon: image,
+    act: Act,
+    value: string,
+    filled: bool,
+}
+
+export struct FormField {
+    label: string,
+    value: string,
+    choices: [string],
+    picked: int,
+}
+
+export struct SheetTab {
+    id: string,
+    name: string,
+    active: bool,
+    color: color,
+}
+
+export struct Tools {
+    bold: bool,
+    italic: bool,
+    underline: bool,
+    strike: bool,
+    wrap: bool,
+    merged: bool,
+    painter: bool,
+    top: bool,
+    middle: bool,
+    bottom: bool,
+    left: bool,
+    center: bool,
+    right: bool,
+    gridlines: bool,
+    frozen: bool,
+    fitted: bool,
+    actual: bool,
+    thumbs: bool,
+    font: string,
+    size: string,
+    number: string,
+}
+
+export global Editor {
+    in property <Kind> kind;
+    in property <bool> open;
+    in property <[DocumentTab]> documents;
+    in-out property <string> title;
+    in property <SaveState> state;
+    in property <bool> auto-save;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+
+    in property <[HeaderButton]> buttons;
+    in property <[string]> ribbons;
+    in-out property <int> ribbon: 1;
+    in property <[RibbonGroup]> groups;
+    in property <Tools> tools;
+
+    in-out property <Popup> popup: none;
+    in-out property <length> popup-x;
+    in-out property <length> popup-y;
+    in property <[PopupRow]> rows;
+    in property <[Swatch]> swatches;
+    in property <Act> swatch-act;
+    in property <string> popup-title;
+
+    in-out property <int> focus-turn;
+    in property <int> zoom: 100;
+    in-out property <bool> formula-bar: true;
+    in-out property <bool> status-bar: true;
+    in property <string> busy;
+    in-out property <string> tip;
+    in-out property <length> tip-x;
+    in-out property <length> tip-y;
+
+    in property <Ask> ask: none;
+    in property <string> ask-title;
+    in property <string> ask-text;
+    in property <string> ask-agree;
+    in property <[FormField]> fields;
+    in property <string> ask-error;
+
+    callback act(Act, string);
+    callback show-popup(Popup, length, length);
+    callback show-ribbon(int);
+    callback rename(string);
+    callback answer(bool);
+    callback cancel-ask();
+
+    pure public function logo(kind: Kind) -> int {
+        return kind == Kind.doc ? 0 : kind == Kind.sheet ? 1 : kind == Kind.slide ? 2 : 3;
+    }
+    pure public function is-on(act: Act) -> bool {
+        return (act == Act.bold && tools.bold) || (act == Act.italic && tools.italic) || (act == Act.underline && tools.underline) || (act == Act.strike && tools.strike)
+            || (act == Act.wrap && tools.wrap) || (act == Act.merge && tools.merged) || (act == Act.painter && tools.painter) || (act == Act.gridlines && tools.gridlines)
+            || (act == Act.top && tools.top) || (act == Act.middle && tools.middle) || (act == Act.bottom && tools.bottom)
+            || (act == Act.left && tools.left) || (act == Act.center && tools.center) || (act == Act.right && tools.right)
+            || (act == Act.freeze && tools.frozen) || (act == Act.formula-bar && formula-bar) || (act == Act.status-bar && status-bar)
+            || (act == Act.fit-width && tools.fitted) || (act == Act.zoom-reset && tools.actual) || (act == Act.thumbs && tools.thumbs);
+    }
+    pure public function chosen(popup: Popup) -> string {
+        return popup == Popup.font ? tools.font : popup == Popup.size ? tools.size : popup == Popup.number ? Words.t(tools.number) : popup == Popup.zoom ? (tools.fitted ? Words.t("Vừa khung") : zoom + "%") : "";
+    }
+}

@@ -1,0 +1,329 @@
+import { Theme, Label, Icon, Press } from "parts.slint";
+import { Words } from "state.slint";
+import { Editor, Act, Popup, SaveState, Ask, Kind } from "editor-state.slint";
+import { Ink, PlainButton, IconButton, ToolGroup, PopupLine, Field } from "editor-parts.slint";
+import { SheetBody } from "sheet.slint";
+import { PdfBody } from "pdf.slint";
+
+export component DocumentStrip inherits Rectangle {
+    in property <bool> home;
+    height: 38px;
+    background: #e9ebf3;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-top: 4px;
+        spacing: 4px;
+        alignment: start;
+        Rectangle {
+            width: home-text.preferred-width + 48px;
+            border-top-left-radius: 8px;
+            border-top-right-radius: 8px;
+            background: root.home ? white : home-touch.has-hover ? #dfe2ec : transparent;
+            Icon { x: 14px; size: 15px; tint: #4b5563; source: @image-url("icons/house.svg"); }
+            home-text := Label { x: 36px; text: Words.t("Trang chủ"); font-size: 12.5px; font-weight: 500; color: #4b5563; overflow: clip; }
+            home-touch := Press { label: Words.t("Trang chủ"); clicked => { Editor.act(Act.home, ""); } }
+        }
+        for tab in Editor.documents: Rectangle {
+            property <bool> active: tab.active && !root.home;
+            width: min(230px, name.preferred-width + 76px);
+            border-top-left-radius: 8px;
+            border-top-right-radius: 8px;
+            background: active ? white : tab-touch.has-hover ? #dfe2ec : transparent;
+            Image { x: 12px; width: 18px; height: 18px; source: Theme.logos[Editor.logo(tab.kind)]; }
+            name := Label { x: 37px; width: min(self.preferred-width, parent.width - 72px); text: tab.name; font-size: 12.5px; font-weight: active ? 600 : 500; color: active ? #111827 : #4b5563; }
+            tab-touch := Press { label: tab.name; clicked => { Editor.act(Act.pick-tab, tab.id); } }
+            IconButton { x: parent.width - 28px; size: 20px; icon-size: 12px; tint: #6b7280; label: Words.t("Đóng"); icon: @image-url("icons/x.svg"); clicked => { Editor.act(Act.close, tab.id); } }
+        }
+        VerticalLayout { alignment: center; IconButton { size: 26px; icon-size: 14px; label: Words.t("Tài liệu mới"); icon: @image-url("icons/plus.svg"); clicked => { Editor.act(Act.home, ""); } } }
+    }
+}
+
+component Switch inherits Rectangle {
+    in property <bool> on;
+    callback toggled;
+    width: 32px;
+    height: 18px;
+    border-radius: 9px;
+    background: on ? Ink.accent : #cbd5e1;
+    Rectangle { x: root.on ? 16px : 2px; width: 14px; height: 14px; border-radius: 7px; background: white; animate x { duration: 120ms; } }
+    Press { label: Words.t("Tự động lưu"); clicked => { root.toggled(); } }
+}
+
+component Header inherits Rectangle {
+    height: 48px;
+    background: white;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 8px;
+        VerticalLayout { alignment: center; IconButton { label: Words.t("Trang chủ"); icon: @image-url("icons/arrow-left.svg"); clicked => { Editor.act(Act.home, ""); } } }
+        VerticalLayout { alignment: center; Image { width: 28px; height: 28px; source: Theme.logos[Editor.logo(Editor.kind)]; } }
+        Rectangle {
+            width: clamp(measure.preferred-width + 18px, 120px, 380px);
+            height: 48px;
+            measure := Label { visible: false; text: Editor.title; font-size: 14px; font-weight: 600; }
+            Rectangle { height: 30px; border-radius: 6px; border-width: title.has-focus || title-touch.has-hover ? 1px : 0px; border-color: title.has-focus ? Ink.accent : #d5dae3; background: transparent; }
+            title-touch := TouchArea { mouse-cursor: text; clicked => { title.focus(); } }
+            title := TextInput {
+                x: 8px;
+                width: parent.width - 16px;
+                height: 30px;
+                text: Editor.title;
+                font-size: 14px;
+                font-weight: 600;
+                color: #111827;
+                vertical-alignment: center;
+                accessible-role: text-input;
+                accessible-label: Words.t("Tên tài liệu");
+                accepted => { Editor.rename(self.text); Editor.focus-turn += 1; }
+                changed has-focus => { if (!self.has-focus) { Editor.rename(self.text); } }
+                key-pressed(event) => {
+                    if (event.text == Key.Escape) { self.text = Editor.title; Editor.focus-turn += 1; return accept; }
+                    return reject;
+                }
+            }
+            shown-title := Rectangle {
+                private property <string> name: Editor.title;
+                visible: false;
+                changed name => { title.text = self.name; }
+            }
+        }
+        VerticalLayout { alignment: center; Label { text: Words.t("Tự động lưu"); font-size: 12.5px; color: #4b5563; overflow: clip; } }
+        VerticalLayout { alignment: center; Switch { on: Editor.auto-save; toggled => { Editor.act(Act.auto-save, ""); } } }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                property <bool> saved: Editor.state == SaveState.saved;
+                width: state-text.preferred-width + 20px;
+                height: 22px;
+                border-radius: 11px;
+                background: saved ? #ecfdf5 : Editor.state == SaveState.saving ? #eff6ff : #fef2f2;
+                state-text := Label { text: saved ? Words.t("Đã lưu") : Editor.state == SaveState.saving ? Words.t("Đang lưu") : Words.t("Chưa lưu"); font-size: 11.5px; font-weight: 600; color: saved ? #047857 : Editor.state == SaveState.saving ? #1d4ed8 : #b91c1c; horizontal-alignment: center; overflow: clip; }
+            }
+        }
+        VerticalLayout { alignment: center; Rectangle { width: 1px; height: 22px; background: #e2e8f0; } }
+        VerticalLayout { alignment: center; HorizontalLayout {
+            spacing: 2px;
+            IconButton { label: Words.t("Lưu (Ctrl+S)"); icon: @image-url("icons/save.svg"); clicked => { Editor.act(Act.save, ""); } }
+            if Editor.kind != Kind.pdf: IconButton { label: Words.t("Hoàn tác (Ctrl+Z)"); enabled: Editor.can-undo; icon: @image-url("icons/undo-2.svg"); clicked => { Editor.act(Act.undo, ""); } }
+            if Editor.kind != Kind.pdf: IconButton { label: Words.t("Làm lại (Ctrl+Y)"); enabled: Editor.can-redo; icon: @image-url("icons/redo-2.svg"); clicked => { Editor.act(Act.redo, ""); } }
+        } }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; HorizontalLayout {
+            spacing: 6px;
+            for button in Editor.buttons: PlainButton { label: button.label; filled: button.filled; icon: button.icon; clicked => { Editor.act(button.act, button.value); } }
+        } }
+    }
+}
+
+component RibbonBar inherits Rectangle {
+    height: 34px;
+    background: #f1f3f7;
+    HorizontalLayout {
+        padding-left: 8px;
+        alignment: start;
+        for name[i] in Editor.ribbons: Rectangle {
+            property <bool> active: Editor.ribbon == i;
+            width: tab-text.preferred-width + 24px;
+            background: active ? white : tab-touch.has-hover ? #e6e9ef : transparent;
+            tab-text := Label { text: name; font-size: 12.5px; font-weight: active ? 600 : 500; color: active ? Ink.accent : #374151; overflow: clip; }
+            if active: Rectangle { y: parent.height - 2.5px; height: 2.5px; background: Ink.accent; }
+            tab-touch := Press { label: name; clicked => { Editor.show-ribbon(i); } }
+        }
+    }
+    HorizontalLayout {
+        padding-right: 12px;
+        spacing: 8px;
+        alignment: end;
+        VerticalLayout { alignment: center; PlainButton { height: 26px; compact: true; label: Words.t("Bình luận"); icon: @image-url("icons/message-square.svg"); clicked => { Editor.act(Act.full, self.label); } } }
+        VerticalLayout { alignment: center; PlainButton { height: 26px; compact: true; filled: true; label: Words.t("Chia sẻ"); icon: @image-url("icons/share-2.svg"); clicked => { Editor.act(Act.full, self.label); } } }
+    }
+    Rectangle { y: root.height - 1px; height: 1px; background: Ink.line; }
+}
+
+component Ribbon inherits Rectangle {
+    height: 94px;
+    background: #fbfcfd;
+    clip: true;
+    private property <length> overflow: max(0px, tools.preferred-width - root.width);
+    private property <length> shift;
+    TouchArea {
+        scroll-event(event) => {
+            root.shift = clamp(root.shift - event.delta-y - event.delta-x, 0px, root.overflow);
+            return accept;
+        }
+        tools := HorizontalLayout {
+            x: -min(root.shift, root.overflow);
+            y: 2px;
+            alignment: start;
+            width: max(self.preferred-width, root.width);
+            for group in Editor.groups: ToolGroup { group: group; }
+        }
+    }
+    if root.shift < root.overflow: Rectangle { x: root.width - 26px; width: 26px; background: #fbfcfd; IconButton { size: 24px; icon-size: 14px; label: Words.t("Xem thêm"); icon: @image-url("icons/chevron-right.svg"); clicked => { root.shift = min(root.shift + 240px, root.overflow); } } }
+    if root.shift > 0px && root.overflow > 0px: Rectangle { x: 0px; width: 26px; background: #fbfcfd; IconButton { size: 24px; icon-size: 14px; label: Words.t("Quay lại"); icon: @image-url("icons/chevron-left.svg"); clicked => { root.shift = max(root.shift - 240px, 0px); } } }
+    Rectangle { y: root.height - 1px; height: 1px; background: Ink.line; }
+}
+
+component PopupCard inherits Rectangle {
+    private property <int> per-line: 10;
+    private property <length> swatch-height: Editor.swatches.length > 0 ? ceil(Editor.swatches.length / per-line) * 24px + 28px : 0px;
+    private property <length> lines-height: min(lines.preferred-height, 460px);
+    width: 262px;
+    height: 12px + swatch-height + lines-height;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: #cbd5e1;
+    background: white;
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: #0f172a2e;
+    TouchArea { }
+    if Editor.swatches.length > 0: Rectangle {
+        x: 6px;
+        y: 6px;
+        width: root.width - 12px;
+        height: root.swatch-height;
+        Label { x: 6px; y: 2px; height: 18px; text: Editor.popup-title; font-size: 10.5px; font-weight: 700; color: Ink.soft; }
+        for swatch[i] in Editor.swatches: Rectangle {
+            x: 5px + mod(i, root.per-line) * 24px;
+            y: 24px + floor(i / root.per-line) * 24px;
+            width: 20px;
+            height: 20px;
+            border-radius: 4px;
+            border-width: pick.has-hover ? 2px : 1px;
+            border-color: pick.has-hover ? Ink.accent : #cbd5e1;
+            background: swatch.color;
+            pick := Press { label: swatch.value; clicked => { Editor.popup = Popup.none; Editor.act(Editor.swatch-act, swatch.value); } }
+        }
+    }
+    Flickable {
+        x: 6px;
+        y: 6px + root.swatch-height;
+        width: root.width - 12px;
+        height: root.lines-height;
+        interactive: false;
+        content-height: lines.preferred-height;
+        lines := VerticalLayout {
+            alignment: start;
+            for row in Editor.rows: PopupLine { line: row; }
+        }
+    }
+}
+
+component AskCard inherits Rectangle {
+    background: #0f172a59;
+    private property <bool> typed: Editor.ask == Ask.form;
+    TouchArea { }
+    Rectangle {
+        width: 420px;
+        height: content.preferred-height;
+        border-radius: 12px;
+        background: white;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 16px;
+        drop-shadow-color: #0f172a40;
+        FocusScope {
+            init => { if (!root.typed) { self.focus(); } }
+            key-pressed(event) => {
+                if (event.text == Key.Escape) { Editor.cancel-ask(); return accept; }
+                if (event.text == Key.Return) { Editor.answer(true); return accept; }
+                return reject;
+            }
+            content := VerticalLayout {
+                padding: 22px;
+                spacing: 12px;
+                Label { text: Editor.ask-title; font-size: 17px; font-weight: 700; wrap: word-wrap; overflow: clip; }
+                if Editor.ask-text != "": Label { text: Editor.ask-text; font-size: 13.5px; color: Ink.soft; wrap: word-wrap; overflow: clip; }
+                for field[i] in Editor.fields: VerticalLayout {
+                    spacing: 5px;
+                    if field.label != "": Label { text: field.label; font-size: 12.5px; font-weight: 600; color: Ink.text; overflow: clip; }
+                    if field.choices.length == 0: entry := Field {
+                        init => { if (i == 0) { self.start(); } }
+                        label: field.label != "" ? field.label : Editor.ask-title;
+                        text: field.value;
+                        edited(text) => { field.value = text; }
+                        accepted => { Editor.answer(true); }
+                        cancelled => { Editor.cancel-ask(); }
+                    }
+                    if field.choices.length > 0: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        for choice[at] in field.choices: Rectangle {
+                            width: choice-text.preferred-width + 24px;
+                            height: 32px;
+                            border-radius: 7px;
+                            border-width: 1px;
+                            border-color: field.picked == at ? Ink.accent : #d5dae3;
+                            background: field.picked == at ? Ink.on : choice-touch.has-hover ? #f3f5f9 : white;
+                            choice-text := Label { text: choice; font-size: 13px; font-weight: 500; color: field.picked == at ? Ink.deep : #374151; horizontal-alignment: center; overflow: clip; }
+                            choice-touch := Press { label: choice; clicked => { field.picked = at; } }
+                        }
+                    }
+                }
+                if Editor.ask-error != "": Label { text: Editor.ask-error; font-size: 12.5px; color: #b91c1c; wrap: word-wrap; overflow: clip; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    PlainButton { label: Words.t("Huỷ"); clicked => { Editor.cancel-ask(); } }
+                    if Editor.ask == Ask.leave || Editor.ask == Ask.recover: PlainButton { label: Editor.ask == Ask.leave ? Words.t("Không lưu") : Words.t("Bỏ thay đổi"); clicked => { Editor.answer(false); } }
+                    PlainButton { filled: true; label: Editor.ask-agree; clicked => { Editor.answer(true); } }
+                }
+            }
+        }
+    }
+}
+
+export component EditorScreen inherits Rectangle {
+    background: white;
+    private property <string> tip: Editor.tip;
+    private property <bool> tip-ready;
+    changed tip => { root.tip-ready = false; }
+    Timer { interval: 500ms; running: root.tip != "" && !root.tip-ready; triggered => { root.tip-ready = true; } }
+    TouchArea { }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            if (Editor.busy != "") { return accept; }
+            if (event.text == Key.Escape && Editor.popup != Popup.none) { Editor.popup = Popup.none; return accept; }
+            if (Editor.ask != Ask.none || !event.modifiers.control || event.modifiers.shift) { return reject; }
+            if (event.text == "s") { Editor.act(Act.save, ""); return accept; }
+            if (event.text == "f") { Editor.act(Act.find, ""); return accept; }
+            return reject;
+        }
+
+        DocumentStrip { y: 0px; }
+        Header { y: 38px; }
+        RibbonBar { y: 86px; }
+        Ribbon { y: 120px; }
+        if Editor.kind == Kind.sheet: SheetBody { y: 214px; height: parent.height - 214px; }
+        if Editor.kind == Kind.pdf: PdfBody { y: 214px; height: parent.height - 214px; }
+
+        if Editor.popup != Popup.none: TouchArea {
+            pointer-event(event) => { if (event.kind == PointerEventKind.down) { Editor.popup = Popup.none; } }
+            PopupCard {
+                x: clamp(Editor.popup-x, 8px, parent.width - self.width - 8px);
+                y: clamp(Editor.popup-y, 8px, parent.height - self.height - 8px);
+            }
+        }
+        if Editor.busy != "": TouchArea {
+            Rectangle {
+                width: busy-text.preferred-width + 40px;
+                height: 44px;
+                border-radius: 22px;
+                background: #0f172ae0;
+                busy-text := Label { text: Editor.busy; color: white; font-size: 13.5px; font-weight: 600; horizontal-alignment: center; overflow: clip; }
+            }
+        }
+        if root.tip-ready && root.tip != "" && Editor.popup == Popup.none: Rectangle {
+            x: clamp(Editor.tip-x, 6px, root.width - self.width - 6px);
+            y: Editor.tip-y + self.height > root.height ? root.height - self.height - 34px : Editor.tip-y;
+            width: tip-text.preferred-width + 16px;
+            height: 24px;
+            border-radius: 5px;
+            background: #1f2937;
+            tip-text := Label { text: Editor.tip; color: white; font-size: 11.5px; horizontal-alignment: center; overflow: clip; }
+        }
+        if Editor.ask != Ask.none: AskCard { }
+    }
+}

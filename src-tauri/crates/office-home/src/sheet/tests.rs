@@ -11,7 +11,7 @@ use std::rc::Rc;
 const SAMPLE: &[u8] = include_bytes!("sample.json");
 pub(super) const ID: &str = "sheet-sample";
 
-pub(super) struct Bench {
+pub(crate) struct Bench {
     pub app: Rc<App>,
     pub core: Core,
     pub launched: Rc<RefCell<Vec<String>>>,
@@ -30,7 +30,7 @@ pub(super) fn start(folder: &Path, core: &Core, launched: &Rc<RefCell<Vec<String
     app
 }
 
-pub(super) fn bench() -> Bench {
+pub(crate) fn bench() -> Bench {
     i_slint_backend_testing::init_no_event_loop();
     let folder = tempfile::tempdir().unwrap();
     let firebase = FirebaseConfig { api_key: "test".to_owned(), project_id: "test".to_owned() };
@@ -40,14 +40,14 @@ pub(super) fn bench() -> Bench {
     let launched = Rc::default();
     let app = start(folder.path(), &core, &launched);
     app.request(vec![format!("open:{ID}")]);
-    assert!(app.sheets().get_open(), "the sample must open natively");
+    assert!(app.editor().get_open(), "the sample must open natively");
     app.sheets().invoke_resized(1000.0, 500.0);
     Bench { app, core, launched, folder }
 }
 
 impl Bench {
     pub fn act(&self, act: Act, value: &str) {
-        self.app.sheets().invoke_act(act, value.into());
+        self.app.editor().invoke_act(act, value.into());
     }
 
     pub fn go(&self, address: &str) {
@@ -95,12 +95,12 @@ fn typing_recalculates_undoes_and_saves() {
     bench.write("D5", "10");
     assert_eq!(bench.shown(4, 5), "850.000");
     assert_eq!(bench.app.sheets().get_address(), "D6");
-    assert_eq!(bench.app.sheets().get_state(), SaveState::Unsaved);
+    assert_eq!(bench.app.editor().get_state(), SaveState::Unsaved);
     bench.act(Act::Undo, "");
     assert_eq!(bench.shown(4, 5), before);
     bench.act(Act::Redo, "");
     assert!(bench.press("s", true));
-    assert_eq!(bench.app.sheets().get_state(), SaveState::Saved);
+    assert_eq!(bench.app.editor().get_state(), SaveState::Saved);
     assert_eq!(bench.stored(4, 5), Value::Number(850_000.0));
     let meta = bench.core.list_files(&Scope::Drafts).unwrap().remove(0);
     assert!(meta.starred && meta.updated_at > 1.0);
@@ -127,7 +127,7 @@ fn formats_copies_and_sheets_follow_the_ribbon() {
     let bench = bench();
     bench.go("B5:B6");
     bench.act(Act::Bold, "");
-    assert!(bench.app.sheets().get_tools().bold);
+    assert!(bench.app.editor().get_tools().bold);
     bench.act(Act::Copy, "");
     bench.go("I1");
     bench.act(Act::Paste, "");
@@ -157,7 +157,7 @@ fn every_action_runs_without_a_missing_handler() {
     acts.into_iter().for_each(|act| bench.act(act, ""));
     let valued = [(Act::Border, "accounting"), (Act::Fill, "#fef08a"), (Act::Ink, "#dc2626"), (Act::Font, "Tahoma"), (Act::Size, "14"), (Act::Number, "0.0%"), (Act::Style, "5"), (Act::Table, "2"), (Act::Freeze, "1,0"), (Act::Unfreeze, "0,0"), (Act::TabColor, "#107c41")];
     valued.into_iter().for_each(|(act, value)| bench.act(act, value));
-    while bench.app.sheets().get_can_undo() {
+    while bench.app.editor().get_can_undo() {
         bench.act(Act::Undo, "");
     }
     assert_eq!(bench.names(), ["Báo giá", "Ghi chú"]);
@@ -170,15 +170,15 @@ fn leaving_with_changes_asks_first() {
     let bench = bench();
     bench.write("B5", "Đã sửa");
     bench.act(Act::Close, "");
-    let sheets = bench.app.sheets();
-    assert_eq!(sheets.get_ask(), Ask::Leave);
-    sheets.invoke_cancel_ask();
-    assert!(sheets.get_open());
+    let editor = bench.app.editor();
+    assert_eq!(editor.get_ask(), Ask::Leave);
+    editor.invoke_cancel_ask();
+    assert!(editor.get_open());
     assert!(!bench.app.may_close());
-    sheets.invoke_cancel_ask();
+    editor.invoke_cancel_ask();
     bench.act(Act::Close, "");
-    sheets.invoke_answer(true);
-    assert!(!sheets.get_open() && !bench.app.has_sheets());
+    editor.invoke_answer(true);
+    assert!(!editor.get_open() && !bench.app.has_documents());
     assert_eq!(bench.stored(4, 1), Value::Text("Đã sửa".into()));
 }
 
@@ -189,11 +189,11 @@ fn work_left_unsaved_comes_back_after_a_crash() {
     bench.app.keep_copy(ID);
     let again = start(bench.folder.path(), &bench.core, &bench.launched);
     again.request(vec![format!("open:{ID}")]);
-    assert_eq!(again.sheets().get_ask(), Ask::Recover);
-    again.sheets().invoke_answer(true);
+    assert_eq!(again.editor().get_ask(), Ask::Recover);
+    again.editor().invoke_answer(true);
     let text = again.with_book(|book| book.document.shown_at(&book.view.sheet, 4, 1).text);
     assert_eq!(text.as_deref(), Some("Chưa lưu"));
-    assert_eq!(again.sheets().get_state(), SaveState::Unsaved);
+    assert_eq!(again.editor().get_state(), SaveState::Unsaved);
 }
 
 #[test]
@@ -214,9 +214,9 @@ fn missing_features_hand_the_saved_sheet_to_the_full_editor() {
     let bench = bench();
     bench.write("B5", "Sửa trước khi chuyển");
     bench.act(Act::Full, "PivotTable");
-    assert_eq!(bench.app.sheets().get_ask(), Ask::Web);
+    assert_eq!(bench.app.editor().get_ask(), Ask::Web);
     assert!(bench.launched.borrow().is_empty());
-    bench.app.sheets().invoke_answer(true);
+    bench.app.editor().invoke_answer(true);
     assert_eq!(*bench.launched.borrow(), [format!("open:{ID}")]);
     assert_eq!(bench.stored(4, 1), Value::Text("Sửa trước khi chuyển".into()));
 }
@@ -227,7 +227,7 @@ fn auto_save_writes_without_asking_and_tells_the_web_app() {
     bench.act(Act::AutoSave, "");
     bench.write("B5", "Tự lưu");
     bench.act(Act::Close, "");
-    assert_eq!(bench.app.sheets().get_ask(), Ask::None);
+    assert_eq!(bench.app.editor().get_ask(), Ask::None);
     assert_eq!(bench.stored(4, 1), Value::Text("Tự lưu".into()));
     assert!(bench.core.web_chores().unwrap().iter().any(|(_, chore)| matches!(chore, WebChore::AutoSave { on: true })));
 }
@@ -236,7 +236,7 @@ fn auto_save_writes_without_asking_and_tells_the_web_app() {
 fn a_new_sheet_is_stored_and_opened() {
     let bench = bench();
     bench.act(Act::Blank, "");
-    assert_eq!(bench.app.sheets().get_documents().row_count(), 2);
+    assert_eq!(bench.app.editor().get_documents().row_count(), 2);
     assert_eq!(bench.core.list_files(&Scope::Drafts).unwrap().len(), 2);
     bench.write("A1", "1,5");
     assert_eq!(bench.entry("A1"), "1,5");

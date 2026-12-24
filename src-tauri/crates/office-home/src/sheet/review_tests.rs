@@ -12,14 +12,14 @@ fn putting_off_the_recovery_question_keeps_the_copy() {
     bench.app.keep_copy(ID);
     let again = start(bench.folder.path(), &bench.core, &bench.launched);
     again.request(vec![format!("open:{ID}")]);
-    again.sheets().invoke_cancel_ask();
-    again.sheets().invoke_act(Act::Bold, "".into());
+    again.editor().invoke_cancel_ask();
+    again.editor().invoke_act(Act::Bold, "".into());
     again.keep_copy(ID);
-    again.sheets().invoke_act(Act::Save, "".into());
+    again.editor().invoke_act(Act::Save, "".into());
     let third = start(bench.folder.path(), &bench.core, &bench.launched);
     third.request(vec![format!("open:{ID}")]);
-    assert_eq!(third.sheets().get_ask(), Ask::Recover);
-    third.sheets().invoke_answer(true);
+    assert_eq!(third.editor().get_ask(), Ask::Recover);
+    third.editor().invoke_answer(true);
     assert_eq!(third.with_book(|book| book.document.shown_at(&book.view.sheet, 4, 1).text).as_deref(), Some(OLDER));
 }
 
@@ -33,8 +33,8 @@ fn a_recovered_copy_never_replaces_newer_work_without_a_version() {
     bench.core.save_file(&Scope::Drafts, FileMeta { updated_at: now_ms(), ..meta }, Some(newer.as_bytes())).unwrap();
     let again = start(bench.folder.path(), &bench.core, &bench.launched);
     again.request(vec![format!("open:{ID}")]);
-    again.sheets().invoke_answer(true);
-    again.sheets().invoke_act(Act::Save, "".into());
+    again.editor().invoke_answer(true);
+    again.editor().invoke_act(Act::Save, "".into());
     assert_eq!(bench.stored(4, 1), Value::Text(OLDER.into()));
     assert!(String::from_utf8(bench.core.list_versions(&Scope::Drafts, ID).unwrap()).unwrap().contains("Bản mới hơn"));
 }
@@ -47,11 +47,11 @@ fn refusing_to_save_is_undone_when_leaving_is_called_off() {
     bench.act(Act::PickTab, ID);
     bench.write("B5", "hai");
     assert!(!bench.app.may_close());
-    let sheets = bench.app.sheets();
-    sheets.invoke_answer(false);
-    assert_eq!(sheets.get_ask(), Ask::Leave);
-    sheets.invoke_cancel_ask();
-    assert_eq!(bench.app.desk.books.borrow().iter().filter(|book| book.document.is_changed()).count(), 2);
+    let editor = bench.app.editor();
+    editor.invoke_answer(false);
+    assert_eq!(editor.get_ask(), Ask::Leave);
+    editor.invoke_cancel_ask();
+    assert_eq!(bench.app.desk.tabs.borrow().iter().filter(|tab| tab.paper.is_changed()).count(), 2);
 }
 
 #[test]
@@ -59,10 +59,10 @@ fn a_failed_handover_keeps_what_was_given_up() {
     let bench = bench();
     bench.write("B5", "Chưa lưu");
     bench.app.hand_over(vec!["open:other".to_owned()]);
-    bench.app.sheets().invoke_answer(false);
+    bench.app.editor().invoke_answer(false);
     assert!(bench.app.may_close(), "the editor is taking over");
     bench.app.opening_failed();
-    assert!(bench.app.has_unsaved_sheets() && !bench.app.may_close());
+    assert!(bench.app.has_unsaved() && !bench.app.may_close());
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn closing_a_tab_from_home_forgets_it_as_the_current_one() {
     bench.act(Act::Home, "");
     bench.act(Act::Close, &closed);
     assert_eq!(*bench.app.desk.current.borrow(), ID);
-    assert!(!bench.app.sheets().get_open());
+    assert!(!bench.app.editor().get_open());
 }
 
 #[test]
@@ -167,5 +167,5 @@ fn going_past_the_sheet_and_formatting_a_column_stay_inside_it() {
     bench.go(&format!("A1:A{rows}"));
     bench.act(Act::Bold, "");
     bench.go("A7");
-    assert!(bench.app.sheets().get_tools().bold);
+    assert!(bench.app.editor().get_tools().bold);
 }

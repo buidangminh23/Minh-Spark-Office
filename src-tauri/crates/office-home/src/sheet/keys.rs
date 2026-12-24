@@ -190,8 +190,8 @@ impl App {
     }
 
     fn drop_marks(&self) {
-        self.desk.clip.take();
-        self.desk.brush.take();
+        self.grid.clip.take();
+        self.grid.brush.take();
         self.with_book(|book| book.view.outlined = None);
         self.show_place();
     }

@@ -36,7 +36,7 @@ fn fill_target(source: Area, row: u32, column: u32) -> Area {
 
 impl App {
     pub(super) fn pointer(&self, step: PointerStep, (x, y): (f32, f32), extend: bool, plain_copy: bool, caret: usize) {
-        self.desk.pointer.set((x, y));
+        self.grid.pointer.set((x, y));
         match step {
             PointerStep::Press => self.press(extend, caret),
             PointerStep::Context => self.open_context(),
@@ -47,14 +47,14 @@ impl App {
     }
 
     fn hit(&self) -> Option<Hit> {
-        let (x, y) = self.desk.pointer.get();
+        let (x, y) = self.grid.pointer.get();
         self.with_book(|book| book.view.hit(x, y))
     }
 
     fn press(&self, extend: bool, caret: usize) {
         let Some(hit) = self.hit() else { return };
         if let (Hit::Cell(row, column), true) = (hit, self.can_point(caret)) {
-            self.desk.drag.set(Drag::Point { row, column });
+            self.grid.drag.set(Drag::Point { row, column });
             self.point_at(Area::cell(row, column), caret);
             return self.glide();
         }
@@ -74,13 +74,13 @@ impl App {
             Hit::ColumnEdge(index) => self.start_resize(Axis::Columns, index),
             Hit::FillHandle => Drag::Fill,
         };
-        self.desk.drag.set(drag);
+        self.grid.drag.set(drag);
         self.show_place();
         self.glide();
     }
 
     fn start_resize(&self, axis: Axis, index: u32) -> Drag {
-        let (x, y) = self.desk.pointer.get();
+        let (x, y) = self.grid.pointer.get();
         let from = if axis == Axis::Columns { x } else { y };
         self.with_book(|book| Drag::Resize { axis, index, from, size: book.view.line_size(axis, index) }).unwrap_or_default()
     }
@@ -149,8 +149,8 @@ impl App {
     }
 
     fn drag_along(&self) {
-        let (x, y) = self.desk.pointer.get();
-        let drag = self.desk.drag.get();
+        let (x, y) = self.grid.pointer.get();
+        let drag = self.grid.drag.get();
         if let Drag::Resize { axis, .. } = drag {
             let sheets = self.sheets();
             return if axis == Axis::Columns { sheets.set_guide_x(x) } else { sheets.set_guide_y(y) };
@@ -178,13 +178,13 @@ impl App {
     }
 
     fn glide(&self) {
-        self.desk.gliding.start(TimerMode::Repeated, GLIDE_TICK, || Self::with_current(Self::glide_on));
+        self.grid.gliding.start(TimerMode::Repeated, GLIDE_TICK, || Self::with_current(Self::glide_on));
     }
 
     fn glide_on(&self) {
-        let (drag, (x, y), (width, height)) = (self.desk.drag.get(), self.desk.pointer.get(), self.desk.size.get());
+        let (drag, (x, y), (width, height)) = (self.grid.drag.get(), self.grid.pointer.get(), self.grid.size.get());
         if matches!(drag, Drag::None | Drag::Resize { .. }) {
-            return self.desk.gliding.stop();
+            return self.grid.gliding.stop();
         }
         let zoom = self.with_book(|book| book.view.zoom()).unwrap_or(1.0);
         let beyond = |at: f32, start: f32, end: f32| f64::from(if at < start { at - start } else { (at - end).max(0.0) }) * GLIDE_SHARE;
@@ -198,8 +198,8 @@ impl App {
     }
 
     fn release(&self, plain_copy: bool) {
-        self.desk.gliding.stop();
-        match self.desk.drag.take() {
+        self.grid.gliding.stop();
+        match self.grid.drag.take() {
             Drag::Resize { axis, index, from, size } => self.finish_resize(axis, index, from, size),
             Drag::Fill => self.finish_fill(plain_copy),
             Drag::Cells | Drag::Rows(_) | Drag::Columns(_) => self.brush_over(),
@@ -215,7 +215,7 @@ impl App {
         let sheets = self.sheets();
         sheets.set_guide_x(-1.0);
         sheets.set_guide_y(-1.0);
-        let (x, y) = self.desk.pointer.get();
+        let (x, y) = self.grid.pointer.get();
         let moved = if axis == Axis::Columns { x - from } else { y - from };
         if moved == 0.0 {
             return;
@@ -252,7 +252,7 @@ impl App {
     }
 
     fn brush_over(&self) {
-        let Some(brush) = self.desk.brush.take() else { return };
+        let Some(brush) = self.grid.brush.take() else { return };
         self.edit(|document, sheet, picked| document.paste(&brush, sheet, picked.area, Paste::Formats));
     }
 
@@ -261,7 +261,7 @@ impl App {
             Some(Hit::ColumnEdge(column)) => self.fit(Axis::Columns, column..=column),
             Some(Hit::RowEdge(row)) => self.fit(Axis::Rows, row..=row),
             Some(Hit::Cell(..)) if !self.is_typing() => {
-                self.desk.drag.take();
+                self.grid.drag.take();
                 self.start_entry(Mode::Edit);
             }
             Some(Hit::FillHandle) => self.fill_beside(),

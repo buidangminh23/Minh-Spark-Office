@@ -3,12 +3,14 @@ import { Theme, FileRow, Label, Icon, Press, NavItem, AppCard, TableRow, FileCar
 import { Shell, Dialog, Words, SyncMode, DraftRow, ToastRow } from "state.slint";
 import { Dialogs } from "dialogs.slint";
 import { AppWindow } from "app-window.slint";
-import { Sheets } from "sheet-state.slint";
-import { SheetScreen, DocumentStrip } from "sheet.slint";
+import { Editor } from "editor-state.slint";
+import { EditorScreen, DocumentStrip } from "editor.slint";
 import { SyncButton, AccountButton, SyncMenu, AccountMenu, Toasts, DropCard } from "overlays.slint";
 
 export { Theme, Shell, Dialog, Words, SyncMode, DraftRow, ToastRow }
-export * from "sheet-state.slint";
+export { Act, Kind, Popup, ItemKind, SaveState, Ask, RibbonItem, RibbonGroup, PopupRow, Swatch, DocumentTab, HeaderButton, FormField, SheetTab, Tools, Editor } from "editor-state.slint";
+export { PointerStep, GridCursor, Spot, Stats, Sheets } from "sheet-state.slint";
+export { PageThumb, Pdf } from "pdf-state.slint";
 
 export enum OpenMenu { none, create, filter, row, sync, account }
 
@@ -109,10 +111,10 @@ export component Home inherits AppWindow {
 
     changed scroll => { flick.content-y = -root.scroll; }
 
-    private property <length> strip: Sheets.documents.length > 0 ? 38px : 0px;
-    if root.strip > 0px && !Sheets.open: DocumentStrip { y: 0px; home: true; }
+    private property <length> strip: Editor.documents.length > 0 ? 38px : 0px;
+    if root.strip > 0px && !Editor.open: DocumentStrip { y: 0px; home: true; }
     keys := FocusScope {
-        visible: !Sheets.open;
+        visible: !Editor.open;
         y: root.strip;
         height: root.height - root.strip;
         capture-key-pressed(event) => {
@@ -588,7 +590,7 @@ export component Home inherits AppWindow {
 
     }
 
-    if Sheets.open: SheetScreen { }
+    if Editor.open: EditorScreen { }
     Dialogs { }
     Toasts { }
     if Shell.dropping: DropCard { }

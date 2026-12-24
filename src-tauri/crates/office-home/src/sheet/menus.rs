@@ -236,13 +236,14 @@ impl App {
     }
 
     fn choices(&self, popup: Popup) -> Vec<PopupRow> {
-        let tools = self.sheets().get_tools();
+        let tools = self.editor().get_tools();
         match popup {
             Popup::Font => FONTS.iter().map(|name| choice(name, Act::Font, name, tools.font == *name)).collect(),
             Popup::Size => FONT_SIZES.iter().map(|size| choice(size, Act::Size, size, tools.size == *size)).collect(),
             Popup::Number => NUMBERS.iter().map(|(label, pattern)| choice(&self.text.t(label), Act::Number, pattern, tools.number == *label)).collect(),
             Popup::Style => PRESETS.iter().zip(0..).map(|(preset, index)| PopupRow { back: color(preset.back), ink: color(preset.ink), strong: preset.bold, ..choice(&self.text.t(preset.name), Act::Style, &index.to_string(), false) }).collect(),
             Popup::Table => TABLES.iter().zip(0..).map(|(look, index)| PopupRow { back: color(look.head), ink: color("#ffffff"), strong: true, ..choice(look.name, Act::Table, &index.to_string(), false) }).collect(),
+            Popup::Zoom => self.zoom_rows(),
             Popup::Sheets => {
                 let rows = |book: &mut super::Book| book.document.sheets().map(|sheet| choice(&if sheet.hidden { format!("{} ({})", sheet.name, self.text.t("đang ẩn")) } else { sheet.name.to_string() }, Act::PickSheet, &sheet.id, sheet.id == book.view.sheet)).collect();
                 self.with_book(rows).unwrap_or_default()
@@ -256,6 +257,7 @@ impl App {
 
     pub(super) fn fill_popup(&self, popup: Popup) {
         let sheets = self.sheets();
+        let editor = self.editor();
         let (title, act, count) = match popup {
             Popup::Fill => ("Màu nền ô ({0})", Act::Fill, COLORS.len()),
             Popup::Ink => ("Màu chữ ({0})", Act::Ink, COLORS.len()),
@@ -265,22 +267,22 @@ impl App {
         let shown = if act == Act::TabColor { &COLORS[COLORS.len() / 4 - 1..][..count] } else { &COLORS[..count] };
         self.desk.swatches.set_vec(shown.iter().map(|value| Swatch { value: (*value).into(), color: color(value) }).collect::<Vec<_>>());
         self.desk.rows.set_vec(self.choices(popup));
-        sheets.set_popup_title(self.text.fill(title, &[&sheets.get_range()]).into());
-        sheets.set_swatch_act(act);
-        sheets.set_tip("".into());
-        sheets.set_popup(popup);
+        editor.set_popup_title(self.text.fill(title, &[&sheets.get_range()]).into());
+        editor.set_swatch_act(act);
+        editor.set_tip("".into());
+        editor.set_popup(popup);
     }
 
-    pub(super) fn show_popup(&self, popup: Popup, x: f32, y: f32) {
+    pub(crate) fn show_popup(&self, popup: Popup, x: f32, y: f32) {
         if popup != Popup::Total || !self.is_typing() {
             self.commit_entry();
         }
         self.fill_popup(popup);
-        let sheets = self.sheets();
+        let editor = self.editor();
         let window = self.home.window();
         let bottom = window.size().to_logical(window.scale_factor()).height;
         let height = self.desk.rows.row_count() as f32 * SHEET_ROW;
-        sheets.set_popup_x(x);
-        sheets.set_popup_y(if popup == Popup::Sheets { (bottom - height - SHEET_ROW * 2.0).min(y) } else { y });
+        editor.set_popup_x(x);
+        editor.set_popup_y(if popup == Popup::Sheets { (bottom - height - SHEET_ROW * 2.0).min(y) } else { y });
     }
 }

@@ -1,25 +1,29 @@
 import { Theme, Label, Icon, Press } from "parts.slint";
 import { Words } from "state.slint";
-import { Sheets, Act, Popup, ItemKind, RibbonItem, RibbonGroup, PopupRow } from "sheet-state.slint";
+import { Editor, Act, Popup, ItemKind, Kind, RibbonItem, RibbonGroup, PopupRow } from "editor-state.slint";
 
 export global Ink {
-    out property <color> green: #107c41;
+    pure function by-kind(sheet: color, pdf: color, slide: color, doc: color) -> color {
+        return Editor.kind == Kind.sheet ? sheet : Editor.kind == Kind.pdf ? pdf : Editor.kind == Kind.slide ? slide : doc;
+    }
+    out property <color> accent: by-kind(#107c41, #dc2626, #ea580c, #2563eb);
+    out property <color> deep: by-kind(#0c6535, #b91c1c, #c2410c, #1d4ed8);
+    out property <color> on: by-kind(#d3ecdd, #fee2e2, #ffedd5, #dbeafe);
     out property <color> text: #1f2937;
     out property <color> soft: #64748b;
     out property <color> line: #dce1e8;
     out property <color> hover: #e8ecf2;
-    out property <color> on: #d3ecdd;
 }
 
 export component Tap inherits Press {
     in property <string> hint: self.label;
     changed has-hover => {
         if (self.has-hover) {
-            Sheets.tip = root.hint;
-            Sheets.tip-x = root.absolute-position.x;
-            Sheets.tip-y = root.absolute-position.y + root.height + 6px;
-        } else if (Sheets.tip == root.hint) {
-            Sheets.tip = "";
+            Editor.tip = root.hint;
+            Editor.tip-x = root.absolute-position.x;
+            Editor.tip-y = root.absolute-position.y + root.height + 6px;
+        } else if (Editor.tip == root.hint) {
+            Editor.tip = "";
         }
     }
 }
@@ -35,7 +39,7 @@ export component PlainButton inherits Rectangle {
     border-radius: 7px;
     border-width: filled ? 0px : 1px;
     border-color: #d5dae3;
-    background: filled ? (touch.has-hover ? #0c6535 : Ink.green) : touch.has-hover ? #f3f5f9 : white;
+    background: filled ? (touch.has-hover ? Ink.deep : Ink.accent) : touch.has-hover ? #f3f5f9 : white;
     content := HorizontalLayout {
         alignment: center;
         spacing: 6px;
@@ -52,11 +56,12 @@ export component IconButton inherits Rectangle {
     in property <length> icon-size: 16px;
     in property <color> tint: #374151;
     in property <bool> enabled: true;
+    in property <bool> dark;
     callback clicked;
     width: size;
     height: size;
     border-radius: 6px;
-    background: touch.has-hover && enabled ? Ink.hover : transparent;
+    background: touch.has-hover && enabled ? (dark ? #ffffff26 : Ink.hover) : transparent;
     opacity: enabled ? 1 : 0.35;
     Icon { size: root.icon-size; tint: root.tint; source: root.icon; }
     touch := Tap { label: root.label; enabled: root.enabled; clicked => { root.clicked(); } }
@@ -64,7 +69,7 @@ export component IconButton inherits Rectangle {
 
 export component Tool inherits Rectangle {
     in property <RibbonItem> item;
-    private property <bool> on: Sheets.is-on(item.act);
+    private property <bool> on: Editor.is-on(item.act);
     private property <bool> large: item.kind == ItemKind.large || item.kind == ItemKind.sum;
     width: item.width > 0px ? item.width : large ? max(44px, name.preferred-width + 10px) : item.kind == ItemKind.small ? 24px : 27px + name.preferred-width;
     height: large ? 64px : item.kind == ItemKind.small ? 24px : 25px;
@@ -87,7 +92,7 @@ export component Tool inherits Rectangle {
         y: root.large ? 38px : 0px;
         width: root.large ? root.width : root.item.kind == ItemKind.choice ? root.width - 24px : self.preferred-width;
         height: root.large ? 18px : root.height;
-        text: root.item.kind == ItemKind.choice ? Sheets.chosen(root.item.popup) : root.item.label;
+        text: root.item.kind == ItemKind.choice ? Editor.chosen(root.item.popup) : root.item.label;
         font-size: root.item.kind == ItemKind.choice ? 11.5px : 11px;
         color: Ink.text;
         horizontal-alignment: root.large ? center : left;
@@ -99,9 +104,9 @@ export component Tool inherits Rectangle {
         hint: root.item.hint;
         clicked => {
             if (root.item.popup != Popup.none) {
-                Sheets.show-popup(root.item.popup, self.absolute-position.x, self.absolute-position.y + root.height + 4px);
+                Editor.show-popup(root.item.popup, self.absolute-position.x, self.absolute-position.y + root.height + 4px);
             } else {
-                Sheets.act(root.item.act, root.item.value);
+                Editor.act(root.item.act, root.item.value);
             }
         }
     }
@@ -147,23 +152,24 @@ export component PopupLine inherits Rectangle {
         border-radius: 5px;
         background: root.line.back.alpha > 0 ? root.line.back : touch.has-hover ? #eef2f7 : transparent;
         border-width: root.line.back.alpha > 0 && touch.has-hover ? 1px : 0px;
-        border-color: Ink.green;
+        border-color: Ink.accent;
         Label { x: 8px; width: root.width - 36px; text: root.line.label; font-size: 12.5px; font-weight: root.line.strong ? 700 : 400; color: root.line.ink.alpha > 0 ? root.line.ink : Ink.text; }
-        if root.line.on: Icon { x: root.width - 24px; size: 13px; tint: Ink.green; source: @image-url("icons/check.svg"); }
-        touch := Press { label: root.line.label; clicked => { Sheets.popup = Popup.none; Sheets.act(root.line.act, root.line.value); } }
+        if root.line.on: Icon { x: root.width - 24px; size: 13px; tint: Ink.accent; source: @image-url("icons/check.svg"); }
+        touch := Press { label: root.line.label; clicked => { Editor.popup = Popup.none; Editor.act(root.line.act, root.line.value); } }
     }
 }
 
 export component Field inherits Rectangle {
     in property <string> label;
     in-out property <string> text <=> input.text;
+    callback edited(string);
     callback accepted;
     callback cancelled;
     public function start() { input.focus(); input.select-all(); }
     height: 34px;
     border-radius: 6px;
     border-width: input.has-focus ? 1.5px : 1px;
-    border-color: input.has-focus ? Ink.green : #cbd5e1;
+    border-color: input.has-focus ? Ink.accent : #cbd5e1;
     background: white;
     clip: true;
     if input.text == "": Label { x: 10px; text: root.label; font-size: 13px; color: #94a3b8; }
@@ -175,10 +181,52 @@ export component Field inherits Rectangle {
         vertical-alignment: center;
         accessible-role: text-input;
         accessible-label: root.label;
+        edited => { root.edited(self.text); }
         accepted => { root.accepted(); }
         key-pressed(event) => {
             if (event.text == Key.Escape) { root.cancelled(); return accept; }
             return reject;
         }
+    }
+}
+
+export component Scroller inherits Rectangle {
+    in property <bool> upright;
+    in property <float> at;
+    in property <float> page;
+    callback moved(float);
+    callback stepped(length, length);
+    private property <length> track: (upright ? root.height : root.width) - 28px;
+    private property <length> thumb: max(28px, track * page);
+    private property <length> offset: 14px + (track - thumb) * at;
+    background: #f1f3f7;
+    function place(position: length) { root.moved(track > thumb ? clamp((position - 14px) / (track - thumb), 0, 1) : 0); }
+    slide := TouchArea {
+        private property <length> grip;
+        private property <length> pointer: root.upright ? self.mouse-y : self.mouse-x;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.grip = pointer >= root.offset && pointer <= root.offset + root.thumb ? pointer - root.offset : root.thumb / 2;
+                root.place(pointer - self.grip);
+            }
+        }
+        moved => { root.place(pointer - self.grip); }
+    }
+    Rectangle {
+        x: root.upright ? 3px : root.offset;
+        y: root.upright ? root.offset : 3px;
+        width: root.upright ? root.width - 6px : root.thumb;
+        height: root.upright ? root.thumb : root.height - 6px;
+        border-radius: 4px;
+        background: slide.has-hover ? #8a94a6 : #aab2c0;
+    }
+    for end in 2: Rectangle {
+        x: root.upright || end == 0 ? 0px : root.width - 14px;
+        y: !root.upright || end == 0 ? 0px : root.height - 14px;
+        width: 14px;
+        height: 14px;
+        background: step.has-hover ? #dfe3ea : #f1f3f7;
+        Icon { size: 10px; tint: #5b6473; source: root.upright ? (end == 0 ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg")) : (end == 0 ? @image-url("icons/chevron-left.svg") : @image-url("icons/chevron-right.svg")); }
+        step := TouchArea { clicked => { root.stepped(root.upright ? 0px : end == 0 ? 60px : -60px, root.upright ? (end == 0 ? 60px : -60px) : 0px); } }
     }
 }

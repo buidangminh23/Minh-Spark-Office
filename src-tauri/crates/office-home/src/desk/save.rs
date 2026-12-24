@@ -2,16 +2,13 @@ use crate::app::App;
 use crate::messages::ACTION_FAILED;
 use crate::{Ask, Dialog};
 use office_core::{now_ms, Core, FileMeta, MetaPatch, Result, Scope, WebChore};
-use office_sheet::Area;
-use slint::winit_030::WinitWindowAccessor;
-use slint::{ComponentHandle, TimerMode};
+use slint::TimerMode;
 use std::time::Duration;
 
 const STORE_DELAY: Duration = Duration::from_millis(1500);
-const SAVE_FAILED: &str = "Chưa lưu được tài liệu. Nội dung đang soạn vẫn được giữ nguyên, hãy thử lại.";
+pub(super) const SAVE_FAILED: &str = "Chưa lưu được tài liệu. Nội dung đang soạn vẫn được giữ nguyên, hãy thử lại.";
 const OTHER_COPY: &str = "Bản lưu từ nơi khác trước khi ghi đè";
 const BEFORE_RECOVERY: &str = "Bản trước khi mở lại thay đổi chưa lưu";
-const BYTE_ORDER_MARK: &str = "\u{feff}";
 
 pub(super) type Then = Box<dyn FnOnce(&App, bool)>;
 
@@ -42,10 +39,6 @@ fn write(core: &Core, draft: Draft) -> Result<FileMeta> {
     Ok(saved)
 }
 
-fn csv_field(text: &str) -> String {
-    if text.contains([',', '"', '\n', '\r']) { format!("\"{}\"", text.replace('"', "\"\"")) } else { text.to_owned() }
-}
-
 impl App {
     pub(crate) fn store_soon(&self) {
         if !self.desk.storing.running() {
@@ -54,10 +47,10 @@ impl App {
     }
 
     fn changed_ids(&self) -> Vec<String> {
-        self.desk.books.borrow().iter().filter(|book| book.document.is_changed()).map(|book| book.meta.id.clone()).collect()
+        self.desk.tabs.borrow().iter().filter(|tab| tab.paper.is_changed()).map(|tab| tab.meta.id.clone()).collect()
     }
 
-    pub(crate) fn has_unsaved_sheets(&self) -> bool {
+    pub(crate) fn has_unsaved(&self) -> bool {
         self.is_typing() || !self.changed_ids().is_empty()
     }
 
@@ -83,13 +76,14 @@ impl App {
     pub(super) fn save_now(&self) {
         self.commit_entry();
         let id = self.desk.current.borrow().clone();
-        self.save(&id, Box::new(|app, saved| if saved { app.tell(&app.text.t("Đã lưu bảng tính")) } else { app.fail(SAVE_FAILED) }));
+        let Some(saved_text) = self.with_tab(|tab| tab.paper.facts().saved) else { return };
+        self.save(&id, Box::new(move |app, saved| if saved { app.tell(&app.text.t(saved_text)) } else { app.fail(SAVE_FAILED) }));
     }
 
     pub(super) fn save(&self, id: &str, then: Then) {
-        let ready = self.with_book_of(id, |book| {
-            book.after.push(then);
-            !book.saving
+        let ready = self.with_tab_of(id, |tab| {
+            tab.after.push(then);
+            !tab.saving
         });
         if ready == Some(true) {
             self.start_save(id);
@@ -97,17 +91,17 @@ impl App {
     }
 
     fn start_save(&self, id: &str) {
-        let draft = self.with_book_of(id, |book| {
-            let bytes = book.document.bytes()?;
-            book.saving = true;
-            book.running = std::mem::take(&mut book.after);
-            Ok::<_, office_sheet::SheetError>((Draft { meta: book.meta.clone(), scope: book.scope.clone(), bytes, recovered: book.recovered }, book.document.revision()))
+        let draft = self.with_tab_of(id, |tab| {
+            let bytes = tab.paper.bytes()?;
+            tab.saving = true;
+            tab.running = std::mem::take(&mut tab.after);
+            Ok::<_, String>((Draft { meta: tab.meta.clone(), scope: tab.scope.clone(), bytes, recovered: tab.recovered }, tab.paper.revision()))
         });
         let (draft, revision) = match draft {
             Some(Ok(draft)) => draft,
             Some(Err(error)) => {
-                eprintln!("sheet: {error}");
-                let waiting = self.with_book_of(id, |book| std::mem::take(&mut book.after)).unwrap_or_default();
+                eprintln!("desk: {error}");
+                let waiting = self.with_tab_of(id, |tab| std::mem::take(&mut tab.after)).unwrap_or_default();
                 return waiting.into_iter().for_each(|then| then(self, false));
             }
             None => return,
@@ -119,17 +113,17 @@ impl App {
 
     fn finish_save(&self, id: &str, revision: u64, outcome: Result<FileMeta>) {
         let saved = outcome.is_ok();
-        let state = self.with_book_of(id, |book| {
-            book.saving = false;
+        let state = self.with_tab_of(id, |tab| {
+            tab.saving = false;
             match outcome {
                 Ok(meta) => {
-                    book.meta = meta;
-                    book.recovered = false;
-                    book.document.mark_saved(revision);
+                    tab.meta = meta;
+                    tab.recovered = false;
+                    tab.paper.mark_saved(revision);
                 }
-                Err(error) => eprintln!("sheet: {}", error.code()),
+                Err(error) => eprintln!("desk: {}", error.code()),
             }
-            (std::mem::take(&mut book.running), !book.after.is_empty(), book.document.is_changed())
+            (std::mem::take(&mut tab.running), !tab.after.is_empty(), tab.paper.is_changed())
         });
         let Some((running, again, changed)) = state else { return };
         if saved && !changed {
@@ -172,7 +166,7 @@ impl App {
                 }
                 app.keep_copy(&unsaved);
                 app.ask_to_leave(&unsaved, goal, given_up);
-                app.sheets().set_ask_error(app.text.t(SAVE_FAILED).into());
+                app.editor().set_ask_error(app.text.t(SAVE_FAILED).into());
             }),
         );
     }
@@ -180,7 +174,7 @@ impl App {
     fn give_up(&self, ids: &[String]) {
         for id in ids {
             self.forget_copy(id);
-            self.with_book_of(id, |book| book.document.mark_saved(book.document.revision()));
+            self.with_tab_of(id, |tab| tab.paper.mark_saved(tab.paper.revision()));
         }
     }
 
@@ -204,7 +198,7 @@ impl App {
             Goal::Quit => {
                 self.give_up(&given_up);
                 if slint::quit_event_loop().is_err() {
-                    eprintln!("sheet: the event loop had already ended");
+                    eprintln!("desk: the event loop had already ended");
                 }
             }
             Goal::Launch(requests) => {
@@ -219,37 +213,37 @@ impl App {
     }
 
     pub(crate) fn hand_over(&self, requests: Vec<String>) {
-        let open: Vec<String> = self.desk.books.borrow().iter().map(|book| format!("{}{}", super::OPEN_PREFIX, book.meta.id)).filter(|open| !requests.contains(open)).collect();
+        let open: Vec<String> = self.open_ids().into_iter().map(|id| format!("{}{id}", super::OPEN_PREFIX)).filter(|open| !requests.contains(open)).collect();
         self.reach(Goal::Launch(open.into_iter().chain(requests).collect()));
     }
 
     pub(crate) fn may_close(&self) -> bool {
-        if self.desk.leaving.get() || !self.has_unsaved_sheets() {
+        if self.desk.leaving.get() || !self.has_unsaved() {
             return true;
         }
-        if self.sheets().get_ask() == Ask::None {
+        if self.editor().get_ask() == Ask::None {
             self.reach(Goal::Quit);
         }
         false
     }
 
-    pub(super) fn rename_document(&self, name: &str) {
+    pub(crate) fn rename_document(&self, name: &str) {
         let name = name.trim().to_owned();
-        let changed = self.with_book(|book| {
-            if name.is_empty() || name == book.meta.name {
+        let changed = self.with_tab(|tab| {
+            if name.is_empty() || name == tab.meta.name {
                 return None;
             }
-            book.meta.name.clone_from(&name);
-            Some((book.scope.clone(), book.meta.id.clone()))
+            tab.meta.name.clone_from(&name);
+            Some((tab.scope.clone(), tab.meta.id.clone()))
         });
-        self.show_book();
+        self.show_paper();
         let Some(Some((scope, id))) = changed else { return };
         self.in_background(
             move |core| core.update_meta(&scope, &id, MetaPatch { name: Some(name), ..MetaPatch::default() }),
             |app, outcome| {
                 match outcome {
                     Ok(Some(meta)) => {
-                        app.with_book_of(&meta.id.clone(), |book| book.meta = meta);
+                        app.with_tab_of(&meta.id.clone(), |tab| tab.meta = meta);
                     }
                     Ok(None) => {}
                     Err(_) => app.fail(ACTION_FAILED),
@@ -267,7 +261,7 @@ impl App {
             move |core| core.push_web_chore(&WebChore::AutoSave { on }),
             |_, outcome| {
                 if let Err(error) = outcome {
-                    eprintln!("sheet: {}", error.code());
+                    eprintln!("desk: {}", error.code());
                 }
             },
         );
@@ -278,73 +272,45 @@ impl App {
     }
 
     pub(crate) fn follow_library(&self) {
-        let changed: Vec<(String, bool)> = {
+        let newer: Vec<String> = {
             let library = self.library.borrow();
-            let mut books = self.desk.books.borrow_mut();
-            let follow = |book: &mut super::Book| {
-                let stored = library.by_id(&book.meta.id)?;
-                let newer = stored.updated_at > book.meta.updated_at;
-                book.meta.name.clone_from(&stored.name);
-                (newer && !book.saving && !book.document.is_changed()).then(|| (book.meta.id.clone(), true))
+            let mut tabs = self.desk.tabs.borrow_mut();
+            let follow = |tab: &mut super::Tab| {
+                let stored = library.by_id(&tab.meta.id)?;
+                let newer = stored.updated_at > tab.meta.updated_at;
+                tab.meta.name.clone_from(&stored.name);
+                (newer && !tab.saving && !tab.paper.is_changed()).then(|| tab.meta.id.clone())
             };
-            if *self.scope.borrow() == self.core.active_scope() { books.iter_mut().filter_map(follow).collect() } else { Vec::new() }
+            if *self.scope.borrow() == self.core.active_scope() { tabs.iter_mut().filter_map(follow).collect() } else { Vec::new() }
         };
-        for (id, _) in changed {
+        for id in newer {
             self.load_newer(&id);
         }
         self.show_documents();
     }
 
     fn load_newer(&self, id: &str) {
-        let Some(scope) = self.with_book_of(id, |book| book.scope.clone()) else { return };
+        let Some(scope) = self.with_tab_of(id, |tab| tab.scope.clone()) else { return };
         let Some(meta) = self.library.borrow().by_id(id).cloned() else { return };
         let wanted = id.to_owned();
-        self.in_background(move |core| super::load(core, &scope, &wanted), move |app, loaded| {
-            let super::Loaded::Native(document) = loaded else { return };
+        let kind = meta.kind;
+        self.in_background(move |core| super::load(core, &scope, &wanted, kind), move |app, loaded| {
+            let super::Loaded::Native(paper) = loaded else { return };
             if app.is_typing() {
                 return;
             }
-            let outcome = app.with_book_of(&meta.id, |book| {
-                if book.document.is_changed() {
+            let outcome = app.with_tab_of(&meta.id, |tab| {
+                if tab.paper.is_changed() {
                     return Ok(());
                 }
-                book.meta = meta.clone();
-                book.swap(*document)
+                tab.meta = meta.clone();
+                tab.paper.swap(paper)
             });
-            app.desk.clip.take();
+            app.grid.clip.take();
             if let Some(Err(error)) = outcome {
-                eprintln!("sheet: {error}");
+                eprintln!("desk: {error}");
             }
-            app.show_book();
+            app.show_paper();
         });
-    }
-
-    fn csv(&self) -> Option<(String, String)> {
-        self.with_book(|book| {
-            let sheet = book.document.sheet(&book.view.sheet).ok()?;
-            let used = sheet.used().unwrap_or(Area::cell(0, 0));
-            let line = |row: u32| (0..=used.right).map(|column| csv_field(&book.document.shown_at(&sheet.id, row, column).text)).collect::<Vec<_>>().join(",");
-            let text = (0..=used.bottom).map(line).collect::<Vec<_>>().join("\r\n");
-            let stem = book.meta.name.rsplit_once('.').map_or(&*book.meta.name, |(stem, _)| stem);
-            Some((format!("{stem}.csv"), format!("{BYTE_ORDER_MARK}{text}\r\n")))
-        })?
-    }
-
-    pub(super) fn export_csv(&self) {
-        self.commit_entry();
-        let Some((name, text)) = self.csv() else { return };
-        let picker = || rfd::AsyncFileDialog::new().add_filter("CSV", &["csv"]).set_file_name(&name);
-        let picker = self.home.window().with_winit_window(|window| picker().set_parent(window)).unwrap_or_else(picker);
-        let started = slint::spawn_local(async move {
-            let Some(file) = picker.save_file().await else { return };
-            let written = std::fs::write(file.path(), text);
-            Self::with_current(|app| match written {
-                Ok(()) => app.tell(&app.text.fill("Đã xuất tệp {0}", &[&file.file_name()])),
-                Err(_) => app.fail("Chưa ghi được tệp. Hãy chọn thư mục khác rồi thử lại."),
-            });
-        });
-        if started.is_err() {
-            self.fail(ACTION_FAILED);
-        }
     }
 }

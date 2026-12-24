@@ -323,5 +323,5 @@ pub fn connect(app: &Rc<App>) {
     connect_files(app);
     connect_shell(app);
     follow_window(app);
-    crate::sheet::connect(app);
+    crate::desk::connect(app);
 }

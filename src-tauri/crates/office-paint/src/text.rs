@@ -69,6 +69,20 @@ impl Default for TextOptions {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextDetail {
+    pub weight: Option<f32>,
+    pub letter_spacing: f32,
+}
+
+impl TextDetail {
+    fn properties(self) -> impl Iterator<Item = StyleProperty<'static, Color>> {
+        let weight = self.weight.map(|weight| StyleProperty::FontWeight(FontWeight::new(weight)));
+        let spacing = (self.letter_spacing != 0.0).then_some(StyleProperty::LetterSpacing(self.letter_spacing));
+        weight.into_iter().chain(spacing)
+    }
+}
+
 pub struct TextBlock {
     layout: Layout<Color>,
     scale: f32,
@@ -101,6 +115,10 @@ impl Fonts {
     }
 
     pub fn layout(&mut self, text: &str, base: &TextStyle, spans: &[Span], options: TextOptions, scale: f32) -> TextBlock {
+        self.layout_with(text, base, spans, options, TextDetail::default(), scale)
+    }
+
+    pub fn layout_with(&mut self, text: &str, base: &TextStyle, spans: &[Span], options: TextOptions, detail: TextDetail, scale: f32) -> TextBlock {
         let mut builder = self.layouts.ranged_builder(&mut self.fonts, text, scale, false);
         for property in base.properties() {
             builder.push_default(property);
@@ -117,6 +135,9 @@ impl Fonts {
             for property in span.style.properties() {
                 builder.push(property, span.range.clone());
             }
+        }
+        for property in detail.properties() {
+            builder.push(property, ..);
         }
         let mut layout = builder.build(text);
         layout.break_all_lines(options.width.map(|width| width * scale));
@@ -162,6 +183,10 @@ impl TextBlock {
 
     pub fn line_count(&self) -> usize {
         self.layout.len()
+    }
+
+    pub fn scale(&self) -> f32 {
+        self.scale
     }
 
     pub fn layout(&self) -> &Layout<Color> {
@@ -220,6 +245,14 @@ mod tests {
         let bold = TextStyle { bold: true, ..TextStyle::default() };
         let spans = [Span { range: 0..2, style: bold }];
         assert_eq!(fonts.layout("ếa", &TextStyle::default(), &spans, TextOptions::default(), 1.0).line_count(), 1);
+    }
+
+    #[test]
+    fn letter_spacing_widens_text() {
+        let mut fonts = Fonts::new();
+        let detail = TextDetail { letter_spacing: 10.0, weight: Some(600.0) };
+        let wide = fonts.layout_with("abcd", &TextStyle::default(), &[], TextOptions::default(), detail, 1.0).width();
+        assert!(wide > block(&mut fonts, "abcd", None).width() + 29.0);
     }
 
     #[test]

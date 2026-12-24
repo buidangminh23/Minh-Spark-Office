@@ -1,5 +1,5 @@
 use crate::app::App;
-use crate::{Act, Dialog, Home, OpenMenu, Popup, Sheets, Shell, SyncMode};
+use crate::{Act, Dialog, Editor, Home, OpenMenu, Popup, Sheets, Shell, SyncMode};
 use slint::{ComponentHandle, Timer};
 use std::{error::Error, fs::File, io::BufWriter, time::Duration};
 
@@ -86,22 +86,22 @@ fn show_sheet(home: &Home) {
     Timer::single_shot(settle(), move || {
         let Some(home) = weak.upgrade() else { return };
         drop(home.window().take_snapshot());
-        let sheets = home.global::<Sheets>();
+        let (sheets, editor) = (home.global::<Sheets>(), home.global::<Editor>());
         if let Some(tab) = number("NATIVE_HOME_RIBBON") {
-            sheets.invoke_show_ribbon(tab);
+            editor.invoke_show_ribbon(tab);
         }
         if let Ok(range) = std::env::var("NATIVE_HOME_RANGE") {
             sheets.invoke_go_to(range.into());
         }
         if let Some(popup) = std::env::var("NATIVE_HOME_POPUP").ok().and_then(|name| popup(&name)) {
-            sheets.invoke_show_popup(popup, number("NATIVE_HOME_POPUP_X").unwrap_or(240.0), 214.0);
+            editor.invoke_show_popup(popup, number("NATIVE_HOME_POPUP_X").unwrap_or(240.0), 214.0);
         }
         match std::env::var("NATIVE_HOME_SHEET").as_deref() {
             Ok("edit") => sheets.invoke_begin_entry(),
             Ok("find") => sheets.set_finding(true),
-            Ok("web") => sheets.invoke_act(Act::Full, "PivotTable".into()),
-            Ok("rename") => sheets.invoke_act(Act::RenameSheet, "".into()),
-            Ok("home") => sheets.invoke_act(Act::Home, "".into()),
+            Ok("web") => editor.invoke_act(Act::Full, "PivotTable".into()),
+            Ok("rename") => editor.invoke_act(Act::RenameSheet, "".into()),
+            Ok("home") => editor.invoke_act(Act::Home, "".into()),
             _ => {}
         }
     });

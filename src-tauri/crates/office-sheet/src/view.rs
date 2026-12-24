@@ -8,7 +8,6 @@ use crate::formula::Axis;
 use crate::look::Look;
 use office_paint::{Fonts, Rect, TextBlock};
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::Arc;
 
 pub const HEADER_HEIGHT: f32 = 22.0;
@@ -54,26 +53,26 @@ pub(crate) struct TextKey {
 
 #[derive(Default)]
 pub(crate) struct Cache {
-    looks: HashMap<StyleRefKey, Rc<Look>>,
-    texts: HashMap<TextKey, (Rc<TextBlock>, Option<Rc<Look>>)>,
+    looks: HashMap<StyleRefKey, Arc<Look>>,
+    texts: HashMap<TextKey, (Arc<TextBlock>, Option<Arc<Look>>)>,
 }
 
 type StyleRefKey = [Option<Arc<str>>; 3];
 
 impl Cache {
-    pub fn text(&mut self, key: TextKey, look: Rc<Look>, build: impl FnOnce() -> TextBlock) -> Rc<TextBlock> {
+    pub fn text(&mut self, key: TextKey, look: Arc<Look>, build: impl FnOnce() -> TextBlock) -> Arc<TextBlock> {
         self.entry(key, Some(look), build)
     }
 
-    pub fn plain_text(&mut self, key: TextKey, build: impl FnOnce() -> TextBlock) -> Rc<TextBlock> {
+    pub fn plain_text(&mut self, key: TextKey, build: impl FnOnce() -> TextBlock) -> Arc<TextBlock> {
         self.entry(key, None, build)
     }
 
-    fn entry(&mut self, key: TextKey, look: Option<Rc<Look>>, build: impl FnOnce() -> TextBlock) -> Rc<TextBlock> {
+    fn entry(&mut self, key: TextKey, look: Option<Arc<Look>>, build: impl FnOnce() -> TextBlock) -> Arc<TextBlock> {
         if self.texts.len() >= MOST_CACHED_TEXTS && !self.texts.contains_key(&key) {
             self.texts.clear();
         }
-        self.texts.entry(key).or_insert_with(|| (Rc::new(build()), look)).0.clone()
+        self.texts.entry(key).or_insert_with(|| (Arc::new(build()), look)).0.clone()
     }
 }
 
@@ -288,18 +287,18 @@ impl View {
         if axis == Axis::Rows { self.rows.size(index) } else { self.columns.size(index) }
     }
 
-    pub(crate) fn look(&mut self, document: &Document, row: u32, column: u32) -> Rc<Look> {
-        let Ok(sheet) = document.sheet(&self.sheet) else { return Rc::new(Look::of(&Style::new())) };
+    pub(crate) fn look(&mut self, document: &Document, row: u32, column: u32) -> Arc<Look> {
+        let Ok(sheet) = document.sheet(&self.sheet) else { return Arc::new(Look::of(&Style::new())) };
         let cell = sheet.cell(row, column).map(|cell| &cell.style);
         let line = |line: Option<&crate::book::Line>| line.and_then(|line| line.rest.get("s")).and_then(|style| style.as_str()).map(Arc::from);
         let layers = [line(sheet.columns.get(&column)), line(sheet.rows.get(&row)), named(cell)];
         if let Some(StyleRef::Inline(style)) = cell {
-            return Rc::new(Look::of(&composed(document, &layers, Some(style))));
+            return Arc::new(Look::of(&composed(document, &layers, Some(style))));
         }
         if self.cache.looks.len() >= MOST_CACHED_LOOKS && !self.cache.looks.contains_key(&layers) {
             self.cache.looks.clear();
         }
-        self.cache.looks.entry(layers.clone()).or_insert_with(|| Rc::new(Look::of(&composed(document, &layers, None)))).clone()
+        self.cache.looks.entry(layers.clone()).or_insert_with(|| Arc::new(Look::of(&composed(document, &layers, None)))).clone()
     }
 
     pub fn text_width(&mut self, document: &Document, fonts: &mut Fonts, row: u32, column: u32) -> f32 {

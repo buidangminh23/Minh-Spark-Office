@@ -196,7 +196,7 @@ impl<'a> Surface<'a> {
         }
     }
 
-    fn with_vector(&mut self, draw: impl FnOnce(&mut PixmapMut, f32)) {
+    pub(crate) fn with_vector(&mut self, draw: impl FnOnce(&mut PixmapMut, f32)) {
         let clip = self.clip;
         if clip.is_empty() {
             return;
@@ -218,6 +218,20 @@ impl<'a> Surface<'a> {
             let (left, right) = if inside { (clip.left as usize * BYTES_PER_PIXEL, clip.right as usize * BYTES_PER_PIXEL) } else { (stride, stride) };
             pixels[..left].copy_from_slice(&old[..left]);
             pixels[right..].copy_from_slice(&old[right..]);
+        }
+    }
+
+    pub(crate) fn copy_rows(&mut self, left: i32, top: i32, width: usize, opaque: &[u8]) {
+        let height = opaque.len() / BYTES_PER_PIXEL / width.max(1);
+        let area = Bounds { left, top, right: left + width as i32, bottom: top + height as i32 }.intersect(self.clip);
+        if area.is_empty() {
+            return;
+        }
+        let length = (area.right - area.left) as usize * BYTES_PER_PIXEL;
+        for row in area.top..area.bottom {
+            let target = (row * self.width + area.left) as usize * BYTES_PER_PIXEL;
+            let source = ((row - top) as usize * width + (area.left - left) as usize) * BYTES_PER_PIXEL;
+            self.pixels[target..target + length].copy_from_slice(&opaque[source..source + length]);
         }
     }
 

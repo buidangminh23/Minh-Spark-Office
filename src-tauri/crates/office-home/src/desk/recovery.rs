@@ -1,12 +1,12 @@
 use super::ask::Pending;
+use super::Paper;
 use crate::app::App;
 use crate::Ask;
-use office_core::{now_ms, Core, Scope};
-use office_sheet::{Document, Opened};
+use office_core::{now_ms, Core, FileKind, Scope};
 use std::io;
 use std::path::{Path, PathBuf};
 
-const ENDING: &str = "sheet";
+const ENDING: &str = "copy";
 const ASIDE: &str = "kept";
 const UNREADABLE: &str = "unreadable";
 
@@ -70,24 +70,21 @@ impl Recovery {
 
 struct Found {
     path: PathBuf,
-    document: Box<Document>,
+    paper: Paper,
 }
 
-fn stored_as(core: &Core, scope: &Scope, id: &str) -> Option<Vec<u8>> {
-    match Document::open(&core.load_content(scope, id).ok()??) {
-        Ok(Opened::Ready(document)) => document.bytes().ok(),
-        _ => None,
-    }
+fn stored_as(core: &Core, scope: &Scope, id: &str, kind: FileKind) -> Option<Vec<u8>> {
+    Paper::open(kind, &core.load_content(scope, id).ok()??).ok()??.bytes().ok()
 }
 
-fn read_copy(core: &Core, scope: &Scope, id: &str, path: PathBuf) -> Option<Found> {
+fn read_copy(core: &Core, scope: &Scope, id: &str, kind: FileKind, path: PathBuf) -> Option<Found> {
     let bytes = std::fs::read(&path).map_err(|error| eprintln!("recovery: {error}")).ok()?;
-    if stored_as(core, scope, id).is_some_and(|stored| stored == bytes) {
+    if stored_as(core, scope, id, kind).is_some_and(|stored| stored == bytes) {
         Recovery::forget(&path);
         return None;
     }
-    if let Ok(Opened::Ready(document)) = Document::open(&bytes) {
-        return Some(Found { path, document });
+    if let Ok(Some(paper)) = Paper::open(kind, &bytes) {
+        return Some(Found { path, paper });
     }
     if let Err(error) = std::fs::rename(&path, path.with_extension(UNREADABLE)) {
         eprintln!("recovery: {error}");
@@ -97,13 +94,13 @@ fn read_copy(core: &Core, scope: &Scope, id: &str, path: PathBuf) -> Option<Foun
 
 impl App {
     fn copy_path(&self, id: &str) -> Option<PathBuf> {
-        let scope = self.with_book_of(id, |book| book.scope.clone())?;
+        let scope = self.with_tab_of(id, |tab| tab.scope.clone())?;
         self.desk.recovery.borrow().path(&scope, id)
     }
 
-    pub(super) fn keep_copy(&self, id: &str) -> bool {
+    pub(crate) fn keep_copy(&self, id: &str) -> bool {
         let Some(path) = self.copy_path(id) else { return false };
-        let Some(Ok(bytes)) = self.with_book_of(id, |book| book.document.bytes()) else { return false };
+        let Some(Ok(bytes)) = self.with_tab_of(id, |tab| tab.paper.bytes()) else { return false };
         let kept = Recovery::keep(&path, &bytes);
         if let Err(error) = &kept {
             eprintln!("recovery: {error}");
@@ -121,7 +118,7 @@ impl App {
     }
 
     pub(super) fn offer_recovery(&self, id: &str) {
-        let Some(scope) = self.with_book_of(id, |book| book.scope.clone()) else { return };
+        let Some((scope, kind)) = self.with_tab_of(id, |tab| (tab.scope.clone(), tab.meta.kind)) else { return };
         let recovery = self.desk.recovery.borrow().clone();
         if let Err(error) = recovery.set_aside(&scope, id) {
             eprintln!("recovery: {error}");
@@ -129,17 +126,17 @@ impl App {
         let Some(path) = recovery.latest(&scope, id) else { return };
         let (id, wanted) = (id.to_owned(), id.to_owned());
         self.in_background(
-            move |core| read_copy(core, &scope, &wanted, path),
+            move |core| read_copy(core, &scope, &wanted, kind, path),
             move |app, found| {
-                let Some(Found { path, document }) = found else { return };
-                if *app.desk.current.borrow() != id || app.sheets().get_ask() != Ask::None {
+                let Some(Found { path, paper }) = found else { return };
+                if *app.desk.current.borrow() != id || app.editor().get_ask() != Ask::None {
                     return;
                 }
                 app.question(
                     Ask::Recover,
-                    Pending::Recover { id, document, path },
+                    Pending::Recover { id, paper, path },
                     "Mở lại thay đổi chưa lưu?",
-                    "Bảng tính này có nội dung bạn soạn lần trước nhưng chưa bấm Lưu.",
+                    "Tài liệu này có nội dung bạn soạn lần trước nhưng chưa bấm Lưu.",
                 );
             },
         );

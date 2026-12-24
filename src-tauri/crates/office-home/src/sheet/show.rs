@@ -2,9 +2,10 @@ use super::entry::Typing;
 use super::menus::number_label;
 use super::Book;
 use crate::app::App;
-use crate::{SaveState, SheetTab, Spot, Stats, Tools};
+use crate::desk::sync;
+use crate::{SheetTab, Spot, Stats, Tools};
 use office_sheet::{cell_name, flag, Area, SheetId, Style, Value, GENERAL_PATTERN};
-use slint::{Color, Model, ModelRc, SharedString, VecModel};
+use slint::{Color, SharedString};
 use std::time::Duration;
 
 const COUNT_DELAY: Duration = Duration::from_millis(60);
@@ -17,18 +18,6 @@ const LEFT: u64 = 1;
 const CENTER: u64 = 2;
 const RIGHT: u64 = 3;
 const WRAPPED: u64 = 3;
-
-fn sync<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
-    if model.row_count() == rows.len() {
-        for (index, row) in rows.into_iter().enumerate() {
-            if model.row_data(index).as_ref() != Some(&row) {
-                model.set_row_data(index, row);
-            }
-        }
-    } else {
-        model.set_vec(rows);
-    }
-}
 
 pub(super) fn color(text: &str) -> Color {
     let painted = office_paint::Color::parse(text);
@@ -103,6 +92,7 @@ impl Book {
             font: font_name(style).into(),
             size: slint::format!("{}", font_size(style)),
             number: number_label(pattern.unwrap_or(GENERAL_PATTERN)).into(),
+            ..Tools::default()
         }
     }
 
@@ -159,38 +149,19 @@ impl Book {
 }
 
 impl App {
-    pub(crate) fn show_documents(&self) {
-        let current = self.desk.current.borrow().clone();
-        let books = self.desk.books.borrow();
-        let tab = |book: &Book| SheetTab { id: book.meta.id.as_str().into(), name: book.meta.name.as_str().into(), active: book.meta.id == current, color: Color::default() };
-        sync(&self.desk.documents, books.iter().map(tab).collect());
-    }
-
     pub(crate) fn show_book(&self) {
-        self.show_documents();
         self.show_place();
         let shown = self.with_book(|book| {
             let sheet = book.document.sheet(&book.view.sheet).map_or(SharedString::default(), |sheet| (&*sheet.name).into());
-            (book.meta.name.clone(), book.sheet_tabs(), sheet, book.document.can_undo(), book.document.can_redo())
+            (book.sheet_tabs(), sheet)
         });
-        let Some((title, tabs, sheet, undo, redo)) = shown else { return };
-        sync(&self.desk.tabs, tabs);
-        let sheets = self.sheets();
-        sheets.set_title(title.into());
-        sheets.set_sheet_name(sheet);
-        sheets.set_can_undo(undo);
-        sheets.set_can_redo(redo);
-        self.show_state();
-    }
-
-    pub(crate) fn show_state(&self) {
-        let state = self.with_book(|book| if book.saving { SaveState::Saving } else if book.document.is_changed() { SaveState::Unsaved } else { SaveState::Saved });
-        self.sheets().set_state(state.unwrap_or(SaveState::Saved));
-        self.sheets().set_auto_save(self.desk.auto_save.get());
+        let Some((tabs, sheet)) = shown else { return };
+        sync(&self.grid.tabs, tabs);
+        self.sheets().set_sheet_name(sheet);
     }
 
     pub(crate) fn show_place(&self) {
-        let typing = self.desk.typing.borrow();
+        let typing = self.grid.typing.borrow();
         let shown = self.with_book(|book| {
             let (row, column) = book.view.picked.active;
             let text = if typing.is_none() { book.document.editable_at(&book.view.sheet, row, column) } else { String::new() };
@@ -198,10 +169,11 @@ impl App {
         });
         let Some((address, range, text, mut tools, zoom)) = shown else { return };
         let sheets = self.sheets();
-        tools.painter = self.desk.brush.borrow().is_some();
-        sheets.set_tools(tools);
+        let editor = self.editor();
+        tools.painter = self.grid.brush.borrow().is_some();
+        editor.set_tools(tools);
         sheets.set_range(range.into());
-        sheets.set_zoom(zoom);
+        editor.set_zoom(zoom);
         sheets.set_editing(typing.is_some());
         if typing.is_none() {
             sheets.set_address(address.into());
@@ -214,7 +186,7 @@ impl App {
     }
 
     pub(crate) fn show_scroll(&self) {
-        let typing = self.desk.typing.borrow();
+        let typing = self.grid.typing.borrow();
         let shown = self.with_book(|book| (book.spot(typing.as_ref()), book.view.extent(), book.view.visible(), book.view.scrolled()));
         let Some((spot, extent, visible, scrolled)) = shown else { return };
         let share = |scrolled: f64, extent: f64, visible: f64| if extent > visible { (scrolled / (extent - visible)) as f32 } else { 0.0 };
@@ -228,21 +200,13 @@ impl App {
     }
 
     fn count_soon(&self) {
-        self.desk.counting.start(slint::TimerMode::SingleShot, COUNT_DELAY, || {
+        self.grid.counting.start(slint::TimerMode::SingleShot, COUNT_DELAY, || {
             Self::with_current(|app| {
                 if let Some(stats) = app.with_book(|book| book.stats()) {
                     app.sheets().set_stats(stats);
                 }
             });
         });
-    }
-
-    pub(crate) fn attach_models(&self) {
-        let sheets = self.sheets();
-        sheets.set_documents(ModelRc::from(self.desk.documents.clone()));
-        sheets.set_tabs(ModelRc::from(self.desk.tabs.clone()));
-        sheets.set_rows(ModelRc::from(self.desk.rows.clone()));
-        sheets.set_swatches(ModelRc::from(self.desk.swatches.clone()));
     }
 
     pub(crate) fn show_sheet(&self, id: &SheetId) {
