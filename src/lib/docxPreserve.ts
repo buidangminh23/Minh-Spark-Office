@@ -1,8 +1,9 @@
 import JSZip from 'jszip';
 import { PartCopier, mergeContentTypes, mergeNamespaces, readRelationships, relationshipsXml, relsPathOf, splitRoot, type Relationship } from './xlsxPreserve';
 import { contentSignature } from './sourceFiles';
-import { hostShapes, isShapeBox, stampable, type BlockNode } from './docShapeBlocks';
+import { hostShapes, isShapeBox, stampable, withHostedShapes, type BlockNode } from './docShapeBlocks';
 import { drawingReference, dropUnusedObjects, partPath, withDrawingReference } from './docxObjects';
+import { joinList, labelNumbers, levelLabel, linkedAbstract, listStyleOf, NumberCounters, shownStyle, usesPath, type NumberInstance, type NumberLevel, type NumberLevels, type NumberStep, type OpenList } from './docxNumbering';
 import { symbolFromXml } from './wordSymbols';
 
 const DOCUMENT = 'word/document.xml';
@@ -10,7 +11,6 @@ const STYLES = 'word/styles.xml';
 const NUMBERING = 'word/numbering.xml';
 const RELATIONSHIP = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const NUMBERING_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml';
-const UNSUPPORTED = /<w:(commentReference|commentRangeStart)\b/;
 const OBJECT_REFERENCE = /<(?:c:chart|dgm:relIds)\b[^>]*>/g;
 const WEAK_JUMP = 3;
 const MAX_SKIPPED = 6;
@@ -27,13 +27,14 @@ const decode = (value: string) => value.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0
 });
 const normalize = (value: string) => value.normalize('NFC').replace(/[\s​­﻿]/g, '');
 
-const FLOATING_TEXT = /<w:moveFrom\b(?:[^>]*[^/>])?>[\s\S]*?<\/w:moveFrom>|<w:txbxContent\b[\s\S]*?<\/w:txbxContent>|<mc:Fallback\b[\s\S]*?<\/mc:Fallback>/g;
+const FLOATING_TEXT = /<w:r(?:\s[^>]*)?>\s*<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*<w:vanish(?:\s+w:val="(?:1|true|on)")?\s*\/>(?:(?!<\/w:rPr>)[\s\S])*<\/w:rPr>[\s\S]*?<\/w:r>|<w:moveFrom\b(?:[^>]*[^/>])?>[\s\S]*?<\/w:moveFrom>|<w:txbxContent\b[\s\S]*?<\/w:txbxContent>|<mc:Fallback\b[\s\S]*?<\/mc:Fallback>/g;
 
 export const xmlText = (xml: string) =>
   normalize([...xml.replace(FLOATING_TEXT, '').matchAll(/<w:(t|delText)(?:\s[^>]*)?>([^<]*)<\/w:\1>|<w:noBreakHyphen\b|(<w:sym\b[^>]*>)/g)].map((match) => (match[3] ? symbolFromXml(match[3]) : match[2] === undefined ? '-' : decode(match[2]))).join(''));
 
 export function nodeText(node: DocNode): string {
   if (typeof node.text === 'string') return node.text;
+  if (node.type === 'mergeField') return `«${String(node.attrs?.name ?? '')}»`;
   return (node.content ?? []).map(nodeText).join('');
 }
 
@@ -84,7 +85,20 @@ const withoutShapes = (node: DocNode): DocNode => {
   return content.length < node.content.length && !normalize(nodeText(bare)) ? { type: 'image' } : bare;
 };
 
-const signatureOf = (node: DocNode) => contentSignature(stampable(node));
+const labelledSignature = (node: DocNode) => contentSignature(stampable(node));
+
+const withoutLabels = (node: DocNode): DocNode => {
+  const attrs = node.type === 'heading' && (node.attrs?.numberLabel || node.attrs?.numberSlot) ? { ...node.attrs, ...(node.attrs.numberLabel ? { numberLabel: true } : {}), numberSlot: null } : node.attrs;
+  const content = node.content?.map(withoutLabels);
+  return attrs === node.attrs && !content?.some((item, index) => item !== node.content![index]) ? node : { ...node, attrs, ...(content ? { content } : {}) };
+};
+
+const signatureOf = (node: DocNode) => labelledSignature(withoutLabels(node));
+
+function signaturesOf(nodes: DocNode[], stamped: string[]): string[] {
+  const known = new Set(stamped);
+  return nodes.map((node) => [signatureOf(node), labelledSignature(node)].find((signature) => known.has(signature)) ?? signatureOf(node));
+}
 
 export function alignSourceBlocks(source: DocNode[], children: Child[]): DocGroup[] | null {
   const blocks = hosted(source);
@@ -205,10 +219,94 @@ function planBlocks(blocks: DocBlocks, matches: number[]): Piece[] {
   return pieces;
 }
 
-type NoteKind = 'footnote' | 'endnote';
+type HeadingNumber = { numId: string; level: string };
+type SourceHeading = { rank: number; number?: HeadingNumber; direct: boolean; group: number; used: boolean };
+type Gap = { after: number; before: number };
+
+const PARAGRAPH_PROPERTIES = /<w:pPr>(?:(?!<\/w:pPr>)[\s\S])*<\/w:pPr>/g;
+const NUMBER_PROPERTIES = /<w:numPr>[\s\S]*?<\/w:numPr>/;
+const LEADING_PROPERTIES = /^<w:pPr>(?:<w:(?:pStyle|keepNext|keepLines|pageBreakBefore|widowControl)\b[^>]*\/>)*/;
+const numberOf = (xml: string): HeadingNumber | undefined => {
+  const own = NUMBER_PROPERTIES.exec(xml)?.[0] ?? '';
+  const numId = /<w:numId\b[^>]*w:val="(\d+)"/.exec(own)?.[1];
+  return numId === undefined ? undefined : { numId, level: /<w:ilvl\b[^>]*w:val="(\d+)"/.exec(own)?.[1] ?? '0' };
+};
+const headingLabels = (node: DocNode, listed = false): string[] => (node.type === 'heading' && !listed && node.attrs?.numberLabel ? [String(node.attrs.numberLabel)] : (node.content ?? []).flatMap((item, index) => headingLabels(item, node.type === 'listItem' && !index)));
+const escapeXml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+type ScannedParagraph = { from: number; to: number; properties: string; number?: HeadingNumber; heading: boolean; text: string };
+type SourceItem = ScannedParagraph & { shown: string; order: number; step?: NumberStep };
+type ListItem = { heading: boolean; root: number; level: number; shown: string; value?: number; path: (number | undefined)[]; text: string; numId?: string; source?: SourceItem; model?: SourceItem };
+type ListScope = { root: number; chain: { ordered: boolean; style: string }[]; path: (number | undefined)[] };
+type Segment = { xml: string; origin: number; child?: number; labels?: string[] };
+
+const MAX_LEVEL = 8;
+const PARAGRAPH = /<w:p(?:\s(?:[^>]*[^>/])?)?(?:\/>|>(?:\s*(<w:pPr>[\s\S]*?<\/w:pPr>))?)/g;
+const SET_ASIDE = /<w:pPrChange\b[\s\S]*?<\/w:pPrChange>|<w:txbxContent\b[\s\S]*?<\/w:txbxContent>|<mc:Fallback\b[\s\S]*?<\/mc:Fallback>/g;
+const ITEM_MARK = /\s?\u0002(\d+)\u0002/;
+const markValue = (xml: string, tag: string) => new RegExp(`<w:${tag}\\b[^>]*?w:val="([^"]*)"`).exec(xml)?.[1];
+const parentsIn = (text: string, level: number) => [...new Set([...text.matchAll(/%(\d)/g)].map((match) => Number(match[1]) - 1))].filter((at) => at < level);
+const withStart = (level: string, start: number) => level.replace(/<w:start\b[^>]*\/>/, '').replace(/^<w:lvl\b[^>]*>/, (open) => `${open}<w:start w:val="${start}"/>`);
+
+function readLevels(xml: string): NumberLevels {
+  const levels: NumberLevels = new Map();
+  for (const [whole, at] of xml.matchAll(/<w:lvl\b[^>]*w:ilvl="(\d+)"[^>]*>[\s\S]*?<\/w:lvl>/g)) {
+    const restart = markValue(whole, 'lvlRestart');
+    const level: NumberLevel = { format: markValue(whole, 'numFmt') ?? 'decimal', text: decode(markValue(whole, 'lvlText') ?? ''), start: Number(markValue(whole, 'start') ?? 1), font: /<w:rFonts\b[^>]*w:ascii="([^"]*)"/.exec(whole)?.[1], legal: /<w:isLgl\b(?![^>]*w:val="(?:0|false|off)")/.test(whole), ...(restart !== undefined && { restart: Number(restart) }) };
+    levels.set(Number(at), level);
+  }
+  return levels;
+}
+
+function listItems(nodes: DocNode[], scope: ListScope, items: ListItem[]): void {
+  for (const node of nodes) {
+    if (isShapeBox(node as BlockNode)) continue;
+    if (node.type === 'heading' && node.attrs?.numberLabel) items.push({ heading: true, root: scope.root, level: 0, shown: '', path: [], text: '' });
+    if (!/^(?:ordered|bullet|task)List$/.test(node.type ?? '')) {
+      listItems(node.content ?? [], scope, items);
+      continue;
+    }
+    const ordered = node.type === 'orderedList';
+    const root = scope.chain.length ? scope.root : items.length;
+    const chain = [...scope.chain, { ordered, style: node.type === 'taskList' ? '' : String(node.attrs?.listStyle ?? '') }];
+    const start = Math.max(1, Math.floor(Number(node.attrs?.start)) || 1);
+    (node.content ?? []).forEach((item, index) => {
+      const value = ordered ? start + index : undefined;
+      const path = [...scope.path, value];
+      const [first, ...rest] = withHostedShapes((item.content ?? []) as BlockNode[]) as DocNode[];
+      const led = node.type === 'taskList' || first?.type === 'paragraph' || first?.type === 'heading';
+      if (led && node.type !== 'taskList') items.push({ heading: false, root, level: Math.min(MAX_LEVEL, chain.length - 1), shown: shownStyle(chain), value, path, text: normalize(nodeText(withoutShapes(first))) });
+      listItems(led ? rest : first ? [first, ...rest] : [], { root, chain, path }, items);
+    });
+  }
+}
+
+function pairItems(items: { text: string; level: number; source?: SourceItem }[], sources: SourceItem[]): void {
+  const anchors: [number, number][] = [];
+  let pointer = 0;
+  items.forEach((item, index) => {
+    const found = item.text ? sources.findIndex((source, at) => at >= pointer && source.text === item.text && Number(source.number!.level) === item.level) : -1;
+    if (found < 0) return;
+    anchors.push([index, found]);
+    pointer = found + 1;
+  });
+  let [item, source] = [0, 0];
+  for (const [nextItem, nextSource] of [...anchors, [items.length, sources.length]]) {
+    for (; item < nextItem && source < nextSource; item += 1) {
+      const found = sources.slice(source, nextSource).findIndex((candidate) => Number(candidate.number!.level) === items[item].level);
+      if (found < 0) continue;
+      items[item].source = sources[source + found];
+      source += found + 1;
+    }
+    if (nextItem < items.length) items[nextItem].source = sources[nextSource];
+    [item, source] = [nextItem + 1, nextSource + 1];
+  }
+}
+
+type NoteKind = 'footnote' | 'endnote' | 'comment';
 type NoteStory = { source: string; fresh: string; used: Set<string> };
 
-const NOTE_KINDS: NoteKind[] = ['footnote', 'endnote'];
+const NOTE_KINDS: NoteKind[] = ['footnote', 'endnote', 'comment'];
 const notePath = (kind: NoteKind) => `word/${kind}s.xml`;
 const noteReferences = (xml: string, kind: NoteKind) => [...xml.matchAll(new RegExp(`<w:${kind}Reference\\b[^>]*\\bw:id="(-?\\d+)"`, 'g'))].map((match) => match[1]);
 const noteElements = (xml: string, kind: NoteKind) => [...xml.matchAll(new RegExp(`<w:${kind}\\b(?![^>]*\\bw:type=)[^>]*\\bw:id="(-?\\d+)"[^>]*>[\\s\\S]*?</w:${kind}>`, 'g'))].map((match) => ({ id: match[1], xml: match[0] }));
@@ -216,17 +314,25 @@ const noteElements = (xml: string, kind: NoteKind) => [...xml.matchAll(new RegEx
 class Transplant {
   private readonly relIds = new Map<string, string>();
   private readonly numIds = new Map<string, string>();
+  private readonly abstractIds = new Map<string, string>();
+  private readonly headings: SourceHeading[] = [];
   private readonly source: JSZip;
   private readonly fresh: JSZip;
   readonly copier: PartCopier;
-  private adopted = false;
   private relationships: Relationship[] = [];
   private freshRelationships = new Map<string, Relationship>();
   private styles = '';
+  private readonly styleInfo = new Map<string, { heading: boolean; number?: HeadingNumber }>();
+  private readonly instances = new Map<string, NumberInstance>();
+  private linked?: Map<string, { style?: string; target?: string }>;
+  private readonly items: ListItem[] = [];
+  private readonly sourceItems: SourceItem[][] = [];
   private freshStyles = '';
   private numbering: string | undefined;
   private freshNumbering = '';
   private readonly notes = new Map<NoteKind, NoteStory>();
+  private readonly newStories = new Set<NoteKind>();
+  private readonly noteIds = new Map<string, string>();
 
   constructor(source: JSZip, fresh: JSZip, copier: PartCopier) {
     this.source = source;
@@ -244,6 +350,7 @@ class Transplant {
     for (const kind of NOTE_KINDS) {
       const [source, fresh] = [await text(this.source, notePath(kind)), await text(this.fresh, notePath(kind))];
       if (source && fresh) this.notes.set(kind, { source, fresh, used: new Set() });
+      else if (fresh) this.newStories.add(kind);
     }
   }
 
@@ -251,7 +358,26 @@ class Transplant {
     for (const [kind, story] of this.notes) noteReferences(xml, kind).forEach((id) => story.used.add(id));
   }
 
+  private async adoptStories(xml: string) {
+    for (const kind of [...this.newStories]) {
+      if (!noteReferences(xml, kind).length) continue;
+      this.newStories.delete(kind);
+      const parts = [`/${kind}s`, ...(kind === 'comment' ? ['/commentsExtended', '/commentsIds'] : [])];
+      for (const item of this.freshRelationships.values()) if (parts.some((part) => item.type.endsWith(part)) && !this.source.file(located(this.source, DOCUMENT, item.target))) await this.relationship(item.id);
+      const story = (await text(this.source, notePath(kind))) ?? '';
+      for (const [, style] of story.matchAll(/<w:(?:pStyle|rStyle) w:val="([^"]+)"/g)) this.style(style);
+    }
+  }
+
   private note(kind: NoteKind, id: string) {
+    const known = this.noteIds.get(`${kind}:${id}`);
+    if (known) return known;
+    const moved = this.movedNote(kind, id);
+    this.noteIds.set(`${kind}:${id}`, moved);
+    return moved;
+  }
+
+  private movedNote(kind: NoteKind, id: string) {
     const story = this.notes.get(kind);
     const built = story && noteElements(story.fresh, kind).find((item) => item.id === id);
     if (!story || !built || /\br:(?:id|embed|link|pict)=|<w:numId\b/.test(built.xml)) throw new Error('Edited block uses notes that cannot be moved');
@@ -365,8 +491,106 @@ class Transplant {
     if (!id || new RegExp(`w:styleId="${escaped}"`).test(this.styles)) return;
     const definition = new RegExp(`<w:style\\b[^>]*w:styleId="${escaped}"[\\s\\S]*?</w:style>`).exec(this.freshStyles)?.[0];
     if (!definition) return;
-    this.styles = this.styles.replace('</w:styles>', `${definition}</w:styles>`);
+    this.styles = this.styles.replace('</w:styles>', () => `${definition}</w:styles>`);
+    this.styleInfo.clear();
     for (const [, linked] of definition.matchAll(/<w:(?:basedOn|link|next) w:val="([^"]+)"/g)) this.style(linked);
+  }
+
+  private styleChain(id: string | undefined): string[] {
+    const chain: string[] = [];
+    const seen = new Set<string>();
+    for (let next = id; next && !seen.has(next);) {
+      seen.add(next);
+      const definition = new RegExp(`<w:style\\b[^>]*w:styleId="${next.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?</w:style>`).exec(this.styles)?.[0];
+      if (!definition) break;
+      chain.push(definition);
+      next = /<w:basedOn w:val="([^"]+)"/.exec(definition)?.[1];
+    }
+    return chain;
+  }
+
+  private styleNumber(id: string | undefined) {
+    for (const definition of this.styleChain(id)) {
+      const number = numberOf(definition);
+      if (number) return number;
+    }
+    return undefined;
+  }
+
+  readHeadings(xml: string, group: number) {
+    for (const [properties] of xml.replace(/<w:pPrChange\b[\s\S]*?<\/w:pPrChange>/g, '').matchAll(PARAGRAPH_PROPERTIES)) {
+      const style = /<w:pStyle w:val="([^"]+)"/.exec(properties)?.[1];
+      const named = this.styleChain(style).map((definition) => /<w:name w:val="heading (\d)"/i.exec(definition)?.[1]).find(Boolean) ?? /^Heading(\d)$/.exec(style ?? '')?.[1];
+      const outline = /<w:outlineLvl w:val="(\d)"/.exec(properties)?.[1];
+      const rank = named ? Number(named) : outline ? Number(outline) + 1 : 0;
+      if (!rank) continue;
+      const own = numberOf(properties);
+      this.headings.push({ rank, number: own ?? this.styleNumber(style), direct: Boolean(own), group, used: false });
+    }
+  }
+
+  private sourceHeading(rank: number, gap: Gap, numbered: boolean) {
+    const same = this.headings.filter((heading) => heading.rank === rank && (!numbered || (heading.number && heading.number.numId !== '0')));
+    const replaced = same.find((heading) => !heading.used && heading.group > gap.after && heading.group < gap.before);
+    if (replaced) replaced.used = true;
+    if (replaced || !numbered) return replaced;
+    return same.filter((heading) => heading.group <= gap.after).at(-1) ?? same[0];
+  }
+
+  private headingNumbers(xml: string, labels: string[], gap: Gap) {
+    const numbers: string[] = [];
+    let labelled = 0;
+    const marked = xml.replace(PARAGRAPH_PROPERTIES, (properties) => {
+      const [, style, rank] = /<w:pStyle w:val="(Heading(\d))"/.exec(properties) ?? [];
+      if (!style) return properties;
+      this.style(style);
+      const inherited = this.styleNumber(style);
+      if (ITEM_MARK.test(properties)) return properties;
+      const generated = NUMBER_PROPERTIES.test(properties);
+      const source = this.sourceHeading(Number(rank), gap, generated);
+      const bare = properties.replace(NUMBER_PROPERTIES, '');
+      const label = generated ? labels[labelled++] : undefined;
+      if (!generated && (!inherited || inherited.numId === '0' || !this.printsNumber(source?.number ?? inherited))) return properties;
+      if (generated && !source && inherited && inherited.numId !== '0') return bare;
+      const number = generated ? source?.number ?? (label === undefined ? undefined : this.fixedNumber(label)) : { numId: '0', level: '0' };
+      if (!number || (number.numId === inherited?.numId && number.level === inherited.level)) return bare;
+      numbers.push(`<w:numPr><w:ilvl w:val="${number.level}"/><w:numId w:val="${number.numId}"/></w:numPr>`);
+      return bare.replace(LEADING_PROPERTIES, (lead) => `${lead}\u0001${numbers.length - 1}\u0001`);
+    });
+    return { marked, restore: (result: string) => result.replace(/\u0001(\d+)\u0001/g, (_, index: string) => numbers[Number(index)]) };
+  }
+
+  private printsNumber({ numId, level }: HeadingNumber) {
+    const own = numId === '0' ? undefined : this.instance(numId).levels.get(Number(level));
+    return numId === '0' || Boolean(own && own.format !== 'bullet' && own.text.trim());
+  }
+
+  private fixedNumber(label: string): HeadingNumber {
+    const known = this.numIds.get(`label:${label}`);
+    if (known) return { numId: known, level: '0' };
+    this.adoptNumbering();
+    const numId = this.addNumbering(
+      `<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="singleLevel"/><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="none"/><w:suff w:val="space"/><w:lvlText w:val="${escapeXml(label)}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="0" w:firstLine="0"/></w:pPr></w:lvl></w:abstractNum>`,
+      '<w:num w:numId="0"><w:abstractNumId w:val="0"/></w:num>',
+    );
+    this.numIds.set(`label:${label}`, numId);
+    return { numId, level: '0' };
+  }
+
+  private addNumbering(abstract: string, instance: string, abstractKey?: string) {
+    const numbering = this.numbering ?? '';
+    const top = (pattern: RegExp) => [...numbering.matchAll(pattern)].reduce((highest, match) => Math.max(highest, Number(match[1])), 0) + 1;
+    const nextNum = String(top(/w:numId="(\d+)"/g));
+    const known = abstractKey === undefined ? undefined : this.abstractIds.get(abstractKey);
+    const abstractId = known ?? String(top(/w:abstractNumId="(\d+)"/g));
+    const movedAbstract = known ? '' : abstract.replace(/ w15:\w+="[^"]*"/g, '').replace(/w:abstractNumId="\d+"/, `w:abstractNumId="${abstractId}"`).replace(/<w:(nsid|tmpl)\b[^>]*\/>/g, '');
+    const movedInstance = instance.replace(/w:numId="\d+"/, `w:numId="${nextNum}"`).replace(/<w:abstractNumId w:val="\d+"/, `<w:abstractNumId w:val="${abstractId}"`);
+    const firstNum = numbering.search(/<w:num\b/);
+    const at = firstNum < 0 ? numbering.indexOf('</w:numbering>') : firstNum;
+    const tail = /<w:numIdMacAtCleanup\b|<\/w:numbering>/;
+    this.numbering = `${numbering.slice(0, at)}${movedAbstract}${numbering.slice(at).replace(tail, (end) => `${movedInstance}${end}`)}`;
+    if (abstractKey !== undefined) this.abstractIds.set(abstractKey, abstractId);
+    return nextNum;
   }
 
   private number(id: string) {
@@ -376,38 +600,301 @@ class Transplant {
     const abstractId = instance ? /<w:abstractNumId w:val="(\d+)"/.exec(instance)?.[1] : undefined;
     const abstract = abstractId ? new RegExp(`<w:abstractNum\\b[^>]*w:abstractNumId="${abstractId}"[\\s\\S]*?</w:abstractNum>`).exec(this.freshNumbering)?.[0] : undefined;
     if (!instance || !abstract || this.numbering === undefined) return id;
-    const top = (pattern: RegExp) => [...this.numbering!.matchAll(pattern)].reduce((highest, match) => Math.max(highest, Number(match[1])), 0) + 1;
-    const [nextNum, nextAbstract] = [top(/w:numId="(\d+)"/g), top(/w:abstractNumId="(\d+)"/g)];
-    const movedAbstract = abstract.replace(/w:abstractNumId="\d+"/, `w:abstractNumId="${nextAbstract}"`).replace(/<w:(nsid|tmpl)\b[^>]*\/>/g, '');
-    const movedInstance = instance.replace(/w:numId="\d+"/, `w:numId="${nextNum}"`).replace(/<w:abstractNumId w:val="\d+"/, `<w:abstractNumId w:val="${nextAbstract}"`);
-    const firstNum = this.numbering.search(/<w:num\b/);
-    this.numbering = firstNum < 0
-      ? this.numbering.replace('</w:numbering>', `${movedAbstract}${movedInstance}</w:numbering>`)
-      : `${this.numbering.slice(0, firstNum)}${movedAbstract}${this.numbering.slice(firstNum)}`.replace('</w:numbering>', `${movedInstance}</w:numbering>`);
-    this.numIds.set(id, String(nextNum));
-    return String(nextNum);
+    const moved = this.addNumbering(abstract, instance, abstractId);
+    this.numIds.set(id, moved);
+    return moved;
   }
 
-  private async adoptNumbering() {
-    if (this.adopted || this.numbering !== undefined || !this.freshNumbering) return;
-    this.adopted = true;
-    this.source.file(NUMBERING, this.freshNumbering);
+  private styled(id: string | undefined) {
+    if (id === undefined) return { heading: false };
+    const known = this.styleInfo.get(id);
+    if (known) return known;
+    const info = { heading: /<w:name w:val="heading \d/i.test(this.styleChain(id)[0] ?? ''), number: this.styleNumber(id) };
+    this.styleInfo.set(id, info);
+    return info;
+  }
+
+  private scan(xml: string): ScannedParagraph[] {
+    const masked = xml.replace(SET_ASIDE, (hidden) => '\u0004'.repeat(hidden.length));
+    const found = [...masked.matchAll(PARAGRAPH)];
+    return found.map((match, index) => {
+      const properties = match[1] ?? '';
+      const style = this.styled(/<w:pStyle\b[^>]*w:val="([^"]+)"/.exec(properties)?.[1]);
+      const number = numberOf(properties) ?? style.number;
+      const outline = /<w:outlineLvl w:val="(\d)"/.exec(properties)?.[1];
+      const to = match.index + match[0].length;
+      return { from: to - properties.length, to, properties, number: number?.numId === '0' ? undefined : number, heading: style.heading || (outline !== undefined && Number(outline) < 6), text: number ? xmlText(xml.slice(match.index, found[index + 1]?.index)) : '' };
+    });
+  }
+
+  private readonly instance = (id: string): NumberInstance => {
+    const known = this.instances.get(id);
+    if (known) return known;
+    const own = this.numberXml(id);
+    const direct = own && markValue(own, 'abstractNumId');
+    const abstractId = direct && linkedAbstract(direct, this.links());
+    const levels = readLevels(abstractId ? this.abstractXml(abstractId) ?? '' : '');
+    const starts = new Map<number, number>();
+    for (const [whole, at] of (own ?? '').matchAll(/<w:lvlOverride\b[^>]*w:ilvl="(\d+)"[^>]*>[\s\S]*?<\/w:lvlOverride>/g)) {
+      const start = markValue(whole, 'startOverride');
+      if (start !== undefined) starts.set(Number(at), Number(start));
+      readLevels(whole).forEach((level, index) => levels.set(index, level));
+    }
+    const read = { abstractId: abstractId ?? `num-${id}`, levels, starts };
+    this.instances.set(id, read);
+    return read;
+  };
+
+  private links() {
+    this.linked ??= new Map([...(this.numbering ?? '').matchAll(/<w:abstractNum\b[^>]*w:abstractNumId="(\d+)"[^>]*>[\s\S]*?<\/w:abstractNum>/g)].map(([whole, id]) => [id, { style: markValue(whole, 'styleLink'), target: markValue(whole, 'numStyleLink') }]));
+    return this.linked;
+  }
+
+  private numberXml = (id: string) => new RegExp(`<w:num\\s[^>]*w:numId="${id}"[^>]*>[\\s\\S]*?</w:num>`).exec(this.numbering ?? '')?.[0];
+  private abstractXml = (id: string) => new RegExp(`<w:abstractNum\\b[^>]*w:abstractNumId="${id}"[^>]*>[\\s\\S]*?</w:abstractNum>`).exec(this.numbering ?? '')?.[0];
+
+  readLists(children: Child[]) {
+    const counters = new NumberCounters(this.instance);
+    let open: OpenList[] = [];
+    let order = 0;
+    for (const child of children) {
+      this.sourceItems.push(this.scan(child.xml).map((paragraph) => {
+        order += 1;
+        if (!paragraph.number) {
+          open = [];
+          return { ...paragraph, order, shown: '' };
+        }
+        const { numId } = paragraph.number;
+        const level = Number(paragraph.number.level);
+        const step = counters.next(numId, level, paragraph.heading);
+        step.commit();
+        open = paragraph.heading ? [] : joinList(open, { numId, level, numbers: Array.from({ length: level + 1 }, (_, at) => step.at(at).value) }, this.instance(numId).levels).open;
+        return { ...paragraph, step, order, shown: open.length ? shownStyle(open) : '' };
+      }));
+    }
+  }
+
+  planLists(units: { node: DocNode; children: Child[] }[], removed: number[]) {
+    const sources = removed.flatMap((index) => this.sourceItems[index]).filter((item) => item.number && !item.heading);
+    const planned: ListItem[] = [];
+    for (const { node, children } of units) {
+      const items: ListItem[] = [];
+      listItems([node], { root: 0, chain: [], path: [] }, items);
+      const spots = children.flatMap((child) => this.scan(child.xml).filter(({ properties }) => NUMBER_PROPERTIES.test(properties)).map((paragraph) => ({ child, paragraph })));
+      if (spots.length !== items.length || items.some((item, index) => !item.heading && item.level !== Number(spots[index].paragraph.number?.level))) continue;
+      const offset = this.items.length;
+      items.forEach((item) => { item.root += offset; });
+      this.items.push(...items);
+      planned.push(...items.filter((item) => !item.heading));
+      for (let index = spots.length - 1; index >= 0; index -= 1) {
+        const { child, paragraph } = spots[index];
+        if (items[index].heading) continue;
+        const marked = paragraph.properties.replace(/(<w:numId w:val="\d+")/, (tag) => `${tag} \u0002${offset + index}\u0002`);
+        child.xml = child.xml.slice(0, paragraph.from) + marked + child.xml.slice(paragraph.to);
+      }
+    }
+    pairItems(planned, sources);
+    for (const item of planned) item.model = item.source ?? planned.find((other) => other.root === item.root && other.source && other.level >= item.level)?.source;
+    this.chooseLists(planned, sources);
+  }
+
+  private chooseLists(items: ListItem[], sources: SourceItem[]) {
+    const numIds = [...new Set(sources.map((source) => source.number!.numId))];
+    const shows = (numId: string, { level, shown }: ListItem) => {
+      const { levels } = this.instance(numId);
+      return levels.has(level) && shownStyle(Array.from({ length: level + 1 }, (_, at) => listStyleOf(levels, at))) === shown;
+    };
+    const roots = new Map<number, ListItem[]>();
+    for (const item of items) {
+      const root = roots.get(item.root) ?? [];
+      const near = root.filter((other) => other.numId).reverse();
+      const fits = [...near.filter((other) => other.level === item.level), ...near].map((other) => other.numId!);
+      item.numId = item.source?.shown === item.shown ? item.source.number!.numId : [...fits, ...numIds].find((numId) => shows(numId, item) || sources.some((source) => source.number!.numId === numId && Number(source.number!.level) === item.level && source.shown === item.shown));
+      roots.set(item.root, [...root, item]);
+    }
+    for (const root of roots.values()) if (root.some((item) => usesPath(item.shown)) && root.some((item) => !item.numId)) root.forEach((item) => { item.numId = undefined; });
+  }
+
+  private placeItems = (xml: string) => xml.replace(/<w:numId w:val="\d+" \u0002(\d+)\u0002/g, (tag, index: string) => {
+    const { numId } = this.items[Number(index)];
+    return numId ? `<w:numId \u0002${index}\u0002 w:val="${numId}"` : tag;
+  });
+
+  private continuedNumber(id: string, level: number, start: number, parents: Map<number, number>) {
+    const own = this.numberXml(id);
+    const { abstractId } = this.instance(id);
+    const abstract = this.abstractXml(abstractId);
+    if (!own || !abstract) return undefined;
+    const pinned = (xml: string) => (parents.size ? xml.replace(/<w:lvl\b[^>]*w:ilvl="(\d+)"[^>]*>[\s\S]*?<\/w:lvl>/g, (whole, at: string) => (parents.has(Number(at)) ? withStart(whole, parents.get(Number(at))!) : whole)) : xml);
+    const levels = new Map([...own.matchAll(/<w:lvlOverride\b[^>]*w:ilvl="(\d+)"[^>]*>[\s\S]*?<\/w:lvlOverride>/g)].map((match) => [Number(match[1]), pinned(/<w:lvl\b[\s\S]*<\/w:lvl>/.exec(match[0])?.[0] ?? '')]));
+    if (!levels.has(level)) levels.set(level, '');
+    const overrides = [...levels].filter(([at, xml]) => xml || at === level).sort(([left], [right]) => left - right).map(([at, xml]) => `<w:lvlOverride w:ilvl="${at}">${at === level ? `<w:startOverride w:val="${start}"/>` : ''}${xml}</w:lvlOverride>`).join('');
+    const instance = `<w:num w:numId="0"><w:abstractNumId w:val="0"/>${overrides}</w:num>`;
+    if (parents.size) return this.addNumbering(pinned(abstract).replace(/<w:(?:styleLink|pStyle)\b[^>]*\/>/g, ''), instance);
+    this.abstractIds.set(`source:${abstractId}`, abstractId);
+    return this.addNumbering('', instance, `source:${abstractId}`);
+  }
+
+  private pairHeadings(segments: Segment[]) {
+    const pairs = new Map<Segment, Map<number, SourceItem>>();
+    for (let index = 0; index < segments.length; index += 1) {
+      if (segments[index].child !== undefined) continue;
+      const from = (segments[index - 1]?.child ?? -1) + 1;
+      const found: { text: string; level: number; segment: Segment; at: number; source?: SourceItem }[] = [];
+      for (; index < segments.length && segments[index].child === undefined; index += 1) {
+        const segment = segments[index];
+        this.scan(segment.xml).forEach(({ number, heading, text: written }, at) => {
+          if (number && heading) found.push({ text: written, level: Number(number.level), segment, at });
+        });
+      }
+      pairItems(found, this.sourceItems.slice(from, segments[index]?.child).flat().filter((item) => item.number && item.heading));
+      for (const { segment, at, source } of found) if (source) pairs.set(segment, (pairs.get(segment) ?? new Map()).set(at, source));
+    }
+    return pairs;
+  }
+
+  private headingLabelsOf(segments: Segment[]) {
+    const spots = new Map<string[], { segment: Segment; at: number }[]>();
+    for (const segment of segments) {
+      if (!segment.labels?.length) continue;
+      const own = spots.get(segment.labels) ?? [];
+      this.scan(segment.xml).forEach(({ number, heading, properties }, at) => {
+        if (number && heading && !ITEM_MARK.test(properties) && this.printsNumber(number)) own.push({ segment, at });
+      });
+      spots.set(segment.labels, own);
+    }
+    const found = new Map<Segment, Map<number, string>>();
+    for (const [labels, own] of spots) {
+      if (own.length !== labels.length) continue;
+      own.forEach(({ segment, at }, index) => found.set(segment, (found.get(segment) ?? new Map()).set(at, labels[index])));
+    }
+    return found;
+  }
+
+  continueLists(segments: Segment[]) {
+    const counters = new NumberCounters(this.instance);
+    const continued = new Map<string, string>();
+    let last = '';
+    const sourceItems = this.sourceItems.flat().filter((item) => item.number);
+    const unchanged = new NumberCounters(this.instance);
+    let passed = 0;
+    const untouched = (numId: string, level: number, heading: boolean) => {
+      const step = unchanged.next(numId, level, heading);
+      step.commit();
+      return step;
+    };
+    const catchUp = (order: number) => {
+      for (; passed < sourceItems.length && sourceItems[passed].order < order; passed += 1) {
+        const { number, heading } = sourceItems[passed];
+        if (!heading) untouched(number!.numId, Number(number!.level), false);
+      }
+      const reached = sourceItems[passed]?.order === order;
+      if (reached) passed += 1;
+      return reached;
+    };
+    const place = (paragraph: ScannedParagraph, item: ListItem | undefined, source: NumberStep | undefined, plain: NumberStep): string | undefined => {
+      const { numId, level: written } = paragraph.number!;
+      const level = Number(written);
+      const stepOf = (id: string) => counters.next(id, level, paragraph.heading);
+      const accept = (id: string, step = stepOf(id)) => {
+        step.commit();
+        last = id;
+        return id;
+      };
+      const own = this.instance(numId).levels.get(level);
+      const value = item ? item.value : source?.value;
+      if (!own || own.format === 'bullet' || value === undefined) return accept(numId);
+      const past = item ? item.source?.step : source;
+      const parents = item && !usesPath(item.shown) ? [] : parentsIn(own.text, level);
+      const wantedAt = (at: number) => (!item || (plain.at(at).heading && item.path[at] === item.model?.step?.at(at).value) ? plain.at(at).value : item.path[at]);
+      const misplaced = (step: NumberStep) => parents.some((at) => wantedAt(at) !== undefined && step.at(at).value !== wantedAt(at));
+      const valid = (step: NumberStep) => !(step.implied && !past?.implied) && step.value === value && !misplaced(step);
+      const moved = continued.get(numId) ?? numId;
+      for (const id of new Set(last === moved ? [moved, numId] : [numId, moved])) {
+        const step = stepOf(id);
+        if (valid(step)) return accept(id, step);
+      }
+      const wanted = new Map(parents.flatMap((at): [number, number][] => (wantedAt(at) === undefined ? [] : [[at, wantedAt(at)!]])));
+      let next = misplaced(stepOf(numId)) ? undefined : this.continuedNumber(numId, level, value, new Map());
+      if (next === undefined || misplaced(stepOf(next))) next = this.continuedNumber(numId, level, value, wanted);
+      if (next === undefined) return accept(numId);
+      continued.set(numId, next);
+      return accept(next);
+    };
+    const placeHeading = (paragraph: ScannedParagraph, label: string, kept: boolean): HeadingNumber => {
+      const { numId, level: written } = paragraph.number!;
+      const level = Number(written);
+      const take = (id: string, at = level) => counters.next(id, at, true);
+      const printed = (step: NumberStep, id: string, at = level) => levelLabel(this.instance(id).levels, at, new Map(Array.from({ length: at + 1 }, (_, index) => [index, step.at(index).value]))).trim();
+      const accept = (id: string, at = level): HeadingNumber => {
+        take(id, at).commit();
+        last = id;
+        return { numId: id, level: String(at) };
+      };
+      const fits = (id: string) => printed(take(id), id) === label;
+      const moved = continued.get(numId) ?? numId;
+      for (const id of last === moved ? [moved, numId] : [numId, moved]) if (fits(id)) return accept(id);
+      const numbers = labelNumbers(label, level, this.instance(numId).levels);
+      const parents = new Map([...numbers ?? []].filter(([at]) => at < level));
+      for (const pinned of numbers ? [new Map<number, number>(), parents] : []) {
+        const next = this.continuedNumber(numId, level, numbers!.get(level)!, pinned);
+        if (next === undefined || !fits(next)) continue;
+        continued.set(numId, next);
+        return accept(next);
+      }
+      if (kept) return accept(numId);
+      const { numId: fixed, level: at } = this.fixedNumber(label);
+      return accept(fixed, Number(at));
+    };
+    const headings = this.pairHeadings(segments);
+    const labels = this.headingLabelsOf(segments);
+    for (const segment of segments) {
+      const sources = segment.child === undefined ? [] : this.sourceItems[segment.child];
+      const changes: { paragraph: ScannedParagraph; numId: string; level: string }[] = [];
+      this.scan(segment.xml).forEach((paragraph, index) => {
+        if (!paragraph.number) return;
+        const mark = ITEM_MARK.exec(paragraph.properties)?.[1];
+        const item = mark === undefined ? undefined : this.items[Number(mark)];
+        const source = item?.source ?? sources[index] ?? headings.get(segment)?.get(index);
+        const reached = source ? catchUp(source.order) : false;
+        const { numId: listed, level } = source?.number ?? paragraph.number;
+        const plain = unchanged.next(listed, Number(level), paragraph.heading);
+        const step = paragraph.heading || reached ? untouched(listed, Number(level), paragraph.heading) : source?.step;
+        const label = labels.get(segment)?.get(index);
+        const placed = label === undefined ? { numId: place(paragraph, item, paragraph.heading ? step : source?.step, plain), level: paragraph.number.level } : placeHeading(paragraph, label, segment.child !== undefined);
+        if (placed.numId && (placed.numId !== paragraph.number.numId || placed.level !== paragraph.number.level)) changes.push({ paragraph, numId: placed.numId, level: placed.level });
+      });
+      for (const { paragraph, numId, level } of changes.reverse()) {
+        const properties = segment.xml.slice(paragraph.from, paragraph.to);
+        const direct = numberOf(paragraph.properties);
+        const moved = direct ? properties.replace(/(<w:numId\b[^>]*w:val=")\d+/, (_, before: string) => `${before}${numId}`).replace(/(<w:ilvl\b[^>]*w:val=")\d+/, (_, before: string) => `${before}${level}`) : properties.replace(LEADING_PROPERTIES, (lead) => `${lead}<w:numPr><w:ilvl w:val="${level}"/><w:numId w:val="${numId}"/></w:numPr>`);
+        segment.xml = segment.xml.slice(0, paragraph.from) + moved + segment.xml.slice(paragraph.to);
+      }
+      segment.xml = segment.xml.replace(new RegExp(ITEM_MARK.source, 'g'), '');
+    }
+  }
+
+  private adoptNumbering() {
+    const root = /^[\s\S]*?<w:numbering\b[^>]*>/.exec(this.freshNumbering)?.[0];
+    if (this.numbering !== undefined || !root) return;
+    this.numbering = `${root}</w:numbering>`;
     this.copier.contentTypes.set(NUMBERING, NUMBERING_TYPE);
     this.relationships.push({ id: this.nextRelId(), type: `${RELATIONSHIP}/numbering`, target: 'numbering.xml', external: false });
   }
 
-  async adapt(xml: string) {
-    if (UNSUPPORTED.test(xml)) throw new Error('Edited block uses comments');
+  async adapt(generated: string, labels: string[], gap: Gap) {
+    const { marked: xml, restore } = this.headingNumbers(this.placeItems(generated), labels, gap);
     let result = await this.adaptObjects(xml);
-    for (const kind of NOTE_KINDS) result = result.replace(new RegExp(`(<w:${kind}Reference\\b[^>]*\\bw:id=")(-?\\d+)(")`, 'g'), (_, before: string, id: string, after: string) => `${before}${this.note(kind, id)}${after}`);
+    await this.adoptStories(xml);
+    for (const kind of NOTE_KINDS) if (this.notes.has(kind)) result = result.replace(new RegExp(`(<w:${kind}(?:Reference|RangeStart|RangeEnd)\\b[^>]*\\bw:id=")(-?\\d+)(")`, 'g'), (_, before: string, id: string, after: string) => `${before}${this.note(kind, id)}${after}`);
     for (const id of new Set([...xml.replace(OBJECT_REFERENCE, '').matchAll(/\br:(?:id|embed|link|pict)="([^"]+)"/g)].map((match) => match[1]))) {
       const renamed = await this.relationship(id);
       result = result.replace(new RegExp(`(\\br:(?:id|embed|link|pict)=")${id}(")`, 'g'), `$1\u0000${renamed}$2`);
     }
     result = result.replace(/\u0000/g, '');
     for (const [, id] of xml.matchAll(/<w:(?:pStyle|rStyle|tblStyle) w:val="([^"]+)"/g)) this.style(id);
-    if (/<w:numId\b/.test(xml)) await this.adoptNumbering();
-    return result.replace(/(<w:numId w:val=")(\d+)(")/g, (_, before: string, id: string, after: string) => `${before}${this.number(id)}${after}`);
+    if (/<w:numId\b/.test(xml)) this.adoptNumbering();
+    return restore(result.replace(/(<w:numId w:val=")(\d+)(")/g, (_, before: string, id: string, after: string) => `${before}${this.number(id)}${after}`));
   }
 
   save() {
@@ -451,7 +938,7 @@ export async function mergeDocument(original: Uint8Array, generated: Uint8Array,
   const freshGroups = alignBlocks(units.map((unit) => withoutShapes(unit.node)), built.children);
   if (!freshGroups || freshGroups.some((group) => group.nodes !== 1)) throw new Error('Generated blocks could not be aligned');
   const weak = current.map((node) => !normalize(nodeText(node)));
-  const matches = matchNodes(blocks.nodes, current.map(signatureOf), weak);
+  const matches = matchNodes(blocks.nodes, signaturesOf(current, blocks.nodes), weak);
   const owners = blocks.groups.flatMap((group, index) => Array.from({ length: group.nodes }, () => index));
   for (const unit of units) {
     const own = new Set(matches.slice(unit.from, unit.from + unit.count).map((match) => (match < 0 ? -1 : owners[match])));
@@ -466,18 +953,39 @@ export async function mergeDocument(original: Uint8Array, generated: Uint8Array,
       transplant.reserveObjects(child.xml);
     });
   }
-  const segments: { xml: string; origin: number }[] = [];
-  for (const piece of plan) {
+  blocks.groups.forEach((group, index) => kept.children.slice(group.from, group.from + group.count).forEach((child) => transplant.readHeadings(child.xml, index)));
+  transplant.readLists(kept.children);
+  const origins = plan.map((piece) => ('group' in piece ? blocks.groups.indexOf(piece.group) : -1));
+  const gapOf = (index: number): Gap => ({ after: origins.slice(0, index).findLast((origin) => origin >= 0) ?? -1, before: origins.slice(index).find((origin) => origin >= 0) ?? Infinity });
+  const freshOf = new Map(units.map((unit, at) => [unit.from, { node: unit.node, children: built.children.slice(freshGroups[at].from, freshGroups[at].from + freshGroups[at].count) }]));
+  for (let index = 0; index < plan.length;) {
+    let end = index;
+    while (end < plan.length && origins[end] < 0) end += 1;
+    if (end > index) {
+      const gap = gapOf(index);
+      const removed = blocks.groups.slice(gap.after + 1, Math.min(gap.before, blocks.groups.length)).flatMap((group) => Array.from({ length: group.count }, (_, step) => group.from + step));
+      transplant.planLists(plan.slice(index, end).flatMap((piece) => ('node' in piece ? freshOf.get(piece.node) ?? [] : [])), removed);
+    }
+    index = end + 1;
+  }
+  const segments: Segment[] = [];
+  const labelsOf = (nodes: DocNode[]) => nodes.flatMap((node) => headingLabels(withoutBoxes(withoutShapes(node))));
+  for (const [index, piece] of plan.entries()) {
     if ('group' in piece) {
-      const origin = blocks.groups.indexOf(piece.group);
-      segments.push(...kept.children.slice(piece.group.from, piece.group.from + piece.group.count).map((child) => ({ xml: child.xml, origin })));
+      const origin = origins[index];
+      const labels = labelsOf(current.filter((_, at) => matches[at] >= 0 && owners[matches[at]] === origin));
+      segments.push(...kept.children.slice(piece.group.from, piece.group.from + piece.group.count).map((child, step) => ({ xml: child.xml, origin, child: piece.group.from + step, labels })));
       continue;
     }
     const at = units.findIndex((unit) => unit.from === piece.node);
     if (at < 0) continue;
     const group = freshGroups[at];
-    for (const child of built.children.slice(group.from, group.from + group.count)) segments.push({ xml: await transplant.adapt(child.xml), origin: -1 });
+    const labels = headingLabels(units[at].node);
+    const gap = gapOf(index);
+    const written = labelsOf([units[at].node]);
+    for (const child of built.children.slice(group.from, group.from + group.count)) segments.push({ xml: await transplant.adapt(child.xml, labels, gap), origin: -1, labels: written });
   }
+  transplant.continueLists(segments);
   const used = new Set(segments.map((segment) => segment.origin));
   blocks.groups.forEach((group, index) => {
     if (used.has(index)) return;

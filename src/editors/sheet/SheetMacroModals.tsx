@@ -24,7 +24,7 @@ const MAX_STEPS_SHOWN = 200;
 export const MACRO_BUTTON_COLORS = [
   { id: 'green', label: 'Xanh lá', background: '#107c41', text: '#ffffff' },
   { id: 'blue', label: 'Xanh dương', background: '#2563eb', text: '#ffffff' },
-  { id: 'orange', label: 'Cam', background: '#d97706', text: '#ffffff' },
+  { id: 'orange', label: 'Cam', background: '#b45309', text: '#ffffff' },
   { id: 'gray', label: 'Xám', background: '#e2e8f0', text: '#0f172a' },
 ] as const;
 
@@ -102,7 +102,7 @@ export function MacroRecordModal({
         <>
           <button className="btn" onClick={onClose}>Huỷ</button>
           <button className="btn btn-sheet" disabled={!canStart} onClick={() => onStart({ name: name.trim(), description: description.trim(), shortcut, relative })}>
-            <Circle size={14} fill="#dc2626" color="#dc2626" /> <span>Bắt đầu ghi</span>
+            <Circle size={14} fill="currentColor" /> <span>Bắt đầu ghi</span>
           </button>
         </>
       }
@@ -245,7 +245,7 @@ export function MacroManagerModal({
           ))}
           <div style={{ fontSize: 12, fontWeight: 700, color: '#475569', marginTop: 6 }}>Macro có sẵn</div>
           {BUILTIN_MACROS.map(([id, label]) => (
-            <button key={id} className="sheet-popover-item" style={{ textAlign: 'left', padding: '5px 9px' }} onClick={() => onRunBuiltin(id)} title="Chạy ngay">
+            <button key={id} className="sheet-popover-item" style={{ justifyContent: 'flex-start', padding: '4px 8px' }} onClick={() => onRunBuiltin(id)} title="Chạy ngay">
               <Play size={12} color="#107c41" /> <span>{label}</span>
             </button>
           ))}

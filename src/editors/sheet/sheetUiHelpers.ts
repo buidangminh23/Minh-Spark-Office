@@ -1,5 +1,9 @@
 import type { ICellData, IDocumentData, Nullable } from '@univerjs/presets';
 import { getLanguage } from '../../lib/i18n/language';
+import { inferDelimitedRows, IP_ADDRESS } from '../../lib/delimitedTable';
+import { parseArea, tokenizeFormula } from '../../lib/xlsxFormula';
+import { delimitedCellValue } from '../../lib/xlsxShared';
+import type { WorkbookData } from '../../lib/sheetTypes';
 import { coerceImportedCell } from './excelParity';
 
 export const parseUserNumber = (text: unknown, fallback: number): number => {
@@ -29,7 +33,26 @@ export const isDirtyingCommand = (id: string): boolean => {
   );
 };
 
+export const isWorkbookEdit = (command: { id: string; options?: { onlyLocal?: boolean } }, untouched: boolean): boolean =>
+  isDirtyingCommand(command.id)
+  && !(untouched && (command.options?.onlyLocal || command.id.includes('mark-dirty') || command.id === 'sheet.mutation.set-worksheet-row-auto-height'));
+
 const stripQuoted = (pattern: string) => pattern.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, (m) => ' '.repeat(m.length));
+
+const FRACTION_FORMAT = /[?#\d]\s*\/\s*[?#\d]/;
+
+const adjustSectionDecimals = (section: string, masked: string, delta: number): string => {
+  if (!/[0#]/.test(masked) || FRACTION_FORMAT.test(masked)) return section;
+  const exponent = masked.search(/E[+-]/i);
+  const mantissa = exponent < 0 ? masked : masked.slice(0, exponent);
+  const fraction = /\.([0#?]+)/.exec(mantissa);
+  if (!fraction && delta <= 0) return section;
+  const digits = fraction?.[1] ?? '';
+  const count = Math.max(0, Math.min(6, digits.length + delta));
+  const at = fraction ? fraction.index : Math.max(mantissa.lastIndexOf('0'), mantissa.lastIndexOf('#')) + 1;
+  const replacement = count ? `.${digits.slice(0, count).padEnd(count, '0')}` : '';
+  return section.slice(0, at) + replacement + section.slice(at + (fraction?.[0].length ?? 0));
+};
 
 export const adjustNumberFormatDecimals = (current: string, delta: number): string | null => {
   const pattern = (current || 'General').trim();
@@ -37,20 +60,15 @@ export const adjustNumberFormatDecimals = (current: string, delta: number): stri
   if (pattern === 'General') return delta > 0 ? `#,##0.${'0'.repeat(Math.min(6, delta))}` : null;
   const masked = stripQuoted(pattern);
   if (!/[0#]/.test(masked)) return null;
-  const fraction = /\.(0+)/.exec(masked);
-  if (fraction) {
-    const nextDec = Math.max(0, Math.min(6, fraction[1].length + delta));
-    const replacement = nextDec > 0 ? `.${'0'.repeat(nextDec)}` : '';
-    return pattern.slice(0, fraction.index) + replacement + pattern.slice(fraction.index + fraction[0].length);
-  }
-  if (delta <= 0) return pattern;
-  let lastPlaceholder = -1;
-  for (let i = 0; i < masked.length; i++) {
-    if (masked[i] === ';') break;
-    if (masked[i] === '0' || masked[i] === '#') lastPlaceholder = i;
-  }
-  const frac = `.${'0'.repeat(Math.min(6, delta))}`;
-  return pattern.slice(0, lastPlaceholder + 1) + frac + pattern.slice(lastPlaceholder + 1);
+  let start = 0;
+  return masked
+    .split(';')
+    .map((part) => {
+      const section = pattern.slice(start, start + part.length);
+      start += part.length + 1;
+      return adjustSectionDecimals(section, part, delta);
+    })
+    .join(';');
 };
 
 const CELL_LIKE = /^[A-Za-z]{1,3}\d+$/;
@@ -65,50 +83,62 @@ export const quoteSheetName = (name: string): string => {
 
 export type FormulaRef = { sheet: string | null; row: number; column: number; endRow: number; endColumn: number };
 
-const colToIndex = (letters: string) => {
-  let n = 0;
-  for (const ch of letters.toUpperCase()) n = n * 26 + (ch.charCodeAt(0) - 64);
-  return n - 1;
-};
-
-export const extractFormulaRefs = (formula: string): FormulaRef[] => {
-  const refs: FormulaRef[] = [];
-  const text = formula.startsWith('=') ? formula.slice(1) : formula;
-  const pattern = /"(?:[^"]|"")*"|(?:'((?:[^']|'')+)'|([A-Za-z_][A-Za-z0-9_.]*))!(\$?[A-Za-z]{1,3}\$?\d+)(?::(\$?[A-Za-z]{1,3}\$?\d+))?|(\$?[A-Za-z]{1,3}\$?\d+)(?::(\$?[A-Za-z]{1,3}\$?\d+))?/g;
-  let m: RegExpExecArray | null;
-  while ((m = pattern.exec(text))) {
-    if (m[0].startsWith('"')) continue;
-    const start = m.index;
-    const prev = start > 0 ? text[start - 1] : '';
-    const end = start + m[0].length;
-    const next = end < text.length ? text[end] : '';
-    const quotedSheet = m[1] !== undefined;
-    const sheetName = quotedSheet ? m[1].replace(/''/g, "'") : (m[2] ?? null);
-    const first = m[3] ?? m[5];
-    const last = m[4] ?? m[6];
-    if (!first) continue;
-    if (!sheetName && prev && /[A-Za-z0-9_.!']/.test(prev)) continue;
-    if (next && /[A-Za-z0-9_(]/.test(next)) continue;
-    const parse = (ref: string) => {
-      const parts = /^\$?([A-Za-z]{1,3})\$?(\d+)$/.exec(ref);
-      return parts ? { column: colToIndex(parts[1]), row: Number(parts[2]) - 1 } : null;
+export const extractFormulaRefs = (formula: string): FormulaRef[] =>
+  tokenizeFormula(formula.replace(/^=/, '')).flatMap(({ kind, text, prefix = '' }) => {
+    const area = kind === 'ref' ? parseArea(text.slice(prefix.length)) : null;
+    if (!area) return [];
+    return {
+      sheet: prefix ? prefix.slice(0, -1).replace(/^'(.*)'$/s, '$1').replaceAll("''", "'") : null,
+      row: Math.min(area.start.row, area.end.row),
+      column: Math.min(area.start.column, area.end.column),
+      endRow: Math.max(area.start.row, area.end.row),
+      endColumn: Math.max(area.start.column, area.end.column),
     };
-    const a = parse(first);
-    const b = last ? parse(last) : a;
-    if (!a || !b || a.row < 0 || b.row < 0) continue;
-    refs.push({
-      sheet: sheetName,
-      row: Math.min(a.row, b.row),
-      column: Math.min(a.column, b.column),
-      endRow: Math.max(a.row, b.row),
-      endColumn: Math.max(a.column, b.column),
-    });
-  }
-  return refs;
-};
+  });
 
-export const goalSeekConverged = (value: number, target: number): boolean =>
-  Number.isFinite(value) && Math.abs(value - target) <= Math.max(0.01, Math.abs(target) * 1e-6);
+export const clampFormulaRef = (ref: FormulaRef, rows: number, columns: number): FormulaRef | null =>
+  ref.row < rows && ref.column < columns ? { ...ref, endRow: Math.min(ref.endRow, rows - 1), endColumn: Math.min(ref.endColumn, columns - 1) } : null;
+
+export const goalSeekConverged = (value: number, target: number, start = target): boolean =>
+  Number.isFinite(value) && Math.abs(value - target) <= Math.max(1e-9, Math.abs(target) * 1e-6, Math.abs(start - target) * 1e-9);
+
+export type GoalSeekOutcome = { status: 'invalid' | 'already' | 'failed' | 'solved'; x: number; y: number };
+
+const MAX_GOAL_CHANGE = 0.001;
+
+export const solveGoalSeek = async (evalAt: (x: number) => Promise<number>, initialX: number, target: number): Promise<GoalSeekOutcome> => {
+  let x0 = initialX;
+  let y0 = await evalAt(x0);
+  const startValue = y0;
+  if (!Number.isFinite(y0)) return { status: 'invalid', x: x0, y: y0 };
+  if (goalSeekConverged(y0, target)) return { status: 'already', x: x0, y: y0 };
+  const miss = (y: number) => (Number.isFinite(y) ? Math.abs(y - target) : Number.POSITIVE_INFINITY);
+  let best = { x: x0, y: y0 };
+  const attempt = async (x: number) => {
+    const y = await evalAt(x);
+    if (miss(y) < miss(best.y)) best = { x, y };
+    return y;
+  };
+  let x1 = x0 === 0 ? 10 : x0 * 1.1;
+  let y1 = await attempt(x1);
+  for (let iter = 0; iter < 24 && Number.isFinite(y1) && !goalSeekConverged(y1, target, startValue); iter++) {
+    if (y1 === y0) x1 += Math.abs(x1) > 1 ? x1 * 0.05 : 1;
+    else {
+      const nextX = x1 - (y1 - target) * ((x1 - x0) / (y1 - y0));
+      x0 = x1;
+      y0 = y1;
+      x1 = nextX;
+    }
+    y1 = await attempt(x1);
+  }
+  const accepts = (y: number) => goalSeekConverged(y, target, startValue) || miss(y) <= Math.min(MAX_GOAL_CHANGE, Math.abs(target || startValue) * MAX_GOAL_CHANGE);
+  if (!accepts(best.y)) return { status: 'failed', ...best };
+  const rounded = Math.round(best.x * 10000) / 10000;
+  const roundedY = await evalAt(rounded);
+  if (goalSeekConverged(roundedY, target, startValue) || miss(roundedY) <= miss(best.y)) return { status: 'solved', x: rounded, y: roundedY };
+  await evalAt(best.x);
+  return { status: 'solved', ...best };
+};
 
 export const maxRowLength = (rows: ArrayLike<ArrayLike<unknown>>, floor = 1): number => {
   let width = floor;
@@ -130,20 +160,29 @@ export const minMaxOf = (values: readonly number[], emptyMin = 0, emptyMax = 100
 export const excelSerialOfLocalDate = (date: Date): number =>
   Math.round((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(1899, 11, 30)) / 86400000);
 
-export const valuesToTsv = (values: readonly (readonly unknown[])[]): string =>
-  values.map((row) => row.map((v) => (v === null || v === undefined ? '' : String(v))).join('\t')).join('\n');
+const tsvField = (value: unknown): string => {
+  const text = value === null || value === undefined ? '' : String(value);
+  return /[\t\r\n]|^"/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+};
 
-const normalizeClipboardText = (text: string) => text.replace(/\r\n/g, '\n').replace(/\n+$/, '');
+export const valuesToTsv = (values: readonly (readonly unknown[])[]): string => values.map((row) => row.map(tsvField).join('\t')).join('\n');
 
-export const isClipboardCurrent = (bufferTsv: string | null, systemText: string | null): boolean =>
-  bufferTsv === null || systemText === null || normalizeClipboardText(systemText) === normalizeClipboardText(bufferTsv);
+const splitTsv = (text: string): string[][] => {
+  const field = /"([^"]*(?:""[^"]*)*)"(?=[\t\n]|$)|[^\t\n]*/y;
+  const rows: string[][] = [[]];
+  for (let position = 0; ; position = field.lastIndex + 1) {
+    field.lastIndex = position;
+    const match = field.exec(text)!;
+    const end = position + match[0].length;
+    field.lastIndex = end;
+    rows[rows.length - 1].push(match[1] === undefined ? match[0] : match[1].replaceAll('""', '"'));
+    if (end >= text.length) return rows;
+    if (text[end] === '\n') rows.push([]);
+  }
+};
 
 export const parsePastedText = (text: string): CellInput[][] => {
-  const rows = text
-    .replace(/\r\n/g, '\n')
-    .replace(/\n$/, '')
-    .split('\n')
-    .map((line) => line.split('\t').map((cell) => importedCell(cell)));
+  const rows = splitTsv(text.replace(/\r\n/g, '\n').replace(/\n$/, '')).map((row) => row.map((cell) => importedCell(cell)));
   const width = maxRowLength(rows);
   return rows.map((row) => {
     const copy = [...row];
@@ -378,6 +417,7 @@ export const importedCell = (text: string): CellInput => {
   const trimmed = text.trim();
   if (trimmed === '') return '';
   if (isFormulaText(trimmed)) return trimmed;
+  if (IP_ADDRESS.test(trimmed)) return literalCell(trimmed);
   const parsed = coerceImportedCell(trimmed);
   if (typeof parsed === 'number') return parsed;
   if (/^(true|false)$/i.test(trimmed)) return trimmed.toLowerCase() === 'true';
@@ -402,6 +442,27 @@ export const importedCell = (text: string): CellInput => {
   const time = clock ? clockFraction(clock[1], clock[2], clock[3]) : null;
   if (clock && time !== null) return numberCell(time, clockPattern(clock[1], clock[3]).trim());
   return literalCell(text);
+};
+
+export const importedRows = (rows: string[][]): CellInput[][] => {
+  const [header = [], ...body] = rows;
+  const width = maxRowLength(rows);
+  const titles = header.map((cell) => literalCell(cell));
+  const typed = inferDelimitedRows(rows, width).slice(1);
+  return [
+    titles,
+    ...body.map((row, r) =>
+      row.map((text, column) => {
+        const cell = typed[r][column];
+        const trimmed = text.trim();
+        if (trimmed === '' || isFormulaText(trimmed) || CLOCK.test(trimmed)) return importedCell(text);
+        if (cell.kind === 'text') return literalCell(text);
+        if (cell.kind === 'boolean') return cell.value;
+        const { value, format } = delimitedCellValue(cell);
+        return format ? numberCell(value.v as number, format) : (value.v as number);
+      })
+    ),
+  ];
 };
 
 export type SelectionStats = { count: number; numericCount: number; sum: number; avg: number; min: number; max: number };
@@ -624,3 +685,42 @@ export const replaceActiveWorkbook = (
     throw error;
   }
 };
+
+export type TypedCell = { sheetId: string; row: number; column: number; text: string };
+
+export const TYPED_CELL_PAUSE_MS = 700;
+
+export const awaitsReference = (text: string): boolean => {
+  const code = text.replace(/"(?:[^"]|"")*"/g, '0');
+  return !code.includes('"') && /^=(?:.*[=(,;:+\-*/^&<>])?\s*$/s.test(code);
+};
+
+export type PointedReference = { text: string; start: number; end: number };
+
+const stillPointed = (text: string, caret: number, last: PointedReference | null): last is PointedReference => last !== null && last.text === text && last.end === caret;
+
+export const canPointReference = (text: string, caret: number, last: PointedReference | null): boolean => stillPointed(text, caret, last) || awaitsReference(text.slice(0, caret));
+
+export function pointReference(text: string, caret: number, last: PointedReference | null, reference: string): PointedReference | null {
+  if (!canPointReference(text, caret, last)) return null;
+  const start = stillPointed(text, caret, last) ? last.start : caret;
+  return { text: `${text.slice(0, start)}${reference}${text.slice(caret)}`, start, end: start + reference.length };
+}
+
+export function closeFormula(text: string): string {
+  const code = text.replace(/"(?:[^"]|"")*"|'(?:[^']|'')*'/g, '');
+  if (/["']/.test(code)) return text;
+  const open = (code.match(/\(/g)?.length ?? 0) - (code.match(/\)/g)?.length ?? 0);
+  return open > 0 ? text + ')'.repeat(open) : text;
+}
+
+export function withTypedCell(workbook: WorkbookData, typed: TypedCell | null): WorkbookData {
+  const sheet = typed && workbook.sheets[typed.sheetId];
+  if (!typed || !sheet) return workbook;
+  const row = sheet.cellData?.[typed.row] ?? {};
+  const style = row[typed.column]?.s;
+  const plainNumber = /^-?(?:0|[1-9]\d{0,14})$/.test(typed.text);
+  const formula = typed.text.length > 1 && typed.text.startsWith('=');
+  const cell = { ...(style === undefined ? {} : { s: style }), ...(formula ? { f: typed.text } : typed.text ? { v: plainNumber ? Number(typed.text) : typed.text, t: plainNumber ? 2 : 1 } : {}) };
+  return { ...workbook, sheets: { ...workbook.sheets, [typed.sheetId]: { ...sheet, cellData: { ...sheet.cellData, [typed.row]: { ...row, [typed.column]: cell } } } } };
+}

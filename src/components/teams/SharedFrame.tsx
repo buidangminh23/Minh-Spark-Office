@@ -7,17 +7,17 @@ import { useUi } from '../ui';
 import { loadEditor, loadedEditors } from '../../lib/editorModules';
 import { withTimeout } from '../../lib/desktopClose';
 import { tabHost } from '../../lib/documentTabs';
-import type { FileContent, FileMeta } from '../../lib/storage';
-import { teamErrorMessage, type TeamStore } from '../../lib/teamStore';
+import { useWorkspace, type FileContent, type FileMeta, type WorkspaceStorage } from '../../lib/storage';
+import { contentPreview, teamErrorMessage, type TeamStore } from '../../lib/teamStore';
 import { can, colorForUid, type TeamItem, type TeamRole } from '../../lib/teams';
 import { createPeerMesh, type LivePeer, type MeshStatus, type PeerMesh } from '../../lib/live/peerMesh';
 import { createLiveDocument, type LiveDocument, type OpenResult, type SaveState } from '../../lib/live/liveDoc';
 import { hasLiveContent, seedLate as seedLateContent, seedStructured } from '../../lib/live/liveSeed';
 import { parseSharedTabId, pickLeader, rememberSharedMeta, sharedMeta } from '../../lib/live/sharedTabs';
 import { caretColorsByUid, keepCaretColorUnique } from '../../lib/live/caretColors';
-import { readFlat } from '../../lib/live/flatSync';
-import { SHEET_FIELD_MAP, SHEET_MAP, unflattenWorkbook } from '../../lib/live/sheetSync';
-import { readSlides, unflattenPresentation } from '../../lib/live/slideSync';
+import { contentFromLive } from '../../lib/live/liveContent';
+import { rescueReplacedCopies } from '../../lib/live/liveRecovery';
+import { newFileId } from '../../lib/fileIds';
 import { LiveBar, LivePeople } from './LiveBar';
 import { TmButton } from './TeamParts';
 import { useTeamStore } from './useTeams';
@@ -47,15 +47,23 @@ function SharedMessage({ icon, title, text, action }: { icon: ReactNode; title: 
 async function openSession(store: TeamStore, teamId: string, itemId: string, onProgress: (text: string) => void): Promise<Session> {
   const role = await store.getMyRole(teamId);
   if (!role) throw new Error('team/not-member');
-  const item = await store.getItem(teamId, itemId);
-  if (!item) throw new Error('team/item-gone');
+  const found = await store.getItem(teamId, itemId);
+  if (!found) throw new Error('team/item-gone');
   onProgress('Đang tải tài liệu chung…');
-  const content = await store.loadItemContent(item);
+  const { item, content } = await store.loadItem(found);
   const user = store.user;
-  const mesh = createPeerMesh(store.db, { teamId, itemId }, { uid: user.uid, name: user.name, photoURL: user.photoURL, color: colorForUid(user.uid), role });
-  const live = createLiveDocument(store.db, { teamId, itemId }, mesh, { canWrite: can(role, 'editDocument'), userName: user.name, uid: user.uid });
+  const mesh = createPeerMesh(store.db, { teamId, itemId, epoch: item.liveEpoch }, { uid: user.uid, name: user.name, photoURL: user.photoURL, color: colorForUid(user.uid), role });
+  const live = createLiveDocument(store.db, { teamId, itemId, epoch: item.liveEpoch }, mesh, { canWrite: can(role, 'editDocument'), userName: user.name, uid: user.uid });
   onProgress('Đang đồng bộ với nhóm…');
-  const opened = await live.open();
+  let opened: OpenResult;
+  try { opened = await live.open(); }
+  catch (failure) {
+    void live.destroy(true);
+    mesh.stop();
+    const latest = await store.getItem(teamId, itemId);
+    if (latest && latest.liveEpoch > item.liveEpoch) return openSession(store, teamId, itemId, onProgress);
+    throw failure;
+  }
   live.start();
   mesh.start();
   if (opened === 'seed' && seedStructured(live, content)) void live.save(true);
@@ -63,12 +71,25 @@ async function openSession(store: TeamStore, teamId: string, itemId: string, onP
 }
 
 function liveContent(session: Session): FileContent {
-  if (session.content.kind === 'sheet') return unflattenWorkbook(new Map([SHEET_MAP, SHEET_FIELD_MAP].flatMap((name) => [...readFlat(session.live.ydoc.getMap(name))]))) ?? session.content;
-  if (session.content.kind === 'slide') return unflattenPresentation(readSlides(session.live.ydoc)) ?? session.content;
-  return session.content;
+  return (session.content.kind === 'doc' ? null : contentFromLive(session.live.ydoc, session.content)) ?? session.content;
 }
 
-const EXTENSIONS = /\.(docx|xlsx|xlsm|xls|csv|pptx|ppt)$/i;
+async function rescueUnsavedWork(session: Session, workspace: WorkspaceStorage) {
+  const { item, content } = session;
+  if (!item.liveEpoch) return 0;
+  return rescueReplacedCopies(item.teamId, item.id, item.liveEpoch, async (update) => {
+    const ydoc = new Y.Doc();
+    try {
+      Y.applyUpdate(ydoc, update);
+      const kept = contentFromLive(ydoc, content);
+      if (!kept || kept.kind === 'image') return;
+      const now = Date.now();
+      const extension = kept.kind === 'doc' ? '.docx' : kept.kind === 'sheet' ? '.xlsx' : '.pptx';
+      const name = `${item.name.replace(/\.(docx?|xls[xm]?|pptx?)$/i, '')} (bản của tôi trước khi thay)${extension}`;
+      await workspace.saveFile({ id: newFileId(kept.kind), name, kind: kept.kind, createdAt: now, updatedAt: now, openedAt: now, starred: false, deletedAt: null, size: update.length, preview: contentPreview(kept).slice(0, 160) }, kept);
+    } finally { ydoc.destroy(); }
+  });
+}
 
 function useMeshState(mesh: PeerMesh | null) {
   const [peers, setPeers] = useState<LivePeer[]>([]);
@@ -125,6 +146,7 @@ function useSaveState(live: LiveDocument | null) {
 export function SharedFrame({ frameId, onEditing }: { frameId: string; onEditing: (editing: boolean) => void }) {
   const ids = useMemo(() => parseSharedTabId(frameId), [frameId]);
   const ui = useUi();
+  const workspace = useWorkspace();
   const { user, ready } = useAccount();
   const { store, error: storeError } = useTeamStore(user);
   const host = useMemo(() => tabHost(), []);
@@ -133,12 +155,13 @@ export function SharedFrame({ frameId, onEditing }: { frameId: string; onEditing
   const [waiting, setWaiting] = useState(false);
   const [preview, setPreview] = useState(false);
   const [seedLate, setSeedLate] = useState(false);
+  const [reopened, setReopened] = useState(0);
   const session = phase.kind === 'ready' ? phase.session : null;
   const meshState = useMeshState(session?.mesh ?? null);
   const saveState = useSaveState(session?.live ?? null);
   const caretColors = useCaretColors(session);
   const openedContent = useMemo(() => (session && !waiting ? liveContent(session) : null), [session, waiting]);
-  const snapshot = useRef<{ meta: FileMeta; content: FileContent } | null>(null);
+  const snapshot = useRef<{ session: Session | null; content: FileContent } | null>(null);
   const lastFlush = useRef(0);
   const flushing = useRef<Promise<void> | null>(null);
 
@@ -155,6 +178,8 @@ export function SharedFrame({ frameId, onEditing }: { frameId: string; onEditing
       const meta = sharedMeta(next.item);
       rememberSharedMeta(meta);
       tabHost()?.updateMeta(meta);
+      setPreview(false);
+      setSeedLate(false);
       setWaiting(next.opened === 'wait');
       setPhase({ kind: 'ready', session: next });
     }, (failure) => {
@@ -166,7 +191,28 @@ export function SharedFrame({ frameId, onEditing }: { frameId: string; onEditing
       alive = false;
       if (opened) { void opened.live.destroy(); opened.mesh.stop(); }
     };
-  }, [ready, user, store, storeError, ids]);
+  }, [ready, user, store, storeError, ids, reopened]);
+
+  useEffect(() => {
+    if (!session) return;
+    let handled = false;
+    return session.store.subscribeItem(session.item.teamId, session.item.id, (latest) => {
+      if (handled || !latest || latest.liveEpoch <= session.item.liveEpoch) return;
+      handled = true;
+      const reopen = () => setReopened((count) => count + 1);
+      session.live.destroy(true).then(reopen, reopen);
+      session.mesh.stop();
+      setPhase({ kind: 'loading', text: 'Đang mở nội dung mới…' });
+      ui.toast('Tài liệu chung vừa được thay bằng nội dung mới. Đang mở lại.');
+    }, (failure) => console.warn('shared: item listener failed', failure));
+  }, [session, ui]);
+
+  useEffect(() => {
+    if (!session) return;
+    rescueUnsavedWork(session, workspace).then((count) => {
+      if (count) ui.toast('Phần bạn soạn chưa kịp lưu trước khi tài liệu được thay đã được giữ thành tệp riêng ở Trang chủ.');
+    }, (failure) => console.warn('shared: unsaved work could not be kept as a file', failure));
+  }, [session, workspace, ui]);
 
   useEffect(() => {
     if (!session) return;
@@ -221,19 +267,18 @@ export function SharedFrame({ frameId, onEditing }: { frameId: string; onEditing
   }, [session]);
 
   const flushSnapshot = useCallback(async (force: boolean) => {
-    if (!session || !can(session.role, 'editDocument') || !snapshot.current) return;
+    if (!session || !can(session.role, 'editDocument') || snapshot.current?.session !== session) return;
     if (!force && (Date.now() - lastFlush.current < SNAPSHOT_INTERVAL_MS || !isLeader())) return;
     if (flushing.current) {
       await flushing.current;
-      if (!force || !snapshot.current || (flushing as { current: Promise<void> | null }).current) return;
+      if (!force || snapshot.current?.session !== session || (flushing as { current: Promise<void> | null }).current) return;
     }
     const current = snapshot.current;
     const run = (async () => {
       try {
         const latest = await session.store.getItem(session.item.teamId, session.item.id);
-        if (!latest) return;
-        const name = current.meta.name.replace(EXTENSIONS, '').trim() || latest.name;
-        await session.store.replaceItemContent(latest, current.content, { name });
+        if (!latest || latest.liveEpoch !== session.item.liveEpoch) return;
+        await session.store.replaceItemContent(latest, current.content);
         lastFlush.current = Date.now();
         if (snapshot.current === current) snapshot.current = null;
       } catch (failure) { console.warn('shared: snapshot flush failed', failure); }
@@ -254,11 +299,11 @@ export function SharedFrame({ frameId, onEditing }: { frameId: string; onEditing
     });
   }, [session, host, frameId, flushSnapshot]);
 
-  const onSave = useCallback(async (meta: FileMeta, content: FileContent) => {
-    snapshot.current = { meta, content };
+  const onSave = useCallback(async (_meta: FileMeta, content: FileContent) => {
+    snapshot.current = { session, content };
     void flushSnapshot(false);
     return true;
-  }, [flushSnapshot]);
+  }, [session, flushSnapshot]);
 
   if (phase.kind === 'loading') return <SharedMessage icon={<Users size={32} />} title="Tài liệu chung" text={phase.text} />;
   if (phase.kind === 'error') return <SharedMessage icon={<ShieldAlert size={32} />} title="Không mở được tài liệu" text={phase.text} action={<TmButton onClick={() => host?.showHome()}>Về trang chủ</TmButton>} />;

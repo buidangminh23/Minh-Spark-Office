@@ -1,4 +1,5 @@
 import { flattenBackground, mapBoxToSource, rotateGray, uprightAngle, type GrayImage, type OcrBox, type PageGeometry } from './pagePrep';
+import { correctOcrText, restoreAreaUnits } from './textCorrections';
 import { boxesFromProbability, detectorInput, type DetectedBox } from './textBoxes';
 
 export type TensorLike = { data: ArrayLike<number> | ArrayLike<bigint>; dims: readonly number[] };
@@ -176,11 +177,12 @@ export async function recognizePage(runtime: OcrRuntime, source: GrayImage, opti
     const texts: string[] = [];
     let confidence = 0;
     for (const part of parts) {
-      const result = await recognizeCrop(runtime, cropLine(page, part));
+      const read = await recognizeCrop(runtime, cropLine(page, part));
+      const result = restoreAreaUnits(read, page, part);
       texts.push(result.text);
       confidence += result.confidence;
     }
-    const text = texts.join(' ').replace(/\s+/g, ' ').trim();
+    const text = correctOcrText(texts.join(' ').replace(/\s+/g, ' ').trim());
     if (text) lines.push({ text, bbox: mapBoxToSource(box, geometry), confidence: (confidence / parts.length) * 100 });
     options.onProgress?.(++index, boxes.length);
   }

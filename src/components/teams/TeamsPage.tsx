@@ -15,6 +15,7 @@ import { TeamSettings } from './TeamSettings';
 import { PersonAvatar, RoleBadge, TeamAvatar, TmButton, TmModal } from './TeamParts';
 import { useMemberships, useMyInvites, useTeamData, useTeamStore } from './useTeams';
 import './teams.css';
+import { moveTabFocus } from '../../lib/tabList';
 
 type Tab = 'templates' | 'documents' | 'members' | 'settings';
 const SELECTED_KEY = 'office-team-selected';
@@ -189,14 +190,14 @@ export function TeamsPage({ files, inviteToken, onInviteDone, onCreateFromConten
             </div>
           </header>
 
-          <nav className="tm-tabs" role="tablist" aria-label="Khu vực của nhóm">
+          <nav className="tm-tabs" role="tablist" onKeyDown={moveTabFocus} aria-label="Khu vực của nhóm">
             {([
               ['documents', 'Tài liệu chung', <Files key="d" size={18} />],
               ['templates', 'Mẫu chung', <FileStack key="t" size={18} />],
               ['members', 'Thành viên', <Users key="m" size={18} />],
               ['settings', 'Cài đặt nhóm', <Settings2 key="s" size={18} />],
             ] as Array<[Tab, string, React.ReactNode]>).map(([value, label, icon]) => (
-              <button key={value} role="tab" aria-selected={tab === value} className={tab === value ? 'is-active' : ''} onClick={() => setTab(value)}>{icon}{label}</button>
+              <button key={value} role="tab" aria-selected={tab === value} tabIndex={tab === value ? 0 : -1} className={tab === value ? 'is-active' : ''} onClick={() => setTab(value)}>{icon}{label}</button>
             ))}
           </nav>
 

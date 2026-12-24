@@ -3,10 +3,10 @@ import { worksheetPaths } from './xlsmPackage';
 import { decodeXmlEntities } from './miniXml';
 import { cellName, relativeFormulaShift, sheetAxes, shiftFormula, tagAxis, unmoved, type ShiftContext, type ShiftTarget } from './sheetShift';
 import type { SheetData, SourcePackage, WorkbookData } from './sheetTypes';
-import { columnNumber } from './xlsxFormula';
+import { columnNumber, parseArea } from './xlsxFormula';
 import { uniquePriorities } from './xlsxConditionalImport';
 import { readDataValidations } from './xlsxExtras';
-import { escapeXml, readAttribute, rebuildTable, shiftPart, shiftSheetChild, writeAttribute } from './xlsxRewrite';
+import { escapeXml, readAttribute, rebuildTable, shiftPart, shiftSheetChild, tableColumnName, writeAttribute } from './xlsxRewrite';
 
 const MAX_ARCHIVE_CHARS = 32_000_000;
 const SKIPPED_PARTS = /^(xl\/vbaProject\.bin|xl\/sharedStrings\.xml|xl\/styles\.xml|xl\/calcChain\.xml|xl\/metadata\.xml|docProps\/|customXml\/|_rels\/)/;
@@ -355,16 +355,71 @@ function renameLinks(name: string, xml: string, renamed: Map<string, string>) {
 const withoutStyleIds = (xml: string) => xml.replace(/\s(?:dxfId|headerRowDxfId|dataDxfId|totalsRowDxfId|headerRowBorderDxfId|tableBorderDxfId|totalsRowBorderDxfId)="\d+"/g, '');
 
 type HeaderCell = { row: number; column: number; text: string };
-type Restoration = { orphans: Set<string>; shifted: boolean; styled: boolean; renamedColumns: { table: string; columns: [string, string][] }[]; headers: Map<string, HeaderCell[]> };
+type Restoration = { orphans: Set<string>; shifted: boolean; styled: boolean; renamedColumns: { table: string; columns: [string, string][] }[]; headers: Map<string, HeaderCell[]>; plan: TablePlan };
 type RestoredSheet = { sheet: SheetData; sourcePath: string; outputPath: string; context: ShiftContext };
 
-async function orphanSlicers(source: JSZip, tabs: Map<string, string | undefined>) {
+const lostTables = new WeakMap<JSZip, readonly string[]>();
+
+export const lostTableNames = (output: JSZip): readonly string[] => lostTables.get(output) ?? [];
+
+type TablePlan = { moved: Set<string>; lost: Set<string>; lostIds: Set<string>; lostNames: string[]; renamed: Restoration['renamedColumns'] };
+
+async function planTables(source: JSZip, restored: RestoredSheet[], data: WorkbookData): Promise<TablePlan> {
+  const plan: TablePlan = { moved: new Set(), lost: new Set(), lostIds: new Set(), lostNames: [], renamed: [] };
+  const kept = new Set<string>();
+  const sources = new Map<string, { xml: string; id: string; name: string }>();
+  for (const file of source.file(/^xl\/tables\/[^/]+\.xml$/i)) {
+    const xml = await file.async('string');
+    const root = /<table\b[^>]*>/.exec(xml)?.[0] ?? '';
+    sources.set(file.name, { xml, id: attribute(root, 'id'), name: attribute(root, 'displayName') || attribute(root, 'name') });
+  }
+  if (!sources.size) return plan;
+  for (const { sheet, sourcePath, context } of restored) {
+    for (const item of readRelationships(await text(source, relsPathOf(sourcePath)))) {
+      const path = resolveTarget(sourcePath, item.target);
+      const table = item.external ? undefined : sources.get(path);
+      if (!table) continue;
+      const entry = data.tables?.find((candidate) => candidate.source?.toLowerCase() === table.name.toLowerCase());
+      if (data.tables && !entry) continue;
+      const names: string[] = [];
+      const rebuilt = rebuildTable(table.xml, context, (row, column) => {
+        const header = cellText(sheet, row, column);
+        names.push(header.text);
+        return header;
+      });
+      const place = entry?.resized ? parseArea(entry.range.replaceAll('$', '')) : null;
+      const before = rebuilt && parseArea(attribute(/<table\b[^>]*>/.exec(rebuilt.xml)![0], 'ref'));
+      if (entry && place && (entry.sheetId !== sheet.id || !before || before.start.row !== place.start.row || before.start.column !== place.start.column)) {
+        const target = data.sheets[entry.sheetId];
+        const texts = Array.from({ length: place.end.column - place.start.column + 1 }, (_, at) => (target ? cellText(target, place.start.row, place.start.column + at).text : ''));
+        if (!texts.some((name) => name.trim())) continue;
+        const columns = [...table.xml.matchAll(/<tableColumn\b[^>]*>/g)].map(([tag]) => tableColumnName(tag));
+        const changed = columns.length === texts.length ? columns.flatMap((name, at): [string, string][] => (texts[at].trim() && name && name !== texts[at] ? [[name, texts[at]]] : [])) : [];
+        if (changed.length) plan.renamed.push({ table: table.name, columns: changed });
+        plan.moved.add(path);
+      } else if (!rebuilt || (names.length && !names.some((name) => name.trim()))) continue;
+      kept.add(path);
+    }
+  }
+  for (const [path, { id, name }] of sources) {
+    if (kept.has(path)) continue;
+    plan.lost.add(path);
+    plan.lostIds.add(id);
+    const reused = data.tables?.some((table) => table.name.toLowerCase() === name.toLowerCase() && table.source?.toLowerCase() !== name.toLowerCase());
+    if (name && !reused) plan.lostNames.push(name);
+  }
+  return plan;
+}
+
+const lostTableCache = (xml: string, lost: ReadonlySet<string>) => [...xml.matchAll(/<(?:\w+:)?tableSlicerCache\b[^>]*>/g)].some(([tag]) => lost.has(attribute(tag, 'tableId')));
+
+async function orphanSlicers(source: JSZip, tabs: Map<string, string | undefined>, lostTables: ReadonlySet<string>) {
   const caches = new Set<string>();
   const slicers = new Set<string>();
   for (const file of source.file(/^xl\/(?:slicerCaches|timelineCaches)\/[^/]+\.xml$/)) {
     const xml = await file.async('string');
     const pivots = xml.match(/<pivotTable\b[^>]*>/g) ?? [];
-    if (pivots.length && !pivots.some((tag) => tabs.get(readAttribute(tag, 'tabId') ?? ''))) caches.add(/<(?:slicerCacheDefinition|timelineCacheDefinition)\b[^>]*\bname="([^"]*)"/.exec(xml)?.[1] ?? '');
+    if ((pivots.length && !pivots.some((tag) => tabs.get(readAttribute(tag, 'tabId') ?? ''))) || lostTableCache(xml, lostTables)) caches.add(/<(?:slicerCacheDefinition|timelineCacheDefinition)\b[^>]*\bname="([^"]*)"/.exec(xml)?.[1] ?? '');
   }
   if (!caches.size) return slicers;
   for (const file of source.file(/^xl\/(?:slicers|timelines)\/[^/]+\.xml$/)) {
@@ -401,6 +456,8 @@ async function restoreSheet(copier: PartCopier, source: JSZip, output: JSZip, ta
   copier.transform = (path, xml) => {
     const styled = withoutSlicers(path, state.styled ? xml : withoutStyleIds(xml), state.orphans);
     if (!/^xl\/tables\/[^/]+\.xml$/i.test(path)) return state.shifted ? shiftPart(path, styled, context) : styled;
+    if (state.plan.lost.has(path)) return '';
+    if (state.plan.moved.has(path)) return styled;
     const table = rebuildTable(styled, context, (row, column) => cellText(sheet, row, column));
     if (!table) return '';
     if (table.renamed.length) state.renamedColumns.push({ table: table.name, columns: table.renamed });
@@ -420,7 +477,7 @@ async function restoreSheet(copier: PartCopier, source: JSZip, output: JSZip, ta
   if (relationships.length) output.file(relsPathOf(outputPath), relationshipsXml(relationships));
 }
 
-function writeHeaderCell(xml: string, { row, column, text: value }: HeaderCell) {
+export function writeHeaderCell(xml: string, { row, column, text: value }: HeaderCell) {
   const address = cellName(row, column);
   const cell = (style: string) => `<c r="${address}"${style} t="str"><v>${escapeXml(value)}</v></c>`;
   const present = new RegExp(`<c\\b[^>]*\\br="${address}"[^>]*?(?:/>|>[\\s\\S]*?</c>)`).exec(xml)?.[0];
@@ -452,6 +509,26 @@ function renameColumns(formula: string, renamed: Restoration['renamedColumns']) 
 
 const renameIn = (xml: string, elements: string, renamed: Restoration['renamedColumns']) =>
   xml.replace(new RegExp(`(<(${elements})\\b[^>]*>)([^<]*)(</\\2>)`, 'g'), (_, open: string, _name: string, body: string, close: string) => open + escapeXml(renameColumns(decodeXmlEntities(body), renamed)) + close);
+
+export async function detachTables(output: JSZip, names: readonly string[]) {
+  if (!names.length) return;
+  const wanted = names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const reference = new RegExp(`(?<![\\p{L}\\p{N}_.!'\\[])(?:${wanted})(?:\\[(?:[^\\[\\]']|'.|\\[(?:[^\\[\\]']|'.)*\\])*\\])?(?![\\p{L}\\p{N}_.(!'\\[])`, 'giu');
+  const detach = (body: string) => decodeXmlEntities(body).split(/("(?:[^"]|"")*"|'(?:[^']|'')*'!)/).map((part, index) => (index % 2 ? part : part.replace(reference, '#REF!'))).join('');
+  const workbook = await text(output, WORKBOOK_PART);
+  if (workbook) {
+    const kept = workbook.replace(/<definedName\b[^>]*>([^<]*)<\/definedName>/g, (item, body: string) => (detach(body) === decodeXmlEntities(body) ? item : '')).replace(/<definedNames>\s*<\/definedNames>/, '');
+    if (kept !== workbook) output.file(WORKBOOK_PART, kept);
+  }
+  for (const path of Object.keys(output.files).filter((name) => /^xl\/(?:tables|worksheets)\/[^/]+\.xml$/i.test(name))) {
+    const xml = await text(output, path) ?? '';
+    const next = xml.replace(/(<((?:\w+:)?(?:f|calculatedColumnFormula|totalsRowFormula|formula|formula1|formula2))\b[^>]*(?<!\/)>)([^<]*)(<\/\2>)/g, (item, open: string, _name: string, body: string, close: string) => {
+      const formula = detach(body);
+      return formula === decodeXmlEntities(body) ? item : open + escapeXml(formula) + close;
+    });
+    if (next !== xml) output.file(path, next);
+  }
+}
 
 async function finishTables(output: JSZip, paths: string[], state: Restoration) {
   if (state.renamedColumns.length) {
@@ -595,11 +672,13 @@ export async function restoreSourcePackage(output: JSZip, data: WorkbookData, sh
   const sheetNumbers = (workbook: string) => [...workbook.matchAll(/<sheet\b[^>]*>/g)].map(([tag]) => readAttribute(tag, 'sheetId') ?? '');
   const written = sheetNumbers(await text(output, WORKBOOK_PART) ?? '');
   const tabs = new Map(sheetNumbers(sourceWorkbook).map((number, index) => [number, written[sheetIndex.get(index) ?? -1]]));
-  const state: Restoration = { orphans: await orphanSlicers(source, tabs), shifted, styled: !!source.file(STYLES_PART), renamedColumns: [], headers: new Map() };
+  const plan = await planTables(source, restored, data);
+  const state: Restoration = { orphans: await orphanSlicers(source, tabs, plan.lostIds), shifted, styled: !!source.file(STYLES_PART), renamedColumns: [...plan.renamed], headers: new Map(), plan };
   await restoreStyles(source, output);
   for (const target of restored) await restoreSheet(copier, source, output, target, state);
   const context = shifted ? restored[0]?.context : undefined;
   copier.transform = (path, xml) => {
+    if (/^xl\/slicerCaches\//.test(path) && lostTableCache(xml, plan.lostIds)) return '';
     const moved = context ? shiftPart(path, xml, context) : xml;
     if (!/^xl\/(?:slicerCaches|timelineCaches)\//.test(path) || !/<pivotTable\b/.test(moved)) return moved;
     const linked = moved.replace(/<pivotTable\b[^>]*?\/>/g, (tag) => {
@@ -617,6 +696,8 @@ export async function restoreSourcePackage(output: JSZip, data: WorkbookData, sh
   };
   if (workbook) output.file(WORKBOOK_PART, mergeDefinedNames(restoreActiveTab(workbook, sourceWorkbook, visibleTab), sourceWorkbook, sheetIndex, shift));
   await finishTables(output, outputPaths, state);
+  await detachTables(output, plan.lostNames);
+  lostTables.set(output, plan.lostNames);
   const types = await text(output, '[Content_Types].xml');
   if (types) output.file('[Content_Types].xml', mergeContentTypes(types, copier));
   return shifted ? movedValidationFormulas(source, sourcePaths, restored, kept.tagged) : new Map();

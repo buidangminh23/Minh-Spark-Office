@@ -1,3 +1,5 @@
+import { dateTextSerial } from './delimitedTable';
+
 export const VIETNAMESE_BANKS = [
   { bin: '970436', shortName: 'VCB', name: 'Vietcombank' },
   { bin: '970422', shortName: 'MB', name: 'MBBank' },
@@ -229,7 +231,7 @@ function findClause(text: string, name: string): number {
 function unquote(text: string): string | null {
   const t = text.trim();
   const close = QUOTE_PAIRS[t[0]];
-  return close && t.length >= 2 && t.endsWith(close) ? t.slice(1, -1) : null;
+  return close && t.length >= 2 && t.endsWith(close) ? t.slice(1, -1).replaceAll(close + close, close) : null;
 }
 
 function resolveColumn(headers: string[], raw: string): number {
@@ -304,6 +306,11 @@ function likeToRegExp(pattern: string): RegExp {
   return new RegExp(`^${escaped}$`, 'i');
 }
 
+function comparable(cell: SqlCell | undefined, value: SqlCell): [SqlCell | undefined, SqlCell] {
+  const date = typeof cell === 'number' && typeof value === 'string' ? dateTextSerial(value) : null;
+  return date ? [date.dayOnly ? Math.floor(cell as number) : cell, date.serial] : [cell, value];
+}
+
 function testCondition(row: SqlCell[], cond: Condition): boolean {
   const cell = row[cond.column];
   let result: boolean;
@@ -311,11 +318,11 @@ function testCondition(row: SqlCell[], cond: Condition): boolean {
     case 'NULL': result = isBlank(cell); break;
     case 'LIKE': result = !isBlank(cell) && likeToRegExp(String(cond.value ?? '')).test(String(cell)); break;
     case 'CONTAINS': result = !isBlank(cell) && String(cell).toLowerCase().includes(String(cond.value ?? '').toLowerCase()); break;
-    case '=': result = cond.value === null ? isBlank(cell) : compareCells(cell, cond.value) === 0 && !isBlank(cell); break;
-    case '!=': case '<>': result = cond.value === null ? !isBlank(cell) : isBlank(cell) || compareCells(cell, cond.value) !== 0; break;
+    case '=': result = cond.value === null ? isBlank(cell) : compareCells(...comparable(cell, cond.value)) === 0 && !isBlank(cell); break;
+    case '!=': case '<>': result = cond.value === null ? !isBlank(cell) : isBlank(cell) || compareCells(...comparable(cell, cond.value)) !== 0; break;
     default: {
       if (isBlank(cell) || cond.value === null) return false;
-      const diff = compareCells(cell, cond.value);
+      const diff = compareCells(...comparable(cell, cond.value));
       result = cond.op === '>' ? diff > 0 : cond.op === '<' ? diff < 0 : cond.op === '>=' ? diff >= 0 : diff <= 0;
     }
   }

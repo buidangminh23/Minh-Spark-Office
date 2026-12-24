@@ -3,7 +3,7 @@ import { useRef, useState, useEffect, type CSSProperties, type ReactNode } from 
 import { Lock, Sheet, Copy, ZoomIn, Cuboid, Clapperboard, Pause, Play, RotateCcw, ChartNoAxesColumn } from 'lucide-react';
 import type { SlideData, SlideElement } from '../../lib/slideTypes';
 import { collectSlideAnimations, type MorphGeometry } from '../../lib/slideEffects';
-import { boundsOf, clampShift, elementsInRect, expandSelection, moveBoxes, type Box, type ElementPatch } from '../../lib/slideArrange';
+import { boundsOf, clampShift, elementsInRect, expandSelection, moveBoxes, resizeBox, type Box, type ElementPatch } from '../../lib/slideArrange';
 import { isLineShape, shapeTextInset } from '../../lib/slideShapes';
 import { ShapeSvg } from './SlideShapeSvg';
 import { tableCellStyle, tableFractions } from '../../lib/slideTable';
@@ -93,7 +93,7 @@ function focusEditableAtEnd(node: HTMLDivElement | null) {
   selection.addRange(range);
 }
 
-function EditableText({ elementId, text, style, onCommit }: { elementId: string; text: string; style: React.CSSProperties; onCommit: (text: string) => void }) {
+function EditableText({ elementId, text, style, onCommit, onLeave }: { elementId: string; text: string; style: React.CSSProperties; onCommit: (text: string) => void; onLeave: () => void }) {
   const [initial] = useState(text);
   return (
     <div
@@ -104,7 +104,11 @@ function EditableText({ elementId, text, style, onCommit }: { elementId: string;
       style={style}
       ref={focusEditableAtEnd}
       onInput={(e) => setSlideDraftText(elementId, e.currentTarget.innerText)}
-      onBlur={(e) => onCommit(text === initial ? e.currentTarget.innerText : mergeStrings(initial, e.currentTarget.innerText, text))}
+      onBlur={(e) => {
+        onCommit(text === initial ? e.currentTarget.innerText : mergeStrings(initial, e.currentTarget.innerText, text));
+        clearSlideDraftText(elementId);
+        if (e.currentTarget.ownerDocument.activeElement !== e.currentTarget) onLeave();
+      }}
     >
       {initial}
     </div>
@@ -434,35 +438,16 @@ export function SlideCanvas({
           y: Math.round(newY * 10) / 10,
         });
       } else if (resizingHandle) {
-        let newX = dragStart.elX;
-        let newY = dragStart.elY;
-        let newW = dragStart.elW;
-        let newH = dragStart.elH;
-
-        if (resizingHandle.includes('e')) newW = Math.max(5, dragStart.elW + deltaXPct);
-        if (resizingHandle.includes('s')) newH = Math.max(5, dragStart.elH + deltaYPct);
-        if (resizingHandle.includes('w')) {
-          const possibleW = dragStart.elW - deltaXPct;
-          if (possibleW >= 5) {
-            newX = dragStart.elX + deltaXPct;
-            newW = possibleW;
-          }
-        }
-        if (resizingHandle.includes('n')) {
-          const possibleH = dragStart.elH - deltaYPct;
-          if (possibleH >= 5) {
-            newY = dragStart.elY + deltaYPct;
-            newH = possibleH;
-          }
-        }
-
-        if (gridStep) ({ x: newX, y: newY, width: newW, height: newH } = snapResize({ x: newX, y: newY, width: newW, height: newH }, resizingHandle, gridStep));
+        const rotation = selectedElement.rotation ?? 0;
+        const start = { x: dragStart.elX, y: dragStart.elY, width: dragStart.elW, height: dragStart.elH };
+        const resized = resizeBox(start, rotation, resizingHandle, e.clientX - dragStart.x, e.clientY - dragStart.y, rect);
+        const box = gridStep && !rotation ? snapResize(resized, resizingHandle, gridStep) : resized;
 
         onUpdateElement(selectedElement.id, {
-          x: Math.round(newX * 10) / 10,
-          y: Math.round(newY * 10) / 10,
-          width: Math.round(newW * 10) / 10,
-          height: Math.round(newH * 10) / 10,
+          x: Math.round(box.x * 10) / 10,
+          y: Math.round(box.y * 10) / 10,
+          width: Math.round(box.width * 10) / 10,
+          height: Math.round(box.height * 10) / 10,
         });
       } else if (isRotating) {
         // Calculate angle relative to element center
@@ -497,7 +482,10 @@ export function SlideCanvas({
         }
         setMarquee(null);
       }
-      if (isDragging || resizingHandle || isRotating) onInteractionEnd?.();
+      if (isDragging || resizingHandle || isRotating) {
+        suppressClickRef.current = true;
+        onInteractionEnd?.();
+      }
       setDragOrigins({});
       if (!cancelled && isDrawing && currentInkPoints.length >= 4) {
         // Calculate bounding box
@@ -935,7 +923,7 @@ export function SlideCanvas({
               </div>
             )}
             {!readOnly && <LinkBadge el={el} />}
-            {renderElementContent(el, isEditing, (newText) => { if (newText !== (el.text ?? '')) onUpdateElement(el.id, { text: newText, field: undefined }); }, (updates) => onUpdateElement(el.id, updates), { slideIndex, presenting, readOnly, thumbnail, showMediaControls, canRotateModel: showHandles && drawMode === 'select' && !el.locked, aspectRatio, onLinkedSlide: drawMode === 'select' ? onLinkedSlide : undefined, onInteractionStart, onInteractionEnd, tableTools: !readOnly && tableTools?.elementId === el.id ? tableTools : undefined })}
+            {renderElementContent(el, isEditing, (newText) => { if (newText !== (el.text ?? '')) onUpdateElement(el.id, { text: newText, field: undefined }); }, (updates) => onUpdateElement(el.id, updates), { slideIndex, presenting, readOnly, thumbnail, showMediaControls, canRotateModel: showHandles && drawMode === 'select' && !el.locked, aspectRatio, onLinkedSlide: drawMode === 'select' ? onLinkedSlide : undefined, onInteractionStart, onInteractionEnd, onTextLeave: () => setEditingTextId((current) => (current === el.id ? null : current)), tableTools: !readOnly && tableTools?.elementId === el.id ? tableTools : undefined })}
             {showHandles && drawMode === 'select' && tableTools?.elementId === el.id && ['top', 'right', 'bottom', 'left'].map((side) => <div key={side} className={`ppt-table-move is-${side}`} title="Kéo để di chuyển bảng" />)}
 
             {showHandles && drawMode === 'select' && !el.locked && (
@@ -1030,7 +1018,7 @@ function renderElementContent(
   isEditing: boolean,
   onTextChange: (val: string) => void,
   onUpdateElementProps?: (updates: Partial<SlideElement>) => void,
-  ctx: { slideIndex: number; presenting: boolean; readOnly: boolean; thumbnail?: boolean; showMediaControls?: boolean; canRotateModel?: boolean; aspectRatio?: SlideAspect; onLinkedSlide?: (id: string) => void; onInteractionStart?: () => void; onInteractionEnd?: () => void; tableTools?: SlideTableTools } = { slideIndex: 0, presenting: false, readOnly: false }
+  ctx: { slideIndex: number; presenting: boolean; readOnly: boolean; thumbnail?: boolean; showMediaControls?: boolean; canRotateModel?: boolean; aspectRatio?: SlideAspect; onLinkedSlide?: (id: string) => void; onInteractionStart?: () => void; onInteractionEnd?: () => void; tableTools?: SlideTableTools; onTextLeave?: () => void } = { slideIndex: 0, presenting: false, readOnly: false }
 ): ReactNode {
   if (el.type === 'icon') return <IconElementView el={el} />;
   if (el.type === 'audio') return <AudioElementView el={el} presenting={ctx.presenting} />;
@@ -1059,7 +1047,7 @@ function renderElementContent(
 
     if (isEditing) {
       return (
-        <EditableText elementId={el.id} text={el.text ?? ''} style={textStyle} onCommit={onTextChange} />
+        <EditableText elementId={el.id} text={el.text ?? ''} style={textStyle} onCommit={onTextChange} onLeave={ctx.onTextLeave ?? (() => undefined)} />
       );
     }
 
@@ -1068,7 +1056,7 @@ function renderElementContent(
         {el.text || el.field ? (
           <RichTextLines el={el} {...ctx} />
         ) : (
-          <span style={{ color: '#94A3B8', fontStyle: 'italic' }}>
+          <span style={{ color: '#64748B', fontStyle: 'italic' }}>
             {el.placeholder || 'Bấm đúp để nhập văn bản'}
           </span>
         )}

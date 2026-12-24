@@ -10,7 +10,7 @@ import { captureSourcePackage, restoreSourcePackage, valuePackage, writeRelative
 import { OUTLINE_KEY, TAIL_COLUMNS_KEY, VERY_HIDDEN_KEY, ZERO_HEIGHT_KEY, attachWorkbookExtras, definedNamesOf, excelColumnPixels, excelDigitWidth, excelFontName, readWorkbookFonts, type TailColumns, type WorkbookFonts } from './xlsxExtras';
 import type { CellStyle, CellValue, ImportTruncation, SheetData, WorkbookData } from './sheetTypes';
 import { emptySheet, uid } from './workbookBasics';
-import { EXCEL_EPOCH, MAX_CELL_TEXT, cellTooLong, MAX_IMPORT_COLS, MAX_IMPORT_ROWS, delimitedCellValue, importedFontFamily, normalizeHexColor, resolveCellStyle, toNfc } from './xlsxShared';
+import { EXCEL_EPOCH, MAX_CELL_TEXT, cellTooLong, escapeCellText, MAX_IMPORT_COLS, MAX_IMPORT_ROWS, delimitedCellValue, importedFontFamily, normalizeHexColor, resolveCellStyle, toNfc } from './xlsxShared';
 import { inferDelimitedRows, readDelimitedTable } from './delimitedTable';
 import { isOleFile, openOfficeZip, openSpreadsheetPackage } from './openOfficeZip';
 import { MAX_SHEET_COLUMN, MAX_SHEET_ROW, formulaFromExcel, formulaToExcel, joinFormula, needsArrayEvaluation, offsetFormula, tokenizeFormula } from './xlsxFormula';
@@ -23,6 +23,8 @@ import { attachBookRules } from './xlsxRuleXml';
 import { attachShownRules, type ShownRules } from './xlsxShownRules';
 import { writeWorkbookResources } from './xlsxResources';
 import { attachSheetJsExtras, readWithSheetJs, spreadsheetReadError } from './sheetJsReader';
+import { readNamedTables, writeTableNames } from './sheetTables';
+import { writeTableParts } from './sheetTableParts';
 import { withOutlineLevels, writePageSetup } from './xlsxPageSetup';
 import { BORDER_FROM_UNIVER, BORDER_TO_UNIVER, readColor, readFillColor, toArgb } from './xlsxColors';
 import { binaryNumberFormat, exportedNumberFormat, importedNumberFormat, nameBuiltInFormats, restoreBuiltInFormats } from './xlsxSystemFormats';
@@ -381,7 +383,7 @@ function delimitedToWorkbook(buffer: ArrayBuffer, name: string, extension: strin
   const sheet = emptySheet('Sheet1', Math.max(rowLimit + 50, 1000), Math.max(colLimit + 5, 26));
   recordTruncation(data, { sheet: sheet.name, rows: table.rows.length, columns: table.columns, keptRows: rowLimit, keptColumns: colLimit });
   const formatStyleIds = new Map<string, string>();
-  inferDelimitedRows(table.rows.slice(0, rowLimit), colLimit, table.delimiter).forEach((row, r) => {
+  inferDelimitedRows(table.rows.slice(0, rowLimit), colLimit).forEach((row, r) => {
     row.forEach((cell, c) => {
       if (cell.kind === 'text' && cell.value === '') return;
       const { value, format } = delimitedCellValue(cell);
@@ -543,12 +545,26 @@ export const readSpreadsheet = (buffer: ArrayBuffer, fileName: string): Promise<
 
 const TEMPLATE_BASE: Record<string, string> = { xltx: 'xlsx', xltm: 'xlsm', xlt: 'xls' };
 
+const PACKAGE_OR_TABLE = new Set(['xlsx', 'xlsm', 'xlsb', 'xltx', 'xltm', 'ods', 'csv', 'tsv']);
+const SHEET_TEXT = new Set(['xls', 'xlt', 'xml', 'fods', 'html', 'slk', 'dif']);
+
+async function parseNonBinaryXls(buffer: ArrayBuffer, name: string): Promise<WorkbookData> {
+  const { resolveConversionSource } = await import('./conversionSource');
+  const { file } = await resolveConversionSource(new File([buffer], 'workbook.xls'));
+  const actual = file.name.split('.').pop()!;
+  const content = await file.arrayBuffer();
+  if (PACKAGE_OR_TABLE.has(actual)) return parseSpreadsheet(content, `${name}.${actual}`);
+  if (!SHEET_TEXT.has(actual)) throw new Error('Nội dung tệp không khớp với định dạng XLS.');
+  return sheetJsToWorkbook(content, name, 'xls');
+}
+
 async function parseSpreadsheet(buffer: ArrayBuffer, fileName: string): Promise<WorkbookData> {
   const name = fileName.replace(/\.[^.]+$/, '') || 'Bảng tính';
   const suffix = fileName.split('.').pop()?.toLowerCase() ?? '';
   const extension = TEMPLATE_BASE[suffix] ?? suffix;
   if (!buffer.byteLength) throw new Error('Tệp trống, không có dữ liệu để mở.');
   if (extension === 'csv' || extension === 'tsv' || extension === 'txt') return delimitedToWorkbook(buffer, name, extension);
+  if (extension === 'xls' && !isOleFile(buffer) && new Uint8Array(buffer, 0, 1)[0] !== 9) return parseNonBinaryXls(buffer, name);
   const zip = await openSpreadsheetPackage(buffer, extension || 'xlsx');
   if (zip && (extension === 'xlsx' || extension === 'xlsm' || extension === '')) {
     let data: WorkbookData;
@@ -560,6 +576,8 @@ async function parseSpreadsheet(buffer: ArrayBuffer, fileName: string): Promise<
     if (workbookUses1904(await zip.file('xl/workbook.xml')?.async('string') ?? '')) await rebasePackageDates(zip, data, await worksheetPaths(zip)).catch((error: unknown) => console.warn('Date rules of the workbook could not be adjusted:', error));
     const displayed = await attachAutomation(data, zip);
     data.sourcePackage = await captureSourcePackage(zip, data, displayed).catch(() => undefined);
+    const tables = data.sourcePackage ? await readNamedTables(zip, data.sourcePackage.sheets).catch(() => []) : [];
+    if (tables.length) data.tables = tables;
     return data;
   }
   return sheetJsToWorkbook(buffer, name, extension);
@@ -688,6 +706,8 @@ async function finishPackage(data: WorkbookData, written: ArrayBuffer, macroEnab
   const project = data.vba;
   const zip = await loadWithResources(written, data, sheetNames);
   await writePageSetup(zip, data, sheetNames);
+  await writeTableNames(zip, data.tables);
+  await writeTableParts(zip, data).catch((error: unknown) => console.warn('Tables could not be written:', error));
   const styles = zip.file('xl/styles.xml')!;
   const styleXml = await styles.async('string');
   const name = normalFont.name.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -837,7 +857,9 @@ export async function writeWorkbookXlsx(source: WorkbookData, options: { macroEn
         const value = toExcelValue(forcedText ? { ...cell, t: 4 } : cell, target.address, exported(formulaOf(cell, Number(rowKey), Number(colKey))), isRangeName, style);
         const length = typeof value === 'string' ? value.length : value && typeof value === 'object' && 'richText' in value ? value.richText.reduce((total, part) => total + part.text.length, 0) : 0;
         if (length > MAX_CELL_TEXT) throw cellTooLong(sheet.name, target.address);
-        if (value !== null) target.value = value;
+        if (typeof value === 'string') target.value = escapeCellText(value);
+        else if (value && typeof value === 'object' && 'richText' in value) target.value = { richText: value.richText.map((part) => ({ ...part, text: escapeCellText(part.text) })) };
+        else if (value !== null) target.value = value;
         const protection = cell.custom?.[PROTECTION_KEY] as { unlocked?: number; hidden?: number } | undefined;
         if (protection) target.protection = { locked: !protection.unlocked, hidden: Boolean(protection.hidden) };
         if (!style) continue;

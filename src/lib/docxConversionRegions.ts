@@ -5,8 +5,42 @@ const relationships = 'http://schemas.openxmlformats.org/officeDocument/2006/rel
 const strictRelationships = 'http://purl.oclc.org/ooxml/officeDocument/relationships';
 const parse = (source: string) => new DOMParser().parseFromString(source, 'application/xml');
 
+const PAGE_FIELD = /^\s*(?:PAGE|NUMPAGES|SECTIONPAGES)\b/i;
+const PAGE_LABEL = /^(?:[\s\p{P}\p{S}]|trang|số|page|pages|of|trên|tr|pg|p)*$/iu;
+const FIELD = '\u0000';
+
+function fieldReader() {
+  const open: { instruction: string; result: boolean }[] = [];
+  return {
+    inPageNumber: () => open.some(({ instruction, result }) => result && PAGE_FIELD.test(instruction)),
+    instruct: (text: string) => { const field = open.at(-1); if (field && !field.result) field.instruction += text; },
+    step(kind: string | undefined): boolean {
+      if (kind === 'begin') open.push({ instruction: '', result: false });
+      else if (kind === 'separate' && open.length) open.at(-1)!.result = true;
+      else if (kind === 'end') return PAGE_FIELD.test(open.pop()?.instruction ?? '');
+      return false;
+    },
+  };
+}
+
+function withoutPageLabels(paragraph: JSONContent): JSONContent {
+  const zones: JSONContent[][] = [[]];
+  for (const node of paragraph.content ?? []) {
+    if (node.text === '\t' || node.type === 'hardBreak') zones.push([node], []);
+    else zones.at(-1)!.push(node);
+  }
+  const content = zones.flatMap((zone) => {
+    const text = zone.map((node) => node.text ?? '').join('');
+    if (text.includes(FIELD) && PAGE_LABEL.test(text.split(FIELD).filter((_, index) => index % 2 === 0).join(''))) return [];
+    return zone.map((node) => ({ ...node, ...(node.text === undefined ? {} : { text: node.text.replaceAll(FIELD, '') }) })).filter((node) => node.text !== '');
+  });
+  while (content.length && (content.at(-1)!.text === '\t' || content.at(-1)!.type === 'hardBreak')) content.pop();
+  return { ...paragraph, content };
+}
+
 function regionParagraphs(root: Element): JSONContent[] {
   const output: JSONContent[] = [];
+  const fields = fieldReader();
   const stack: { element: Element; paragraph?: JSONContent }[] = [{ element: root }];
   while (stack.length) {
     const entry = stack.pop()!;
@@ -14,15 +48,19 @@ function regionParagraphs(root: Element): JSONContent[] {
     let paragraph = entry.paragraph;
     const tag = element.localName;
     if (element.namespaceURI === root.namespaceURI) {
-      if (tag === 'del' || tag === 'moveFrom' || tag === 'instrText') continue;
+      if (tag === 'instrText') fields.instruct(element.textContent ?? '');
+      if (['del', 'moveFrom', 'instrText', 'pPr', 'rPr'].includes(tag)) continue;
       if (tag === 'p') {
         paragraph = { type: 'paragraph', content: [] };
         output.push(paragraph);
+      } else if (tag === 'fldChar') {
+        const kind = Array.from(element.attributes).find((attribute) => attribute.localName === 'fldCharType')?.value;
+        if (fields.step(kind)) paragraph?.content?.push({ type: 'text', text: FIELD + FIELD });
       } else if (tag === 'br' || tag === 'cr') {
         paragraph?.content?.push({ type: 'hardBreak' });
       } else if (tag === 't' || tag === 'tab') {
         const text = tag === 'tab' ? '\t' : element.textContent;
-        if (text) paragraph?.content?.push({ type: 'text', text });
+        if (text) paragraph?.content?.push({ type: 'text', text: fields.inPageNumber() ? FIELD + text + FIELD : text });
       }
     }
     const children = Array.from(element.childNodes).filter((node): node is Element => node.nodeType === 1);
@@ -33,7 +71,7 @@ function regionParagraphs(root: Element): JSONContent[] {
       for (let index = children.length - 1; index >= 0; index--) stack.push({ element: children[index], paragraph });
     }
   }
-  return output.filter(node => node.content?.some(child => child.text?.trim()));
+  return output.map(withoutPageLabels).filter(node => node.content?.some(child => child.text?.trim()));
 }
 
 export async function includeDocxConversionRegions(zip: JSZip, body: JSONContent): Promise<JSONContent> {

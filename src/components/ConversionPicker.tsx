@@ -110,7 +110,7 @@ export function ConversionMenu({ anchor, onPick, onAll, onClose }: { anchor: HTM
           <input type="search" ref={search} aria-label={source ? 'Tìm định dạng đầu ra' : 'Tìm cách chuyển đổi'} placeholder={source ? 'Tìm định dạng đầu ra' : 'Tìm cách chuyển đổi, ví dụ PDF sang Word'} value={query} onChange={(event) => setQuery(event.target.value)} />
         </label>
       </div>
-      <div className="conversion-menu-options" role="menu" aria-label="Chuyển định dạng">
+      <div className="conversion-menu-options" role="group" aria-label="Chuyển định dạng">
         <div className="conversion-menu-results">
           {groups.map((group) => (
             <div key={group.title} className="conversion-menu-group" role="group" aria-label={group.title}>
@@ -121,7 +121,7 @@ export function ConversionMenu({ anchor, onPick, onAll, onClose }: { anchor: HTM
               </div>}
               <div className="conversion-menu-grid">
                 {group.presets.filter(preset => group.title !== OPEN_FORMAT_GROUP || query || !openFamily || preset.from === openFamily).map((preset) => (
-                  <button key={preset.id} role="menuitem" className="conversion-menu-item" onClick={() => onPick(preset)}>
+                  <button key={preset.id} type="button" className="conversion-menu-item" onClick={() => onPick(preset)}>
                     <ConversionPair preset={preset} size={26} />
                     <span className="conversion-menu-text"><strong>{preset.title}</strong><span>{preset.note}</span></span>
                   </button>
@@ -131,7 +131,7 @@ export function ConversionMenu({ anchor, onPick, onAll, onClose }: { anchor: HTM
           ))}
           {!groups.length && <p className="conversion-no-matches" role="status">Chưa tìm thấy cặp định dạng phù hợp.</p>}
         </div>
-        <button role="menuitem" className="conversion-menu-item conversion-menu-more" onClick={onAll}>
+        <button type="button" className="conversion-menu-item conversion-menu-more" onClick={onAll}>
           <span className="conversion-menu-text"><strong>Nhiều loại tệp cùng lúc</strong><span>Chọn định dạng riêng cho từng tệp</span></span>
           <ChevronRight size={18} aria-hidden="true" />
         </button>

@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react'
 import './scripts/patch-sheet-line-gap.mjs'
+import { patchLayoutEngineFonts } from './scripts/layout-engine-fonts.mjs'
 import { templateContent } from './scripts/template-content.mjs'
 import { createReadStream, readdirSync, readFileSync } from 'node:fs'
 import { defaultClientConditions, defineConfig, type Plugin } from 'vite'
@@ -23,7 +24,7 @@ function officeLayoutEngine(): Plugin {
   const poolStart = 'var pthreadPoolSize=4;';
   const engineSource = readFileSync(source(engineName), 'utf8');
   if (engineSource.split(poolStart).length !== 2) throw new Error('Unexpected LibreOffice 2.3.1 thread pool size');
-  const engine = engineSource.replace(poolStart, 'var pthreadPoolSize=16;');
+  const engine = patchLayoutEngineFonts(engineSource.replace(poolStart, 'var pthreadPoolSize=16;'));
   const middleware = (serveFromPackage: boolean): import('vite').Connect.NextHandleFunction => (req, res, next) => {
     const path = req.url?.split('?')[0] ?? '';
     if (path === '/office-layout.html' || path.startsWith(prefix)) {

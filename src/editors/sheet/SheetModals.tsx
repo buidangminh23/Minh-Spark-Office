@@ -37,9 +37,11 @@ import {
   type ChartType,
   type PivotAggFn,
   type SheetAnalysisResult,
+  type RangeFormulas,
 } from './sheetUtils';
 import { currentAuthorName } from '../../lib/currentAuthor';
 import { DialogBackdrop } from './SheetDialogBackdrop';
+import type { SheetNamedTable } from '../../lib/sheetTypes';
 import { conditionalInputReady, defaultNameRef, definedNameProblem, normalizeValidationRule, validationSourceReady } from './sheetDialogHelpers';
 import { parseUserNumber } from './sheetUiHelpers';
 
@@ -80,6 +82,7 @@ export function FormulaLibraryModal({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const rank = (name: string) => (name === q ? 0 : name.startsWith(q) ? 1 : name.includes(q) ? 2 : 3);
     return FORMULA_CATALOG.filter((item) => {
       if (group !== 'Tất cả' && item.group !== group) return false;
       if (!q) return true;
@@ -88,7 +91,7 @@ export function FormulaLibraryModal({
         item.desc.toLowerCase().includes(q) ||
         item.syntax.toLowerCase().includes(q)
       );
-    });
+    }).sort((a, b) => (q ? rank(a.name.toLowerCase()) - rank(b.name.toLowerCase()) : 0));
   }, [query, group]);
 
   const resolveTemplate = (tpl: string) => {
@@ -186,6 +189,7 @@ export function ChartStudioModal({
   initialRange,
   sheetName,
   readRangeValues,
+  readRangeFormulas,
   onEmbedToSheet,
   onDownloadPng,
   onClose,
@@ -193,6 +197,7 @@ export function ChartStudioModal({
   initialRange: string;
   sheetName: string;
   readRangeValues: (rangeA1: string) => unknown[][];
+  readRangeFormulas: (rangeA1: string) => RangeFormulas | undefined;
   onEmbedToSheet: (pngDataUrl: string, title: string) => Promise<void>;
   onDownloadPng: (pngDataUrl: string, title: string) => void;
   onClose: () => void;
@@ -207,8 +212,8 @@ export function ChartStudioModal({
 
   const dataset = useMemo(() => {
     const raw = readRangeValues(rangeText);
-    return extractChartDataset(raw, rangeText, paletteId, includeTotals);
-  }, [rangeText, paletteId, includeTotals, readRangeValues]);
+    return extractChartDataset(raw, rangeText, paletteId, includeTotals, readRangeFormulas(rangeText));
+  }, [rangeText, paletteId, includeTotals, readRangeValues, readRangeFormulas]);
 
   const svgMarkup = useMemo(
     () => renderChartSvg(dataset, chartType, title, 660, 350),
@@ -1255,10 +1260,32 @@ export function SignatureStampModal({
   );
 }
 
+function TableNameRow({ table, onRename }: { table: SheetNamedTable; onRename: (name: string) => void }) {
+  const [name, setName] = useState(table.name);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const clean = name.trim();
+  return (
+    <form
+      style={{ display: 'grid', gridTemplateColumns: '1fr auto auto', gap: 8, alignItems: 'center', marginBottom: 6 }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        nameRef.current?.focus();
+        if (clean !== table.name) onRename(clean);
+      }}
+    >
+      <input ref={nameRef} className="text-field" aria-label={`Tên bảng ${table.name}`} value={name} onChange={(event) => setName(event.target.value)} />
+      <code>{table.range}</code>
+      <button className="btn" type="submit" disabled={!clean || clean === table.name}>Đổi tên bảng</button>
+    </form>
+  );
+}
+
 export function NameManagerModal({
   activeRangeA1,
   sheetName,
   definedNames,
+  tables,
+  onRenameTable,
   onAddName,
   onDeleteName,
   onJumpToRef,
@@ -1267,6 +1294,8 @@ export function NameManagerModal({
   activeRangeA1: string;
   sheetName: string;
   definedNames: DefinedNameEntry[];
+  tables: SheetNamedTable[];
+  onRenameTable: (index: number, name: string) => void;
   onAddName: (name: string, ref: string) => void;
   onDeleteName: (name: string) => void;
   onJumpToRef: (ref: string) => void;
@@ -1275,10 +1304,11 @@ export function NameManagerModal({
   const [name, setName] = useState('');
   const [ref, setRef] = useState(() => defaultNameRef(sheetName, activeRangeA1));
   const [err, setErr] = useState('');
+  const takenNames = (exceptTable?: number) => [...definedNames.map((item) => item.name), ...tables.filter((_, index) => index !== exceptTable).map((table) => table.name)];
 
   const handleCreate = () => {
     const clean = name.trim();
-    const problem = definedNameProblem(clean, definedNames.map((item) => item.name));
+    const problem = definedNameProblem(clean, takenNames());
     if (problem === 'invalid') {
       setErr('Tên vùng phải bắt đầu bằng chữ cái hoặc dấu _ và không chứa khoảng trắng.');
       return;
@@ -1374,6 +1404,28 @@ export function NameManagerModal({
             ))
           )}
         </div>
+
+        {tables.length > 0 && (
+          <div style={{ marginTop: 14 }}>
+            <div className="field-label" style={{ marginBottom: 6 }}>Bảng trong Workbook</div>
+            {tables.map((table, index) => (
+              <TableNameRow
+                key={`${table.sheetId}:${table.range}`}
+                table={table}
+                onRename={(next) => {
+                  const problem = definedNameProblem(next, takenNames(index));
+                  if (problem === 'invalid') setErr('Tên vùng phải bắt đầu bằng chữ cái hoặc dấu _ và không chứa khoảng trắng.');
+                  else if (problem === 'cellLike') setErr('Tên vùng không được trùng địa chỉ ô (ví dụ A1, Q1, R1C1).');
+                  else if (problem === 'duplicate') setErr(`Tên vùng "${next}" đã tồn tại.`);
+                  else {
+                    setErr('');
+                    onRenameTable(index, next);
+                  }
+                }}
+              />
+            ))}
+          </div>
+        )}
       </section>
     </DialogBackdrop>
   );
@@ -1581,7 +1633,7 @@ export function AiAuditModal({
               <div style={{ padding: 12, border: '1px solid var(--line)', borderRadius: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
                   <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6 }}>
-                    {analysis.errorCells.length === 0 ? <CheckCircle2 size={16} color="#16a34a" /> : <AlertTriangle size={16} color="#dc2626" />}
+                    {analysis.errorCells.length === 0 ? <CheckCircle2 size={16} color="#15803d" /> : <AlertTriangle size={16} color="#dc2626" />}
                     <span>Lỗi công thức (#DIV/0!, #VALUE!, #REF!, #N/A): {analysis.errorCells.length} ô</span>
                   </div>
                   {analysis.errorCells.length > 0 && (
@@ -1981,7 +2033,7 @@ export function TemplatesGalleryModal({
     { id: 'budget', title: 'Ngân sách hoạt động Quý', desc: 'Tổng hợp chi phí phòng ban với hàm SUM và tỷ trọng % tự động.', accent: '#107c41' },
     { id: 'payroll', title: 'Bảng lương & Chấm công', desc: 'Tính lương ngày công thực tế, phụ cấp, BHXH 10.5% và thực lĩnh.', accent: '#1d4ed8' },
     { id: 'sales', title: 'Doanh số & KPI Kinh doanh', desc: 'Đánh giá tỷ lệ hoàn thành chỉ tiêu và xếp loại tự động bằng hàm IF.', accent: '#6d28d9' },
-    { id: 'inventory', title: 'Nhập Xuất Tồn Kho Vật Tư', desc: 'Tính tồn cuối kỳ, giá trị kho và cảnh báo chạm ngưỡng tồn an toàn.', accent: '#ea580c' },
+    { id: 'inventory', title: 'Nhập Xuất Tồn Kho Vật Tư', desc: 'Tính tồn cuối kỳ, giá trị kho và cảnh báo chạm ngưỡng tồn an toàn.', accent: '#c2410c' },
     { id: 'cashbook', title: 'Sổ Quỹ Thu Chi Kế Toán', desc: 'Theo dõi phiếu thu, phiếu chi và số dư tồn quỹ luỹ kế theo dòng.', accent: '#0f766e' },
     { id: 'project', title: 'Dự Toán & Tiến Độ Dự Án', desc: 'Quản lý ngày công, dự toán, giải ngân thực tế và chênh lệch ngân sách.', accent: '#3730a3' },
   ];

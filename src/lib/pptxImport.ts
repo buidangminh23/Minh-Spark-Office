@@ -16,6 +16,7 @@ import type {
 } from './slideTypes';
 import { child, childrenOf, descendants, localName, parseXml, path, type XmlNode } from './miniXml';
 import { readSlideAnimations, shapeIdOf } from './pptxAnimations';
+import { dateText, isDateFormat } from './docxChartDates';
 import { dateFieldFormat, shareHeaderFooter } from './pptxHeaderFooter';
 import { readTransitionEffect } from './pptxTransitions';
 import { css, DEFAULT_CLR_MAP, hexToRgb, parseTheme, readColor, readFill, readLine, rgbToHex, type ColorContext, type Fill, type Line, type Theme } from './drawingStyle';
@@ -367,6 +368,10 @@ function findPlaceholder(list: PlaceholderDef[] | undefined, type: string, idx: 
   if (exact || !loose) return exact;
   return list.find((item) => masterType(item.type) === masterType(type));
 }
+
+const inheritedXfrm = (env: SlideEnv, placeholder: { type: string; idx?: string }) =>
+  findPlaceholder(env.layout?.placeholders, placeholder.type, placeholder.idx, false)?.xfrm ??
+  findPlaceholder(env.master?.placeholders, placeholder.type, undefined, true)?.xfrm;
 
 function mediaType(partPath: string): string | undefined {
   return IMAGE_TYPES[partPath.slice(partPath.lastIndexOf('.') + 1).toLowerCase()];
@@ -728,25 +733,21 @@ function shapeGeometryOf(spPr: XmlNode | undefined, xfrm: Xfrm, line: Line | und
   };
 }
 
-async function shapeElement(
+async function shapeElements(
   sp: XmlNode,
   env: SlideEnv,
   transform: Transform,
   groupId: string | undefined,
   skipPlaceholders: boolean
-): Promise<SlideElement | undefined> {
+): Promise<SlideElement[]> {
   const connector = sp.name === 'p:cxnSp';
   const spPr = child(sp, 'p:spPr');
   const ph = path(sp, connector ? 'p:nvCxnSpPr' : 'p:nvSpPr', 'p:nvPr', 'p:ph');
   const placeholder = ph ? { type: ph.attrs.type ?? 'body', idx: ph.attrs.idx } : undefined;
-  if (placeholder && skipPlaceholders) return undefined;
+  if (placeholder && skipPlaceholders) return [];
   const ownXfrm = readXfrm(child(spPr, 'a:xfrm'));
-  const inherited = placeholder
-    ? findPlaceholder(env.layout?.placeholders, placeholder.type, placeholder.idx, false)?.xfrm ??
-      findPlaceholder(env.master?.placeholders, placeholder.type, undefined, true)?.xfrm
-    : undefined;
-  const rawXfrm = ownXfrm ?? inherited;
-  if (!rawXfrm) return undefined;
+  const rawXfrm = ownXfrm ?? (placeholder && inheritedXfrm(env, placeholder));
+  if (!rawXfrm) return [];
   const xfrm = applyTransform(rawXfrm, transform);
 
   const ctx = env.color;
@@ -772,8 +773,8 @@ async function shapeElement(
 
   const elbow = ELBOW_PRESETS.test(prst ?? '') && Math.min(xfrm.cx, xfrm.cy) > EMU_PER_PT;
   if ((connector && !elbow) || (prst && LINE_PRESETS.test(prst) && !elbow)) {
-    if (line?.none) return undefined;
-    return lineElement(env, xfrm, line, groupId);
+    if (line?.none) return [];
+    return [lineElement(env, xfrm, line, groupId)];
   }
 
   const isTextBox = path(sp, 'p:nvSpPr', 'p:cNvSpPr')?.attrs.txBox === '1';
@@ -794,9 +795,23 @@ async function shapeElement(
     groupId,
   };
 
+  const defaultSize = placeholder && TITLE_TYPES.has(placeholder.type) ? 44 : 18;
+  const shapeText = (): Partial<SlideElement> | undefined => {
+    if (!text) return undefined;
+    const centred = !isTextBox && !placeholder;
+    const anchored = child(child(sp, 'p:txBody'), 'a:bodyPr')?.attrs.anchor;
+    return {
+      ...textProps(text, env, defaultSize),
+      ...(text.style.align ? {} : { textAlign: centred ? 'center' : 'left' }),
+      ...(centred && !anchored ? { verticalAlign: 'middle' } : {}),
+    };
+  };
+
   if (fill?.kind === 'image') {
     const src = await mediaFromRel(env, env.rels, fill.relId);
-    if (src) return { ...base, type: 'image', src, objectFit: 'fill', borderRadius: 0, shapeShadow: false, flipH: xfrm.flipH || undefined, flipV: xfrm.flipV || undefined, imageMask: IMAGE_MASKS[prst ?? ''] };
+    const caption = shapeText();
+    const group = caption ? groupId ?? env.nextId().replace('el-', 'grp-') : groupId;
+    if (src) return [{ ...base, groupId: group, type: 'image', src, objectFit: 'fill', borderRadius: 0, shapeShadow: false, flipH: xfrm.flipH || undefined, flipV: xfrm.flipV || undefined, imageMask: IMAGE_MASKS[prst ?? ''] }, ...(caption ? [{ ...base, ...caption, id: env.nextId(), groupId: group, type: 'text' as const }] : [])];
   }
 
   const visibleFill = fill !== undefined && fill.kind !== 'none' && fill.kind !== 'image';
@@ -805,16 +820,15 @@ async function shapeElement(
   const exactShape = child(spPr, 'a:custGeom') ? undefined : exactShapeFromPrst(prst);
   const shapeType = geometry && !exactShape ? 'custom' : exactShape ?? 'rectangle';
   const plainBox = !geometry && (!prst || prst === 'rect');
-  const defaultSize = placeholder && TITLE_TYPES.has(placeholder.type) ? 44 : 18;
 
   if (!visibleFill && !visibleLine && plainBox) {
-    if (!text) return undefined;
-    return {
+    if (!text) return [];
+    return [{
       ...base,
       type: 'text',
       ...textProps(text, env, defaultSize),
       isTitle: placeholder ? TITLE_TYPES.has(placeholder.type) : undefined,
-    };
+    }];
   }
 
   const element: SlideElement = {
@@ -831,12 +845,8 @@ async function shapeElement(
     strokeWidth: visibleLine ? Math.max(0.5, Math.round(line.width * pxScale(env) * 10) / 10) : 0,
     borderStyle: line?.dash ?? 'solid',
   };
-  if (text) Object.assign(element, textProps(text, env, defaultSize));
-  if (text && !text.style.align) element.textAlign = isTextBox || placeholder ? 'left' : 'center';
-  if (text && !isTextBox && !placeholder && !child(sp, 'p:txBody')?.children.some((node) => node.name === 'a:bodyPr' && node.attrs.anchor)) {
-    element.verticalAlign = 'middle';
-  }
-  return element;
+  Object.assign(element, shapeText());
+  return [element];
 }
 
 function readSourceCrop(blipFill: XmlNode | undefined): { top: number; right: number; bottom: number; left: number } | undefined {
@@ -902,10 +912,13 @@ async function pictureElement(
   pic: XmlNode,
   env: SlideEnv,
   transform: Transform,
-  groupId: string | undefined
+  groupId: string | undefined,
+  skipPlaceholders = false
 ): Promise<SlideElement | undefined> {
   const spPr = child(pic, 'p:spPr');
-  const rawXfrm = readXfrm(child(spPr, 'a:xfrm'));
+  const ph = path(pic, 'p:nvPicPr', 'p:nvPr', 'p:ph');
+  if (ph && skipPlaceholders) return undefined;
+  const rawXfrm = readXfrm(child(spPr, 'a:xfrm')) ?? (ph && inheritedXfrm(env, { type: ph.attrs.type ?? 'body', idx: ph.attrs.idx }));
   if (!rawXfrm) return undefined;
   const xfrm = applyTransform(rawXfrm, transform);
   const src = await mediaFromRel(env, env.rels, path(pic, 'p:blipFill', 'a:blip')?.attrs['r:embed']);
@@ -919,6 +932,7 @@ async function pictureElement(
   if (!src) return undefined;
   const prst = child(spPr, 'a:prstGeom')?.attrs.prst;
   const crop = readSourceCrop(child(pic, 'p:blipFill'));
+  const alpha = parseInt(path(pic, 'p:blipFill', 'a:blip', 'a:alphaModFix')?.attrs.amt ?? '', 10) / OOXML_PERCENT;
   return {
     id: env.nextId(),
     type: 'image',
@@ -933,14 +947,18 @@ async function pictureElement(
     flipH: xfrm.flipH || undefined,
     flipV: xfrm.flipV || undefined,
     imageMask: IMAGE_MASKS[prst ?? ''],
+    ...(alpha >= 0 && alpha < 1 ? { opacity: alpha } : {}),
     ...(media ? { link: { kind: 'url' as const, url: media.url } } : {}),
     groupId,
   };
 }
 
+const paragraphText = (paragraph: XmlNode) =>
+  paragraph.children.map((part) => (part.name === 'a:br' ? '\n' : descendants(part, 'a:t').map((node) => node.text).join(''))).join('');
+
 function cellText(cell: XmlNode): string {
   return childrenOf(child(cell, 'a:txBody'), 'a:p')
-    .map((paragraph) => descendants(paragraph, 'a:t').map((node) => node.text).join(''))
+    .map(paragraphText)
     .join('\n')
     .trim();
 }
@@ -1067,6 +1085,13 @@ function cachedValues(node: XmlNode | undefined): string[] {
   return Array.from({ length }, (_, index) => values[index] ?? '');
 }
 
+function cachedCategories(node: XmlNode | undefined, from1904: boolean): string[] {
+  const values = cachedValues(node);
+  const cache = descendants(node, 'c:numCache')[0] ?? child(node, 'c:numLit');
+  const code = child(cache, 'c:formatCode')?.text ?? descendants(cache, 'c:pt')[0]?.attrs.formatCode ?? '';
+  return isDateFormat(code) ? values.map((value) => dateText(value, from1904)) : values;
+}
+
 function chartText(node: XmlNode | undefined) {
   return descendants(node, 'a:t').map((run) => run.text).join('') || cachedValues(node)[0];
 }
@@ -1124,7 +1149,9 @@ async function chartElement(
   const series = plots.flatMap((owner) => childrenOf(owner, 'c:ser').map((node) => ({ node, owner })))
     .sort((a, b) => seriesOrder(a.node) - seriesOrder(b.node));
   const axisIds = (owner: XmlNode) => childrenOf(owner, 'c:axId').map((node) => node.attrs.val).sort().join(' ');
-  const categories = series.map(({ node }) => cachedValues(child(node, 'c:cat'))).find((values) => values.length) ?? [];
+  const calendar = descendants(doc, 'c:date1904')[0];
+  const from1904 = Boolean(calendar) && !/^(?:0|false)$/.test(calendar!.attrs.val ?? '1');
+  const categories = series.map(({ node }) => cachedCategories(child(node, 'c:cat'), from1904)).find((values) => values.length) ?? [];
   const grouping = child(plot, 'c:grouping')?.attrs.val;
   const chartSeries: ChartSeries[] = series.map(({ node: ser, owner }, index) => {
     const ownType = plotTypeOf(owner);
@@ -1276,10 +1303,12 @@ async function treeElements(
         : [raw];
     for (const node of nodes) {
       if (node.name === 'p:sp' || node.name === 'p:cxnSp') {
-        const element = await shapeElement(node, env, transform, groupId, skipPlaceholders);
-        if (element) elements.push(rememberShape(node, element, env));
+        const parts = await shapeElements(node, env, transform, groupId, skipPlaceholders);
+        for (const part of parts) elements.push(rememberShape(node, part, env));
+        const shapeId = shapeIdOf(node).id;
+        if (shapeId && parts.length > 1) env.shapeIds?.set(shapeId, parts);
       } else if (node.name === 'p:pic') {
-        const element = await pictureElement(node, env, transform, groupId);
+        const element = await pictureElement(node, env, transform, groupId, skipPlaceholders);
         if (element) elements.push(rememberShape(node, element, env));
       } else if (node.name === 'p:graphicFrame') {
         const frames = await frameElements(node, env, transform, groupId);
@@ -1374,7 +1403,7 @@ async function readNotes(zip: JSZip, notesPath: string | undefined, footers: Pic
   for (const sp of descendants(doc, 'p:sp')) {
     if (path(sp, 'p:nvSpPr', 'p:nvPr', 'p:ph')?.attrs.type !== 'body') continue;
     return childrenOf(child(sp, 'p:txBody'), 'a:p')
-      .map((paragraph) => descendants(paragraph, 'a:t').map((node) => node.text).join(''))
+      .map(paragraphText)
       .join('\n')
       .trim();
   }

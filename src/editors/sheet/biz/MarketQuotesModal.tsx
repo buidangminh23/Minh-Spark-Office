@@ -158,7 +158,7 @@ export function MarketQuotesModal({
                 );
               })}
               {!visible.length && !loading && (
-                <tr><td colSpan={5} style={{ padding: 16, textAlign: 'center', color: '#94a3b8' }}>Chưa có dữ liệu</td></tr>
+                <tr><td colSpan={5} style={{ padding: 16, textAlign: 'center', color: '#64748b' }}>Chưa có dữ liệu</td></tr>
               )}
             </tbody>
           </table>

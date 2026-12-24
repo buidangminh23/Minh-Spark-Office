@@ -7,6 +7,7 @@ import { compressImage } from '../../lib/slideImageOps';
 import { askSlideAi, TRANSLATE_LANGUAGES } from '../../lib/slideAi';
 import { asStringList, parseJsonBlock, parseTranslationRows } from '../../lib/slideAiJson';
 import { applyPatch } from '../../lib/slideArrange';
+import { applyDeckTheme } from '../../lib/slideEditOps';
 import { replaceWholeWord } from '../../lib/slideFindText';
 import { updateTextLinks } from '../../lib/slideTextLinks';
 import { SlideNumberInput } from './SlideNumberInput';
@@ -357,7 +358,7 @@ export function runMacro(p: PresentationData, macro: SlideMacro): PresentationDa
   return macro.steps.reduce((acc, step) => {
     const mapText = (fn: (el: SlideElement) => SlideElement) => ({ ...acc, slides: acc.slides.map((s) => ({ ...s, elements: s.elements.map((el) => (el.text !== undefined ? fn(el) : el)) })) });
     switch (step.op) {
-      case 'theme': return { ...acc, themeId: step.themeId };
+      case 'theme': return applyDeckTheme(acc, step.themeId) ?? acc;
       case 'font': return mapText((el) => ({ ...el, fontFamily: step.fontFamily }));
       case 'font-size': return mapText((el) => ({ ...el, fontSize: Math.max(6, (el.fontSize ?? 18) + step.delta) }));
       case 'color': return mapText((el) => ({ ...el, color: step.color }));

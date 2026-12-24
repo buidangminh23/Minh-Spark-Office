@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { buildInviteMail, inviteSendable, inviteUrl, parseSendRequest, toInviteRecord, type InviteRecord } from '../api/_shared/inviteMail';
+import { deliverMails, deliveryAnswer } from '../api/_shared/inviteMailDelivery';
 import { inviteLink, PUBLIC_WEB_ORIGIN } from '../src/lib/teams';
 
 const TEAM = 'T'.repeat(20);
@@ -13,7 +14,8 @@ const invite = (patch: Partial<InviteRecord> = {}): InviteRecord => ({
 
 describe('automatic invite email', () => {
   it('accepts only well-formed requests for at most twenty invites', () => {
-    assert.deepEqual(parseSendRequest({ teamId: TEAM, inviteIds: [INVITE, INVITE] }), { teamId: TEAM, inviteIds: [INVITE] });
+    assert.deepEqual(parseSendRequest({ teamId: TEAM, inviteIds: [INVITE, INVITE] }), { teamId: TEAM, inviteIds: [INVITE], resend: false });
+    assert.equal(parseSendRequest({ teamId: TEAM, inviteIds: [INVITE], resend: true })?.resend, true);
     assert.equal(parseSendRequest({ teamId: TEAM, inviteIds: [] }), null);
     assert.equal(parseSendRequest({ teamId: 'short', inviteIds: [INVITE] }), null);
     assert.equal(parseSendRequest({ teamId: TEAM, inviteIds: ['../x'] }), null);
@@ -42,5 +44,26 @@ describe('automatic invite email', () => {
     assert.ok(![mail.subject, mail.html, mail.text].some((part) => /Kỹ thuật|Minh/.test(part)));
     assert.equal(mail.subject, 'Lời mời tham gia nhóm trên Office 23');
     assert.ok(mail.text.includes('Biên tập viên'));
+  });
+});
+
+describe('invite email delivery', () => {
+  it('isolates a refused address and still sends the rest of the batch', async () => {
+    const mails = Array.from({ length: 20 }, (_, index) => index);
+    let calls = 0;
+    const result = await deliverMails(mails, async (batch) => { calls++; return batch.includes(13) ? 'invalid' : 'sent'; });
+    assert.deepEqual(result.refused, [13]);
+    assert.deepEqual(result.sent.sort((a, b) => a - b), mails.filter((mail) => mail !== 13));
+    assert.ok(calls <= 12);
+  });
+
+  it('stops when the service is unavailable or the answer is lost, and never calls an unknown send refused', async () => {
+    assert.deepEqual(await deliverMails([1, 2, 3], async () => 'busy'), { sent: [], refused: [], busy: [1, 2, 3], unknown: [] });
+    const lost = await deliverMails([1, 2, 3, 4], async (batch) => {
+      if (batch.length === 4) return 'invalid';
+      throw new Error('timeout');
+    });
+    assert.deepEqual(lost, { sent: [], refused: [], busy: [3, 4], unknown: [1, 2] });
+    assert.deepEqual([200, 400, 401, 403, 408, 409, 422, 429, 500].map(deliveryAnswer), ['sent', 'invalid', 'busy', 'busy', 'unknown', 'unknown', 'invalid', 'busy', 'unknown']);
   });
 });

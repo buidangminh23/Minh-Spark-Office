@@ -115,7 +115,8 @@
 }
 
 .doc-tab-new {
-  align-self: center;
+  align-self: flex-end;
+  margin-bottom: 4px;
   margin-left: 4px;
 }
 
@@ -220,6 +221,11 @@
   .doc-tab {
     flex-basis: 160px;
     min-width: 96px;
+  }
+
+  .doc-tab-home {
+    flex-basis: auto;
+    min-width: 0;
   }
 
   .doc-tab-home .doc-tab-name {

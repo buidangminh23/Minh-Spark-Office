@@ -3,6 +3,7 @@ import type { PresentationData } from '../../lib/slideTypes';
 import { buildStandaloneHtml } from '../../lib/slideHtmlExport';
 import { downloadBlob } from '../../lib/download';
 import { offlineHtmlName } from './slidePaneLogic';
+import { usePopoverEscape } from '../../lib/popoverEscape';
 
 interface SlideExportModalProps {
   isOpen: boolean;
@@ -19,6 +20,7 @@ export function SlideExportModal({
   onExportPptx,
   onExportPdf,
 }: SlideExportModalProps) {
+  usePopoverEscape(isOpen, onClose);
   if (!isOpen) return null;
 
   const handleExportHtml5 = () => {
@@ -81,7 +83,7 @@ export function SlideExportModal({
                   <h4>Đóng gói 1 file HTML5 Độc Lập (.html)</h4>
                   <p>Xuất thành đúng 1 tệp HTML duy nhất để mở và trình chiếu mượt mà 60fps trên mọi máy tính, iPad, điện thoại offline không cần mạng.</p>
                 </div>
-                <span className="ppt-export-badge" style={{ background: '#16A34A' }}>Offline 60fps</span>
+                <span className="ppt-export-badge" style={{ background: '#15803D', color: '#FFFFFF' }}>Offline 60fps</span>
               </div>
             </div>
         </div>

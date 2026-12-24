@@ -2,7 +2,7 @@ import { authConfigured, initializeAuthentication } from './auth';
 import { isDesktop } from './desktop';
 
 const API_URL = isDesktop() ? 'https://office.minhspark.com/api/invite-mail' : '/api/invite-mail';
-const TIMEOUT_MS = 20_000;
+const TIMEOUT_MS = 30_000;
 
 export type InviteMailResult = { sent: string[]; skipped: string[] };
 
@@ -15,7 +15,7 @@ export class InviteMailError extends Error {
   }
 }
 
-export async function sendInviteMails(teamId: string, inviteIds: string[]): Promise<InviteMailResult> {
+export async function sendInviteMails(teamId: string, inviteIds: string[], resend = false): Promise<InviteMailResult> {
   if (!authConfigured) throw new InviteMailError('Chưa đăng nhập.', 'unauthenticated');
   const auth = await initializeAuthentication();
   const token = auth.currentUser ? await auth.currentUser.getIdToken() : null;
@@ -25,7 +25,7 @@ export async function sendInviteMails(teamId: string, inviteIds: string[]): Prom
     response = await fetch(API_URL, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ teamId, inviteIds }),
+      body: JSON.stringify({ teamId, inviteIds, ...(resend ? { resend } : {}) }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch {

@@ -98,7 +98,7 @@ export function ReferencesTab() {
       </Group>
 
       <Group label="Nhãn">
-        <Big icon={<Tag size={22} color="#d98e04" />} label="Chèn nhãn" title="Đánh số tự động Hình, Bảng, Biểu đồ" onClick={() => void insertCaptionPrompt(ctx)} />
+        <Big icon={<Tag size={22} color="#b45309" />} label="Chèn nhãn" title="Đánh số tự động Hình, Bảng, Biểu đồ" onClick={() => void insertCaptionPrompt(ctx)} />
         <Rows>
           <Small icon={<Images size={14} />} label="Chèn danh mục hình" title="Chèn danh mục theo các nhãn đã đánh" onClick={() => ctx.openDialog('tableoffigures')} />
           <Small icon={<RefreshCw size={14} />} label="Cập nhật danh mục" title="Đánh lại số nhãn và cập nhật danh mục hình" onClick={() => updateFigures(ctx)} />
@@ -200,7 +200,7 @@ export function ReviewTab() {
       </Group>
 
       <Group label="Bình luận">
-        <Big icon={<MessageSquarePlus size={22} color="#d98e04" />} label="Bình luận mới" title="Bình luận mới (Ctrl+Alt+M)" disabled={page.protectMode === 'readonly'} onClick={() => void addComment(ctx)} />
+        <Big icon={<MessageSquarePlus size={22} color="#b45309" />} label="Bình luận mới" title="Bình luận mới (Ctrl+Alt+M)" disabled={page.protectMode === 'readonly'} onClick={() => void addComment(ctx)} />
         <Dropdown large title="Xoá bình luận" trigger={<><MessageSquareX size={22} color="#d7473c" /><span>Xoá</span></>} width={250}>
           {(close) => (
             <>

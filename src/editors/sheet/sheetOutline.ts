@@ -129,6 +129,21 @@ export function shiftBreaks(breaks: number[], at: number, delta: number): number
   return [...new Set(moved)].sort((a, b) => a - b);
 }
 
+const STRUCTURE_MUTATIONS: Record<string, { axis: OutlineAxis; sign: 1 | -1 }> = {
+  'sheet.mutation.insert-row': { axis: 'rows', sign: 1 },
+  'sheet.mutation.remove-rows': { axis: 'rows', sign: -1 },
+  'sheet.mutation.insert-col': { axis: 'cols', sign: 1 },
+  'sheet.mutation.remove-col': { axis: 'cols', sign: -1 },
+};
+
+export function structureShift(id: string, params: unknown): { sheetId: string; axis: OutlineAxis; at: number; delta: number } | null {
+  const change = STRUCTURE_MUTATIONS[id];
+  const { subUnitId, range } = (params ?? {}) as { subUnitId?: string; range?: { startRow: number; endRow: number; startColumn: number; endColumn: number } };
+  if (!change || !subUnitId || !range) return null;
+  const [at, end] = change.axis === 'rows' ? [range.startRow, range.endRow] : [range.startColumn, range.endColumn];
+  return { sheetId: subUnitId, axis: change.axis, at, delta: change.sign * (end - at + 1) };
+}
+
 export function toggleBreak(breaks: number[], index: number): number[] {
   if (index <= 0) return breaks;
   const next = breaks.includes(index) ? breaks.filter((item) => item !== index) : [...breaks, index];

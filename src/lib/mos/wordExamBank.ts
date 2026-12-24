@@ -1,7 +1,10 @@
 import catalog from './catalog-v1.json';
 import { basePage, type DocContent } from '../storage';
 import type { MosExamNumber, MosVersion, MosWordProject } from './types';
-import { collectNodes, foldText, fullDocText, hasMarkOnText, heading, nodeText, para } from './wordHelpers';
+import {
+  appearsAfter, appearsBefore, collectNodes, equationText, foldText, fullDocText, hasColumns, hasContinuousLineNumbers, hasEquation, hasMarkOnText, hasPageBreakBefore, heading,
+  isYellow, nodeText, para, sameUrl, showsPageNumbers, wordTableSize,
+} from './wordHelpers';
 
 type WordScenarioSeed = {
   slug: string;
@@ -117,7 +120,7 @@ function makeAssocSlot1(taskId: string, variant: number, seed: WordScenarioSeed)
       },
       check: (doc) => {
         const m = doc.page.margins;
-        const ok = doc.page.orientation === 'landscape' && m.top <= 56 && m.right <= 56 && m.bottom <= 56 && m.left <= 56;
+        const ok = doc.page.orientation === 'landscape' && [m.top, m.right, m.bottom, m.left].every((side) => side >= 40 && side <= 56);
         return ok
           ? { passed: true, detail: 'Đã thiết lập hướng Ngang và lề Hẹp chuẩn xác.' }
           : { passed: false, detail: 'Cần đặt đồng thời Hướng trang = Ngang và Lề = Hẹp (1,27 cm).' };
@@ -152,8 +155,7 @@ function makeAssocSlot1(taskId: string, variant: number, seed: WordScenarioSeed)
       },
       check: (doc) => {
         const cols = doc.page.columns ?? 1;
-        const secOk = collectNodes(doc.json).some((n) => n.type === 'columnSection' && Number(n.attrs?.columns) === colCount);
-        return cols === colCount || secOk
+        return hasColumns(doc, colCount)
           ? { passed: true, detail: `Đã chia tài liệu thành ${colCount} cột.` }
           : { passed: false, detail: `Số cột hiện tại là ${cols}, cần thiết lập đúng ${colCount} cột.` };
       },
@@ -167,12 +169,12 @@ function makeAssocSlot1(taskId: string, variant: number, seed: WordScenarioSeed)
       titleEn: 'Letter paper size & Page background color',
       instruction: 'Đổi khổ giấy của tài liệu sang Letter và áp dụng một màu nền trang (Page Color) nhạt khác màu trắng mặc định.',
       instructionEn: 'Change the paper size to Letter and apply a non-white Page Color.',
-      ribbonPath: 'Bố cục → Khổ giấy → Letter · Thiết kế → Màu trang',
+      ribbonPath: 'Bố cục → Khổ → Letter · Thiết kế → Màu trang',
       hint: 'Chọn Khổ giấy Letter trong thẻ Bố cục, sau đó sang thẻ Thiết kế → Màu trang chọn một tông màu nhẹ.',
       points: 20,
       solution: {
         steps: [
-          'Mở thẻ Bố cục (Layout) → bấm Khổ giấy (Size) → chọn Letter.',
+          'Mở thẻ Bố cục (Layout) → bấm Khổ (Size) → chọn Letter.',
           'Chuyển sang thẻ Thiết kế (Design) trên thanh Ribbon.',
           'Bấm Màu trang (Page Color) và chọn một ô màu nền nhạt (ví dụ Xanh băng #f0f7ff).',
         ],
@@ -215,14 +217,16 @@ function makeAssocSlot1(taskId: string, variant: number, seed: WordScenarioSeed)
     },
     applySampleSolution: (doc) => {
       doc.page.lineNumbers = true;
-      doc.json.content = [...(doc.json.content ?? []), { type: 'pageBreak', attrs: { kind: 'page' } }];
+      doc.json.content = (doc.json.content ?? []).flatMap((node) => (
+        node.type === 'heading' && nodeText(node) === seed.sec2 ? [{ type: 'pageBreak' }, node] : [node]
+      ));
     },
     check: (doc) => {
-      const hasBreak = collectNodes(doc.json).some((n) => n.type === 'pageBreak');
-      const hasLines = Boolean(doc.page.lineNumbers);
+      const hasBreak = hasPageBreakBefore(doc, seed.sec2);
+      const hasLines = hasContinuousLineNumbers(doc);
       return hasBreak && hasLines
         ? { passed: true, detail: 'Đã chèn ngắt trang và bật đánh số dòng liên tục.' }
-        : { passed: false, detail: 'Cần chèn cả Ngắt trang (Page Break) và bật Số dòng (Line Numbers).' };
+        : { passed: false, detail: `Ngắt trang ngay trước “${seed.sec2}”: ${hasBreak ? 'đạt' : 'chưa đạt'}. Số dòng: ${hasLines ? 'đạt' : 'chưa đạt'}.` };
     },
   };
 }
@@ -291,10 +295,10 @@ function makeAssocSlot2(taskId: string, version: MosVersion, variant: number, se
       },
       check: (doc) => {
         const themeOk = Boolean(doc.page.themeId && doc.page.themeId !== 'office');
-        const borderOk = Boolean(doc.page.pageBorder && doc.page.pageBorder !== 'none');
+        const borderOk = doc.page.pageBorder === 'single' || doc.page.pageBorder === 'double';
         return themeOk && borderOk
           ? { passed: true, detail: `Đã áp dụng chủ đề “${doc.page.themeId}” và khung viền trang.` }
-          : { passed: false, detail: 'Cần đổi cả Chủ đề (khác Office) và bật Viền trang (Page Border).' };
+          : { passed: false, detail: 'Cần đổi cả Chủ đề (khác Office) và bật Viền trang (Page Border) kiểu Đơn hoặc Đôi.' };
       },
     };
   }
@@ -342,16 +346,16 @@ function makeAssocSlot2(taskId: string, version: MosVersion, variant: number, se
       domainId: 'word-format',
       title: 'Áp dụng Bộ kiểu tài liệu và Giãn đoạn thoáng',
       titleEn: 'Apply Style Set and Paragraph Spacing preset',
-      instruction: 'Trong thẻ Thiết kế, đổi Bộ kiểu (Style Set) khác mặc định và chuyển Khoảng cách đoạn (Paragraph Spacing) sang mức Thoáng (Open) hoặc Rộng rãi (Relaxed).',
+      instruction: 'Trong thẻ Thiết kế, đổi Bộ kiểu (Style Set) khác mặc định và chuyển Giãn đoạn (Paragraph Spacing) sang mức Thoáng (Open) hoặc Rộng rãi (Relaxed).',
       instructionEn: 'Apply a non-default Style Set and set Paragraph Spacing to Open or Relaxed.',
-      ribbonPath: 'Thiết kế → Bộ kiểu · Thiết kế → Khoảng cách đoạn',
-      hint: 'Mở thẻ Thiết kế → chọn Bộ kiểu Hiện đại / Báo cáo, sau đó bấm Khoảng cách đoạn → chọn Thoáng (Open) hoặc Rộng rãi (Relaxed).',
+      ribbonPath: 'Thiết kế → Bộ kiểu · Thiết kế → Giãn đoạn',
+      hint: 'Mở thẻ Thiết kế → chọn Bộ kiểu Hiện đại / Báo cáo, sau đó bấm Giãn đoạn → chọn Thoáng (Open) hoặc Rộng rãi (Relaxed).',
       points: 20,
       solution: {
         steps: [
           'Chuyển sang thẻ Thiết kế (Design) trên thanh Ribbon.',
           'Chọn một Bộ kiểu định dạng tài liệu (ví dụ Hiện đại hoặc Báo cáo).',
-          'Bấm nút Khoảng cách đoạn (Paragraph Spacing) → chọn Thoáng (Open) hoặc Rộng rãi (Relaxed).',
+          'Bấm nút Giãn đoạn (Paragraph Spacing) → chọn Thoáng (Open) hoặc Rộng rãi (Relaxed).',
         ],
         examTrap: 'Chỉnh giãn dòng cục bộ cho 1 đoạn văn sẽ không cập nhật thuộc tính Paragraph Spacing toàn tài liệu.',
         verifyTip: 'Hệ thống tiêu đề đổi phông đồng bộ và khoảng thoáng giữa các đoạn rộng hơn rõ rệt.',
@@ -362,10 +366,10 @@ function makeAssocSlot2(taskId: string, version: MosVersion, variant: number, se
       },
       check: (doc) => {
         const setOk = Boolean(doc.page.styleSet && doc.page.styleSet !== 'office');
-        const spOk = doc.page.spacingId === 'open' || doc.page.spacingId === 'relaxed' || doc.page.spacingId === 'tight' || doc.page.spacingId === 'compact';
+        const spOk = doc.page.spacingId === 'open' || doc.page.spacingId === 'relaxed';
         return setOk && spOk
           ? { passed: true, detail: `Đã áp dụng bộ kiểu “${doc.page.styleSet}” và giãn đoạn “${doc.page.spacingId}”.` }
-          : { passed: false, detail: 'Cần chọn Bộ kiểu khác mặc định và thiết lập Khoảng cách đoạn trong thẻ Thiết kế.' };
+          : { passed: false, detail: 'Cần chọn Bộ kiểu khác mặc định và đặt Giãn đoạn là Thoáng hoặc Rộng rãi trong thẻ Thiết kế.' };
       },
     };
   }
@@ -394,10 +398,10 @@ function makeAssocSlot2(taskId: string, version: MosVersion, variant: number, se
     },
     check: (doc) => {
       const hyphOk = Boolean(doc.page.hyphenate || doc.page.hyphenMode === 'auto');
-      const fxOk = Boolean(doc.page.effect && doc.page.effect !== 'none');
+      const fxOk = doc.page.effect === 'shadow' || doc.page.effect === 'glow';
       return hyphOk && fxOk
         ? { passed: true, detail: 'Đã bật ngắt từ tự động và áp dụng hiệu ứng đối tượng.' }
-        : { passed: false, detail: 'Cần bật đồng thời Ngắt từ tự động (Bố cục) và Hiệu ứng đối tượng (Thiết kế).' };
+        : { passed: false, detail: 'Cần bật đồng thời Ngắt từ tự động (Bố cục) và Hiệu ứng Đổ bóng hoặc Phát sáng (Thiết kế).' };
     },
   };
 }
@@ -490,7 +494,7 @@ function makeAssocSlot3(taskId: string, version: MosVersion, variant: number, se
       instruction: `Trong đoạn mở đầu, bôi chọn cụm “${seed.focusTerm}” và áp dụng định dạng ${actionVi}.`,
       instructionEn: `Select “${seed.focusTerm}” in the opening paragraph and apply ${actionEn}.`,
       copyTokens: [seed.focusTerm],
-      ribbonPath: markType === 'bold' ? 'Trang chủ → Đậm (Ctrl + B)' : 'Trang chủ → Tô sáng văn bản',
+      ribbonPath: markType === 'bold' ? 'Trang chủ → Đậm (Ctrl + B)' : 'Trang chủ → Màu tô sáng chữ',
       hint: `Quét chọn đúng cụm “${seed.focusTerm}” rồi bấm nút ${markType === 'bold' ? 'B (In đậm)' : 'Tô sáng (Highlight)'} trên thẻ Trang chủ.`,
       points: 20,
       solution: {
@@ -519,9 +523,9 @@ function makeAssocSlot3(taskId: string, version: MosVersion, variant: number, se
         }
       },
       check: (doc) =>
-        hasMarkOnText(doc, markType, seed.focusTerm)
+        hasMarkOnText(doc, markType, seed.focusTerm, markType === 'highlight' ? isYellow : undefined)
           ? { passed: true, detail: `Đã định dạng ${actionVi} cho cụm “${seed.focusTerm}”.` }
-          : { passed: false, detail: `Cụm “${seed.focusTerm}” chưa được gắn định dạng ${actionVi}.` },
+          : { passed: false, detail: `Cần ${actionVi} đúng cụm “${seed.focusTerm}”, không thiếu và không lan sang chữ khác.` },
     };
   }
   if (mode === 3) {
@@ -533,14 +537,14 @@ function makeAssocSlot3(taskId: string, version: MosVersion, variant: number, se
       instruction: `Cấu hình phân trang cho tiêu đề Heading 2 “${seed.sec2}” bật tuỳ chọn Giữ với đoạn sau (Keep with next) để không bị lẻ dòng cuối trang.`,
       instructionEn: `Enable the “Keep with next” pagination option on the Heading 2 “${seed.sec2}”.`,
       copyTokens: [seed.sec2],
-      ribbonPath: 'Trang chủ → Hộp thoại Đoạn văn → Giữ với đoạn sau',
+      ribbonPath: 'Trang chủ → Hộp thoại Đoạn văn → Giữ cùng trang với đoạn sau',
       hint: `Đặt con trỏ vào tiêu đề “${seed.sec2}”, mở tuỳ chọn Đoạn văn (Paragraph) và tích chọn Giữ với đoạn sau (Keep with next).`,
       points: 20,
       solution: {
         steps: [
           `Đặt con trỏ tại dòng tiêu đề “${seed.sec2}”.`,
           'Mở hộp thoại Đoạn văn (Paragraph) từ thẻ Trang chủ hoặc Bố cục.',
-          'Đánh dấu bật tuỳ chọn Giữ với đoạn sau (Keep with next) rồi bấm Lưu.',
+          'Đánh dấu bật tuỳ chọn Giữ cùng trang với đoạn sau (Keep with next) rồi bấm Lưu.',
         ],
         examTrap: 'Không chèn ngắt trang thủ công; đề yêu cầu thuộc tính nối đoạn Keep with next.',
         verifyTip: 'Mở lại hộp thoại Đoạn văn tại tiêu đề thấy ô Giữ với đoạn sau đang được tích.',
@@ -570,14 +574,14 @@ function makeAssocSlot3(taskId: string, version: MosVersion, variant: number, se
     instruction: `Tạo chữ hoa lớn đầu đoạn (Drop Cap) cho đoạn văn mở đầu và chèn một khối Công thức toán học (ví dụ “${seed.equationLatex}”) vào cuối tài liệu.`,
     instructionEn: `Apply a Drop Cap to the opening paragraph and insert an Equation block at the end of the document.`,
     copyTokens: [seed.equationLatex],
-    ribbonPath: 'Chèn → Drop Cap · Chèn → Phương trình',
-    hint: 'Đặt con trỏ vào đoạn mở đầu, vào Chèn → Drop Cap; tiếp đó đặt con trỏ cuối bài, bấm Chèn → Phương trình.',
+    ribbonPath: 'Chèn → Chữ hoa lớn · Chèn → Công thức',
+    hint: 'Đặt con trỏ vào đoạn mở đầu, vào Chèn → Chữ hoa lớn; tiếp đó đặt con trỏ cuối bài, bấm Chèn → Công thức.',
     points: 20,
     solution: {
       steps: [
-        'Đặt con trỏ vào đoạn giới thiệu đầu bài, mở thẻ Chèn (Insert) → bấm Drop Cap → chọn Rớt dòng (Dropped).',
+        'Đặt con trỏ vào đoạn giới thiệu đầu bài, mở thẻ Chèn (Insert) → bấm Chữ hoa lớn (Drop Cap) → chọn Rớt dòng (Dropped).',
         'Di chuyển con trỏ xuống cuối tài liệu.',
-        `Mở thẻ Chèn → bấm Phương trình (Equation) và nhập công thức “${seed.equationLatex}” rồi chèn.`,
+        `Mở thẻ Chèn → bấm Công thức (Equation) và nhập công thức “${seed.equationLatex}” rồi chèn.`,
       ],
       formulaOrValue: seed.equationLatex,
       examTrap: 'Không phóng to ký tự đầu tiên bằng cỡ chữ thủ công vì sẽ không gắn thuộc tính Drop Cap.',
@@ -591,11 +595,11 @@ function makeAssocSlot3(taskId: string, version: MosVersion, variant: number, se
     },
     check: (doc) => {
       const nodes = collectNodes(doc.json);
-      const hasDrop = nodes.some((n) => n.type === 'paragraph' && Boolean(n.attrs?.dropCap));
-      const hasEq = nodes.some((n) => n.type === 'equation' && String(n.attrs?.latex ?? '').trim().length > 0);
+      const hasDrop = nodes.some((n) => n.type === 'paragraph' && Boolean(n.attrs?.dropCap) && foldText(nodeText(n)).includes(foldText(seed.lead.slice(0, 24))));
+      const hasEq = appearsAfter(doc, seed.sec3, (n) => n.type === 'equation' && equationText(n.attrs?.latex).length > 0);
       return hasDrop && hasEq
         ? { passed: true, detail: 'Đã tạo Drop Cap và chèn khối phương trình toán học.' }
-        : { passed: false, detail: 'Cần thực hiện đủ cả Drop Cap cho đoạn văn và chèn Phương trình toán học.' };
+        : { passed: false, detail: 'Cần đủ cả Drop Cap cho đoạn mở đầu và Công thức toán học ở cuối tài liệu.' };
     },
   };
 }
@@ -640,16 +644,10 @@ function makeAssocSlot4(taskId: string, version: MosVersion, variant: number, se
         ];
       },
       check: (doc) => {
-        const ok = collectNodes(doc.json)
-          .filter((n) => n.type === 'table')
-          .some((tbl) => {
-            const r = (tbl.content ?? []).filter((x) => x.type === 'tableRow');
-            const c = r[0]?.content?.length ?? 0;
-            return r.length >= rows && c >= cols;
-          });
+        const ok = appearsAfter(doc, seed.sec3, (n) => n.type === 'table' && wordTableSize(n).rows >= rows && wordTableSize(n).cols >= cols);
         return ok
           ? { passed: true, detail: `Đã chèn bảng đạt kích thước tối thiểu ${cols}×${rows}.` }
-          : { passed: false, detail: `Chưa thấy bảng nào có đủ ${cols} cột và ${rows} dòng.` };
+          : { passed: false, detail: `Cuối tài liệu chưa có bảng đủ ${cols} cột và ${rows} dòng.` };
       },
     };
   }
@@ -664,14 +662,14 @@ function makeAssocSlot4(taskId: string, version: MosVersion, variant: number, se
       title: `Tạo ${labelVi} tối thiểu 3 mục`,
       titleEn: `Create a 3-item ${labelEn}`,
       instruction: `Bổ sung một ${labelVi} gồm ít nhất 3 mục triển khai chi tiết ở phần cuối tài liệu.`,
-      instructionEn: `Insert a ${labelEn} containing at least 3 action items.`,
-      ribbonPath: ordered ? 'Trang chủ → Danh sách đánh số' : 'Trang chủ → Danh sách dấu đầu dòng',
+      instructionEn: `Insert a ${labelEn} containing at least 3 action items at the end of the document.`,
+      ribbonPath: ordered ? 'Trang chủ → Danh sách đánh số' : 'Trang chủ → Dấu đầu dòng',
       hint: `Mở thẻ Trang chủ → bấm nút ${ordered ? 'Đánh số (1, 2, 3)' : 'Hoa thị (Bullets)'} và nhập tối thiểu 3 dòng mục.`,
       points: 20,
       solution: {
         steps: [
           'Đặt con trỏ ở cuối phần nội dung cần liệt kê.',
-          `Trên thẻ Trang chủ (Home), bấm biểu tượng ${ordered ? 'Danh sách đánh số' : 'Danh sách dấu đầu dòng'}.`,
+          `Trên thẻ Trang chủ (Home), bấm biểu tượng ${ordered ? 'Danh sách đánh số' : 'Dấu đầu dòng'}.`,
           'Nhập lần lượt tối thiểu 3 mục nội dung, nhấn Enter để tách từng mục.',
         ],
         examTrap: 'Không tự gõ dấu gạch đầu dòng hoặc số “1.” bằng tay vì không tạo cấu trúc List tự động.',
@@ -690,10 +688,10 @@ function makeAssocSlot4(taskId: string, version: MosVersion, variant: number, se
         ];
       },
       check: (doc) => {
-        const ok = collectNodes(doc.json).some((n) => n.type === listType && (n.content?.length ?? 0) >= 3);
+        const ok = appearsAfter(doc, seed.sec3, (n) => n.type === listType && (n.content?.length ?? 0) >= 3);
         return ok
           ? { passed: true, detail: `Đã tạo ${labelVi} đủ tối thiểu 3 mục.` }
-          : { passed: false, detail: `Chưa tìm thấy ${labelVi} có từ 3 mục trở lên.` };
+          : { passed: false, detail: `Cuối tài liệu chưa có ${labelVi} từ 3 mục trở lên.` };
       },
     };
   }
@@ -724,7 +722,7 @@ function makeAssocSlot4(taskId: string, version: MosVersion, variant: number, se
         const list = [...(doc.json.content ?? [])];
         const parts = seed.body2.split(seed.linkAnchor);
         if (parts.length >= 2) {
-          list[5] = {
+          list[list.findIndex((node) => nodeText(node) === seed.body2)] = {
             type: 'paragraph',
             content: [
               { type: 'text', text: parts[0] },
@@ -736,13 +734,7 @@ function makeAssocSlot4(taskId: string, version: MosVersion, variant: number, se
         }
       },
       check: (doc) => {
-        const host = seed.linkUrl.replace(/^https?:\/\//, '').toLowerCase();
-        const ok = collectNodes(doc.json).some(
-          (n) =>
-            n.type === 'text' &&
-            foldText(n.text ?? '').includes(foldText(seed.linkAnchor)) &&
-            (n.marks ?? []).some((m) => m.type === 'link' && String(m.attrs?.href ?? '').toLowerCase().includes(host)),
-        );
+        const ok = hasMarkOnText(doc, 'link', seed.linkAnchor, (attrs) => sameUrl(attrs.href, seed.linkUrl));
         return ok
           ? { passed: true, detail: `Đã gắn liên kết ${seed.linkUrl} vào “${seed.linkAnchor}”.` }
           : { passed: false, detail: `Cụm “${seed.linkAnchor}” chưa gắn đúng liên kết “${seed.linkUrl}”.` };
@@ -779,8 +771,8 @@ function makeAssocSlot4(taskId: string, version: MosVersion, variant: number, se
       },
       check: (doc) => {
         const boxes = collectNodes(doc.json).filter((n) => n.type === 'textBox');
-        const keyWord = foldText(seed.calloutText).slice(0, 14);
-        const ok = boxes.some((b) => foldText(nodeText(b)).includes(keyWord));
+        const wanted = foldText(seed.calloutText).replace(/\s+/g, ' ');
+        const ok = boxes.some((b) => foldText(nodeText(b)).replace(/\s+/g, ' ').includes(wanted));
         return ok
           ? { passed: true, detail: 'Đã chèn Hộp chữ tóm tắt đúng nội dung yêu cầu.' }
           : { passed: false, detail: `Chưa tìm thấy Hộp chữ chứa nội dung “${seed.calloutText}”.` };
@@ -795,16 +787,16 @@ function makeAssocSlot4(taskId: string, version: MosVersion, variant: number, se
     instruction: `Cuối tài liệu, chèn danh sách công việc có ô tích (Task List) gồm tối thiểu 2 mục kiểm tra (ví dụ: “${seed.checkItemA}” và “${seed.checkItemB}”).`,
     instructionEn: `Insert a Task Checklist with at least 2 items at the end of the document.`,
     copyTokens: [seed.checkItemA, seed.checkItemB],
-    ribbonPath: 'Trang chủ → Danh sách kiểm việc (Task List)',
+    ribbonPath: 'Trang chủ → Danh sách việc cần làm (Task List)',
     hint: 'Đặt con trỏ cuối tài liệu, bấm biểu tượng Danh sách tác vụ (ô vuông tích) trên thẻ Trang chủ và nhập ít nhất 2 mục.',
     points: 20,
     solution: {
       steps: [
         'Di chuyển con trỏ xuống dòng trống cuối văn bản.',
-        'Trên thẻ Trang chủ (Home), bấm nút Danh sách kiểm việc (Task List).',
+        'Trên thẻ Trang chủ (Home), bấm nút Danh sách việc cần làm (Task List).',
         `Nhập ít nhất 2 đầu việc như “${seed.checkItemA}” và “${seed.checkItemB}”.`,
       ],
-      examTrap: 'Danh sách kiểm việc khác với danh sách dấu chấm tròn thông thường.',
+      examTrap: 'Danh sách việc cần làm khác với danh sách dấu chấm tròn thông thường.',
       verifyTip: 'Hai dòng hạng mục có ô vuông checkbox tương tác ở đầu dòng.',
     },
     applySampleSolution: (doc) => {
@@ -821,10 +813,10 @@ function makeAssocSlot4(taskId: string, version: MosVersion, variant: number, se
       ];
     },
     check: (doc) => {
-      const ok = collectNodes(doc.json).some((n) => n.type === 'taskList' && (n.content?.length ?? 0) >= 2);
+      const ok = appearsAfter(doc, seed.sec3, (n) => n.type === 'taskList' && (n.content?.length ?? 0) >= 2);
       return ok
         ? { passed: true, detail: 'Đã chèn danh sách kiểm việc tối thiểu 2 hạng mục.' }
-        : { passed: false, detail: 'Chưa thấy danh sách Task List có từ 2 mục trở lên.' };
+        : { passed: false, detail: 'Cuối tài liệu chưa có danh sách việc cần làm (Task List) từ 2 mục trở lên.' };
     },
   };
 }
@@ -859,7 +851,7 @@ function makeAssocSlot5(taskId: string, version: MosVersion, variant: number, se
       },
       check: (doc) => {
         const hdrOk = foldText(doc.page.header ?? '').includes(foldText(seed.orgHeader));
-        const numOk = Boolean(doc.page.pageNumbers);
+        const numOk = showsPageNumbers(doc);
         return hdrOk && numOk
           ? { passed: true, detail: `Đã gắn đầu trang “${doc.page.header}” và bật số trang.` }
           : { passed: false, detail: `Cần nhập Đầu trang chứa “${seed.orgHeader}” và bật Số trang.` };
@@ -896,9 +888,10 @@ function makeAssocSlot5(taskId: string, version: MosVersion, variant: number, se
       check: (doc) => {
         const ftrOk = foldText(doc.page.footer ?? '').includes(foldText(seed.footerCode));
         const romOk = doc.page.pageNumberFormat === 'roman';
-        return ftrOk && romOk
+        const numOk = showsPageNumbers(doc);
+        return ftrOk && romOk && numOk
           ? { passed: true, detail: 'Đã thiết lập chân trang mã hồ sơ và số trang La Mã.' }
-          : { passed: false, detail: `Cần điền Chân trang “${seed.footerCode}” và chọn định dạng số La Mã.` };
+          : { passed: false, detail: `Cần điền Chân trang “${seed.footerCode}”, bật Số trang và chọn định dạng số La Mã.` };
       },
     };
   }
@@ -940,14 +933,14 @@ function makeAssocSlot5(taskId: string, version: MosVersion, variant: number, se
       instruction: `Tạo một Dấu trang (Bookmark) đặt tên chính xác là “${seed.bookmarkName}” và chèn ít nhất một Chú thích chân trang (Footnote).`,
       instructionEn: `Add a Bookmark named “${seed.bookmarkName}” and insert a Footnote.`,
       copyTokens: [seed.bookmarkName],
-      ribbonPath: 'Chèn → Dấu trang · Tham chiếu → Chèn chú thích chân trang',
-      hint: `Vào Chèn → Dấu trang đặt tên “${seed.bookmarkName}”, sau đó vào Tham chiếu → Chèn chú thích chân trang.`,
+      ribbonPath: 'Chèn → Dấu trang · Tham chiếu → Chèn chú thích',
+      hint: `Vào Chèn → Dấu trang đặt tên “${seed.bookmarkName}”, sau đó vào Tham chiếu → Chèn chú thích.`,
       points: 20,
       solution: {
         steps: [
           `Đặt con trỏ tại mục 2, mở thẻ Chèn → Dấu trang (Bookmark) và nhập tên không dấu cách “${seed.bookmarkName}”.`,
           'Chuyển sang thẻ Tham chiếu (References).',
-          'Bấm Chèn chú thích chân trang (Insert Footnote) và nhập nội dung giải thích thuật ngữ.',
+          'Bấm Chèn chú thích (Insert Footnote) và nhập nội dung giải thích thuật ngữ.',
         ],
         formulaOrValue: seed.bookmarkName,
         shortcut: 'Ctrl + Alt + F',
@@ -979,14 +972,14 @@ function makeAssocSlot5(taskId: string, version: MosVersion, variant: number, se
     titleEn: `Add a Review Comment and set ${citeStyle.toUpperCase()} citation style`,
     instruction: `Đổi kiểu trích dẫn tài liệu (Citation Style) sang chuẩn ${citeStyle.toUpperCase()} và gắn ít nhất 1 Nhận xét (Comment) rà soát nội dung.`,
     instructionEn: `Change the Citation Style to ${citeStyle.toUpperCase()} and insert at least one Review Comment.`,
-    ribbonPath: `Tham chiếu → Kiểu trích dẫn (${citeStyle.toUpperCase()}) · Xem lại → Nhận xét mới`,
-    hint: `Mở thẻ Tham chiếu chọn kiểu ${citeStyle.toUpperCase()}, sau đó sang thẻ Xem lại (Review) → bấm Nhận xét mới.`,
+    ribbonPath: `Tham chiếu → Kiểu trích dẫn (${citeStyle.toUpperCase()}) · Xem lại → Bình luận mới`,
+    hint: `Mở thẻ Tham chiếu chọn kiểu ${citeStyle.toUpperCase()}, sau đó sang thẻ Xem lại (Review) → bấm Bình luận mới.`,
     points: 20,
     solution: {
       steps: [
         `Mở thẻ Tham chiếu (References) → tại mục Kiểu trích dẫn, chọn ${citeStyle.toUpperCase()}.`,
         'Bôi chọn một cụm từ cần lưu ý, chuyển sang thẻ Xem lại (Review).',
-        'Bấm Nhận xét mới (New Comment), nhập nội dung góp ý rồi lưu.',
+        'Bấm Bình luận mới (New Comment), nhập nội dung góp ý rồi lưu.',
       ],
       examTrap: 'Mặc định tài liệu đang ở chuẩn APA; đừng quên đổi sang đúng chuẩn trích dẫn đề yêu cầu.',
       verifyTip: `Kiểu trích dẫn hiển thị ${citeStyle.toUpperCase()} và khung Nhận xét bên phải có tối thiểu 1 mục.`,
@@ -1049,8 +1042,8 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
         domainId: 'word-manage',
         title: `Trang đầu khác biệt và đánh số trang bắt đầu từ ${startPage}`,
         titleEn: `Different First Page & Start page numbering at ${startPage}`,
-        instruction: `Bật tuỳ chọn Trang đầu khác (Different First Page), điền đầu trang nội dung “${seed.orgHeader}” và cho đánh số trang bắt đầu từ ${startPage}.`,
-        instructionEn: `Enable Different First Page, set Header to “${seed.orgHeader}”, and start page numbering at ${startPage}.`,
+        instruction: `Bật tuỳ chọn Trang đầu khác (Different First Page), điền đầu trang nội dung “${seed.orgHeader}”, bật Số trang và cho đánh số trang bắt đầu từ ${startPage}.`,
+        instructionEn: `Enable Different First Page, set Header to “${seed.orgHeader}”, turn on Page Numbers, and start page numbering at ${startPage}.`,
         copyTokens: [seed.orgHeader],
         ribbonPath: `Bố cục → Đầu/chân trang → Trang đầu khác & Bắt đầu từ ${startPage}`,
         hint: `Trong hộp thoại Đầu/chân trang, bật Trang đầu khác, bật Số trang bắt đầu từ ${startPage} và nhập “${seed.orgHeader}”.`,
@@ -1075,11 +1068,12 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
           const ok = Boolean(
             doc.page.differentFirstPage &&
             foldText(doc.page.header ?? '').includes(foldText(seed.orgHeader)) &&
+            showsPageNumbers(doc) &&
             Number(doc.page.pageNumberStart ?? 1) === startPage,
           );
           return ok
             ? { passed: true, detail: `Đã bật Trang đầu khác và đánh số bắt đầu từ ${startPage}.` }
-            : { passed: false, detail: `Cần bật Trang đầu khác, điền Đầu trang “${seed.orgHeader}” và đặt số bắt đầu = ${startPage}.` };
+            : { passed: false, detail: `Cần bật Trang đầu khác, điền Đầu trang “${seed.orgHeader}”, bật Số trang và đặt số bắt đầu = ${startPage}.` };
         },
       };
 
@@ -1089,7 +1083,7 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
     title: `Quản lý nguồn trích dẫn (${pickedCite.toUpperCase()}) & Thư mục tham khảo`,
     titleEn: `Add Bibliographic Source (${pickedCite.toUpperCase()}) & Insert Bibliography`,
     instruction: `Đổi chuẩn trích dẫn sang ${pickedCite.toUpperCase()}, thêm ít nhất 1 Nguồn tài liệu (Source) và chèn khối Thư mục tham khảo (Bibliography) vào cuối bài.`,
-    instructionEn: `Set citation style to ${pickedCite.toUpperCase()}, add at least one Source, and insert a Bibliography block.`,
+    instructionEn: `Set citation style to ${pickedCite.toUpperCase()}, add at least one Source, and insert a Bibliography block at the end.`,
     ribbonPath: 'Tham chiếu → Kiểu trích dẫn · Quản lý nguồn · Thư mục',
     hint: `Ở thẻ Tham chiếu, chọn kiểu ${pickedCite.toUpperCase()}, bấm Quản lý nguồn thêm 1 tài liệu, rồi bấm Thư mục chèn danh mục tham khảo.`,
     points: 20,
@@ -1110,10 +1104,10 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
     check: (doc) => {
       const styleOk = doc.page.citationStyle === pickedCite;
       const srcOk = (doc.page.sources?.length ?? 0) >= 1;
-      const bibOk = collectNodes(doc.json).some((n) => n.type === 'bibliography');
+      const bibOk = appearsAfter(doc, seed.sec3, (n) => n.type === 'bibliography');
       return styleOk && srcOk && bibOk
         ? { passed: true, detail: `Đã thiết lập nguồn ${pickedCite.toUpperCase()} và chèn Thư mục tham khảo.` }
-        : { passed: false, detail: `Cần đủ 3 bước: chuẩn ${pickedCite.toUpperCase()}, tối thiểu 1 Nguồn và khối Thư mục.` };
+        : { passed: false, detail: `Cần đủ 3 bước: chuẩn ${pickedCite.toUpperCase()}, tối thiểu 1 Nguồn và khối Thư mục ở cuối bài.` };
     },
   };
 
@@ -1149,12 +1143,12 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
         },
         check: (doc) => {
           const nodes = collectNodes(doc.json);
-          const hasEntry = nodes.some((n) => n.type === 'indexEntry');
+          const hasEntry = nodes.some((n) => n.type === 'indexEntry' && foldText(String(n.attrs?.term ?? '')) === foldText(seed.focusTerm));
           const hasIdx = nodes.some((n) => n.type === 'docIndex');
           const hasEnd = nodes.some((n) => n.type === 'footnote' && n.attrs?.kind === 'end');
           return hasEntry && hasIdx && hasEnd
             ? { passed: true, detail: 'Đã đánh dấu thuật ngữ, chèn bảng Chỉ mục và Endnote.' }
-            : { passed: false, detail: 'Cần đủ 3 thành phần: Đánh dấu mục (Index Entry), Bảng Chỉ mục và Endnote.' };
+            : { passed: false, detail: `Đánh dấu mục “${seed.focusTerm}”: ${hasEntry ? 'đạt' : 'chưa đạt'}. Bảng Chỉ mục: ${hasIdx ? 'đạt' : 'chưa đạt'}. Chú thích cuối: ${hasEnd ? 'đạt' : 'chưa đạt'}.` };
         },
       }
     : {
@@ -1163,7 +1157,7 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
         title: 'Chèn Mục lục tự động và Danh mục hình biểu (Table of Figures)',
         titleEn: 'Insert Automatic TOC & Table of Figures',
         instruction: 'Chèn cả khối Mục lục tự động (Table of Contents) ở đầu bài và khối Danh mục hình minh hoạ (Table of Figures) ở cuối bài.',
-        instructionEn: 'Insert both an Automatic Table of Contents and a Table of Figures.',
+        instructionEn: 'Insert an Automatic Table of Contents at the start and a Table of Figures at the end of the document.',
         ribbonPath: 'Tham chiếu → Mục lục · Tham chiếu → Chèn danh mục hình',
         hint: 'Mở thẻ Tham chiếu, chèn Mục lục tự động và bấm Chèn danh mục hình (Table of Figures).',
         points: 20,
@@ -1184,12 +1178,11 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
           ];
         },
         check: (doc) => {
-          const nodes = collectNodes(doc.json);
-          const tocOk = nodes.some((n) => n.type === 'tableOfContents');
-          const figOk = nodes.some((n) => n.type === 'figureList');
+          const tocOk = appearsBefore(doc, seed.sec1, (n) => n.type === 'tableOfContents');
+          const figOk = appearsAfter(doc, seed.sec3, (n) => n.type === 'figureList');
           return tocOk && figOk
             ? { passed: true, detail: 'Đã chèn đầy đủ Mục lục tự động và Danh mục hình.' }
-            : { passed: false, detail: 'Cần chèn cả Mục lục tự động (TOC) và Danh mục hình (Table of Figures).' };
+            : { passed: false, detail: 'Cần Mục lục tự động (TOC) ở đầu bài và Danh mục hình (Table of Figures) ở cuối bài.' };
         },
       };
 
@@ -1199,17 +1192,17 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
         domainId: 'word-format',
         title: 'Phương trình chuyên sâu, thay thế thuật ngữ & ngắt trang mục',
         titleEn: 'Equation block, bulk term replacement & Page Break Before',
-        instruction: `Thay thế toàn bộ cụm “${seed.oldTerm}” thành “${seed.newTerm}”, bật Ngắt trang trước (Page break before) cho tiêu đề “${seed.sec2}” và chèn phương trình “${seed.equationLatex}”.`,
+        instruction: `Thay thế toàn bộ cụm “${seed.oldTerm}” thành “${seed.newTerm}”, bật Sang trang trước đoạn này (Page break before) cho tiêu đề “${seed.sec2}” và chèn phương trình “${seed.equationLatex}”.`,
         instructionEn: `Replace all “${seed.oldTerm}” with “${seed.newTerm}”, set Page break before on “${seed.sec2}”, and insert equation “${seed.equationLatex}”.`,
         copyTokens: [seed.oldTerm, seed.newTerm, seed.equationLatex],
-        ribbonPath: 'Ctrl + H · Đoạn văn → Ngắt trang trước · Chèn → Phương trình',
-        hint: `Dùng Ctrl+H thay “${seed.oldTerm}” → “${seed.newTerm}”, bật Ngắt trang trước cho “${seed.sec2}” và chèn phương trình “${seed.equationLatex}”.`,
+        ribbonPath: 'Ctrl + H · Đoạn văn → Sang trang trước đoạn này · Chèn → Công thức',
+        hint: `Dùng Ctrl+H thay “${seed.oldTerm}” → “${seed.newTerm}”, bật Sang trang trước đoạn này cho “${seed.sec2}” và chèn phương trình “${seed.equationLatex}”.`,
         points: 20,
         solution: {
           steps: [
             `Nhấn Ctrl + H thay tất cả “${seed.oldTerm}” bằng “${seed.newTerm}”.`,
-            `Đặt con trỏ tại tiêu đề “${seed.sec2}”, mở hộp thoại Đoạn văn → tích chọn Ngắt trang trước (Page break before).`,
-            `Vào thẻ Chèn → Phương trình → dán “${seed.equationLatex}” và xác nhận.`,
+            `Đặt con trỏ tại tiêu đề “${seed.sec2}”, mở hộp thoại Đoạn văn → tích chọn Sang trang trước đoạn này (Page break before).`,
+            `Vào thẻ Chèn → Công thức → dán “${seed.equationLatex}” và xác nhận.`,
           ],
           formulaOrValue: seed.equationLatex,
           shortcut: 'Ctrl + H',
@@ -1231,10 +1224,10 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
           const repOk = !txt.includes(foldText(seed.oldTerm)) && txt.includes(foldText(seed.newTerm));
           const nodes = collectNodes(doc.json);
           const brkOk = nodes.some((n) => n.type === 'heading' && foldText(nodeText(n)).includes(foldText(seed.sec2)) && Boolean(n.attrs?.pageBreakBefore));
-          const eqOk = nodes.some((n) => n.type === 'equation');
+          const eqOk = hasEquation(doc, seed.equationLatex);
           return repOk && brkOk && eqOk
             ? { passed: true, detail: 'Đã hoàn tất thay thế thuật ngữ, ngắt trang tự động và chèn phương trình.' }
-            : { passed: false, detail: 'Chưa đủ cả 3 yêu cầu: Thay thế thuật ngữ, Page break before trên mục 2 và Phương trình.' };
+            : { passed: false, detail: `Thay thế thuật ngữ: ${repOk ? 'đạt' : 'chưa đạt'}. Ngắt trang trước “${seed.sec2}”: ${brkOk ? 'đạt' : 'chưa đạt'}. Công thức “${seed.equationLatex}”: ${eqOk ? 'đạt' : 'chưa đạt'}.` };
         },
       }
     : {
@@ -1242,16 +1235,16 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
         domainId: 'word-format',
         title: 'Chuẩn hoá thuật ngữ, ngắt trang tiêu đề & thiết lập bảo mật trang',
         titleEn: 'Standardize terminology, Page Break Before & Watermark',
-        instruction: `Thay thế toàn bộ “${seed.oldTerm}” thành “${seed.newTerm}”, bật Ngắt trang trước (Page break before) cho “${seed.sec2}” và gắn hình mờ “${seed.watermarkTag}”.`,
+        instruction: `Thay thế toàn bộ “${seed.oldTerm}” thành “${seed.newTerm}”, bật Sang trang trước đoạn này (Page break before) cho “${seed.sec2}” và gắn hình mờ “${seed.watermarkTag}”.`,
         instructionEn: `Replace all “${seed.oldTerm}” with “${seed.newTerm}”, enable Page break before on “${seed.sec2}”, and set Watermark to “${seed.watermarkTag}”.`,
         copyTokens: [seed.oldTerm, seed.newTerm, seed.watermarkTag],
-        ribbonPath: 'Ctrl + H · Đoạn văn → Ngắt trang trước · Thiết kế → Hình mờ',
+        ribbonPath: 'Ctrl + H · Đoạn văn → Sang trang trước đoạn này · Thiết kế → Hình mờ',
         hint: `Dùng Ctrl+H đổi cụm từ, bật Ngắt trang trước trên “${seed.sec2}” và gắn hình mờ “${seed.watermarkTag}”.`,
         points: 20,
         solution: {
           steps: [
             `Nhấn Ctrl + H, thay tất cả “${seed.oldTerm}” thành “${seed.newTerm}”.`,
-            `Đặt con trỏ vào dòng tiêu đề “${seed.sec2}”, mở hộp thoại Đoạn văn → bật Ngắt trang trước (Page break before).`,
+            `Đặt con trỏ vào dòng tiêu đề “${seed.sec2}”, mở hộp thoại Đoạn văn → bật Sang trang trước đoạn này (Page break before).`,
             `Sang thẻ Thiết kế → Hình mờ → gắn nhãn “${seed.watermarkTag}”.`,
           ],
           formulaOrValue: seed.watermarkTag,
@@ -1287,14 +1280,14 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
     instruction: `Chèn bảng 4 cột × 4 dòng, gắn Dấu trang tên “${seed.bookmarkName}” và tạo ít nhất 2 Nhận xét (Comments) phản biện độc lập.`,
     instructionEn: `Insert a 4×4 table, add a Bookmark named “${seed.bookmarkName}”, and attach at least 2 Review Comments.`,
     copyTokens: [seed.bookmarkName],
-    ribbonPath: 'Chèn → Bảng 4×4 · Chèn → Dấu trang · Xem lại → Nhận xét mới (×2)',
+    ribbonPath: 'Chèn → Bảng 4×4 · Chèn → Dấu trang · Xem lại → Bình luận mới (×2)',
     hint: `Chèn bảng 4×4, thêm Dấu trang “${seed.bookmarkName}” và tạo 2 Nhận xét trong thẻ Xem lại.`,
     points: 20,
     solution: {
       steps: [
         'Mở thẻ Chèn (Insert) → Bảng → chọn kích thước 4 cột × 4 dòng.',
         `Tiếp tục trên thẻ Chèn → Dấu trang (Bookmark) → nhập chính xác “${seed.bookmarkName}” rồi lưu.`,
-        'Chuyển sang thẻ Xem lại (Review) → bấm Nhận xét mới (New Comment) 2 lần cho hai đoạn cần rà soát.',
+        'Chuyển sang thẻ Xem lại (Review) → bấm Bình luận mới (New Comment) 2 lần cho hai đoạn cần rà soát.',
       ],
       formulaOrValue: seed.bookmarkName,
       examTrap: 'Đề Expert yêu cầu tối thiểu 2 bình luận độc lập (1 bình luận duy nhất sẽ chưa đủ điểm).',
@@ -1322,12 +1315,7 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
     },
     check: (doc) => {
       const nodes = collectNodes(doc.json);
-      const tblOk = nodes
-        .filter((n) => n.type === 'table')
-        .some((t) => {
-          const rows = (t.content ?? []).filter((r) => r.type === 'tableRow');
-          return rows.length >= 4 && (rows[0]?.content?.length ?? 0) >= 4;
-        });
+      const tblOk = nodes.some((n) => n.type === 'table' && wordTableSize(n).rows === 4 && wordTableSize(n).cols === 4);
       const bmOk = nodes.some((n) => n.type === 'bookmark' && foldText(String(n.attrs?.name ?? '')) === foldText(seed.bookmarkName));
       const cmtOk = (doc.comments?.length ?? 0) >= 2;
       return tblOk && bmOk && cmtOk

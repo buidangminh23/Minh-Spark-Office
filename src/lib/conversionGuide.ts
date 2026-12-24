@@ -42,7 +42,9 @@ export function conversionGuide(fileName: string, target: string, fidelity: Conv
   } else if (raster && imageExtension === mediaTarget) {
     description = 'Giữ dữ liệu ảnh gốc, gồm siêu dữ liệu và các khung hình động nếu có.';
   } else if (media && ['png', 'jpg', 'webp', 'bmp'].includes(target)) {
-    description = 'Xuất ảnh tĩnh của từng trang. Chữ và ô biểu mẫu trở thành một phần của ảnh.';
+    description = imageExtension
+      ? 'Xuất thành ảnh tĩnh. Chuyển động và siêu dữ liệu của ảnh gốc không được giữ.'
+      : 'Xuất ảnh tĩnh của từng trang. Chữ và ô biểu mẫu trở thành một phần của ảnh.';
   } else if (['docx', 'pptx', 'xlsx', 'ods'].includes(target) && fileName.toLowerCase().endsWith(`.${target}`)) {
     description = 'Sao chép nguyên tệp, gồm định dạng và các đối tượng nhúng.';
   }

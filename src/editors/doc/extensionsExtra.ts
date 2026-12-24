@@ -10,6 +10,7 @@ import type { CitationSource, CitationStyle } from '../../lib/storage';
 import { getPagination, pageLabelAtPos } from './pagination';
 import { attachWidthHandles, isObjectHandleEvent } from './resizeObjects';
 import { readArea, readShape } from '../../lib/docShapeBlocks';
+import { listLabel, markerContent } from '../../lib/docxNumbering';
 import { memberView, shapeContent, shapeSpec, shapeView, wordShapeAttribute } from './shapeBoxes';
 import { SUPERSCRIPT_TRIGGER, SYMBOL_TRIGGER, isInsideOpenMath, looksLikeDisplayMath, looksLikeInlineMath, superscriptFor, symbolForCommand } from './mathInput';
 
@@ -407,11 +408,28 @@ export const ListStyles = Extension.create({
           parseHTML: (element: HTMLElement) => element.getAttribute('data-list-style'),
           renderHTML: (attributes: Record<string, unknown>) => {
             const value = attributes.listStyle as string | null;
-            if (!value) return {};
+            const start = Number(attributes.start) || 1;
+            const from = start > 1 ? `--list-start: ${start - 1}` : '';
+            if (!value) return from ? { style: from } : {};
+            const styled = (style: string) => ({ 'data-list-style': value, style: [style, from].filter(Boolean).join('; ') });
+            if (value.startsWith('multi-')) return from ? styled('') : { 'data-list-style': value };
+            const label = listLabel(value);
+            if (label) return styled(`list-style-type: ${label.format}; --list-marker: ${markerContent(label)}`);
             const css = /^[a-z-]+$/.test(value) ? value : `"${value} "`;
-            return { 'data-list-style': value, style: `list-style-type: ${css}` };
+            return styled(`list-style-type: ${css}`);
           },
         },
+      },
+    }, {
+      types: ['heading'],
+      attributes: {
+        numberLabel: {
+          default: null,
+          keepOnSplit: false,
+          parseHTML: (element: HTMLElement) => element.getAttribute('data-number-label'),
+          renderHTML: (attributes: Record<string, unknown>) => (attributes.numberLabel ? { 'data-number-label': attributes.numberLabel } : {}),
+        },
+        numberSlot: { default: null, keepOnSplit: false, rendered: false },
       },
     }];
   },
@@ -914,11 +932,12 @@ export const IndexEntry = Node.create({
 });
 
 const REPLACEMENTS: [RegExp, string][] = [
-  [/--$/, '—'], [/\.\.\.$/, '…'], [/\(c\)$/i, '©'], [/\(r\)$/i, '®'], [/\(tm\)$/i, '™'], [/->$/, '→'], [/<-$/, '←'], [/=>$/, '⇒'], [/1\/2$/, '½'], [/1\/4$/, '¼'], [/3\/4$/, '¾'], [/!=$/, '≠'], [/<=$/, '≤'], [/>=$/, '≥'],
+  [/--$/, '—'], [/\.\.\.$/, '…'], [/\(c\)$/i, '©'], [/\(r\)$/i, '®'], [/\(tm\)$/i, '™'], [/->$/, '→'], [/<-$/, '←'], [/=>$/, '⇒'], [/(?<![^\s(])1\/2\s$/, '½ '], [/(?<![^\s(])1\/4\s$/, '¼ '], [/(?<![^\s(])3\/4\s$/, '¾ '], [/!=$/, '≠'], [/<=$/, '≤'], [/>=$/, '≥'],
 ];
 
 export type AutoCorrectFlags = { enabled: boolean; capitalize: boolean; symbols: boolean; math: boolean; superscript: boolean; smartQuotes: boolean; customList: boolean };
 
+const ADDRESS_TOKEN = /:\/\/|@|^www\./i;
 const OPENING_CONTEXT = /^$|[\s([{“‘—–-]$/u;
 
 export const AutoCorrect = Extension.create<Record<string, never>, AutoCorrectFlags>({
@@ -930,10 +949,12 @@ export const AutoCorrect = Extension.create<Record<string, never>, AutoCorrectFl
     const storage = this.storage;
     const outsideMath = (state: EditorState, from: number) => !isInsideOpenMath(state.doc.textBetween(state.doc.resolve(from).start(), from, undefined, '￼'));
     const allowed = (flag: keyof AutoCorrectFlags, state: EditorState, from: number) => storage.enabled && storage[flag] && outsideMath(state, from);
+    const tokenBefore = (state: EditorState, from: number) => /\S*$/.exec(state.doc.textBetween(state.doc.resolve(from).start(), from, undefined, ' '))![0];
+    let capitalized: { pos: number; char: string } | null = null;
     const rules = REPLACEMENTS.map(([find, text]) => new InputRule({
       find,
       handler: ({ state, range }) => {
-        if (!allowed('symbols', state, range.from)) return null;
+        if (!allowed('symbols', state, range.from) || ADDRESS_TOKEN.test(tokenBefore(state, range.from))) return null;
         state.tr.insertText(text, range.from, range.to);
         return undefined;
       },
@@ -964,6 +985,21 @@ export const AutoCorrect = Extension.create<Record<string, never>, AutoCorrectFl
         const { tr } = state;
         tr.insertText(text, range.from, range.to);
         tr.setSelection(TextSelection.create(tr.doc, range.from + text.length));
+        capitalized = { pos: range.from + text.length - 1, char: text.slice(-1) };
+        return undefined;
+      },
+    }));
+    rules.push(new InputRule({
+      find: /(?:@|:\/\/|www\.)$/i,
+      handler: ({ state, range, match }) => {
+        const start = range.from - tokenBefore(state, range.from).length;
+        if (!capitalized || capitalized.pos !== start || !allowed('capitalize', state, range.from)) return null;
+        const { tr } = state;
+        tr.insertText(match[0], range.from, range.to);
+        if (tr.doc.textBetween(start, start + 1) !== capitalized.char) return null;
+        tr.insertText(capitalized.char.toLocaleLowerCase('vi'), start, start + 1);
+        tr.setSelection(TextSelection.create(tr.doc, range.from + match[0].length));
+        capitalized = null;
         return undefined;
       },
     }));

@@ -35,6 +35,7 @@ import type {
 import { attachKeyboardInset } from '../../lib/keyboardInset';
 import { SuiteLogo } from '../../components/SuiteLogo';
 import { useUi } from '../../components/ui';
+import { currentSlideDraftText, subscribeSlideDraftText, withPendingText } from './slideDraftText';
 import { useDocumentCloser } from '../../lib/documentCloser';
 import { SLIDE_THEMES } from '../../lib/slideThemes';
 import { createSlideFromLayout } from '../../lib/slideTemplates';
@@ -59,6 +60,7 @@ import { SlideMailMergeModal } from './SlideMailMergeModal';
 import { SlideBrandPaletteModal } from './SlideBrandPaletteModal';
 import { SlideDiffModal } from './SlideDiffModal';
 import { SlideMasterModal } from './SlideMasterModal';
+import { SlideFileName } from './SlideFileName';
 import { SlideSheetsLinkModal } from './SlideSheetsLinkModal';
 import { SlideCustomShowsModal } from './SlideCustomShowsModal';
 import {
@@ -75,6 +77,7 @@ import {
   type AlignMode,
   type DistributeMode,
   type ElementPatch,
+  placeOnTop,
 } from '../../lib/slideArrange';
 import { buildSelectionStylePatch } from '../../lib/slideSelectionStyle';
 import { applyBrandColors, applyDeckTheme, changeSlideLayout, replaceInSlides } from '../../lib/slideEditOps';
@@ -98,6 +101,7 @@ import { SlideQuickAccess, type SlideQatAction } from './SlideQuickAccess';
 import './slideEditor.css';
 import './slideExtras.css';
 import { SlideExtrasContext } from './slideExtrasContext';
+import { copiedObjects, copiedObjectsId, putCopiedObjects } from './slideClipboard';
 import { useSlideExtrasController } from './useSlideExtrasController';
 import { SlideDialogHost, useShowSession } from './SlideExtrasHost';
 import { CommentsPane } from './SlideCommentsPane';
@@ -318,7 +322,9 @@ export default function SlideEditor({
       await stampSourceFile(meta.id, () => presentationStamp(content.presentation));
     })();
   }, [meta.id]);
-  const savedPresentationRef = useRef(content.presentation);
+  const savedRef = useRef({ presentation: content.presentation, draft: currentSlideDraftText() });
+  const isStored = () => presentationRef.current === savedRef.current.presentation && (currentSlideDraftText() === savedRef.current.draft || withPendingText(presentationRef.current) === withPendingText(presentationRef.current, savedRef.current.draft));
+  const draftPendingRef = useRef(startUnsaved);
   const mountedRef = useRef(true);
   const saveContextRef = useRef({ meta, onSave, comments: content.comments });
 
@@ -336,44 +342,52 @@ export default function SlideEditor({
   const saveLatest = useCallback(
     async (explicit: boolean) => {
       clearAutosaveTimer();
-      const snapshot = presentationRef.current;
+      const stored = { presentation: presentationRef.current, draft: currentSlideDraftText() };
+      const snapshot = withPendingText(stored.presentation, stored.draft);
       const { meta: saveMeta, onSave: save, comments } = saveContextRef.current;
       if (mountedRef.current) setSaveStatus('saving');
-      const ok = await save(saveMeta, { kind: 'slide', presentation: snapshot, comments }, explicit);
-      if (ok) savedPresentationRef.current = snapshot;
+      const ok = await save({ ...saveMeta, updatedAt: Date.now() }, { kind: 'slide', presentation: snapshot, comments }, explicit);
+      if (ok) {
+        savedRef.current = stored;
+        draftPendingRef.current = false;
+      }
       if (mountedRef.current) {
-        setSaveStatus(ok && presentationRef.current === snapshot && (explicit || getSettings().autoSave) ? 'saved' : 'unsaved');
+        setSaveStatus(ok && isStored() && (explicit || getSettings().autoSave) ? 'saved' : 'unsaved');
       }
       return ok;
     },
     [clearAutosaveTimer]
   );
 
-  useEffect(() => {
-    if (presentation === savedPresentationRef.current) return;
+  const scheduleSave = useCallback(() => {
+    if (isStored()) return;
     setSaveStatus('unsaved');
     clearAutosaveTimer();
     autosaveTimerRef.current = setTimeout(() => {
       autosaveTimerRef.current = null;
       void saveLatest(false);
     }, AUTOSAVE_DEBOUNCE_MS);
-  }, [presentation, saveLatest, clearAutosaveTimer]);
+  }, [saveLatest, clearAutosaveTimer]);
+
+  useEffect(scheduleSave, [presentation, scheduleSave]);
+  useEffect(() => subscribeSlideDraftText(scheduleSave), [scheduleSave]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       clearAutosaveTimer();
-      if (presentationRef.current === savedPresentationRef.current) return;
+      if (isStored()) return;
+      const snapshot = withPendingText(presentationRef.current);
       const { meta: saveMeta, onSave: save, comments } = saveContextRef.current;
-      void save(saveMeta, { kind: 'slide', presentation: presentationRef.current, comments }, false);
+      void save({ ...saveMeta, updatedAt: Date.now() }, { kind: 'slide', presentation: snapshot, comments }, false);
     };
   }, [clearAutosaveTimer]);
 
   useEffect(() => {
     if (saveStatus === 'saved') return;
     const flush = () => {
-      if (presentationRef.current !== savedPresentationRef.current) void saveLatest(false);
+      if (!isStored()) void saveLatest(false);
     };
     const beforeUnload = (event: BeforeUnloadEvent) => {
       flush();
@@ -399,7 +413,7 @@ export default function SlideEditor({
   }, [saveLatest, ui]);
 
   const handleBack = useCallback(async () => {
-    if (presentationRef.current !== savedPresentationRef.current) {
+    if (!isStored()) {
       const ok = await saveLatest(false);
       if (!ok) {
         ui.toast('Chưa lưu được bài thuyết trình. Vui lòng thử lại trước khi thoát.', true);
@@ -410,7 +424,8 @@ export default function SlideEditor({
   }, [onBack, saveLatest, ui]);
 
   useDocumentCloser(async (close) => {
-    const saved = await saveLatest(false);
+    const settled = isStored() && !draftPendingRef.current;
+    const saved = settled || (await saveLatest(false));
     if (saved && close) onBack();
     return saved;
   });
@@ -580,7 +595,7 @@ export default function SlideEditor({
     setPresentation((current) => ({
       ...current,
       slides: current.slides.map((s, idx) =>
-        idx === activeSlideIndex ? { ...s, elements: [...s.elements, ...clones] } : s
+        idx === activeSlideIndex ? { ...s, elements: placeOnTop(s.elements, clones) } : s
       ),
     }));
     selectElements(clones.map((el) => el.id), clones[clones.length - 1]?.id ?? null);
@@ -597,24 +612,80 @@ export default function SlideEditor({
   });
 
   // Clipboard Cut / Copy / Paste
+  const copySelectedElements = (event?: ClipboardEvent) => {
+    const elements = selectedElements.map((el) => ({ ...el }));
+    setClipboardElements(elements);
+    if (event?.clipboardData) {
+      event.preventDefault();
+      putCopiedObjects(event.clipboardData, elements);
+      return;
+    }
+    const mark = (copyEvent: ClipboardEvent) => {
+      if (!copyEvent.clipboardData) return;
+      copyEvent.preventDefault();
+      copyEvent.stopImmediatePropagation();
+      putCopiedObjects(copyEvent.clipboardData, elements);
+    };
+    window.addEventListener('copy', mark, { capture: true, once: true });
+    document.execCommand('copy');
+    window.removeEventListener('copy', mark, { capture: true });
+  };
+
   const handleCut = () => {
     if (selectedElements.length === 0) return;
-    setClipboardElements(selectedElements.map((el) => ({ ...el })));
+    copySelectedElements();
     deleteSlideElements(selectedElements.map((el) => el.id));
     ui.toast(selectedElements.length > 1 ? `Đã cắt ${selectedElements.length} đối tượng` : 'Đã cắt phần tử');
   };
 
   const handleCopy = () => {
     if (selectedElements.length === 0) return;
-    setClipboardElements(selectedElements.map((el) => ({ ...el })));
+    copySelectedElements();
     ui.toast(selectedElements.length > 1 ? `Đã sao chép ${selectedElements.length} đối tượng` : 'Đã sao chép phần tử');
   };
 
-  const handlePaste = () => {
-    if (clipboardElements.length === 0) return;
-    insertClones(cloneElements(clipboardElements, 4));
-    ui.toast(clipboardElements.length > 1 ? `Đã dán ${clipboardElements.length} đối tượng` : 'Đã dán phần tử');
+  const pasteElements = (elements: SlideElement[]) => {
+    if (elements.length === 0) return;
+    insertClones(cloneElements(elements, 4));
+    ui.toast(elements.length > 1 ? `Đã dán ${elements.length} đối tượng` : 'Đã dán phần tử');
   };
+  const handlePaste = () => pasteElements(clipboardElements);
+
+  const clipboardKeys = useRef<(event: ClipboardEvent) => void>(() => {});
+  useEffect(() => {
+    clipboardKeys.current = (event) => {
+      if (event.defaultPrevented || isEditableKeyTarget(event.target) || isInsideDialog(event.target) || isDialogOpen() || isSlideShowActive) return;
+      if (event.type !== 'paste') {
+        if (selectedElements.length === 0 || (event.type === 'cut' && liveReadOnly)) return;
+        copySelectedElements(event);
+        if (event.type === 'cut') deleteSlideElements(selectedElements.map((el) => el.id));
+        const count = selectedElements.length;
+        if (event.type === 'cut') ui.toast(count > 1 ? `Đã cắt ${count} đối tượng` : 'Đã cắt phần tử');
+        else ui.toast(count > 1 ? `Đã sao chép ${count} đối tượng` : 'Đã sao chép phần tử');
+        return;
+      }
+      if (liveReadOnly) return;
+      const id = copiedObjectsId(event.clipboardData);
+      if (id) {
+        event.preventDefault();
+        void copiedObjects(id).then((elements) => { if (elements) pasteElementsRef.current(elements); });
+        return;
+      }
+      const image = [...(event.clipboardData?.files ?? [])].find((file) => file.type.startsWith('image/'));
+      const text = event.clipboardData?.getData('text/plain') ?? '';
+      if (!image && !text) return;
+      event.preventDefault();
+      void extrasCtl.pasteExternal(image ?? null, text);
+    };
+  });
+  useEffect(() => {
+    const onClipboard = (event: ClipboardEvent) => clipboardKeys.current(event);
+    const types = ['copy', 'cut', 'paste'] as const;
+    for (const type of types) window.addEventListener(type, onClipboard);
+    return () => { for (const type of types) window.removeEventListener(type, onClipboard); };
+  }, []);
+  const pasteElementsRef = useRef(pasteElements);
+  useLayoutEffect(() => { pasteElementsRef.current = pasteElements; });
 
   // Group, align and distribute
   const handleGroup = () => {
@@ -668,8 +739,8 @@ export default function SlideEditor({
     const newEl: SlideElement = {
       id: uid('el-ink'),
       type: 'ink',
-      x: inkData.x || 10,
-      y: inkData.y || 10,
+      x: inkData.x ?? 10,
+      y: inkData.y ?? 10,
       width: inkData.width || 30,
       height: inkData.height || 30,
       inkPoints: inkData.inkPoints || [],
@@ -678,7 +749,7 @@ export default function SlideEditor({
     };
 
     const updatedSlides = presentation.slides.map((s, idx) =>
-      idx === activeSlideIndex ? { ...s, elements: [...s.elements, newEl] } : s
+      idx === activeSlideIndex ? { ...s, elements: placeOnTop(s.elements, [newEl]) } : s
     );
     const newPres = { ...presentation, slides: updatedSlides };
     setPresentation(newPres);
@@ -805,7 +876,7 @@ export default function SlideEditor({
     };
 
     const updatedSlides = presentation.slides.map((s, idx) =>
-      idx === activeSlideIndex ? { ...s, elements: [...s.elements, newEl] } : s
+      idx === activeSlideIndex ? { ...s, elements: placeOnTop(s.elements, [newEl]) } : s
     );
     const newPres = { ...presentation, slides: updatedSlides };
     setPresentation(newPres);
@@ -829,7 +900,7 @@ export default function SlideEditor({
     };
 
     const updatedSlides = presentation.slides.map((s, idx) =>
-      idx === activeSlideIndex ? { ...s, elements: [...s.elements, newEl] } : s
+      idx === activeSlideIndex ? { ...s, elements: placeOnTop(s.elements, [newEl]) } : s
     );
     const newPres = { ...presentation, slides: updatedSlides };
     setPresentation(newPres);
@@ -858,7 +929,7 @@ export default function SlideEditor({
     };
 
     const updatedSlides = presentation.slides.map((s, idx) =>
-      idx === activeSlideIndex ? { ...s, elements: [...s.elements, newEl] } : s
+      idx === activeSlideIndex ? { ...s, elements: placeOnTop(s.elements, [newEl]) } : s
     );
     const newPres = { ...presentation, slides: updatedSlides };
     setPresentation(newPres);
@@ -885,7 +956,7 @@ export default function SlideEditor({
     };
 
     const updatedSlides = presentation.slides.map((s, idx) =>
-      idx === activeSlideIndex ? { ...s, elements: [...s.elements, newEl] } : s
+      idx === activeSlideIndex ? { ...s, elements: placeOnTop(s.elements, [newEl]) } : s
     );
     const newPres = { ...presentation, slides: updatedSlides };
     setPresentation(newPres);
@@ -912,7 +983,7 @@ export default function SlideEditor({
     };
 
     const updatedSlides = presentation.slides.map((s, idx) =>
-      idx === activeSlideIndex ? { ...s, elements: [...s.elements, newEl] } : s
+      idx === activeSlideIndex ? { ...s, elements: placeOnTop(s.elements, [newEl]) } : s
     );
     const newPres = { ...presentation, slides: updatedSlides };
     setPresentation(newPres);
@@ -934,7 +1005,7 @@ export default function SlideEditor({
     };
 
     const updatedSlides = presentation.slides.map((s, idx) =>
-      idx === activeSlideIndex ? { ...s, elements: [...s.elements, newEl] } : s
+      idx === activeSlideIndex ? { ...s, elements: placeOnTop(s.elements, [newEl]) } : s
     );
     const newPres = { ...presentation, slides: updatedSlides };
     setPresentation(newPres);
@@ -958,7 +1029,7 @@ export default function SlideEditor({
     };
 
     const updatedSlides = presentation.slides.map((s, idx) =>
-      idx === activeSlideIndex ? { ...s, elements: [...s.elements, newEl] } : s
+      idx === activeSlideIndex ? { ...s, elements: placeOnTop(s.elements, [newEl]) } : s
     );
     const newPres = { ...presentation, slides: updatedSlides };
     setPresentation(newPres);
@@ -980,7 +1051,7 @@ export default function SlideEditor({
       placeholder: 'Khối mã nguồn',
     };
     const updatedSlides = presentation.slides.map((s, idx) =>
-      idx === activeSlideIndex ? { ...s, elements: [...s.elements, newEl] } : s
+      idx === activeSlideIndex ? { ...s, elements: placeOnTop(s.elements, [newEl]) } : s
     );
     const newPres = { ...presentation, slides: updatedSlides };
     setPresentation(newPres);
@@ -1000,7 +1071,7 @@ export default function SlideEditor({
       mathFormula: 'f(x) = \\int_{-\\infty}^\\infty \\hat{f}(\\xi) e^{2\\pi i \\xi x} d\\xi',
     };
     const updatedSlides = presentation.slides.map((s, idx) =>
-      idx === activeSlideIndex ? { ...s, elements: [...s.elements, newEl] } : s
+      idx === activeSlideIndex ? { ...s, elements: placeOnTop(s.elements, [newEl]) } : s
     );
     const newPres = { ...presentation, slides: updatedSlides };
     setPresentation(newPres);
@@ -1018,7 +1089,7 @@ export default function SlideEditor({
   const handleAddNewElement = (newEl: SlideElement) => {
     pushHistory(presentation);
     const updatedSlides = presentation.slides.map((s, idx) =>
-      idx === activeSlideIndex ? { ...s, elements: [...s.elements, newEl] } : s
+      idx === activeSlideIndex ? { ...s, elements: placeOnTop(s.elements, [newEl]) } : s
     );
     const newPres = { ...presentation, slides: updatedSlides };
     setPresentation(newPres);
@@ -1595,16 +1666,9 @@ export default function SlideEditor({
           <button className="ppt-back-btn" onClick={() => void handleBack()} title="Trở về Trang chủ">
             <ArrowLeft size={16} />
           </button>
-          <SuiteLogo kind="slide" size={26} />
+          <SuiteLogo kind="slide" size={26} decorative={false} />
           <div className="ppt-file-name-wrap">
-            <input
-              type="text"
-              className="ppt-file-name-input"
-              value={meta.name}
-              onChange={(e) => onRename(e.target.value)}
-              readOnly={Boolean(live)}
-              title={live ? meta.name : 'Nhấp để đổi tên tệp'}
-            />
+            <SlideFileName name={meta.name} readOnly={Boolean(live)} onRename={onRename} />
             {!live && <AutoSaveToggle onEnable={() => { if (saveStatus !== 'saved') void saveLatest(false); }} />}
             {live ? live.bar : <span className="ppt-save-badge">
               {saveStatus !== 'saved' && !autoSave ? (
@@ -1613,11 +1677,11 @@ export default function SlideEditor({
                 </>
               ) : saveStatus === 'saved' ? (
                 <>
-                  <CheckCircle2 size={14} color="#10B981" /> Đã lưu
+                  <CheckCircle2 size={14} color="#047857" /> Đã lưu
                 </>
               ) : saveStatus === 'saving' ? (
                 <>
-                  <Clock size={14} color="#F59E0B" /> Đang lưu…
+                  <Clock size={14} color="#b45309" /> Đang lưu…
                 </>
               ) : (
                 'Chưa lưu'
@@ -1754,7 +1818,10 @@ export default function SlideEditor({
         onOpenBrandPalette={() => setIsBrandPaletteOpen(true)}
         onOpenSlideDiff={() => setIsSlideDiffOpen(true)}
         onOpenSlideMaster={() => setIsSlideMasterOpen(true)}
-        onOpenLiveSheetsLink={() => setIsSheetsLinkOpen(true)}
+        onOpenLiveSheetsLink={() => {
+          if (selectedElement) setIsSheetsLinkOpen(true);
+          else ui.toast('Hãy chọn một bảng hoặc biểu đồ trên trang chiếu rồi liên kết với bảng tính.', true);
+        }}
         onOpenCustomShows={() => setIsCustomShowsOpen(true)}
         onMergeShapes={handleMergeShapes}
         onCropToShape={handleCropToShape}
@@ -2045,6 +2112,7 @@ export default function SlideEditor({
             value={zoom}
             onChange={(e) => setZoom(Number(e.target.value))}
             className="ppt-zoom-slider"
+            aria-label="Thu phóng"
           />
           <button className="ppt-status-btn" onClick={() => setZoom(Math.min(150, zoom + 10))} title="Phóng to">
             +

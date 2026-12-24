@@ -40,6 +40,8 @@ import {
   ChevronsLeft,
   ChevronsRight,
   RotateCcw,
+  Undo2,
+  Redo2,
   Maximize,
   PanelLeft,
   Copy,
@@ -68,10 +70,15 @@ import {
 import { downloadBlob, formatBytes } from '../../lib/download';
 import { useUi } from '../../components/ui';
 import { useDocumentCloser } from '../../lib/documentCloser';
+import { createEditTracker } from '../../lib/editTracker';
+import { getSettings } from '../../lib/appSettings';
 import { currentAuthorName } from '../../lib/currentAuthor';
-import { looksLikePdf, pdfBytesToDataUrl, pdfDataUrlToBytes } from './pdfBytes';
+import { looksLikePdf, pdfBaseName, pdfBytesToDataUrl, pdfDataUrlToBytes } from './pdfBytes';
 import { usePageCanvas, usePdfDocument, usePdfPageText } from './usePdfDocument';
 import { PdfPrintDialog } from './PdfPrintDialog';
+import { PdfDialog, PdfPlayLayer } from './PdfDialog';
+import { createEditHistory } from '../../lib/editHistory';
+import { isEditingBlocked, isTextEntry, undoShortcut } from '../../lib/undoShortcut';
 import { PdfPageScroller, PdfThumb, typicalWidth } from './PdfPageScroller';
 import { usePageNavigation } from './usePageNavigation';
 import { extractAllText, rasterizePages, trimmedCanvasPng } from './pdfRaster';
@@ -106,6 +113,8 @@ const PAGE_NUMBER_POSITIONS: { value: PageNumberPosition; label: string }[] = [
 const PDF_SHORTCUTS: { keys: string; action: string }[] = [
   { keys: 'Ctrl + S', action: 'Lưu tài liệu' },
   { keys: 'Ctrl + P', action: 'In tài liệu' },
+  { keys: 'Ctrl + Z', action: 'Hoàn tác' },
+  { keys: 'Ctrl + Y', action: 'Làm lại' },
   { keys: 'Ctrl + =', action: 'Phóng to' },
   { keys: 'Ctrl + -', action: 'Thu nhỏ' },
   { keys: 'Ctrl + 0', action: 'Vừa chiều rộng khung' },
@@ -152,10 +161,14 @@ function PdfPlayPage({ doc, pageNumber, width, height, rotation }: { doc: Parame
 interface PdfEditorProps {
   meta: FileMeta;
   content: PdfContent;
+  startUnsaved?: boolean;
   onSave: (meta: FileMeta, content: PdfContent, explicit?: boolean) => Promise<boolean>;
   onRename: (name: string) => void;
+  onOpenFile: (file: File) => void;
   onBack: () => void;
 }
+
+type PdfEditState = { pdfDataUrl: string | undefined; pageCount: number; page: number; comments: CommentItem[] };
 
 type PdfRibbonTab = 'file' | 'home' | 'minh_pdf' | 'insert' | 'view' | 'tools' | 'help';
 
@@ -164,7 +177,7 @@ const PDF_PAGE_HEIGHT = 842;
 const PDF_MIN_FIT_ZOOM = 30;
 const PDF_MIN_REAL_FIT_ZOOM = 5;
 
-export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorProps) {
+export default function PdfEditor({ meta, content, onSave, onOpenFile, onBack, startUnsaved = false }: PdfEditorProps) {
   const ui = useUi();
   const { user, login } = useAccount();
   const sourceStorage = useWorkspace();
@@ -172,14 +185,13 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
   const [activeTab, setActiveTab] = useState<PdfRibbonTab>('minh_pdf');
   const [title, setTitle] = useState(meta.name);
   useExternalRename(setTitle);
-  const [savedStatus, setSavedStatus] = useState<'saved' | 'saving'>('saved');
+  const [savedStatus, setSavedStatus] = useState<'saved' | 'saving' | 'unsaved'>(startUnsaved ? 'unsaved' : 'saved');
   const [revision, setRevision] = useState(0);
-  const changeRevision = useRef(0);
+  const [edits] = useState(() => createEditTracker(startUnsaved));
   const markDirty = useCallback(() => {
-    changeRevision.current++;
-    setRevision(changeRevision.current);
+    setRevision(edits.edit());
     setSavedStatus('saving');
-  }, []);
+  }, [edits]);
   const [keepAttributes, setKeepAttributes] = useState(true);
 
   const currentPageState = useState(1);
@@ -196,8 +208,8 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
     const count = pdfState.doc.numPages;
     setTotalPages(count);
     setCurrentPage((page) => Math.min(Math.max(1, page), count));
-    if (storedPageCount !== count) markDirty();
-  }, [pdfState, storedPageCount, markDirty, setCurrentPage]);
+    if (storedPageCount !== count && edits.current() > 0) markDirty();
+  }, [pdfState, storedPageCount, edits, markDirty, setCurrentPage]);
 
   const [rotation, setRotation] = useState(0);
   const [printOpen, setPrintOpen] = useState(false);
@@ -217,6 +229,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
     layoutKey: `${pdfState.status}:${zoom}:${rotation}`,
   });
   const navigateToPage = pageNav.goToPage;
+  const restorePage = pageNav.restorePage;
   const goToPage = useCallback((page: number) => {
     if (hasRealPdf) navigateToPage(page);
     else setCurrentPage(Math.min(Math.max(1, page), totalPages));
@@ -324,14 +337,21 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
   };
 
   const persistPdf = useCallback(async (explicit = false) => {
-    const savedRevision = changeRevision.current;
+    const savedRevision = edits.current();
+    const toFile = explicit || getSettings().autoSave;
     const updatedMeta: FileMeta = { ...meta, name: title.trim() || meta.name, updatedAt: Date.now() };
     const saved = await onSave(updatedMeta, { ...content, pdfDataUrl, pageCount: totalPages, comments }, explicit);
-    if (saved && changeRevision.current === savedRevision) setSavedStatus('saved');
+    if (saved) edits.stored(savedRevision, toFile);
+    if (saved && edits.current() === savedRevision) setSavedStatus(toFile ? 'saved' : 'unsaved');
     return saved;
-  }, [meta, title, onSave, content, pdfDataUrl, totalPages, comments]);
+  }, [edits, meta, title, onSave, content, pdfDataUrl, totalPages, comments]);
 
-  useDocumentCloser((close) => persistPdf(false).then((saved) => { if (saved && close) onBack(); return saved; }));
+  const finish = async (close: boolean) => {
+    const saved = !edits.needsSave(getSettings().autoSave) || await persistPdf(false);
+    if (saved && close) onBack();
+    return saved;
+  };
+  useDocumentCloser(finish);
 
   const handleSaveNow = async () => {
     if (await persistPdf(true)) ui.toast('Đã lưu tài liệu PDF');
@@ -345,7 +365,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
 
   useEffect(() => {
     if (savedStatus === 'saved') return;
-    const flush = () => { void persistPdf(false); };
+    const flush = () => { if (edits.needsSave(getSettings().autoSave)) void persistPdf(false); };
     const beforeUnload = (event: BeforeUnloadEvent) => {
       flush();
       event.preventDefault();
@@ -370,6 +390,37 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
     }
   };
 
+  const [history] = useState(() => createEditHistory<PdfEditState>({ payloads: (state) => [state.pdfDataUrl] }));
+  const editState = useRef<PdfEditState | null>(null);
+  editState.current = { pdfDataUrl, pageCount: totalPages, page: currentPage, comments };
+
+  const applyEdit = (patch: Partial<Pick<PdfEditState, 'pdfDataUrl' | 'comments'>>) => {
+    const before = editState.current;
+    if (!before) return;
+    const after = { ...before, ...patch };
+    history.record(before, after);
+    editState.current = after;
+    setPdfDataUrl(after.pdfDataUrl);
+    setComments(after.comments);
+    markDirty();
+  };
+
+  const stepHistory = (direction: 'undo' | 'redo') => {
+    const current = editState.current;
+    const next = current && history[direction](current);
+    if (!next) return;
+    if (next.pdfDataUrl !== current.pdfDataUrl) {
+      setPdfDataUrl(next.pdfDataUrl);
+      setTotalPages(next.pageCount);
+      restorePage(next.page);
+    }
+    setComments(next.comments);
+    editState.current = next;
+    markDirty();
+  };
+  const handleUndo = () => stepHistory('undo');
+  const handleRedo = () => stepHistory('redo');
+
   const handleAddComment = () => {
     if (!newCommentText.trim()) return;
     const newCmt: CommentItem = {
@@ -379,22 +430,19 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
       createdAt: Date.now(),
       resolved: false,
     };
-    setComments((prev) => [newCmt, ...prev]);
-    markDirty();
+    applyEdit({ comments: [newCmt, ...comments] });
     setNewCommentText('');
     ui.toast('Đã thêm ghi chú bình luận');
   };
 
   const currentPageRef = useRef(currentPage);
-  const commentsRef = useRef(comments);
   const pdfDataUrlRef = useRef(pdfDataUrl);
   const realPageTextRef = useRef(realPageText);
   useEffect(() => {
     currentPageRef.current = currentPage;
-    commentsRef.current = comments;
     pdfDataUrlRef.current = pdfDataUrl;
     realPageTextRef.current = realPageText;
-  }, [currentPage, comments, pdfDataUrl, realPageText]);
+  }, [currentPage, pdfDataUrl, realPageText]);
 
   const handleExportPdf = () => {
     if (!pdfDataUrl) {
@@ -402,7 +450,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
       return;
     }
     const blob = new Blob([pdfDataUrlToBytes(pdfDataUrl) as BlobPart], { type: 'application/pdf' });
-    downloadBlob(blob, `${title.replace(/\.[^/.]+$/, '')}.pdf`);
+    downloadBlob(blob, `${pdfBaseName(title)}.pdf`);
     ui.toast('Đã tải xuống tệp PDF');
   };
 
@@ -417,9 +465,14 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
         ui.toast(`"${file.name}" không phải tệp PDF hợp lệ`, true);
         return;
       }
+      if (pdfDataUrl) {
+        onOpenFile(file);
+        return;
+      }
       setPdfDataUrl(await pdfBytesToDataUrl(bytes));
+      history.clear();
       setTitle(file.name);
-      setCurrentPage(1);
+      goToPage(1);
       setZoomSetting(null);
       markDirty();
       ui.toast(`Đã nạp tệp PDF: ${file.name}`);
@@ -428,7 +481,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
     }
   };
 
-  const baseName = title.replace(/\.[^/.]+$/, '') || 'tai-lieu';
+  const baseName = pdfBaseName(title);
 
   const runPdfTool = async (busy: string, work: () => Promise<void>) => {
     ui.showBusy(busy);
@@ -457,8 +510,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
   };
 
   const applyPdfBytes = async (bytes: Uint8Array) => {
-    setPdfDataUrl(await pdfBytesToDataUrl(bytes));
-    markDirty();
+    applyEdit({ pdfDataUrl: await pdfBytesToDataUrl(bytes) });
   };
 
   const openOcr = () => {
@@ -874,9 +926,9 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
     }
   };
 
-  const closeDocument = () => void persistPdf(false).then((saved) => { if (saved) onBack(); });
+  const closeDocument = () => void finish(true);
 
-  const shortcutActions = { save: handleSaveNow, zoomIn, zoomOut, fitWidth, first: () => goToPage(1), last: () => goToPage(totalPages) };
+  const shortcutActions = { undo: handleUndo, redo: handleRedo, save: handleSaveNow, zoomIn, zoomOut, fitWidth, first: () => goToPage(1), last: () => goToPage(totalPages) };
   const shortcutRef = useRef(shortcutActions);
   useEffect(() => {
     shortcutRef.current = shortcutActions;
@@ -919,6 +971,13 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
       const mod = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
       const actions = shortcutRef.current;
+      const step = undoShortcut(event);
+      if (step) {
+        if (isTextEntry(event.target) || isEditingBlocked()) return;
+        event.preventDefault();
+        actions[step]();
+        return;
+      }
       let handled = true;
       if (mod && !event.shiftKey && !event.altKey && key === 'p') openPrint();
       else if (mod && !event.shiftKey && !event.altKey && key === 's') void actions.save();
@@ -942,7 +1001,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
       {/* Top Header */}
       <header className="editor-top">
         <div className="editor-title-group">
-          <button className="icon-btn" onClick={() => void persistPdf(false).then((saved) => { if (saved) onBack(); })} title="Quay lại danh sách tệp">
+          <button className="icon-btn" onClick={closeDocument} title="Quay lại danh sách tệp">
             <ArrowLeft size={18} />
           </button>
           <SuiteLogo kind="pdf" size={32} decorative={false} />
@@ -952,6 +1011,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
             onChange={(e) => { setTitle(e.target.value); markDirty(); }}
             onBlur={handleTitleBlur}
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+            aria-label="Tên tệp"
             title="Nhấp để đổi tên tệp PDF"
           />
           <div
@@ -968,10 +1028,16 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
             ) : (
               <>
                 <Clock size={13} />
-                <span>{user ? 'Đang lưu…' : 'Đang lưu nháp…'}</span>
+                <span>{savedStatus === 'unsaved' ? 'Chưa lưu' : user ? 'Đang lưu…' : 'Đang lưu nháp…'}</span>
               </>
             )}
           </div>
+          <button className="icon-btn" disabled={!history.canUndo()} onClick={handleUndo} title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác">
+            <Undo2 size={16} />
+          </button>
+          <button className="icon-btn" disabled={!history.canRedo()} onClick={handleRedo} title="Làm lại (Ctrl+Y)" aria-label="Làm lại">
+            <Redo2 size={16} />
+          </button>
         </div>
 
         <div className="topbar-right">
@@ -1072,7 +1138,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
                   >
                     <div style={{ position: 'relative' }}>
                       <FileCheck size={20} color="#dc2626" />
-                      <span style={{ position: 'absolute', bottom: -2, right: -4, fontSize: 11, fontWeight: 900, color: '#dc2626' }}>+</span>
+                      <span style={{ position: 'absolute', bottom: -2, right: -4, fontSize: 11, fontWeight: 900, color: '#991b1b' }}>+</span>
                     </div>
                     <span>Create<br/>PDF</span>
                   </button>
@@ -1148,7 +1214,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
                     onClick={() => setShowCompressModal(true)}
                     title="Nén giảm dung lượng tệp PDF (Compressor)"
                   >
-                    <Minimize2 size={20} color="#d97706" />
+                    <Minimize2 size={20} color="#b45309" />
                     <span>PDF<br/>Compressor</span>
                   </button>
 
@@ -1224,8 +1290,8 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
             <>
               <div className="ribbon-section">
                 <div className="ribbon-controls">
-                  <label className="ribbon-btn-large" title="Mở một tệp PDF từ máy vào tài liệu này">
-                    <FolderOpen size={20} color="#d97706" />
+                  <label className="ribbon-btn-large" title="Mở một tệp PDF từ máy">
+                    <FolderOpen size={20} color="#b45309" />
                     <span className="pdf-ribbon-label">Mở tệp PDF</span>
                     <input type="file" accept=".pdf,application/pdf" hidden onChange={(e) => void handleUploadLocalPdf(e)} />
                   </label>
@@ -1398,7 +1464,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
               <div className="ribbon-section">
                 <div className="ribbon-controls">
                   <button className="ribbon-btn-large" onClick={() => { if (requireBytes()) setShowPageNumberModal(true); }} title="Đánh số lên mọi trang của tệp PDF">
-                    <Hash size={20} color="#d97706" />
+                    <Hash size={20} color="#b45309" />
                     <span className="pdf-ribbon-label">Số trang</span>
                   </button>
                   <button className="ribbon-btn-large" onClick={() => { if (requireBytes()) setShowWatermarkModal(true); }} title="Chèn chữ hoặc ảnh mờ lên mọi trang của tệp PDF">
@@ -1406,7 +1472,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
                     <span className="pdf-ribbon-label">Hình mờ</span>
                   </button>
                   <button className="ribbon-btn-large" onClick={openCommentComposer} title="Thêm ghi chú cho tài liệu">
-                    <StickyNote size={20} color="#ca8a04" />
+                    <StickyNote size={20} color="#a16207" />
                     <span className="pdf-ribbon-label">Ghi chú</span>
                   </button>
                 </div>
@@ -1477,7 +1543,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
                     <span className="pdf-ribbon-label">Trang thu nhỏ</span>
                   </button>
                   <button className={`ribbon-btn-large ${showComments ? 'active' : ''}`} onClick={() => setShowComments((value) => !value)} title="Ẩn hoặc hiện bảng ghi chú bên phải">
-                    <MessageSquare size={20} color="#ca8a04" />
+                    <MessageSquare size={20} color="#a16207" />
                     <span className="pdf-ribbon-label">Bảng ghi chú</span>
                   </button>
                 </div>
@@ -1535,7 +1601,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
                     <span className="pdf-ribbon-label">Cắt lề</span>
                   </button>
                   <button className="ribbon-btn-large" onClick={() => setShowCompressModal(true)} title="Nén giảm dung lượng tệp PDF">
-                    <Minimize2 size={20} color="#d97706" />
+                    <Minimize2 size={20} color="#b45309" />
                     <span className="pdf-ribbon-label">Nén tệp</span>
                   </button>
                 </div>
@@ -1603,7 +1669,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
         )}
 
         {/* Center Canvas */}
-        <div className="pdf-canvas" ref={setPdfCanvas}>
+        <div className="pdf-canvas" ref={setPdfCanvas} tabIndex={0} role="region" aria-label="Trang PDF">
           {hasRealPdf ? (
             pdfState.status === 'ready' ? (
               <PdfPageScroller
@@ -1637,6 +1703,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
 
         {/* Floating Bottom Toolbar for Zoom and Page Nav */}
         <div
+          className="pdf-floating-bar"
           style={{
             position: 'absolute',
             bottom: 20,
@@ -1656,7 +1723,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
         >
           <button
             className="icon-btn"
-            style={{ color: '#fff' }}
+           
             disabled={currentPage <= 1}
             onClick={() => goToPage(currentPage - 1)}
             title="Trang trước"
@@ -1668,7 +1735,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
           </span>
           <button
             className="icon-btn"
-            style={{ color: '#fff' }}
+           
             disabled={currentPage >= totalPages}
             onClick={() => goToPage(currentPage + 1)}
             title="Trang sau"
@@ -1678,15 +1745,15 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
 
           <div style={{ width: 1, height: 16, background: 'rgba(255,255,255,0.2)' }} />
 
-          <button className="icon-btn" style={{ color: '#fff' }} onClick={zoomOut} title="Thu nhỏ (Ctrl+-)">
+          <button className="icon-btn" onClick={zoomOut} title="Thu nhỏ (Ctrl+-)">
             <ZoomOut size={15} />
           </button>
           <span style={{ fontSize: 11 }}>{zoom}%</span>
-          <button className="icon-btn" style={{ color: '#fff' }} onClick={zoomIn} title="Phóng to (Ctrl+=)">
+          <button className="icon-btn" onClick={zoomIn} title="Phóng to (Ctrl+=)">
             <ZoomIn size={15} />
           </button>
 
-          <button className="icon-btn" style={{ color: '#fff' }} onClick={() => setRotation((r) => (r + 90) % 360)} title="Xoay 90°">
+          <button className="icon-btn" onClick={() => setRotation((r) => (r + 90) % 360)} title="Xoay 90°">
             <RotateCw size={15} />
           </button>
         </div>
@@ -1744,343 +1811,274 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
 
       {/* MODAL 1: Sign Modal */}
       {showSignModal && (
-        <div className="dialog-backdrop" onClick={() => setShowSignModal(false)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 540 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <FileSignature size={20} color="#dc2626" />
-                <h2>Chèn chữ ký tay vào PDF</h2>
-              </div>
-              <button className="icon-btn" onClick={() => setShowSignModal(false)}>
-                <X size={18} />
-              </button>
-            </div>
+        <PdfDialog title="Chèn chữ ký tay vào PDF" icon={<FileSignature size={20} color="#dc2626" />} onClose={() => setShowSignModal(false)}>
 
-            <div style={{ border: '1px solid #cbd5e1', borderRadius: 8, overflow: 'hidden', background: '#fafbfc', marginBottom: 12 }}>
-              <canvas
-                ref={signCanvasRef}
-                width={480}
-                height={160}
-                style={{ display: 'block', cursor: 'crosshair', width: '100%', touchAction: 'none' }}
-                onPointerDown={(e) => {
-                  const ctx = signCanvasRef.current?.getContext('2d');
-                  if (!ctx) return;
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  isDrawingRef.current = true;
-                  const point = signPoint(e);
-                  ctx.strokeStyle = '#0f172a';
-                  ctx.lineWidth = 2.5;
-                  ctx.lineCap = 'round';
-                  ctx.lineJoin = 'round';
-                  ctx.beginPath();
-                  ctx.moveTo(point.x, point.y);
-                }}
-                onPointerMove={(e) => {
-                  if (!isDrawingRef.current) return;
-                  const ctx = signCanvasRef.current?.getContext('2d');
-                  if (!ctx) return;
-                  const point = signPoint(e);
-                  ctx.lineTo(point.x, point.y);
-                  ctx.stroke();
-                  if (!signHasInk) setSignHasInk(true);
-                }}
-                onPointerUp={() => { isDrawingRef.current = false; }}
-                onPointerCancel={() => { isDrawingRef.current = false; }}
-              />
-            </div>
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 16, fontSize: 12 }}>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span>Trang</span>
-                <input className="text-field" type="number" min={1} max={totalPages} value={signPage} onChange={(e) => setSignPage(Math.min(totalPages, Math.max(1, Number(e.target.value) || 1)))} />
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span>Vị trí</span>
-                <select className="text-field" value={signAnchor} onChange={(e) => setSignAnchor(e.target.value as SignatureAnchor)}>
-                  {SIGN_ANCHORS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-                </select>
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <span>Độ rộng: {signWidth}% trang</span>
-                <input type="range" min={10} max={60} step={5} value={signWidth} onChange={(e) => setSignWidth(Number(e.target.value))} />
-              </label>
-            </div>
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button className="btn" onClick={clearSignature}>
-                Xoá nét vẽ
-              </button>
-
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button className="btn" onClick={() => setShowSignModal(false)}>
-                  Huỷ
-                </button>
-                <button
-                  className="btn"
-                  style={{ background: '#dc2626', color: '#fff', borderColor: '#b91c1c' }}
-                  disabled={!signHasInk || !hasRealPdf}
-                  onClick={handleInsertSignature}
-                >
-                  <Check size={14} />
-                  <span>Chèn chữ ký</span>
-                </button>
-              </div>
-            </div>
-            {!hasRealPdf && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 10 }}>{NO_PDF_MESSAGE}</div>}
+          <div style={{ border: '1px solid #cbd5e1', borderRadius: 8, overflow: 'hidden', background: '#fafbfc', marginBottom: 12 }}>
+            <canvas
+              ref={signCanvasRef}
+              width={480}
+              height={160}
+              style={{ display: 'block', cursor: 'crosshair', width: '100%', touchAction: 'none' }}
+              onPointerDown={(e) => {
+                const ctx = signCanvasRef.current?.getContext('2d');
+                if (!ctx) return;
+                e.currentTarget.setPointerCapture(e.pointerId);
+                isDrawingRef.current = true;
+                const point = signPoint(e);
+                ctx.strokeStyle = '#0f172a';
+                ctx.lineWidth = 2.5;
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                ctx.beginPath();
+                ctx.moveTo(point.x, point.y);
+              }}
+              onPointerMove={(e) => {
+                if (!isDrawingRef.current) return;
+                const ctx = signCanvasRef.current?.getContext('2d');
+                if (!ctx) return;
+                const point = signPoint(e);
+                ctx.lineTo(point.x, point.y);
+                ctx.stroke();
+                if (!signHasInk) setSignHasInk(true);
+              }}
+              onPointerUp={() => { isDrawingRef.current = false; }}
+              onPointerCancel={() => { isDrawingRef.current = false; }}
+            />
           </div>
-        </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(136px, 1fr))', gap: 12, marginBottom: 16, fontSize: 12 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span>Trang</span>
+              <input className="text-field" type="number" min={1} max={totalPages} value={signPage} onChange={(e) => setSignPage(Math.min(totalPages, Math.max(1, Number(e.target.value) || 1)))} />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span>Vị trí</span>
+              <select className="text-field" value={signAnchor} onChange={(e) => setSignAnchor(e.target.value as SignatureAnchor)}>
+                {SIGN_ANCHORS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+              </select>
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span>Độ rộng: {signWidth}% trang</span>
+              <input type="range" style={{ width: '100%', margin: 0, flex: 1 }} min={10} max={60} step={5} value={signWidth} onChange={(e) => setSignWidth(Number(e.target.value))} />
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <button className="btn" onClick={clearSignature}>
+              Xoá nét vẽ
+            </button>
+
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="btn" onClick={() => setShowSignModal(false)}>
+                Huỷ
+              </button>
+              <button
+                className="btn"
+                style={{ background: '#dc2626', color: '#fff', borderColor: '#b91c1c' }}
+                disabled={!signHasInk || !hasRealPdf}
+                onClick={handleInsertSignature}
+              >
+                <Check size={14} />
+                <span>Chèn chữ ký</span>
+              </button>
+            </div>
+          </div>
+          {!hasRealPdf && <div style={{ fontSize: 12, color: '#b91c1c', marginTop: 10 }}>{NO_PDF_MESSAGE}</div>}
+        </PdfDialog>
       )}
 
       {/* MODAL 2: Split Modal */}
       {showSplitModal && (
-        <div className="dialog-backdrop" onClick={() => setShowSplitModal(false)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h2>Tách trang PDF (PDF Split)</h2>
-              <button className="icon-btn" onClick={() => setShowSplitModal(false)}>
-                <X size={18} />
-              </button>
-            </div>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
-              Nhập các dải trang, mỗi dải thành một tệp PDF riêng (tệp có {totalPages} trang). Nhiều tệp sẽ được gom vào một tệp .zip.
-            </p>
-            <input
-              className="text-field"
-              value={splitInput}
-              placeholder={totalPages > 1 ? `Ví dụ: 1-${Math.ceil(totalPages / 2)}, ${Math.ceil(totalPages / 2) + 1}-${totalPages}` : 'Ví dụ: 1'}
-              onChange={(e) => setSplitInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') handleSplit(); }}
-              style={{ marginBottom: 16 }}
-            />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button className="btn" onClick={() => setShowSplitModal(false)}>
-                Huỷ
-              </button>
-              <button className="btn" style={{ background: '#dc2626', color: '#fff' }} disabled={!hasRealPdf || !splitInput.trim()} onClick={handleSplit}>
-                Tách và tải xuống
-              </button>
-            </div>
+        <PdfDialog title="Tách trang PDF (PDF Split)" onClose={() => setShowSplitModal(false)}>
+          <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
+            Nhập các dải trang, mỗi dải thành một tệp PDF riêng (tệp có {totalPages} trang). Nhiều tệp sẽ được gom vào một tệp .zip.
+          </p>
+          <input
+            className="text-field"
+            value={splitInput}
+            placeholder={totalPages > 1 ? `Ví dụ: 1-${Math.ceil(totalPages / 2)}, ${Math.ceil(totalPages / 2) + 1}-${totalPages}` : 'Ví dụ: 1'}
+            onChange={(e) => setSplitInput(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') handleSplit(); }}
+            style={{ marginBottom: 16 }}
+          />
+          <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+            <button className="btn" onClick={() => setShowSplitModal(false)}>
+              Huỷ
+            </button>
+            <button className="btn" style={{ background: '#dc2626', color: '#fff' }} disabled={!hasRealPdf || !splitInput.trim()} onClick={handleSplit}>
+              Tách và tải xuống
+            </button>
           </div>
-        </div>
+        </PdfDialog>
       )}
 
       {/* MODAL 3: Merge Modal */}
       {showMergeModal && (
-        <div className="dialog-backdrop" onClick={() => setShowMergeModal(false)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 500 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h2>Ghép nối tệp PDF (PDF Merge)</h2>
-              <button className="icon-btn" onClick={() => setShowMergeModal(false)}>
-                <X size={18} />
-              </button>
-            </div>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 10 }}>
-              {hasRealPdf ? 'Các trang của tệp được chọn sẽ được nối vào sau tài liệu hiện tại, theo thứ tự bên dưới.' : 'Các tệp được chọn sẽ được ghép thành tài liệu này, theo thứ tự bên dưới.'}
-            </p>
-            <label
-              style={{
-                display: 'block',
-                border: '2px dashed #cbd5e1',
-                borderRadius: 8,
-                padding: '22px 16px',
-                textAlign: 'center',
-                background: '#fafbfc',
-                marginBottom: 12,
-                cursor: 'pointer',
-              }}
-            >
-              <Layers size={32} color="#64748b" style={{ margin: '0 auto 8px', display: 'block' }} />
-              <div style={{ fontSize: 13, fontWeight: 600 }}>Bấm để chọn các tệp PDF cần ghép</div>
-              <input type="file" accept=".pdf,application/pdf" multiple hidden onChange={handlePickMergeFiles} />
-            </label>
-            {mergeFiles.length > 0 && (
-              <ol style={{ fontSize: 12.5, margin: '0 0 14px', paddingLeft: 0, listStyle: 'none', maxHeight: 160, overflowY: 'auto' }}>
-                {mergeFiles.map((file, index) => (
-                  <li key={`${file.name}-${index}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{index + 1}. {file.name} · {formatBytes(file.size)}</span>
-                    <button className="icon-btn" title="Bỏ tệp này" onClick={() => setMergeFiles((prev) => prev.filter((_, i) => i !== index))}>
-                      <X size={13} />
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            )}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button className="btn" onClick={() => { setMergeFiles([]); setShowMergeModal(false); }}>
-                Huỷ
-              </button>
-              <button className="btn" style={{ background: '#dc2626', color: '#fff' }} disabled={mergeFiles.length === 0} onClick={handleMerge}>
-                Ghép tệp
-              </button>
-            </div>
+        <PdfDialog title="Ghép nối tệp PDF (PDF Merge)" onClose={() => setShowMergeModal(false)}>
+          <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 10 }}>
+            {hasRealPdf ? 'Các trang của tệp được chọn sẽ được nối vào sau tài liệu hiện tại, theo thứ tự bên dưới.' : 'Các tệp được chọn sẽ được ghép thành tài liệu này, theo thứ tự bên dưới.'}
+          </p>
+          <label
+            style={{
+              display: 'block',
+              border: '2px dashed #cbd5e1',
+              borderRadius: 8,
+              padding: '22px 16px',
+              textAlign: 'center',
+              background: '#fafbfc',
+              marginBottom: 12,
+              cursor: 'pointer',
+            }}
+          >
+            <Layers size={32} color="#64748b" style={{ margin: '0 auto 8px', display: 'block' }} />
+            <div style={{ fontSize: 13, fontWeight: 600 }}>Bấm để chọn các tệp PDF cần ghép</div>
+            <input type="file" accept=".pdf,application/pdf" multiple hidden onChange={handlePickMergeFiles} />
+          </label>
+          {mergeFiles.length > 0 && (
+            <ol style={{ fontSize: 12.5, margin: '0 0 14px', paddingLeft: 0, listStyle: 'none', maxHeight: 160, overflowY: 'auto' }}>
+              {mergeFiles.map((file, index) => (
+                <li key={`${file.name}-${index}`} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{index + 1}. {file.name} · {formatBytes(file.size)}</span>
+                  <button className="icon-btn" title="Bỏ tệp này" onClick={() => setMergeFiles((prev) => prev.filter((_, i) => i !== index))}>
+                    <X size={13} />
+                  </button>
+                </li>
+              ))}
+            </ol>
+          )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+            <button className="btn" onClick={() => { setMergeFiles([]); setShowMergeModal(false); }}>
+              Huỷ
+            </button>
+            <button className="btn" style={{ background: '#dc2626', color: '#fff' }} disabled={mergeFiles.length === 0} onClick={handleMerge}>
+              Ghép tệp
+            </button>
           </div>
-        </div>
+        </PdfDialog>
       )}
 
       {/* MODAL 4: Compress Modal */}
       {showCompressModal && (
-        <div className="dialog-backdrop" onClick={() => setShowCompressModal(false)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h2>Nén dung lượng PDF (Compressor)</h2>
-              <button className="icon-btn" onClick={() => setShowCompressModal(false)}>
-                <X size={18} />
-              </button>
-            </div>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 18 }}>
-              Lưu lại cấu trúc tệp ở dạng gọn hơn (object stream). Ảnh bên trong không bị nén lại nên chất lượng giữ nguyên; mức giảm tuỳ từng tệp và có thể bằng 0.
-              {currentPdfSize !== null ? ` Kích thước hiện tại: ${formatBytes(currentPdfSize)}.` : ''}
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button className="btn" onClick={() => setShowCompressModal(false)}>
-                Huỷ
-              </button>
-              <button className="btn" style={{ background: '#dc2626', color: '#fff' }} disabled={!hasRealPdf} onClick={handleCompress}>
-                Tiến hành nén
-              </button>
-            </div>
+        <PdfDialog title="Nén dung lượng PDF (Compressor)" onClose={() => setShowCompressModal(false)}>
+          <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 18 }}>
+            Lưu lại cấu trúc tệp ở dạng gọn hơn (object stream). Ảnh bên trong không bị nén lại nên chất lượng giữ nguyên; mức giảm tuỳ từng tệp và có thể bằng 0.
+            {currentPdfSize !== null ? ` Kích thước hiện tại: ${formatBytes(currentPdfSize)}.` : ''}
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+            <button className="btn" onClick={() => setShowCompressModal(false)}>
+              Huỷ
+            </button>
+            <button className="btn" style={{ background: '#dc2626', color: '#fff' }} disabled={!hasRealPdf} onClick={handleCompress}>
+              Tiến hành nén
+            </button>
           </div>
-        </div>
+        </PdfDialog>
       )}
 
       {/* MODAL 5: Convert Modal */}
       {showConvertModal && (
-        <div className="dialog-backdrop" onClick={() => setShowConvertModal(null)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 500 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h2>{showConvertModal === 'text' ? 'Xuất chữ trong PDF ra tệp .txt' : 'Xuất trang PDF thành ảnh'}</h2>
-              <button className="icon-btn" onClick={() => setShowConvertModal(null)}>
-                <X size={18} />
-              </button>
+        <PdfDialog title={showConvertModal === 'text' ? 'Xuất chữ trong PDF ra tệp .txt' : 'Xuất trang PDF thành ảnh'} onClose={() => setShowConvertModal(null)}>
+          <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 14 }}>
+            {showConvertModal === 'text'
+              ? `Trích xuất chữ của cả ${totalPages} trang trong tệp ${title}. Trang scan được nhận dạng bằng OCR. Bố cục, bảng và hình không được giữ.`
+              : `Mỗi trang trong ${totalPages} trang thành một ảnh. Nhiều trang sẽ được gom vào một tệp .zip.`}
+          </p>
+          {showConvertModal === 'image' && (
+            <div style={{ display: 'flex', gap: 12, marginBottom: 16, fontSize: 12 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
+                <span>Định dạng</span>
+                <select className="text-field" value={rasterFormat} onChange={(e) => setRasterFormat(e.target.value as 'png' | 'jpeg')}>
+                  <option value="png">PNG (nét, tệp lớn)</option>
+                  <option value="jpeg">JPG (nhẹ hơn)</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
+                <span>Độ phân giải</span>
+                <select className="text-field" value={rasterDpi} onChange={(e) => setRasterDpi(Number(e.target.value))}>
+                  {RASTER_DPI_OPTIONS.map((dpi) => <option key={dpi} value={dpi}>{dpi} dpi</option>)}
+                </select>
+              </label>
             </div>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 14 }}>
-              {showConvertModal === 'text'
-                ? `Trích xuất chữ của cả ${totalPages} trang trong tệp ${title}. Trang scan được nhận dạng bằng OCR. Bố cục, bảng và hình không được giữ.`
-                : `Mỗi trang trong ${totalPages} trang thành một ảnh. Nhiều trang sẽ được gom vào một tệp .zip.`}
-            </p>
-            {showConvertModal === 'image' && (
-              <div style={{ display: 'flex', gap: 12, marginBottom: 16, fontSize: 12 }}>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
-                  <span>Định dạng</span>
-                  <select className="text-field" value={rasterFormat} onChange={(e) => setRasterFormat(e.target.value as 'png' | 'jpeg')}>
-                    <option value="png">PNG (nét, tệp lớn)</option>
-                    <option value="jpeg">JPG (nhẹ hơn)</option>
-                  </select>
-                </label>
-                <label style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1 }}>
-                  <span>Độ phân giải</span>
-                  <select className="text-field" value={rasterDpi} onChange={(e) => setRasterDpi(Number(e.target.value))}>
-                    {RASTER_DPI_OPTIONS.map((dpi) => <option key={dpi} value={dpi}>{dpi} dpi</option>)}
-                  </select>
-                </label>
-              </div>
-            )}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button className="btn" onClick={() => setShowConvertModal(null)}>
-                Huỷ
-              </button>
-              <button className="btn" style={{ background: '#dc2626', color: '#fff' }} disabled={!hasRealPdf} onClick={() => handleConvert(showConvertModal)}>
-                Xuất và tải xuống
-              </button>
-            </div>
+          )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+            <button className="btn" onClick={() => setShowConvertModal(null)}>
+              Huỷ
+            </button>
+            <button className="btn" style={{ background: '#dc2626', color: '#fff' }} disabled={!hasRealPdf} onClick={() => handleConvert(showConvertModal)}>
+              Xuất và tải xuống
+            </button>
           </div>
-        </div>
+        </PdfDialog>
       )}
 
       {showOcrModal && (
-        <div className="dialog-backdrop" onClick={closeOcr}>
-          <div className="dialog wide" role="dialog" aria-modal="true" aria-labelledby="pdf-ocr-title" onClick={(event) => event.stopPropagation()} style={{ maxWidth: 640 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <h2 id="pdf-ocr-title">OCR thành PDF chỉnh sửa được</h2>
-              <button className="icon-btn" onClick={closeOcr} aria-label="Đóng"><X size={18} /></button>
-            </div>
-            <p style={{ fontSize: 13, lineHeight: 1.6, marginBottom: 16 }}>Nhận dạng chữ và chuyển thành các vùng chữ PDF có thể sửa trực tiếp trên trang. Giữ nền trang, vị trí chữ, bảng biểu và hình ảnh; phông chữ tái tạo có thể khác bản scan.</p>
-            {!ocrResult.completed && <label className="field">
-              <span>Phạm vi nhận dạng</span>
-              <select className="text-field" value={ocrScope} disabled={ocrResult.busy} onChange={(event) => setOcrScope(event.target.value as 'all' | 'current')}>
-                <option value="all">Toàn bộ tài liệu</option>
-                <option value="current">Trang đang xem</option>
-              </select>
-            </label>}
-            {(ocrResult.progress || ocrResult.error) && <p role={ocrResult.error ? 'alert' : 'status'} aria-live="polite" style={{ fontSize: 13, margin: '16px 0' }}>{ocrResult.error || ocrResult.progress}</p>}
-            {ocrResult.completed && <p style={{ fontSize: 13, margin: '16px 0' }}>Đóng bảng này, bấm vùng chữ trên trang, nhập nội dung mới rồi nhấn Enter để lưu. Tải xuống PDF để giữ các thay đổi trong tệp.</p>}
-            {!!ocrResult.warnings.length && <details style={{ fontSize: 12, color: 'var(--muted)', margin: '16px 0' }}><summary>Lưu ý kết quả nhận dạng</summary><p style={{ whiteSpace: 'pre-wrap' }}>{ocrResult.warnings.join('\n')}</p></details>}
-            <div className="dialog-actions">
-              <button className="btn" onClick={closeOcr}>{ocrResult.busy ? 'Dừng nhận dạng' : 'Đóng'}</button>
-              {ocrResult.completed
-                ? <button className="btn btn-primary" onClick={closeOcr}>Sửa chữ trên trang</button>
-                : <button className="btn btn-primary" disabled={ocrResult.busy || pdfState.status !== 'ready'} onClick={() => void handleEditableOcr()}>Chuyển thành PDF sửa được chữ</button>}
-            </div>
+        <PdfDialog title="OCR thành PDF chỉnh sửa được" width={640} onClose={closeOcr}>
+          <p style={{ fontSize: 13, lineHeight: 1.6, marginBottom: 16 }}>Nhận dạng chữ và chuyển thành các vùng chữ PDF có thể sửa trực tiếp trên trang. Giữ nền trang, vị trí chữ, bảng biểu và hình ảnh; phông chữ tái tạo có thể khác bản scan.</p>
+          {!ocrResult.completed && <label className="field">
+            <span>Phạm vi nhận dạng</span>
+            <select className="text-field" value={ocrScope} disabled={ocrResult.busy} onChange={(event) => setOcrScope(event.target.value as 'all' | 'current')}>
+              <option value="all">Toàn bộ tài liệu</option>
+              <option value="current">Trang đang xem</option>
+            </select>
+          </label>}
+          {(ocrResult.progress || ocrResult.error) && <p role={ocrResult.error ? 'alert' : 'status'} aria-live="polite" style={{ fontSize: 13, margin: '16px 0' }}>{ocrResult.error || ocrResult.progress}</p>}
+          {ocrResult.completed && <p style={{ fontSize: 13, margin: '16px 0' }}>Đóng bảng này, bấm vùng chữ trên trang, nhập nội dung mới rồi nhấn Enter để lưu. Tải xuống PDF để giữ các thay đổi trong tệp.</p>}
+          {!!ocrResult.warnings.length && <details style={{ fontSize: 12, color: 'var(--muted)', margin: '16px 0' }}><summary>Lưu ý kết quả nhận dạng</summary><p style={{ whiteSpace: 'pre-wrap' }}>{ocrResult.warnings.join('\n')}</p></details>}
+          <div className="dialog-actions">
+            <button className="btn" onClick={closeOcr}>{ocrResult.busy ? 'Dừng nhận dạng' : 'Đóng'}</button>
+            {ocrResult.completed
+              ? <button className="btn btn-primary" onClick={closeOcr}>Sửa chữ trên trang</button>
+              : <button className="btn btn-primary" disabled={ocrResult.busy || pdfState.status !== 'ready'} onClick={() => void handleEditableOcr()}>Chuyển thành PDF sửa được chữ</button>}
           </div>
-        </div>
+        </PdfDialog>
       )}
 
       {/* MODAL 7: Crop Modal */}
       {showCropModal && (
-        <div className="dialog-backdrop" onClick={() => setShowCropModal(false)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h2>Cắt xén lề trang (Crop Pages)</h2>
-              <button className="icon-btn" onClick={() => setShowCropModal(false)}>
-                <X size={18} />
-              </button>
-            </div>
-            <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
-              Nhập lề cần cắt bỏ (mm), tính theo hướng trang đang hiển thị. Phần bị cắt được ẩn khỏi trang khi xem và in.
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12, fontSize: 12 }}>
-              {([['top', 'trên'], ['bottom', 'dưới'], ['left', 'trái'], ['right', 'phải']] as const).map(([side, label]) => (
-                <label key={side} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                  <span>Lề {label} (mm)</span>
-                  <input
-                    className="text-field"
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={cropMm[side]}
-                    onChange={(e) => setCropMm((prev) => ({ ...prev, [side]: Math.max(0, Number(e.target.value) || 0) }))}
-                  />
-                </label>
-              ))}
-            </div>
-            <div style={{ display: 'flex', gap: 16, fontSize: 12.5, marginBottom: 16 }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <input type="radio" name="cropScope" checked={cropScope === 'all'} onChange={() => setCropScope('all')} />
-                Mọi trang
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <input type="radio" name="cropScope" checked={cropScope === 'current'} onChange={() => setCropScope('current')} />
-                Chỉ trang {currentPage}
-              </label>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button className="btn" onClick={() => setShowCropModal(false)}>
-                Huỷ
-              </button>
-              <button className="btn" style={{ background: '#dc2626', color: '#fff' }} disabled={!hasRealPdf} onClick={handleCrop}>
-                Áp dụng cắt lề
-              </button>
-            </div>
+        <PdfDialog title="Cắt xén lề trang (Crop Pages)" width={440} onClose={() => setShowCropModal(false)}>
+          <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
+            Nhập lề cần cắt bỏ (mm), tính theo hướng trang đang hiển thị. Phần bị cắt được ẩn khỏi trang khi xem và in.
           </div>
-        </div>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12, fontSize: 12 }}>
+            {([['top', 'trên'], ['bottom', 'dưới'], ['left', 'trái'], ['right', 'phải']] as const).map(([side, label]) => (
+              <label key={side} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <span>Lề {label} (mm)</span>
+                <input
+                  className="text-field"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={cropMm[side]}
+                  onChange={(e) => setCropMm((prev) => ({ ...prev, [side]: Math.max(0, Number(e.target.value) || 0) }))}
+                />
+              </label>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 16, fontSize: 12.5, marginBottom: 16 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input type="radio" name="cropScope" checked={cropScope === 'all'} onChange={() => setCropScope('all')} />
+              Mọi trang
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <input type="radio" name="cropScope" checked={cropScope === 'current'} onChange={() => setCropScope('current')} />
+              Chỉ trang {currentPage}
+            </label>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+            <button className="btn" onClick={() => setShowCropModal(false)}>
+              Huỷ
+            </button>
+            <button className="btn" style={{ background: '#dc2626', color: '#fff' }} disabled={!hasRealPdf} onClick={handleCrop}>
+              Áp dụng cắt lề
+            </button>
+          </div>
+        </PdfDialog>
       )}
 
       {/* MODAL 8: Play Presentation Modal */}
       {showPlayModal && (
-        <div
-          className="dialog-backdrop"
-          onClick={() => setShowPlayModal(false)}
-          style={{ background: 'rgba(0,0,0,0.92)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16 }}
-        >
-          <button
-            className="icon-btn"
-            style={{ position: 'absolute', top: 16, right: 16, color: '#fff' }}
-            onClick={() => setShowPlayModal(false)}
-            title="Thoát trình chiếu"
-          >
-            <X size={20} />
-          </button>
-          <div onClick={(e) => e.stopPropagation()}>
+        <PdfPlayLayer onClose={() => setShowPlayModal(false)}>
+          <div>
             {pdfState.status === 'ready' && pdfState.sizes[currentPage - 1] ? (
               <PdfPlayPage
                 doc={pdfState.doc}
@@ -2093,7 +2091,7 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
               <div style={{ color: '#fff', fontSize: 15 }}>{pdfState.status === 'loading' ? 'Đang mở tệp PDF…' : NO_PDF_MESSAGE}</div>
             )}
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16, color: '#fff' }} onClick={(e) => e.stopPropagation()}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 16, color: '#fff' }}>
             <button className="btn" disabled={currentPage <= 1} onClick={() => goToPage(currentPage - 1)}>
               Trang trước
             </button>
@@ -2102,143 +2100,116 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
               Trang tiếp theo
             </button>
           </div>
-        </div>
+        </PdfPlayLayer>
       )}
 
       {/* MODAL 9: Share Modal */}
       {showShareModal && (
-        <div className="dialog-backdrop" onClick={() => setShowShareModal(false)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Share2 size={20} color="#dc2626" />
-                <h2>Gửi tệp PDF</h2>
-              </div>
-              <button className="icon-btn" onClick={() => setShowShareModal(false)}>
-                <X size={18} />
+        <PdfDialog title="Gửi tệp PDF" icon={<Share2 size={20} color="#dc2626" />} onClose={() => setShowShareModal(false)}>
+          <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16 }}>
+            {!hasRealPdf
+              ? NO_PDF_MESSAGE
+              : canShareFile
+                ? 'Đưa tệp lên nhóm để thành viên mở bản sao, gửi thẳng qua bảng chia sẻ của hệ thống, hoặc tải tệp xuống rồi đính kèm.'
+                : 'Đưa tệp lên nhóm để thành viên mở bản sao, hoặc tải tệp xuống rồi đính kèm khi gửi qua Zalo, email, Drive.'}
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+            <button className="btn" onClick={() => setShowShareModal(false)}>
+              Đóng
+            </button>
+            {isShareableFileId(meta.id) && (
+              <button className="btn" disabled={!hasRealPdf} onClick={() => { setShowShareModal(false); void persistPdf(false).then(() => requestTeamShare({ fileId: meta.id, kind: 'pdf' })); }}>
+                <TeamUsers size={13} />
+                <span>Chia sẻ với nhóm</span>
               </button>
-            </div>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 16 }}>
-              {!hasRealPdf
-                ? NO_PDF_MESSAGE
-                : canShareFile
-                  ? 'Đưa tệp lên nhóm để thành viên mở bản sao, gửi thẳng qua bảng chia sẻ của hệ thống, hoặc tải tệp xuống rồi đính kèm.'
-                  : 'Đưa tệp lên nhóm để thành viên mở bản sao, hoặc tải tệp xuống rồi đính kèm khi gửi qua Zalo, email, Drive.'}
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button className="btn" onClick={() => setShowShareModal(false)}>
-                Đóng
+            )}
+            <button className="btn" disabled={!hasRealPdf} onClick={() => { handleExportPdf(); setShowShareModal(false); }}>
+              <Download size={13} />
+              <span>Tải tệp xuống</span>
+            </button>
+            {canShareFile && (
+              <button className="btn" style={{ background: '#dc2626', color: '#fff' }} onClick={() => void handleSystemShare()}>
+                <Share size={13} />
+                <span>Gửi tệp…</span>
               </button>
-              {isShareableFileId(meta.id) && (
-                <button className="btn" disabled={!hasRealPdf} onClick={() => { setShowShareModal(false); void persistPdf(false).then(() => requestTeamShare({ fileId: meta.id, kind: 'pdf' })); }}>
-                  <TeamUsers size={13} />
-                  <span>Chia sẻ với nhóm</span>
-                </button>
-              )}
-              <button className="btn" disabled={!hasRealPdf} onClick={() => { handleExportPdf(); setShowShareModal(false); }}>
-                <Download size={13} />
-                <span>Tải tệp xuống</span>
-              </button>
-              {canShareFile && (
-                <button className="btn" style={{ background: '#dc2626', color: '#fff' }} onClick={() => void handleSystemShare()}>
-                  <Share size={13} />
-                  <span>Gửi tệp…</span>
-                </button>
-              )}
-            </div>
+            )}
           </div>
-        </div>
+        </PdfDialog>
       )}
 
       {/* MODAL 10: Version History Modal */}
       {showHistoryModal && (
-        <div className="dialog-backdrop" onClick={() => setShowHistoryModal(false)}>
-          <div className="dialog wide" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 600 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <h2>Lịch sử phiên bản PDF</h2>
-              <button className="icon-btn" onClick={() => setShowHistoryModal(false)}>
-                <X size={18} />
-              </button>
-            </div>
-            <div style={{ marginBottom: 14 }}>
-              <button className="btn" style={{ background: '#dc2626', color: '#fff' }} onClick={handleCreateSnapshot}>
-                Lưu bản chụp hiện tại
-              </button>
-            </div>
-            <div style={{ maxHeight: '45vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {versions.length === 0 ? (
-                <div style={{ textAlign: 'center', color: 'var(--muted)', padding: '20px 0', fontSize: 12 }}>
-                  Chưa có phiên bản lưu nào.
-                </div>
-              ) : (
-                versions.map((v) => (
-                  <div key={v.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', border: '1px solid var(--line)', borderRadius: 6 }}>
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 12.5 }}>{v.label}</div>
-                      <div style={{ fontSize: 11, color: 'var(--muted)' }}>
-                        {new Date(v.timestamp).toLocaleString('vi-VN')}
-                      </div>
-                    </div>
-                    <button className="icon-btn" onClick={() => handleDeleteVersion(v.id)} title="Xoá">
-                      <Trash2 size={13} />
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
-              <button className="btn" onClick={() => setShowHistoryModal(false)}>
-                Đóng
-              </button>
-            </div>
+        <PdfDialog title="Lịch sử phiên bản PDF" width={600} onClose={() => setShowHistoryModal(false)}>
+          <div style={{ marginBottom: 14 }}>
+            <button className="btn" style={{ background: '#dc2626', color: '#fff' }} onClick={handleCreateSnapshot}>
+              Lưu bản chụp hiện tại
+            </button>
           </div>
-        </div>
+          <div style={{ maxHeight: '45vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {versions.length === 0 ? (
+              <div style={{ textAlign: 'center', color: 'var(--muted)', padding: '20px 0', fontSize: 12 }}>
+                Chưa có phiên bản lưu nào.
+              </div>
+            ) : (
+              versions.map((v) => (
+                <div key={v.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 12px', border: '1px solid var(--line)', borderRadius: 6 }}>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 12.5 }}>{v.label}</div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+                      {new Date(v.timestamp).toLocaleString('vi-VN')}
+                    </div>
+                  </div>
+                  <button className="icon-btn" onClick={() => handleDeleteVersion(v.id)} title="Xoá">
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+            <button className="btn" onClick={() => setShowHistoryModal(false)}>
+              Đóng
+            </button>
+          </div>
+        </PdfDialog>
       )}
       {pageOp && (
-        <div className="dialog-backdrop" onClick={() => setPageOp(null)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h2>{pageOp === 'rotate' ? 'Xoay trang PDF' : 'Xoá trang PDF'}</h2>
-              <button className="icon-btn" onClick={() => setPageOp(null)}>
-                <X size={18} />
-              </button>
-            </div>
-            <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
-              {`Nhập trang hoặc dải trang (tệp có ${totalPages} trang), ví dụ: 1, 3-5.`}
-            </p>
-            <input
-              className="text-field"
-              value={pageOpRange}
-              onChange={(e) => setPageOpRange(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter') void handlePageOp(); }}
-              style={{ marginBottom: 10 }}
-            />
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
-              <button className="btn" onClick={() => setPageOpRange(String(currentPage))}>Trang đang xem</button>
-              <button className="btn" onClick={() => setPageOpRange(totalPages > 1 ? `1-${totalPages}` : '1')}>Tất cả trang</button>
-            </div>
-            {pageOp === 'rotate' && (
-              <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
-                {[{ value: 270, label: 'Trái 90°' }, { value: 90, label: 'Phải 90°' }, { value: 180, label: '180°' }].map((option) => (
-                  <button
-                    key={option.value}
-                    className="btn"
-                    style={pageOpAngle === option.value ? { background: '#dc2626', color: '#fff', borderColor: '#b91c1c' } : undefined}
-                    onClick={() => setPageOpAngle(option.value)}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            )}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button className="btn" onClick={() => setPageOp(null)}>Huỷ</button>
-              <button className="btn" style={{ background: '#dc2626', color: '#fff' }} disabled={!pageOpRange.trim()} onClick={() => void handlePageOp()}>
-                {pageOp === 'rotate' ? 'Xoay trang' : 'Xoá trang'}
-              </button>
-            </div>
+        <PdfDialog title={pageOp === 'rotate' ? 'Xoay trang PDF' : 'Xoá trang PDF'} onClose={() => setPageOp(null)}>
+          <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 12 }}>
+            {`Nhập trang hoặc dải trang (tệp có ${totalPages} trang), ví dụ: 1, 3-5.`}
+          </p>
+          <input
+            className="text-field"
+            value={pageOpRange}
+            onChange={(e) => setPageOpRange(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') void handlePageOp(); }}
+            style={{ marginBottom: 10 }}
+          />
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
+            <button className="btn" onClick={() => setPageOpRange(String(currentPage))}>Trang đang xem</button>
+            <button className="btn" onClick={() => setPageOpRange(totalPages > 1 ? `1-${totalPages}` : '1')}>Tất cả trang</button>
           </div>
-        </div>
+          {pageOp === 'rotate' && (
+            <div style={{ display: 'flex', gap: 6, marginBottom: 14 }}>
+              {[{ value: 270, label: 'Trái 90°' }, { value: 90, label: 'Phải 90°' }, { value: 180, label: '180°' }].map((option) => (
+                <button
+                  key={option.value}
+                  className="btn"
+                  style={pageOpAngle === option.value ? { background: '#dc2626', color: '#fff', borderColor: '#b91c1c' } : undefined}
+                  onClick={() => setPageOpAngle(option.value)}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+            <button className="btn" onClick={() => setPageOp(null)}>Huỷ</button>
+            <button className="btn" style={{ background: '#dc2626', color: '#fff' }} disabled={!pageOpRange.trim()} onClick={() => void handlePageOp()}>
+              {pageOp === 'rotate' ? 'Xoay trang' : 'Xoá trang'}
+            </button>
+          </div>
+        </PdfDialog>
       )}
 
       {showWatermarkModal && (
@@ -2255,113 +2226,89 @@ export default function PdfEditor({ meta, content, onSave, onBack }: PdfEditorPr
       )}
 
       {showPageNumberModal && (
-        <div className="dialog-backdrop" onClick={() => setShowPageNumberModal(false)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 440 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h2>Đánh số trang</h2>
-              <button className="icon-btn" onClick={() => setShowPageNumberModal(false)}>
-                <X size={18} />
-              </button>
-            </div>
-            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>Vị trí</label>
-            <select className="text-field" value={pageNumberPosition} onChange={(e) => setPageNumberPosition(e.target.value as PageNumberPosition)} style={{ marginBottom: 12 }}>
-              {PAGE_NUMBER_POSITIONS.map((option) => (
-                <option key={option.value} value={option.value}>{option.label}</option>
-              ))}
-            </select>
-            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>Kiểu số</label>
-            <select className="text-field" value={pageNumberFormat} onChange={(e) => setPageNumberFormat(e.target.value as PageNumberFormat)} style={{ marginBottom: 16 }}>
-              <option value="of-total">1 / {totalPages}</option>
-              <option value="number">1</option>
-            </select>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button className="btn" onClick={() => setShowPageNumberModal(false)}>Huỷ</button>
-              <button className="btn" style={{ background: '#dc2626', color: '#fff' }} onClick={handleAddPageNumbers}>{`Đánh số ${totalPages} trang`}</button>
-            </div>
+        <PdfDialog title="Đánh số trang" width={440} onClose={() => setShowPageNumberModal(false)}>
+          <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>Vị trí</label>
+          <select className="text-field" value={pageNumberPosition} onChange={(e) => setPageNumberPosition(e.target.value as PageNumberPosition)} style={{ marginBottom: 12 }}>
+            {PAGE_NUMBER_POSITIONS.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </select>
+          <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 6 }}>Kiểu số</label>
+          <select className="text-field" value={pageNumberFormat} onChange={(e) => setPageNumberFormat(e.target.value as PageNumberFormat)} style={{ marginBottom: 16 }}>
+            <option value="of-total">1 / {totalPages}</option>
+            <option value="number">1</option>
+          </select>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+            <button className="btn" onClick={() => setShowPageNumberModal(false)}>Huỷ</button>
+            <button className="btn" style={{ background: '#dc2626', color: '#fff' }} onClick={handleAddPageNumbers}>{`Đánh số ${totalPages} trang`}</button>
           </div>
-        </div>
+        </PdfDialog>
       )}
 
       {properties && (
-        <div className="dialog-backdrop" onClick={() => setProperties(null)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h2>Thuộc tính tài liệu</h2>
-              <button className="icon-btn" onClick={() => setProperties(null)}>
-                <X size={18} />
-              </button>
-            </div>
-            <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 14, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px' }}>
-              <span>Số trang</span><strong>{totalPages}</strong>
-              {currentPdfSize !== null && (<><span>Dung lượng</span><strong>{formatBytes(currentPdfSize)}</strong></>)}
-              {pdfState.status === 'ready' && pdfState.sizes[currentPage - 1] && (
-                <>
-                  <span>{`Khổ trang ${currentPage}`}</span>
-                  <strong>{Math.round((pdfState.sizes[currentPage - 1].width * 25.4) / 72)} × {Math.round((pdfState.sizes[currentPage - 1].height * 25.4) / 72)} mm</strong>
-                </>
-              )}
-            </div>
-            {([
-              { key: 'title', label: 'Tiêu đề' },
-              { key: 'author', label: 'Tác giả' },
-              { key: 'subject', label: 'Chủ đề' },
-              { key: 'keywords', label: 'Từ khoá (cách nhau bằng dấu phẩy)' },
-            ] as const).map((field) => (
-              <div key={field.key} style={{ marginBottom: 10 }}>
-                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>{field.label}</label>
-                <input
-                  className="text-field"
-                  value={properties[field.key]}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    setProperties((prev) => (prev ? { ...prev, [field.key]: value } : prev));
-                  }}
-                />
-              </div>
-            ))}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
-              <button className="btn" onClick={() => setProperties(null)}>Huỷ</button>
-              <button className="btn" style={{ background: '#dc2626', color: '#fff' }} onClick={handleSaveProperties}>Lưu thuộc tính</button>
-            </div>
+        <PdfDialog title="Thuộc tính tài liệu" onClose={() => setProperties(null)}>
+          <div style={{ fontSize: 12.5, color: 'var(--muted)', marginBottom: 14, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 12px' }}>
+            <span>Số trang</span><strong>{totalPages}</strong>
+            {currentPdfSize !== null && (<><span>Dung lượng</span><strong>{formatBytes(currentPdfSize)}</strong></>)}
+            {pdfState.status === 'ready' && pdfState.sizes[currentPage - 1] && (
+              <>
+                <span>{`Khổ trang ${currentPage}`}</span>
+                <strong>{Math.round((pdfState.sizes[currentPage - 1].width * 25.4) / 72)} × {Math.round((pdfState.sizes[currentPage - 1].height * 25.4) / 72)} mm</strong>
+              </>
+            )}
           </div>
-        </div>
+          {([
+            { key: 'title', label: 'Tiêu đề' },
+            { key: 'author', label: 'Tác giả' },
+            { key: 'subject', label: 'Chủ đề' },
+            { key: 'keywords', label: 'Từ khoá (cách nhau bằng dấu phẩy)' },
+          ] as const).map((field) => (
+            <div key={field.key} style={{ marginBottom: 10 }}>
+              <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, marginBottom: 4 }}>{field.label}</label>
+              <input
+                className="text-field"
+                value={properties[field.key]}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setProperties((prev) => (prev ? { ...prev, [field.key]: value } : prev));
+                }}
+              />
+            </div>
+          ))}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+            <button className="btn" onClick={() => setProperties(null)}>Huỷ</button>
+            <button className="btn" style={{ background: '#dc2626', color: '#fff' }} onClick={handleSaveProperties}>Lưu thuộc tính</button>
+          </div>
+        </PdfDialog>
       )}
 
       {helpModal && (
-        <div className="dialog-backdrop" onClick={() => setHelpModal(null)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 520 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-              <h2>{helpModal === 'shortcuts' ? 'Phím tắt trình soạn PDF' : 'Hướng dẫn các tab'}</h2>
-              <button className="icon-btn" onClick={() => setHelpModal(null)}>
-                <X size={18} />
-              </button>
-            </div>
-            {helpModal === 'shortcuts' ? (
-              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-                <tbody>
-                  {PDF_SHORTCUTS.map((item) => (
-                    <tr key={item.keys} style={{ borderBottom: '1px solid var(--line)' }}>
-                      <td style={{ padding: '7px 0', width: 130 }}><kbd>{item.keys}</kbd></td>
-                      <td style={{ padding: '7px 0' }}>{item.action}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {PDF_TAB_GUIDE.map((item) => (
-                  <div key={item.tab} style={{ fontSize: 13 }}>
-                    <strong>{item.tab}</strong>
-                    <div style={{ color: 'var(--muted)', marginTop: 2 }}>{item.text}</div>
-                  </div>
+        <PdfDialog title={helpModal === 'shortcuts' ? 'Phím tắt trình soạn PDF' : 'Hướng dẫn các tab'} onClose={() => setHelpModal(null)}>
+          {helpModal === 'shortcuts' ? (
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+              <tbody>
+                {PDF_SHORTCUTS.map((item) => (
+                  <tr key={item.keys} style={{ borderBottom: '1px solid var(--line)' }}>
+                    <td style={{ padding: '7px 0', width: 130 }}><kbd>{item.keys}</kbd></td>
+                    <td style={{ padding: '7px 0' }}>{item.action}</td>
+                  </tr>
                 ))}
-              </div>
-            )}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
-              <button className="btn" onClick={() => setHelpModal(null)}>Đóng</button>
+              </tbody>
+            </table>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {PDF_TAB_GUIDE.map((item) => (
+                <div key={item.tab} style={{ fontSize: 13 }}>
+                  <strong>{item.tab}</strong>
+                  <div style={{ color: 'var(--muted)', marginTop: 2 }}>{item.text}</div>
+                </div>
+              ))}
             </div>
+          )}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>
+            <button className="btn" onClick={() => setHelpModal(null)}>Đóng</button>
           </div>
-        </div>
+        </PdfDialog>
       )}
     </div>
   );

@@ -700,7 +700,7 @@ export function SelectionPaneModal({ items, onSelect, onOrder, onDelete, onClose
       {!items.length && <div className="parity-note">Trang tính chưa có đối tượng nổi nào.</div>}
       {items.map((item) => (
         <div key={item.id} style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '4px 0', borderBottom: '1px solid #f1f5f9' }}>
-          <button className="sheet-popover-item" style={{ flex: 1 }} onClick={() => onSelect(item.id)}><span>{item.label}</span><span style={{ color: '#94a3b8', fontSize: 11 }}>{item.kind}</span></button>
+          <button className="sheet-popover-item" style={{ flex: 1 }} onClick={() => onSelect(item.id)}><span>{item.label}</span><span style={{ color: '#64748b', fontSize: 11 }}>{item.kind}</span></button>
           <button className="icon-btn" title="Đưa lên trên cùng" onClick={() => onOrder(item.id, 'front')}><ChevronsUp size={15} /></button>
           <button className="icon-btn" title="Đưa lên một lớp" onClick={() => onOrder(item.id, 'forward')}><ArrowUp size={15} /></button>
           <button className="icon-btn" title="Đưa xuống một lớp" onClick={() => onOrder(item.id, 'backward')}><ArrowDown size={15} /></button>

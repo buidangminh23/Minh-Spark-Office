@@ -13,11 +13,13 @@ export type Expr =
   | { t: 'call'; callee: Expr; args: Arg[]; line: number }
   | { t: 'bin'; op: string; l: Expr; r: Expr; line: number }
   | { t: 'un'; op: string; e: Expr; line: number }
+  | { t: 'paren'; e: Expr; line: number }
   | { t: 'new'; typeName: string; line: number }
   | { t: 'typeof'; e: Expr; typeName: string; line: number }
   | { t: 'bracket'; text: string; line: number };
 
 export type DimItem = { name: string; bounds: Array<{ lower: Expr | null; upper: Expr }> | null; isArray: boolean; isNew: boolean; typeName: string };
+export type RedimItem = DimItem & { target: Expr | null };
 export type CaseTest = { kind: 'value'; e: Expr } | { kind: 'range'; from: Expr; to: Expr } | { kind: 'is'; op: string; e: Expr };
 
 export type Stmt = { line: number } & (
@@ -36,7 +38,7 @@ export type Stmt = { line: number } & (
   | { k: 'goto'; label: string }
   | { k: 'label'; name: string }
   | { k: 'resume'; mode: 'next' | 'here' | 'label'; label?: string }
-  | { k: 'redim'; preserve: boolean; items: DimItem[] }
+  | { k: 'redim'; preserve: boolean; items: RedimItem[] }
   | { k: 'erase'; names: string[] }
   | { k: 'print'; args: Expr[] }
   | { k: 'end' }
@@ -59,6 +61,7 @@ export interface ParsedModule {
   name: string;
   procs: Proc[];
   declarations: Stmt[];
+  types: Map<string, DimItem[]>;
   optionExplicit: boolean;
   optionBase: number;
   optionCompareText: boolean;
@@ -70,6 +73,8 @@ const SUFFIX_TYPES: Record<string, string> = { '%': 'integer', '&': 'long', '!':
 const suffixType = (token: Token): string => SUFFIX_TYPES[token.suffix ?? ''] ?? 'variant';
 const NEVER_LABELS = new Set(['do', 'stop', 'beep', 'doevents', 'randomize']);
 const BLOCK_ENDERS = new Set(['else', 'elseif', 'end', 'next', 'loop', 'wend', 'case']);
+
+const isReference = (expr: Expr) => expr.t === 'id' || expr.t === 'member' || expr.t === 'call';
 
 class Parser {
   private pos = 0;
@@ -93,6 +98,10 @@ class Parser {
   private isWord(word: string, offset = 0): boolean {
     const token = this.peek(offset);
     return token.kind === 'id' && token.text.toLowerCase() === word;
+  }
+
+  private isMemberName(offset: number): boolean {
+    return ['id', 'bracket'].includes(this.peek(offset).kind);
   }
 
   private isOp(op: string, offset = 0): boolean {
@@ -144,7 +153,7 @@ class Parser {
   }
 
   parseModule(name: string): ParsedModule {
-    const module: ParsedModule = { name, procs: [], declarations: [], optionExplicit: false, optionBase: 0, optionCompareText: false };
+    const module: ParsedModule = { name, procs: [], declarations: [], optionExplicit: false, optionBase: 0, optionCompareText: false, types: new Map() };
     this.skipNewlines();
     while (this.peek().kind !== 'eof') {
       const line = this.peek().line;
@@ -167,8 +176,12 @@ class Parser {
         module.procs.push(this.parseProc());
       } else if (this.declarationWord() === 'enum') {
         module.declarations.push(this.parseEnum(line));
-      } else if (this.declarationWord() === 'type' || this.declarationWord() === 'declare') {
-        this.skipDeclaration();
+      } else if (this.declarationWord() === 'type') {
+        const type = this.parseType();
+        module.types.set(type.name, type.fields);
+      } else if (this.declarationWord() === 'declare') {
+        while (!this.atLineEnd()) this.next();
+        this.endLine();
       } else if (this.isWord('implements') || this.isWord('event') || this.isWord('deftype')) {
         while (!this.atLineEnd()) this.next();
         this.endLine();
@@ -187,14 +200,23 @@ class Parser {
     return this.peek(offset).kind === 'id' ? this.peek(offset).text.toLowerCase() : '';
   }
 
-  private skipDeclaration() {
-    const word = this.declarationWord();
-    if (word === 'type') {
-      while (this.peek().kind !== 'eof' && !(this.isWord('end') && this.isWord('type', 1))) this.next();
-      this.next();
-      this.next();
-    } else while (!this.atLineEnd()) this.next();
+  private parseType(): { name: string; fields: DimItem[] } {
+    while (!this.isWord('type')) this.next();
+    this.next();
+    const name = this.identifier().toLowerCase();
     this.endLine();
+    const fields: DimItem[] = [];
+    this.skipNewlines();
+    while (!(this.isWord('end') && this.isWord('type', 1))) {
+      if (this.peek().kind === 'eof') this.fail('Khối lệnh chưa được đóng');
+      fields.push(...this.parseDimItems(true));
+      this.endLine();
+      this.skipNewlines();
+    }
+    this.next();
+    this.next();
+    this.endLine();
+    return { name, fields };
   }
 
   private parseEnum(line: number): Stmt {
@@ -309,7 +331,8 @@ class Parser {
     }
     if (this.isOp('*')) {
       this.next();
-      this.next();
+      const length = this.next();
+      if (length.kind === 'num' && name.toLowerCase() === 'string') name += `*${length.value}`;
     }
     return name;
   }
@@ -366,7 +389,7 @@ class Parser {
           this.next();
           preserve = true;
         }
-        return this.finish({ k: 'redim', preserve, items: this.parseDimItems(), line });
+        return this.finish({ k: 'redim', preserve, items: this.parseRedimItems(), line });
       }
       case 'erase': {
         this.next();
@@ -482,49 +505,85 @@ class Parser {
       this.next();
       return this.finish({ k: 'assign', target, expr: this.parseExpr(), isSet: false, line });
     }
-    if (this.atLineEnd()) return this.finish({ k: 'call', expr: target, line });
+    if (this.atLineEnd()) {
+      const only = target.t === 'call' && target.args.length === 1 ? target.args[0] : null;
+      if (only?.expr && isReference(only.expr)) only.expr = { t: 'paren', e: only.expr, line };
+      return this.finish({ k: 'call', expr: target, line });
+    }
     const reopened = target.t === 'call' ? this.lastCall : null;
     if (reopened) this.pos = reopened.pos;
     const args = this.parseArgList(() => this.atLineEnd());
     return this.finish({ k: 'call', expr: { t: 'call', callee: reopened ? reopened.callee : target, args, line }, line });
   }
 
-  private parseDimItems(): DimItem[] {
+  private parseDimItems(bracketed = false): DimItem[] {
     const items: DimItem[] = [];
     do {
       if (this.isOp(',')) this.next();
       if (this.isWord('withevents')) this.next();
       const nameToken = this.peek();
-      const name = this.identifier();
-      let bounds: DimItem['bounds'] = null;
-      let isArray = false;
-      if (this.isOp('(')) {
-        this.next();
-        isArray = true;
-        if (!this.isOp(')')) {
-          bounds = [];
-          do {
-            if (this.isOp(',')) this.next();
-            const first = this.parseExpr();
-            if (this.isWord('to')) {
-              this.next();
-              bounds.push({ lower: first, upper: this.parseExpr() });
-            } else bounds.push({ lower: null, upper: first });
-          } while (this.isOp(','));
-        }
-        this.expectOp(')');
-      }
-      let isNew = false;
-      let typeName = suffixType(nameToken);
-      if (this.isWord('as')) {
-        this.next();
-        if (this.isWord('new')) {
-          this.next();
-          isNew = true;
-        }
-        typeName = this.parseTypeName().toLowerCase();
-      }
+      const name = bracketed && nameToken.kind === 'bracket' ? this.next().text : this.identifier();
+      const isArray = this.isOp('(');
+      const bounds = isArray ? this.parseBounds() : null;
+      const { isNew, typeName } = this.parseAsClause(suffixType(nameToken));
       items.push({ name, bounds, isArray, isNew, typeName });
+    } while (this.isOp(','));
+    return items;
+  }
+
+  private parseBounds(): DimItem['bounds'] {
+    this.expectOp('(');
+    let bounds: DimItem['bounds'] = null;
+    if (!this.isOp(')')) {
+      bounds = [];
+      do {
+        if (this.isOp(',')) this.next();
+        const first = this.parseExpr();
+        if (this.isWord('to')) {
+          this.next();
+          bounds.push({ lower: first, upper: this.parseExpr() });
+        } else bounds.push({ lower: null, upper: first });
+      } while (this.isOp(','));
+    }
+    this.expectOp(')');
+    return bounds;
+  }
+
+  private parseAsClause(defaultType: string): Pick<DimItem, 'isNew' | 'typeName'> {
+    if (!this.isWord('as')) return { isNew: false, typeName: defaultType };
+    this.next();
+    const isNew = this.isWord('new');
+    if (isNew) this.next();
+    return { isNew, typeName: this.parseTypeName().toLowerCase() };
+  }
+
+  private redimBoundsStart(): number {
+    let depth = 0;
+    let start = -1;
+    for (let offset = 0; ; offset += 1) {
+      const { kind } = this.peek(offset);
+      if (kind === 'nl' || kind === 'eof') return start;
+      if (this.isOp('(', offset)) {
+        if (depth === 0) start = this.pos + offset;
+        depth += 1;
+      } else if (this.isOp(')', offset)) {
+        depth -= 1;
+        if (depth === 0 && !this.isOp('.', offset + 1) && !this.isOp('(', offset + 1)) return start;
+      } else if (depth === 0 && (this.isOp(',', offset) || this.isWord('as', offset))) return start;
+    }
+  }
+
+  private parseRedimItems(): RedimItem[] {
+    const items: RedimItem[] = [];
+    do {
+      if (this.isOp(',')) this.next();
+      const nameToken = this.peek();
+      const target = this.parsePostfix(this.redimBoundsStart());
+      const isMember = target.t === 'member';
+      if (!isMember && target.t !== 'id') this.fail('ReDim cần tên một mảng');
+      const isArray = this.isOp('(');
+      const bounds = isArray ? this.parseBounds() : null;
+      items.push({ name: isMember ? target.name : nameToken.text, target: isMember ? target : null, bounds, isArray, ...this.parseAsClause(isMember ? 'variant' : suffixType(nameToken)) });
     } while (this.isOp(','));
     return items;
   }
@@ -574,13 +633,13 @@ class Parser {
         this.next();
         currentCond = this.parseExpr();
         this.expectWord('then');
-        this.endLine();
+        if (this.atLineEnd()) this.endLine();
         continue;
       }
       if (this.isWord('else')) {
         this.next();
         if (this.isWord('if')) this.fail('Viết "ElseIf" liền, không cách');
-        this.endLine();
+        if (this.atLineEnd()) this.endLine();
         elseBody = this.parseBlock(() => this.isWord('end') && this.isWord('if', 1));
       }
       break;
@@ -877,9 +936,10 @@ class Parser {
     return left;
   }
 
-  parsePostfix(): Expr {
+  parsePostfix(end = -1): Expr {
     let expr = this.parsePrimary();
     while (true) {
+      if (this.pos === end) return expr;
       if (this.isOp('(')) {
         const pos = this.pos;
         const line = this.next().line;
@@ -887,11 +947,11 @@ class Parser {
         this.expectOp(')');
         this.lastCall = { callee: expr, pos };
         expr = { t: 'call', callee: expr, args, line };
-      } else if (this.isOp('.') && !this.peek().isSpaced && this.peek(1).kind === 'id') {
+      } else if (this.isOp('.') && !this.peek().isSpaced && this.isMemberName(1)) {
         const line = this.next().line;
         const name = this.next().text.toLowerCase();
         expr = expr.t === 'id' && expr.name === 'vba' ? { t: 'id', name, line } : { t: 'member', obj: expr, name, line };
-      } else if (this.isOp('!') && (this.peek(1).kind === 'id' || this.peek(1).kind === 'bracket')) {
+      } else if (this.isOp('!') && this.isMemberName(1)) {
         const line = this.next().line;
         const token = this.next();
         expr = { t: 'bang', obj: expr, name: token.text, line };
@@ -933,9 +993,9 @@ class Parser {
           this.next();
           const inner = this.parseExpr();
           this.expectOp(')');
-          return inner;
+          return isReference(inner) ? { t: 'paren', e: inner, line: token.line } : inner;
         }
-        if (token.text === '.' && this.peek(1).kind === 'id') {
+        if (token.text === '.' && this.isMemberName(1)) {
           this.next();
           return { t: 'member', obj: null, name: this.next().text.toLowerCase(), line: token.line };
         }
@@ -958,6 +1018,8 @@ function evaluateCompilerExpr(expr: Expr, constants: Map<string, VbaValue>): Vba
       if (expr.name === 'true') return true;
       if (expr.name === 'false') return false;
       return constants.get(expr.name);
+    case 'paren':
+      return evaluateCompilerExpr(expr.e, constants);
     case 'un':
       return unaryOp(expr.op, evaluateCompilerExpr(expr.e, constants));
     case 'bin':

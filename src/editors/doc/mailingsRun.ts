@@ -6,6 +6,8 @@ import { shapesAsPictures } from '../../lib/docShapePictures';
 import { downloadBlob } from '../../lib/download';
 import { basePage, type DocContent, type FileMeta, type PageSettings } from '../../lib/storage';
 import { newId, type DocCtx } from './DocContext';
+import { flattenForExport, type FlattenOptions } from './docFlatten';
+import { resolveImages } from '../../lib/docOtherFormats';
 import { jsonText } from './docTools';
 import { requestPrintOnOpen } from './docLaunch';
 import { withoutShapeData } from './shapeClipboard';
@@ -59,6 +61,8 @@ export async function saveNewDoc(ctx: DocCtx, name: string, json: JSONContent, p
   return { meta, content };
 }
 
+const finished = (ctx: DocCtx, source: JSONContent, options: FlattenOptions = {}) => resolveImages(flattenForExport(ctx.editor, { ...options, source }));
+
 export const mergedPage = (page: PageSettings): PageSettings => {
   const next = { ...page };
   delete next.mergeType;
@@ -79,7 +83,7 @@ export async function finishMerge(ctx: DocCtx, mode: 'single' | 'files' | 'print
       for (const [index, item] of items.entries()) {
         ctx.ui.showBusy(`Đang tạo tệp ${index + 1}/${items.length}…`);
         const label = (ctx.merge?.rows[item.first]?.[firstKey] || 'ban-ghi').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 60);
-        zip.file(`${String(index + 1).padStart(3, '0')} - ${label}.docx`, await exportDocx(item.json, mergedPage(ctx.page), base));
+        zip.file(`${String(index + 1).padStart(3, '0')} - ${label}.docx`, await exportDocx(await finished(ctx, item.json, { realNotes: true }), mergedPage(ctx.page), base, ctx.comments));
       }
       downloadBlob(await zip.generateAsync({ type: 'blob' }), `${base} - tron thu.zip`);
       ctx.ui.toast(`Đã tải ${items.length} tệp .docx (nén trong .zip)${instances.length > MAX_FILES ? `, giới hạn ${MAX_FILES} bản` : ''}`);
@@ -165,12 +169,12 @@ export async function buildMails(ctx: DocCtx, settings: { to: string; cc: string
       const subject = fillTokens(settings.subject, row);
       const cc = fillTokens(settings.cc, row);
       if (settings.format === 'attachment') {
-        const data = await blobToBase64(await exportDocx(item.json, mergedPage(ctx.page), base));
+        const data = await blobToBase64(await exportDocx(await finished(ctx, item.json, { realNotes: true }), mergedPage(ctx.page), base, ctx.comments));
         out.push({ record: item.first, to, cc, subject, body: `${subject}\n\nTài liệu đính kèm: ${base}.docx`, html: false, attachments: [{ name: `${base}.docx`, data, type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }] });
       } else if (settings.format === 'html') {
-        out.push({ record: item.first, to, cc, subject, body: jsonToHtml(ctx.editor.schema, item.json), html: true, attachments: [] });
+        out.push({ record: item.first, to, cc, subject, body: jsonToHtml(ctx.editor.schema, await finished(ctx, item.json, { equationAsText: true, numberedHeadings: true })), html: true, attachments: [] });
       } else {
-        out.push({ record: item.first, to, cc, subject, body: jsonToPlain(item.json), html: false, attachments: [] });
+        out.push({ record: item.first, to, cc, subject, body: jsonToPlain(await finished(ctx, item.json, { equationAsText: true, numberedHeadings: true })), html: false, attachments: [] });
       }
     }
   } catch (error) {

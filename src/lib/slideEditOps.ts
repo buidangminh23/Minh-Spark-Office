@@ -24,8 +24,19 @@ export function replaceInSlides(slides: SlideData[], find: string, replaceWith: 
     }
     return textLinks === element.textLinks ? { ...element, text } : { ...element, text, textLinks };
   };
+  const replaceInCell = (cell: string) => {
+    const found = cell ? cell.match(pattern)?.length ?? 0 : 0;
+    count += found;
+    return found ? cell.replace(pattern, () => replaceWith) : cell;
+  };
+  const replaceInTable = (element: SlideElement): SlideElement => {
+    if (!element.tableData) return element;
+    const before = count;
+    const tableData = element.tableData.map((row) => row.map(replaceInCell));
+    return count > before ? { ...element, tableData } : element;
+  };
   const next = slides.map((slide) => {
-    const elements = slide.elements.map(replaceInElement);
+    const elements = slide.elements.map((element) => replaceInTable(replaceInElement(element)));
     return elements.some((element, index) => element !== slide.elements[index]) ? { ...slide, elements } : slide;
   });
   return count > 0 ? { slides: next, count } : { slides, count };

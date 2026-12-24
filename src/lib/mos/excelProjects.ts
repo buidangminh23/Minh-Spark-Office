@@ -1,7 +1,39 @@
 import type { SheetContent } from '../storage';
 import { emptySheet, emptyWorkbook, uid } from '../workbookBasics';
-import { cellAt, findSheet, formulaOf, isNear, numericOf, primarySheet, resolveStyle } from './excelHelpers';
+import { cellAt, findSheet, primarySheet, resolveStyle } from './excelHelpers';
+import { formulaCheck, groupedThousands, type FormulaGoal } from './formulaReview';
 import type { MosExcelProject } from './types';
+
+const SALES_MODEL: FormulaGoal[] = [
+  { at: 'F3:F8', formula: '=D3*E3' },
+];
+
+const SCORES_MODEL: FormulaGoal[] = [
+  { at: 'F3:F8', formula: '=AVERAGE(D3:E3)' },
+  { at: 'G3:G8', formula: '=IF(F3>=700,"Đạt","Chưa đạt")' },
+];
+
+const STOCK_MODEL: FormulaGoal[] = [
+  { at: 'B3:B7', formula: '=LEFT(A3,2)' },
+  { at: 'F3:F7', formula: '=D3-E3' },
+];
+
+const PAYROLL_MODEL: FormulaGoal[] = [
+  { at: 'E3:E7', formula: '=C3*D3' },
+  { at: 'G3:G7', formula: '=E3+F3' },
+];
+
+const CONTACT_MODEL: FormulaGoal[] = [
+  { at: 'E3:E6', formula: '=UPPER(D3)' },
+];
+
+const BUDGET_MODEL: FormulaGoal[] = [
+  { at: 'D3:D6', formula: '=B3-C3' },
+];
+
+const ORDERS_MODEL: FormulaGoal[] = [
+  { at: 'D3:D7', formula: '=C3*5%' },
+];
 
 function buildSalesStarter(): SheetContent {
   const wb = emptyWorkbook('DoanhThu_BanLe_Q3');
@@ -269,7 +301,7 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         titleEn: 'Merge title cells A1:F1',
         instruction: 'Gộp (Merge) vùng ô từ A1 đến F1 thành một ô tiêu đề duy nhất cho bảng báo cáo.',
         instructionEn: 'Merge the cell range A1:F1 into a single header cell.',
-        ribbonPath: 'Home (Trang đầu) → Gộp ô (Merge)',
+        ribbonPath: 'Home → Gộp ô (Merge)',
         hint: 'Bôi chọn vùng A1:F1, sau đó bấm nút Gộp ô (Merge) trên thanh công cụ Home.',
         points: 20,
         check: (content) => {
@@ -285,55 +317,35 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         domainId: 'excel-formulas',
         title: 'Tính Thành tiền cho vùng F3:F8',
         titleEn: 'Calculate line totals in F3:F8',
-        instruction: 'Tại cột Thành tiền (F3:F8), nhập công thức nhân Số lượng (D) với Đơn giá (E), ví dụ tại F3 là “=D3*E3”.',
-        instructionEn: 'In F3:F8, enter a formula multiplying Quantity (D) by Unit Price (E), starting with “=D3*E3”.',
+        instruction: 'Tại cột Thành tiền (F3:F8), nhập công thức nhân Số lượng (D) với Đơn giá (E).',
+        instructionEn: 'In F3:F8, enter a formula that multiplies Quantity (D) by Unit Price (E).',
         copyTokens: ['=D3*E3'],
         ribbonPath: 'Ô F3 → =D3*E3 rồi sao chép xuống F8',
         hint: 'Chọn ô F3, gõ =D3*E3 và nhấn Enter. Kéo góc dưới bên phải ô F3 xuống đến ô F8.',
         points: 20,
-        check: (content) => {
-          const sheet = findSheet(content.workbook, 'DoanhThu') ?? primarySheet(content.workbook);
-          const expected = [22500000, 15360000, 57600000, 25900000, 15500000, 7800000];
-          let matched = 0;
-          for (let i = 0; i < 6; i++) {
-            const r = i + 2;
-            const rowNum = r + 1;
-            const cell = cellAt(sheet, r, 5);
-            const f = formulaOf(cell);
-            const hasMul = f.includes(`D${rowNum}*E${rowNum}`) || f.includes(`E${rowNum}*D${rowNum}`) || f.includes(`PRODUCT(D${rowNum},E${rowNum})`) || f.includes(`PRODUCT(D${rowNum}:E${rowNum})`);
-            if (hasMul || (f.startsWith('=') && isNear(numericOf(cell), expected[i], 1))) matched++;
-          }
-          return matched === 6
-            ? { passed: true, detail: 'Cả 6 ô từ F3 đến F8 đều có công thức Thành tiền chính xác.' }
-            : { passed: false, detail: `Mới đúng ${matched}/6 ô công thức trong vùng F3:F8.` };
-        },
+        check: formulaCheck({
+          sheet: 'DoanhThu',
+          goals: [{ at: 'F3:F8', formula: '=D3*E3' }],
+          done: 'Cả 6 ô từ F3 đến F8 đều có công thức Thành tiền chính xác.',
+        }),
       },
       {
         id: 'e1-t4',
         domainId: 'excel-formulas',
         title: 'Dùng hàm SUM, AVERAGE và MAX',
         titleEn: 'Compute SUM, AVERAGE, and MAX',
-        instruction: 'Tại F9 nhập “=SUM(F3:F8)”, tại F11 nhập “=AVERAGE(F3:F8)” và tại F12 nhập “=MAX(F3:F8)”.',
-        instructionEn: 'Enter “=SUM(F3:F8)” in F9, “=AVERAGE(F3:F8)” in F11, and “=MAX(F3:F8)” in F12.',
+        instruction: 'Tại F9 tính tổng, tại F11 tính trung bình và tại F12 tìm giá trị lớn nhất của cột Thành tiền F3:F8 bằng các hàm SUM, AVERAGE và MAX.',
+        instructionEn: 'In F9 calculate the total, in F11 the average, and in F12 the largest value of F3:F8, using the SUM, AVERAGE, and MAX functions.',
         copyTokens: ['=SUM(F3:F8)', '=AVERAGE(F3:F8)', '=MAX(F3:F8)'],
-        ribbonPath: 'Nhập trực tiếp hoặc dùng AutoSum tại F9, F11, F12',
-        hint: 'Chọn lần lượt F9 (=SUM(F3:F8)), F11 (=AVERAGE(F3:F8)) và F12 (=MAX(F3:F8)).',
+        ribbonPath: 'Ô F9 → AutoSum · Ô F11: =AVERAGE(F3:F8) · Ô F12: =MAX(F3:F8)',
+        hint: 'Tại F9 bấm AutoSum hoặc nhập =SUM(F3:F8). Tại F11 nhập =AVERAGE(F3:F8) và tại F12 nhập =MAX(F3:F8); hai ô này không nằm ngay dưới dữ liệu nên AutoSum không tự chọn đúng F3:F8.',
         points: 20,
-        check: (content) => {
-          const sheet = findSheet(content.workbook, 'DoanhThu') ?? primarySheet(content.workbook);
-          const cSum = cellAt(sheet, 8, 5);
-          const cAvg = cellAt(sheet, 10, 5);
-          const cMax = cellAt(sheet, 11, 5);
-          const okSum = formulaOf(cSum).includes('SUM(') && (formulaOf(cSum).includes('F3:F8') || isNear(numericOf(cSum), 144660000, 1));
-          const okAvg = formulaOf(cAvg).includes('AVERAGE(') && (formulaOf(cAvg).includes('F3:F8') || isNear(numericOf(cAvg), 24110000, 1));
-          const okMax = formulaOf(cMax).includes('MAX(') && (formulaOf(cMax).includes('F3:F8') || isNear(numericOf(cMax), 57600000, 1));
-          if (okSum && okAvg && okMax) return { passed: true, detail: 'Cả 3 hàm SUM (F9), AVERAGE (F11) và MAX (F12) đều chính xác.' };
-          const missing: string[] = [];
-          if (!okSum) missing.push('F9 (SUM)');
-          if (!okAvg) missing.push('F11 (AVERAGE)');
-          if (!okMax) missing.push('F12 (MAX)');
-          return { passed: false, detail: `Chưa đúng công thức tại: ${missing.join(', ')}.` };
-        },
+        check: formulaCheck({
+          sheet: 'DoanhThu',
+          goals: [{ at: 'F9', formula: '=SUM(F3:F8)', uses: ['SUM'] }, { at: 'F11', formula: '=AVERAGE(F3:F8)', uses: ['AVERAGE'] }, { at: 'F12', formula: '=MAX(F3:F8)', uses: ['MAX'] }],
+          model: SALES_MODEL,
+          done: 'Cả 3 hàm SUM (F9), AVERAGE (F11) và MAX (F12) đều chính xác.',
+        }),
       },
       {
         id: 'e1-t5',
@@ -342,8 +354,8 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         titleEn: 'Freeze top 2 rows',
         instruction: 'Cố định ít nhất 2 dòng đầu tiên (Freeze Panes) để dòng tiêu đề bảng luôn hiển thị khi cuộn xuống.',
         instructionEn: 'Freeze at least the top 2 rows so headers remain visible when scrolling.',
-        ribbonPath: 'View (Xem) → Cố định khung (Freeze Panes)',
-        hint: 'Mở thẻ View → Cố định khung → chọn Cố định 2 dòng đầu (hoặc đặt con trỏ tại A3 rồi cố định).',
+        ribbonPath: 'View → Cố định (Freeze Panes)',
+        hint: 'Mở thẻ View → Cố định → chọn Cố định 2 dòng đầu (hoặc đặt con trỏ tại A3 rồi cố định).',
         points: 20,
         check: (content) => {
           const sheet = findSheet(content.workbook, 'DoanhThu') ?? primarySheet(content.workbook);
@@ -375,28 +387,17 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         domainId: 'excel-formulas',
         title: 'Tính Điểm TB tại F3:F8',
         titleEn: 'Calculate average scores in F3:F8',
-        instruction: 'Tại vùng F3:F8, dùng hàm AVERAGE tính điểm trung bình của Lý thuyết (D) và Thực hành (E), ví dụ “=AVERAGE(D3:E3)”.',
-        instructionEn: 'In F3:F8, calculate the average of columns D and E using “=AVERAGE(D3:E3)”.',
+        instruction: 'Tại vùng F3:F8, dùng hàm AVERAGE tính điểm trung bình của Lý thuyết (D) và Thực hành (E).',
+        instructionEn: 'In F3:F8, use the AVERAGE function to calculate the average of columns D and E.',
         copyTokens: ['=AVERAGE(D3:E3)'],
         ribbonPath: 'Ô F3 → =AVERAGE(D3:E3) rồi kéo xuống F8',
         hint: 'Chọn ô F3, gõ =AVERAGE(D3:E3) rồi kéo công thức xuống hết ô F8.',
         points: 20,
-        check: (content) => {
-          const sheet = findSheet(content.workbook, 'HocVien') ?? primarySheet(content.workbook);
-          const expected = [850, 660, 920, 740, 630, 800];
-          let matched = 0;
-          for (let i = 0; i < 6; i++) {
-            const r = i + 2;
-            const rowNum = r + 1;
-            const cell = cellAt(sheet, r, 5);
-            const f = formulaOf(cell);
-            const hasAvg = f.includes('AVERAGE(') && (f.includes(`D${rowNum}:E${rowNum}`) || f.includes(`D${rowNum},E${rowNum}`));
-            if (hasAvg || (f.startsWith('=') && isNear(numericOf(cell), expected[i], 0.5))) matched++;
-          }
-          return matched === 6
-            ? { passed: true, detail: 'Đã tính đúng Điểm TB bằng công thức cho cả 6 học viên.' }
-            : { passed: false, detail: `Mới đúng ${matched}/6 ô công thức tại vùng F3:F8.` };
-        },
+        check: formulaCheck({
+          sheet: 'HocVien',
+          goals: [{ at: 'F3:F8', formula: '=AVERAGE(D3:E3)', uses: ['AVERAGE'] }],
+          done: 'Đã tính đúng Điểm TB bằng công thức cho cả 6 học viên.',
+        }),
       },
       {
         id: 'e2-t2',
@@ -409,19 +410,12 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         ribbonPath: 'Ô G3 → =IF(F3>=700,"Đạt","Chưa đạt")',
         hint: 'Chọn G3, nhập =IF(F3>=700,"Đạt","Chưa đạt") rồi nhấn Enter và kéo xuống G8.',
         points: 20,
-        check: (content) => {
-          const sheet = findSheet(content.workbook, 'HocVien') ?? primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 6; i++) {
-            const r = i + 2;
-            const rowNum = r + 1;
-            const f = formulaOf(cellAt(sheet, r, 6));
-            if (f.includes('IF(') && f.includes(`F${rowNum}`) && f.includes('700')) matched++;
-          }
-          return matched === 6
-            ? { passed: true, detail: 'Cả 6 ô G3:G8 đều sử dụng hàm IF kiểm tra ngưỡng 700 điểm.' }
-            : { passed: false, detail: `Mới có ${matched}/6 ô dùng công thức IF theo ngưỡng 700.` };
-        },
+        check: formulaCheck({
+          sheet: 'HocVien',
+          goals: [{ at: 'G3:G8', formula: '=IF(F3>=700,"Đạt","Chưa đạt")', uses: ['IF'] }],
+          model: SCORES_MODEL,
+          done: 'Cả 6 ô G3:G8 đều sử dụng hàm IF kiểm tra ngưỡng 700 điểm.',
+        }),
       },
       {
         id: 'e2-t3',
@@ -434,14 +428,12 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         ribbonPath: 'Ô I3 → =COUNTIF(F3:F8,">=700")',
         hint: 'Chọn ô I3, gõ =COUNTIF(F3:F8,">=700") rồi nhấn Enter.',
         points: 20,
-        check: (content) => {
-          const sheet = findSheet(content.workbook, 'HocVien') ?? primarySheet(content.workbook);
-          const cell = cellAt(sheet, 2, 8);
-          const f = formulaOf(cell);
-          return f.includes('COUNTIF(') && (f.includes('F3:F8') || f.includes('G3:G8') || isNear(numericOf(cell), 4, 0.1))
-            ? { passed: true, detail: 'Ô I3 đã dùng hàm COUNTIF chính xác.' }
-            : { passed: false, detail: 'Ô I3 chưa có công thức COUNTIF đếm số học viên đạt.' };
-        },
+        check: formulaCheck({
+          sheet: 'HocVien',
+          goals: [{ at: 'I3', formula: '=COUNTIF(F3:F8,">=700")', uses: ['COUNTIF'] }],
+          model: SCORES_MODEL,
+          done: 'Ô I3 đã dùng hàm COUNTIF chính xác.',
+        }),
       },
       {
         id: 'e2-t4',
@@ -454,13 +446,12 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         ribbonPath: 'Ô I4 → =SUMIF(C3:C8,"MOS-A",F3:F8)',
         hint: 'Chọn ô I4, nhập =SUMIF(C3:C8,"MOS-A",F3:F8) rồi nhấn Enter.',
         points: 20,
-        check: (content) => {
-          const sheet = findSheet(content.workbook, 'HocVien') ?? primarySheet(content.workbook);
-          const f = formulaOf(cellAt(sheet, 3, 8));
-          return f.includes('SUMIF(') && f.includes('C3:C8') && f.includes('MOS-A') && f.includes('F3:F8')
-            ? { passed: true, detail: 'Ô I4 đã áp dụng hàm SUMIF theo lớp MOS-A chính xác.' }
-            : { passed: false, detail: 'Ô I4 chưa có công thức SUMIF đúng cú pháp cho lớp “MOS-A”.' };
-        },
+        check: formulaCheck({
+          sheet: 'HocVien',
+          goals: [{ at: 'I4', formula: '=SUMIF(C3:C8,"MOS-A",F3:F8)', uses: ['SUMIF'] }],
+          model: SCORES_MODEL,
+          done: 'Ô I4 đã áp dụng hàm SUMIF theo lớp MOS-A chính xác.',
+        }),
       },
       {
         id: 'e2-t5',
@@ -502,48 +493,34 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         domainId: 'excel-lookup',
         title: 'Trích mã vùng bằng hàm LEFT',
         titleEn: 'Extract region code with LEFT',
-        instruction: 'Tại B3:B7 trên trang TonKho, dùng hàm LEFT lấy 2 ký tự đầu của Mã hàng ở cột A (ví dụ “=LEFT(A3,2)”).',
-        instructionEn: 'In B3:B7, use “=LEFT(A3,2)” to extract the 2-character region prefix from column A.',
+        instruction: 'Tại B3:B7 trên trang TonKho, dùng hàm LEFT lấy 2 ký tự đầu của Mã hàng ở cột A.',
+        instructionEn: 'In B3:B7 on the TonKho sheet, use the LEFT function to extract the first 2 characters of the item code in column A.',
         copyTokens: ['=LEFT(A3,2)'],
         ribbonPath: 'Ô B3 → =LEFT(A3,2) rồi sao chép xuống B7',
         hint: 'Chọn ô B3, gõ =LEFT(A3,2) và sao chép công thức xuống B7.',
         points: 20,
-        check: (content) => {
-          const sheet = findSheet(content.workbook, 'TonKho') ?? primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 5; i++) {
-            const f = formulaOf(cellAt(sheet, i + 2, 1));
-            if (f.includes(`LEFT(A${i + 3},2)`)) matched++;
-          }
-          return matched === 5
-            ? { passed: true, detail: 'Đã dùng hàm LEFT(A...,2) đúng cho cả 5 mã hàng.' }
-            : { passed: false, detail: `Mới đúng ${matched}/5 ô dùng hàm LEFT tại vùng B3:B7.` };
-        },
+        check: formulaCheck({
+          sheet: 'TonKho',
+          goals: [{ at: 'B3:B7', formula: '=LEFT(A3,2)', uses: ['LEFT'] }],
+          done: 'Đã dùng hàm LEFT(A...,2) đúng cho cả 5 mã hàng.',
+        }),
       },
       {
         id: 'e3-t2',
         domainId: 'excel-formulas',
         title: 'Tính Tồn cuối tại F3:F7',
         titleEn: 'Calculate ending inventory in F3:F7',
-        instruction: 'Tại F3:F7, nhập công thức tính Tồn cuối bằng Tồn đầu (D) trừ Xuất kho (E), ví dụ “=D3-E3”.',
-        instructionEn: 'In F3:F7, subtract Issued (E) from Opening Stock (D) using “=D3-E3”.',
+        instruction: 'Tại F3:F7, nhập công thức tính Tồn cuối bằng Tồn đầu (D) trừ Xuất kho (E).',
+        instructionEn: 'In F3:F7, enter a formula that subtracts Issued (E) from Opening Stock (D).',
         copyTokens: ['=D3-E3'],
         ribbonPath: 'Ô F3 → =D3-E3 rồi sao chép xuống F7',
         hint: 'Chọn ô F3, gõ =D3-E3 rồi sao chép xuống F7.',
         points: 20,
-        check: (content) => {
-          const sheet = findSheet(content.workbook, 'TonKho') ?? primarySheet(content.workbook);
-          const expected = [15, 38, 12, 38, 9];
-          let matched = 0;
-          for (let i = 0; i < 5; i++) {
-            const cell = cellAt(sheet, i + 2, 5);
-            const f = formulaOf(cell);
-            if (f.includes(`D${i + 3}-E${i + 3}`) || (f.startsWith('=') && isNear(numericOf(cell), expected[i], 0.1))) matched++;
-          }
-          return matched === 5
-            ? { passed: true, detail: 'Cả 5 ô F3:F7 đã tính Tồn cuối chính xác.' }
-            : { passed: false, detail: `Mới đúng ${matched}/5 ô Tồn cuối tại F3:F7.` };
-        },
+        check: formulaCheck({
+          sheet: 'TonKho',
+          goals: [{ at: 'F3:F7', formula: '=D3-E3' }],
+          done: 'Cả 5 ô F3:F7 đã tính Tồn cuối chính xác.',
+        }),
       },
       {
         id: 'e3-t3',
@@ -556,17 +533,12 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         ribbonPath: 'Ô G3 → =IF(F3<20,"Nhập thêm","Ổn định")',
         hint: 'Chọn G3, nhập =IF(F3<20,"Nhập thêm","Ổn định") rồi sao chép xuống G7.',
         points: 20,
-        check: (content) => {
-          const sheet = findSheet(content.workbook, 'TonKho') ?? primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 5; i++) {
-            const f = formulaOf(cellAt(sheet, i + 2, 6));
-            if (f.includes('IF(') && f.includes(`F${i + 3}`) && f.includes('20')) matched++;
-          }
-          return matched === 5
-            ? { passed: true, detail: 'Cả 5 ô cảnh báo G3:G7 đã cài đặt hàm IF đúng ngưỡng 20.' }
-            : { passed: false, detail: `Mới đúng ${matched}/5 ô dùng hàm IF cảnh báo tồn kho.` };
-        },
+        check: formulaCheck({
+          sheet: 'TonKho',
+          goals: [{ at: 'G3:G7', formula: '=IF(F3<20,"Nhập thêm","Ổn định")', uses: ['IF'] }],
+          model: STOCK_MODEL,
+          done: 'Cả 5 ô cảnh báo G3:G7 đã cài đặt hàm IF đúng ngưỡng 20.',
+        }),
       },
       {
         id: 'e3-t4',
@@ -574,22 +546,17 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         title: 'Tra cứu phụ phí bằng VLOOKUP',
         titleEn: 'Lookup shipping fees with VLOOKUP',
         instruction: 'Tại H3:H7, dùng VLOOKUP tra cứu Mã vùng (B) trong bảng “BangGia!$A$2:$B$5”, trả về cột 2 (khớp chính xác FALSE/0).',
-        instructionEn: 'In H3:H7, use “=VLOOKUP(B3,BangGia!$A$2:$B$5,2,FALSE)” to look up fees from BangGia.',
+        instructionEn: 'In H3:H7, use VLOOKUP to look up the region code (B) in “BangGia!$A$2:$B$5” and return column 2 with an exact match (FALSE/0).',
         copyTokens: ['=VLOOKUP(B3,BangGia!$A$2:$B$5,2,FALSE)'],
         ribbonPath: 'Ô H3 → =VLOOKUP(B3,BangGia!$A$2:$B$5,2,FALSE)',
         hint: 'Chọn H3, nhập =VLOOKUP(B3,BangGia!$A$2:$B$5,2,FALSE) rồi kéo xuống H7.',
         points: 20,
-        check: (content) => {
-          const sheet = findSheet(content.workbook, 'TonKho') ?? primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 5; i++) {
-            const f = formulaOf(cellAt(sheet, i + 2, 7));
-            if (f.includes('VLOOKUP(') && f.includes(`B${i + 3}`) && f.includes('BANGGIA!') && f.includes(',2,')) matched++;
-          }
-          return matched === 5
-            ? { passed: true, detail: 'Cả 5 ô H3:H7 đã dùng VLOOKUP tra cứu từ trang BangGia.' }
-            : { passed: false, detail: `Mới đúng ${matched}/5 ô công thức VLOOKUP tại H3:H7.` };
-        },
+        check: formulaCheck({
+          sheet: 'TonKho',
+          goals: [{ at: 'H3:H7', formula: '=VLOOKUP(B3,BangGia!$A$2:$B$5,2,FALSE)', uses: ['VLOOKUP'] }],
+          model: STOCK_MODEL,
+          done: 'Cả 5 ô H3:H7 đã dùng VLOOKUP tra cứu từ trang BangGia.',
+        }),
       },
       {
         id: 'e3-t5',
@@ -598,15 +565,15 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         titleEn: 'Apply thousand separator format and Landscape print',
         instruction: 'Áp dụng định dạng số có dấu phân tách hàng nghìn (#,##0) cho H3:H7 và đặt hướng trang in là Ngang (Landscape).',
         instructionEn: 'Apply #,##0 number formatting to H3:H7 and set print orientation to Landscape.',
-        ribbonPath: 'Home → Định dạng số (#,##0) · Page Layout → Hướng trang → Ngang',
-        hint: 'Bôi chọn H3:H7 bấm định dạng số dấu phẩy trên Home; sau đó vào Page Layout đổi Hướng trang sang Ngang.',
+        ribbonPath: 'Home → Định dạng số (#,##0) · Page Layout → Khổ Dọc (đổi sang Khổ Ngang)',
+        hint: 'Bôi chọn H3:H7 bấm định dạng số dấu phẩy trên Home; sau đó vào Page Layout bấm Khổ Dọc để đổi sang Khổ Ngang.',
         points: 20,
         check: (content) => {
           const sheet = findSheet(content.workbook, 'TonKho') ?? primarySheet(content.workbook);
           let formatted = 0;
           for (let i = 0; i < 5; i++) {
             const pattern = resolveStyle(content.workbook, cellAt(sheet, i + 2, 7))?.n?.pattern ?? '';
-            if (pattern.includes('#') || pattern.includes(',0') || pattern.includes('₫') || pattern.includes('$')) formatted++;
+            if (groupedThousands(pattern)) formatted++;
           }
           const landscape = content.printSettings?.orientation === 'landscape';
           if (formatted >= 5 && landscape) return { passed: true, detail: 'Đã định dạng số tiền vùng H3:H7 và chuyển hướng in Ngang.' };
@@ -635,79 +602,66 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         domainId: 'excel-formulas',
         title: 'Tính Lương chính tại E3:E7',
         titleEn: 'Calculate Base Pay in E3:E7',
-        instruction: 'Tại E3:E7, nhập công thức nhân Lương ngày (C) với Ngày công (D), ví dụ “=C3*D3”.',
-        instructionEn: 'In E3:E7, multiply Daily Rate (C) by Days Worked (D) using “=C3*D3”.',
+        instruction: 'Tại E3:E7, nhập công thức nhân Lương ngày (C) với Ngày công (D).',
+        instructionEn: 'In E3:E7, enter a formula that multiplies Daily Rate (C) by Days Worked (D).',
         copyTokens: ['=C3*D3'],
         ribbonPath: 'Ô E3 → =C3*D3 rồi kéo xuống E7',
         hint: 'Chọn E3, gõ =C3*D3 rồi kéo xuống E7.',
         points: 20,
-        check: (content) => {
-          const sheet = primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 5; i++) {
-            const f = formulaOf(cellAt(sheet, i + 2, 4));
-            if (f.includes(`C${i + 3}*D${i + 3}`) || f.includes(`D${i + 3}*C${i + 3}`)) matched++;
-          }
-          return matched === 5 ? { passed: true, detail: 'Đã tính Lương chính đúng cho 5 nhân sự.' } : { passed: false, detail: `Mới đúng ${matched}/5 ô tại E3:E7.` };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'E3:E7', formula: '=C3*D3' }],
+          done: 'Đã tính Lương chính đúng cho 5 nhân sự.',
+        }),
       },
       {
         id: 'e4a-t2',
         domainId: 'excel-formulas',
         title: 'Tính Tổng lĩnh tại G3:G7',
         titleEn: 'Calculate Net Total Pay in G3:G7',
-        instruction: 'Tại G3:G7, tính Tổng lĩnh bằng Lương chính (E) cộng Thưởng (F), ví dụ “=E3+F3” hoặc “=SUM(E3:F3)”.',
-        instructionEn: 'In G3:G7, add Base Pay (E) and Bonus (F) using “=E3+F3” or “=SUM(E3:F3)”.',
+        instruction: 'Tại G3:G7, tính Tổng lĩnh bằng Lương chính (E) cộng Thưởng (F).',
+        instructionEn: 'In G3:G7, calculate Total Pay by adding Base Pay (E) and Bonus (F).',
         copyTokens: ['=E3+F3'],
         ribbonPath: 'Ô G3 → =E3+F3 rồi kéo xuống G7',
         hint: 'Chọn G3, nhập =E3+F3 (hoặc =SUM(E3:F3)) rồi kéo xuống G7.',
         points: 20,
-        check: (content) => {
-          const sheet = primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 5; i++) {
-            const r = i + 3;
-            const f = formulaOf(cellAt(sheet, i + 2, 6));
-            if (f.includes(`E${r}+F${r}`) || f.includes(`F${r}+E${r}`) || f.includes(`SUM(E${r}:F${r})`)) matched++;
-          }
-          return matched === 5 ? { passed: true, detail: 'Đã tính Tổng lĩnh cho cả 5 nhân sự.' } : { passed: false, detail: `Mới đúng ${matched}/5 ô tại G3:G7.` };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'G3:G7', formula: '=E3+F3' }],
+          model: PAYROLL_MODEL,
+          done: 'Đã tính Tổng lĩnh cho cả 5 nhân sự.',
+        }),
       },
       {
         id: 'e4a-t3',
         domainId: 'excel-formulas',
         title: 'Tìm mức lương thấp nhất bằng MIN',
         titleEn: 'Find minimum Total Pay with MIN',
-        instruction: 'Tại ô B9, dùng hàm MIN tìm mức Tổng lĩnh thấp nhất trong vùng G3:G7 (“=MIN(G3:G7)”).',
-        instructionEn: 'In B9, use “=MIN(G3:G7)” to find the lowest Total Pay.',
+        instruction: 'Tại ô B9, dùng hàm MIN tìm mức Tổng lĩnh thấp nhất trong vùng G3:G7.',
+        instructionEn: 'In B9, use the MIN function to find the lowest Total Pay in G3:G7.',
         copyTokens: ['=MIN(G3:G7)'],
         ribbonPath: 'Ô B9 → =MIN(G3:G7)',
         hint: 'Chọn B9, nhập =MIN(G3:G7) rồi nhấn Enter.',
         points: 20,
-        check: (content) => {
-          const f = formulaOf(cellAt(primarySheet(content.workbook), 8, 1));
-          return f.includes('MIN(') && f.includes('G3:G7')
-            ? { passed: true, detail: 'Ô B9 đã dùng hàm MIN(G3:G7) chính xác.' }
-            : { passed: false, detail: 'Ô B9 chưa có công thức =MIN(G3:G7).' };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'B9', formula: '=MIN(G3:G7)', uses: ['MIN'] }],
+          model: PAYROLL_MODEL,
+          done: 'Ô B9 đã dùng hàm MIN(G3:G7) chính xác.',
+        }),
       },
       {
         id: 'e4a-t4',
         domainId: 'excel-formulas',
         title: 'Đếm số nhân sự bằng COUNTA',
         titleEn: 'Count employees with COUNTA',
-        instruction: 'Tại ô B10, dùng hàm COUNTA đếm số nhân viên dựa trên cột Mã NV A3:A7 (“=COUNTA(A3:A7)”).',
-        instructionEn: 'In B10, use “=COUNTA(A3:A7)” to count total staff.',
+        instruction: 'Tại ô B10, dùng hàm COUNTA đếm số nhân viên dựa trên cột Mã NV A3:A7.',
+        instructionEn: 'In B10, use the COUNTA function to count the staff based on the employee codes in A3:A7.',
         copyTokens: ['=COUNTA(A3:A7)'],
         ribbonPath: 'Ô B10 → =COUNTA(A3:A7)',
         hint: 'Chọn B10, gõ =COUNTA(A3:A7) rồi nhấn Enter.',
         points: 20,
-        check: (content) => {
-          const f = formulaOf(cellAt(primarySheet(content.workbook), 9, 1));
-          return (f.includes('COUNTA(') || f.includes('COUNT(')) && (f.includes('A3:A7') || f.includes('B3:B7'))
-            ? { passed: true, detail: 'Ô B10 đã dùng hàm đếm nhân sự chính xác.' }
-            : { passed: false, detail: 'Ô B10 chưa có công thức COUNTA(A3:A7).' };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'B10', formula: '=COUNTA(A3:A7)', uses: ['COUNTA'] }],
+          done: 'Ô B10 đã dùng hàm đếm nhân sự chính xác.',
+        }),
       },
       {
         id: 'e4a-t5',
@@ -716,8 +670,8 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         titleEn: 'Merge A1:G1 and hide print gridlines',
         instruction: 'Gộp vùng ô tiêu đề A1:G1 và tắt in đường lưới (Gridlines) hoặc bật hướng in Ngang.',
         instructionEn: 'Merge cells A1:G1 and switch print orientation to Landscape or hide print gridlines.',
-        ribbonPath: 'Home → Gộp ô (A1:G1) · Page Layout → Hướng trang / Đường lưới',
-        hint: 'Bôi chọn A1:G1 bấm Gộp ô; sau đó vào Page Layout đổi Hướng trang sang Ngang (hoặc bỏ tick In đường lưới).',
+        ribbonPath: 'Home → Gộp ô (A1:G1) · Page Layout → Khổ Dọc (đổi sang Khổ Ngang) / Lưới ô',
+        hint: 'Bôi chọn A1:G1 bấm Gộp ô; sau đó vào Page Layout bấm Khổ Dọc để đổi sang Khổ Ngang (hoặc bỏ tick In đường lưới).',
         points: 20,
         check: (content) => {
           const merged = (primarySheet(content.workbook)?.mergeData ?? []).some((m) => m.startRow === 0 && m.endRow === 0 && m.startColumn === 0 && m.endColumn === 6);
@@ -748,63 +702,49 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         domainId: 'excel-lookup',
         title: 'Ghép Họ và Tên chuẩn hoá tại C3:C6',
         titleEn: 'Combine First and Last Name in C3:C6',
-        instruction: 'Tại C3:C6, ghép Họ (A) và Tên (B) có dấu cách ở giữa bằng toán tử & hoặc hàm CONCAT / PROPER (ví dụ “=PROPER(A3&" "&B3)”).',
-        instructionEn: 'In C3:C6, combine columns A and B with a space using “=PROPER(A3&" "&B3)” or CONCAT.',
+        instruction: 'Tại C3:C6, ghép Họ (A) và Tên (B) có dấu cách ở giữa bằng toán tử & hoặc hàm CONCAT / PROPER.',
+        instructionEn: 'In C3:C6, join columns A and B with a space between them, using the & operator or the CONCAT / PROPER functions.',
         copyTokens: ['=PROPER(A3&" "&B3)'],
         ribbonPath: 'Ô C3 → =PROPER(A3&" "&B3) rồi kéo xuống C6',
         hint: 'Chọn C3, nhập =PROPER(A3&" "&B3) hoặc =CONCAT(A3," ",B3) rồi kéo xuống C6.',
         points: 20,
-        check: (content) => {
-          const sheet = primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 4; i++) {
-            const r = i + 3;
-            const f = formulaOf(cellAt(sheet, i + 2, 2));
-            if (f.includes(`A${r}`) && f.includes(`B${r}`) && (f.includes('&') || f.includes('CONCAT'))) matched++;
-          }
-          return matched === 4 ? { passed: true, detail: 'Đã ghép Họ Tên bằng công thức cho cả 4 dòng.' } : { passed: false, detail: `Mới đúng ${matched}/4 ô tại C3:C6.` };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'C3:C6', formula: '=A3&" "&B3' }],
+          done: 'Đã ghép Họ Tên bằng công thức cho cả 4 dòng.',
+        }),
       },
       {
         id: 'e5a-t2',
         domainId: 'excel-lookup',
         title: 'Chuyển Mã khu vực sang chữ IN HOA (UPPER)',
         titleEn: 'Convert region codes to uppercase with UPPER',
-        instruction: 'Tại E3:E6, dùng hàm UPPER viết hoa toàn bộ Mã khu vực ở cột D (ví dụ “=UPPER(D3)”).',
-        instructionEn: 'In E3:E6, convert column D codes to uppercase using “=UPPER(D3)”.',
+        instruction: 'Tại E3:E6, dùng hàm UPPER viết hoa toàn bộ Mã khu vực ở cột D.',
+        instructionEn: 'In E3:E6, use the UPPER function to convert the codes in column D to uppercase.',
         copyTokens: ['=UPPER(D3)'],
         ribbonPath: 'Ô E3 → =UPPER(D3) rồi kéo xuống E6',
         hint: 'Chọn E3, nhập =UPPER(D3) rồi sao chép xuống E6.',
         points: 20,
-        check: (content) => {
-          const sheet = primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 4; i++) {
-            if (formulaOf(cellAt(sheet, i + 2, 4)).includes(`UPPER(D${i + 3})`)) matched++;
-          }
-          return matched === 4 ? { passed: true, detail: 'Cả 4 ô E3:E6 đã dùng hàm UPPER.' } : { passed: false, detail: `Mới đúng ${matched}/4 ô dùng hàm UPPER.` };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'E3:E6', formula: '=UPPER(D3)', uses: ['UPPER'], exactCase: true }],
+          done: 'Cả 4 ô E3:E6 đã dùng hàm UPPER.',
+        }),
       },
       {
         id: 'e5a-t3',
         domainId: 'excel-lookup',
         title: 'Đếm số ký tự mã bằng hàm LEN',
         titleEn: 'Measure code length with LEN',
-        instruction: 'Tại F3:F6, dùng hàm LEN đếm số ký tự của Mã khu vực ở cột D (ví dụ “=LEN(D3)”).',
-        instructionEn: 'In F3:F6, use “=LEN(D3)” to measure each code length.',
+        instruction: 'Tại F3:F6, dùng hàm LEN đếm số ký tự của Mã khu vực ở cột D.',
+        instructionEn: 'In F3:F6, use the LEN function to count the characters of each code in column D.',
         copyTokens: ['=LEN(D3)'],
         ribbonPath: 'Ô F3 → =LEN(D3) rồi kéo xuống F6',
         hint: 'Chọn F3, nhập =LEN(D3) rồi kéo xuống F6.',
         points: 20,
-        check: (content) => {
-          const sheet = primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 4; i++) {
-            const f = formulaOf(cellAt(sheet, i + 2, 5));
-            if (f.includes(`LEN(D${i + 3})`) || f.includes(`LEN(E${i + 3})`)) matched++;
-          }
-          return matched === 4 ? { passed: true, detail: 'Cả 4 ô F3:F6 đã dùng hàm LEN chính xác.' } : { passed: false, detail: `Mới đúng ${matched}/4 ô dùng hàm LEN.` };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'F3:F6', formula: '=LEN(D3)', uses: ['LEN'] }],
+          model: CONTACT_MODEL,
+          done: 'Cả 4 ô F3:F6 đã dùng hàm LEN chính xác.',
+        }),
       },
       {
         id: 'e5a-t4',
@@ -813,8 +753,8 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         titleEn: 'Freeze the first column',
         instruction: 'Cố định ít nhất cột A (Freeze First Column) để cột Họ luôn hiển thị khi cuộn ngang.',
         instructionEn: 'Freeze at least Column A so it stays visible while scrolling horizontally.',
-        ribbonPath: 'View (Xem) → Cố định khung → Cố định cột đầu tiên',
-        hint: 'Vào thẻ View → Cố định khung → chọn Cố định cột đầu tiên.',
+        ribbonPath: 'View → Cố định → Cố định cột đầu tiên',
+        hint: 'Vào thẻ View → Cố định → chọn Cố định cột đầu tiên.',
         points: 20,
         check: (content) =>
           (primarySheet(content.workbook)?.freeze?.xSplit ?? 0) >= 1
@@ -859,41 +799,32 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         domainId: 'excel-formulas',
         title: 'Tính Chênh lệch tại D3:D6',
         titleEn: 'Calculate Budget Variance in D3:D6',
-        instruction: 'Tại D3:D6, tính Chênh lệch bằng Dự toán (B) trừ Thực chi (C), ví dụ “=B3-C3”.',
-        instructionEn: 'In D3:D6, calculate Budget (B) minus Actual (C) using “=B3-C3”.',
+        instruction: 'Tại D3:D6, tính Chênh lệch bằng Dự toán (B) trừ Thực chi (C).',
+        instructionEn: 'In D3:D6, calculate the variance as Budget (B) minus Actual (C).',
         copyTokens: ['=B3-C3'],
         ribbonPath: 'Ô D3 → =B3-C3 rồi kéo xuống D6',
         hint: 'Chọn D3, nhập =B3-C3 rồi sao chép xuống D6.',
         points: 20,
-        check: (content) => {
-          const sheet = primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 4; i++) {
-            const f = formulaOf(cellAt(sheet, i + 2, 3));
-            if (f.includes(`B${i + 3}-C${i + 3}`) || f.includes(`C${i + 3}-B${i + 3}`)) matched++;
-          }
-          return matched === 4 ? { passed: true, detail: 'Đã tính Chênh lệch cho cả 4 hạng mục.' } : { passed: false, detail: `Mới đúng ${matched}/4 ô tại D3:D6.` };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'D3:D6', formula: '=B3-C3' }],
+          done: 'Đã tính Chênh lệch cho cả 4 hạng mục.',
+        }),
       },
       {
         id: 'e6a-t2',
         domainId: 'excel-formulas',
         title: 'Tính Tỷ lệ thực chi tại E3:E6',
         titleEn: 'Calculate Actual/Budget ratio in E3:E6',
-        instruction: 'Tại E3:E6, nhập công thức chia Thực chi (C) cho Dự toán (B), ví dụ “=C3/B3”.',
-        instructionEn: 'In E3:E6, divide Actual (C) by Budget (B) using “=C3/B3”.',
+        instruction: 'Tại E3:E6, nhập công thức chia Thực chi (C) cho Dự toán (B).',
+        instructionEn: 'In E3:E6, enter a formula that divides Actual (C) by Budget (B).',
         copyTokens: ['=C3/B3'],
         ribbonPath: 'Ô E3 → =C3/B3 rồi kéo xuống E6',
         hint: 'Chọn E3, gõ =C3/B3 rồi kéo xuống E6.',
         points: 20,
-        check: (content) => {
-          const sheet = primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 4; i++) {
-            if (formulaOf(cellAt(sheet, i + 2, 4)).includes(`C${i + 3}/B${i + 3}`)) matched++;
-          }
-          return matched === 4 ? { passed: true, detail: 'Đã tính tỷ lệ thực chi tại E3:E6.' } : { passed: false, detail: `Mới đúng ${matched}/4 ô tại E3:E6.` };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'E3:E6', formula: '=C3/B3' }],
+          done: 'Đã tính tỷ lệ thực chi tại E3:E6.',
+        }),
       },
       {
         id: 'e6a-t3',
@@ -919,21 +850,17 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         domainId: 'excel-formulas',
         title: 'Tính tổng dòng 7 (B7, C7, D7) bằng SUM',
         titleEn: 'Sum columns B, C, and D on row 7',
-        instruction: 'Tại B7 nhập “=SUM(B3:B6)”, tại C7 nhập “=SUM(C3:C6)” và tại D7 nhập “=SUM(D3:D6)”.',
-        instructionEn: 'Enter SUM formulas in B7, C7, and D7 for rows 3 through 6.',
+        instruction: 'Tại B7, C7 và D7, dùng hàm SUM tính tổng dòng 3 đến dòng 6 của từng cột.',
+        instructionEn: 'In B7, C7, and D7, use the SUM function to total rows 3 to 6 of each column.',
         copyTokens: ['=SUM(B3:B6)', '=SUM(C3:C6)', '=SUM(D3:D6)'],
         ribbonPath: 'Ô B7, C7, D7 → AutoSum',
         hint: 'Nhập lần lượt =SUM(B3:B6) tại B7, =SUM(C3:C6) tại C7 và =SUM(D3:D6) tại D7.',
         points: 20,
-        check: (content) => {
-          const sheet = primarySheet(content.workbook);
-          const okB = formulaOf(cellAt(sheet, 6, 1)).includes('SUM(B3:B6)');
-          const okC = formulaOf(cellAt(sheet, 6, 2)).includes('SUM(C3:C6)');
-          const okD = formulaOf(cellAt(sheet, 6, 3)).includes('SUM(D3:D6)');
-          return okB && okC && okD
-            ? { passed: true, detail: 'Cả 3 ô tổng B7, C7, D7 đều chính xác.' }
-            : { passed: false, detail: 'Chưa đủ công thức SUM tại cả 3 ô B7, C7 và D7.' };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'B7', formula: '=SUM(B3:B6)', uses: ['SUM'] }, { at: 'C7', formula: '=SUM(C3:C6)', uses: ['SUM'] }, { at: 'D7', formula: '=SUM(D3:D6)', uses: ['SUM'] }],
+          model: BUDGET_MODEL,
+          done: 'Cả 3 ô tổng B7, C7, D7 đều chính xác.',
+        }),
       },
       {
         id: 'e6a-t5',
@@ -942,7 +869,7 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         titleEn: 'Enable Fit to Page for printing',
         instruction: 'Bật chế độ thu gọn bảng tính vừa trong 1 trang in (Fit to Page).',
         instructionEn: 'Configure Page Setup to Fit Sheet on One Page.',
-        ribbonPath: 'Page Layout → Tỷ lệ → Vừa 1 trang',
+        ribbonPath: 'Page Layout → Co giãn để vừa → Vừa 1 trang',
         hint: 'Mở thẻ Page Layout (hoặc In / PDF), chọn Vừa 1 trang (Fit to Page).',
         points: 20,
         check: (content) => {
@@ -974,41 +901,33 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         domainId: 'excel-formulas',
         title: 'Tính Chiết khấu 5% tại D3:D7',
         titleEn: 'Calculate 5% discount in D3:D7',
-        instruction: 'Tại D3:D7, nhập công thức tính 5% của Giá trị đơn ở cột C (ví dụ “=C3*5%” hoặc “=C3*0.05”).',
-        instructionEn: 'In D3:D7, compute 5% of column C using “=C3*5%” or “=C3*0.05”.',
+        instruction: 'Tại D3:D7, nhập công thức tính 5% của Giá trị đơn ở cột C.',
+        instructionEn: 'In D3:D7, enter a formula that calculates 5% of the Order Value in column C.',
         copyTokens: ['=C3*5%'],
         ribbonPath: 'Ô D3 → =C3*5% rồi kéo xuống D7',
         hint: 'Chọn D3, gõ =C3*5% (hoặc =C3*0.05) rồi sao chép xuống D7.',
         points: 20,
-        check: (content) => {
-          const sheet = primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 5; i++) {
-            const f = formulaOf(cellAt(sheet, i + 2, 3));
-            if (f.includes(`C${i + 3}`) && (f.includes('5%') || f.includes('0.05'))) matched++;
-          }
-          return matched === 5 ? { passed: true, detail: 'Đã tính chiết khấu 5% cho cả 5 đơn hàng.' } : { passed: false, detail: `Mới đúng ${matched}/5 ô tại D3:D7.` };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'D3:D7', formula: '=C3*5%' }],
+          done: 'Đã tính chiết khấu 5% cho cả 5 đơn hàng.',
+        }),
       },
       {
         id: 'e7a-t2',
         domainId: 'excel-formulas',
         title: 'Tính Thanh toán tại E3:E7',
         titleEn: 'Calculate Net Payment in E3:E7',
-        instruction: 'Tại E3:E7, tính Thanh toán bằng Giá trị đơn (C) trừ Chiết khấu (D), ví dụ “=C3-D3”.',
-        instructionEn: 'In E3:E7, subtract Discount (D) from Order Value (C) using “=C3-D3”.',
+        instruction: 'Tại E3:E7, tính Thanh toán bằng Giá trị đơn (C) trừ Chiết khấu (D).',
+        instructionEn: 'In E3:E7, calculate the payment as Order Value (C) minus Discount (D).',
         copyTokens: ['=C3-D3'],
         ribbonPath: 'Ô E3 → =C3-D3 rồi kéo xuống E7',
         hint: 'Chọn E3, nhập =C3-D3 rồi kéo xuống E7.',
         points: 20,
-        check: (content) => {
-          const sheet = primarySheet(content.workbook);
-          let matched = 0;
-          for (let i = 0; i < 5; i++) {
-            if (formulaOf(cellAt(sheet, i + 2, 4)).includes(`C${i + 3}-D${i + 3}`)) matched++;
-          }
-          return matched === 5 ? { passed: true, detail: 'Cả 5 ô E3:E7 đã tính số tiền thanh toán chính xác.' } : { passed: false, detail: `Mới đúng ${matched}/5 ô tại E3:E7.` };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'E3:E7', formula: '=C3-D3' }],
+          model: ORDERS_MODEL,
+          done: 'Cả 5 ô E3:E7 đã tính số tiền thanh toán chính xác.',
+        }),
       },
       {
         id: 'e7a-t3',
@@ -1016,17 +935,15 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         title: 'Tổng giá trị đơn Online bằng SUMIF',
         titleEn: 'Sum Online orders with SUMIF',
         instruction: 'Tại B9, dùng SUMIF tính tổng Giá trị đơn (C3:C7) cho các đơn thuộc kênh “Online” (B3:B7).',
-        instructionEn: 'In B9, use “=SUMIF(B3:B7,"Online",C3:C7)” to sum Online orders.',
+        instructionEn: 'In B9, use SUMIF to total the Order Value (C3:C7) of the orders in the “Online” channel (B3:B7).',
         copyTokens: ['=SUMIF(B3:B7,"Online",C3:C7)'],
         ribbonPath: 'Ô B9 → =SUMIF(B3:B7,"Online",C3:C7)',
         hint: 'Chọn B9, gõ =SUMIF(B3:B7,"Online",C3:C7) rồi nhấn Enter.',
         points: 20,
-        check: (content) => {
-          const f = formulaOf(cellAt(primarySheet(content.workbook), 8, 1));
-          return f.includes('SUMIF(') && f.includes('B3:B7') && f.includes('ONLINE') && (f.includes('C3:C7') || f.includes('E3:E7'))
-            ? { passed: true, detail: 'Ô B9 đã dùng SUMIF tính tổng kênh Online chính xác.' }
-            : { passed: false, detail: 'Ô B9 chưa có công thức SUMIF theo kênh “Online”.' };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'B9', formula: '=SUMIF(B3:B7,"Online",C3:C7)', uses: ['SUMIF'] }],
+          done: 'Ô B9 đã dùng SUMIF tính tổng kênh Online chính xác.',
+        }),
       },
       {
         id: 'e7a-t4',
@@ -1034,17 +951,15 @@ export const MOS_EXCEL_ASSOCIATE_PROJECTS: MosExcelProject[] = [
         title: 'Đếm số đơn Online bằng COUNTIF',
         titleEn: 'Count Online orders with COUNTIF',
         instruction: 'Tại B10, dùng COUNTIF đếm số đơn thuộc kênh “Online” trong vùng B3:B7.',
-        instructionEn: 'In B10, use “=COUNTIF(B3:B7,"Online")” to count Online orders.',
+        instructionEn: 'In B10, use COUNTIF to count the orders in the “Online” channel in B3:B7.',
         copyTokens: ['=COUNTIF(B3:B7,"Online")'],
         ribbonPath: 'Ô B10 → =COUNTIF(B3:B7,"Online")',
         hint: 'Chọn B10, gõ =COUNTIF(B3:B7,"Online") rồi nhấn Enter.',
         points: 20,
-        check: (content) => {
-          const f = formulaOf(cellAt(primarySheet(content.workbook), 9, 1));
-          return f.includes('COUNTIF(') && f.includes('B3:B7') && f.includes('ONLINE')
-            ? { passed: true, detail: 'Ô B10 đã dùng COUNTIF đếm đơn Online.' }
-            : { passed: false, detail: 'Ô B10 chưa có công thức =COUNTIF(B3:B7,"Online").' };
-        },
+        check: formulaCheck({
+          goals: [{ at: 'B10', formula: '=COUNTIF(B3:B7,"Online")', uses: ['COUNTIF'] }],
+          done: 'Ô B10 đã dùng COUNTIF đếm đơn Online.',
+        }),
       },
       {
         id: 'e7a-t5',

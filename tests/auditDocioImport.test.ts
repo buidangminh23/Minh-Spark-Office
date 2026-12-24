@@ -85,5 +85,5 @@ test('a rounding sliver in the table grid is not a column', async () => {
   const cell = (width: number, span: number, text: string) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/><w:gridSpan w:val="${span}"/></w:tcPr><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`;
   const grid = [3000, 3000, 1, 3000].map((width) => `<w:gridCol w:w="${width}"/>`).join('');
   const { html } = await build(`<w:tbl><w:tblGrid>${grid}</w:tblGrid><w:tr>${cell(6000, 2, 'A')}${cell(3001, 2, 'B')}</w:tr><w:tr>${cell(3000, 1, 'C')}${cell(3001, 2, 'D')}${cell(3000, 1, 'E')}</w:tr></w:tbl><w:p/>`);
-  assert.deepEqual([...html.matchAll(/<td([^>]*)>/g)].map((match) => match[1].trim()), ['colspan="2" data-colwidth="200,200"', 'data-colwidth="200"', 'data-colwidth="200"', 'data-colwidth="200"', 'data-colwidth="200"']);
+  assert.deepEqual([...html.matchAll(/<td([^>]*)>/g)].map((match) => match[1].trim()), ['colspan="2" colwidth="200,200"', 'colwidth="200"', 'colwidth="200"', 'colwidth="200"', 'colwidth="200"']);
 });

@@ -1,7 +1,8 @@
 import catalog from './catalog-v1.json';
 import type { SheetContent } from '../storage';
 import { emptySheet, emptyWorkbook, uid } from '../workbookBasics';
-import { cellAt, findSheet, formulaOf, primarySheet, resolveStyle } from './excelHelpers';
+import { cellAt, findSheet, primarySheet, resolveStyle } from './excelHelpers';
+import { formulaCheck, groupedThousands, reviewFormulas, type FormulaGoal } from './formulaReview';
 import type { MosExamNumber, MosExcelProject, MosVersion } from './types';
 
 type ExcelDatasetSeed = {
@@ -103,9 +104,8 @@ function buildStarterSheet(seed: ExcelDatasetSeed, idTag: string): SheetContent 
   };
 }
 
-function cleanFormula(cellFormula: string): string {
-  return cellFormula.replace(/\$/g, '');
-}
+const AMOUNT_GOAL: FormulaGoal = { at: 'F3:F8', formula: '=D3*E3' };
+const AMOUNT_MODEL = [AMOUNT_GOAL];
 
 function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: number, seed: ExcelDatasetSeed): MosExcelProject['tasks'] {
   const manageMode = variant % 3;
@@ -118,14 +118,14 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
         instruction: `Đổi tên trang tính đầu tiên từ “${seed.rawSheetName}” thành “${seed.targetSheetName}” và cố định 2 dòng tiêu đề đầu tiên (Freeze Panes tại ô A3).`,
         instructionEn: `Rename the first worksheet to “${seed.targetSheetName}” and freeze the top 2 rows.`,
         copyTokens: [seed.targetSheetName],
-        ribbonPath: 'Nhấp đúp tab Sheet · Xem (View) → Cố định vùng (Freeze Panes)',
-        hint: `Đổi tên tab đầu thành “${seed.targetSheetName}”, sau đó chọn ô A3 rồi bật Cố định vùng (Freeze Panes).`,
+        ribbonPath: 'Nhấp đúp tab Sheet · View → Cố định (Freeze Panes)',
+        hint: `Đổi tên tab đầu thành “${seed.targetSheetName}”, sau đó chọn ô A3 rồi bật Cố định (Freeze Panes).`,
         points: 20,
         solution: {
           steps: [
             `Nhấp đúp vào tên trang tính “${seed.rawSheetName}” ở thanh tab dưới đáy, nhập “${seed.targetSheetName}” rồi nhấn Enter.`,
             'Chọn ô A3 (ngay dưới hàng tiêu đề cột dòng 2).',
-            'Mở thẻ Xem (View) → bấm Cố định vùng (Freeze Panes) để giữ cố định 2 dòng đầu.',
+            'Mở thẻ View → bấm Cố định (Freeze Panes) để giữ cố định 2 dòng đầu.',
           ],
           formulaOrValue: seed.targetSheetName,
           examTrap: 'Nếu bấm Freeze Top Row chỉ cố định dòng 1; muốn giữ cả dòng 1 và 2 phải chọn A3 rồi bấm Freeze Panes.',
@@ -140,10 +140,10 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
         },
         check: (sc) => {
           const sh = findSheet(sc.workbook, seed.targetSheetName);
-          const frz = (sh?.freeze?.ySplit ?? 0) >= 1 || (sh?.freeze?.startRow ?? 0) >= 1;
+          const frz = (sh?.freeze?.ySplit ?? 0) >= 2;
           return sh && frz
-            ? { passed: true, detail: `Đã đổi tên trang tính “${sh.name}” và cố định dòng tiêu đề.` }
-            : { passed: false, detail: `Cần đổi tên trang đầu thành “${seed.targetSheetName}” và bật Freeze Panes.` };
+            ? { passed: true, detail: `Đã đổi tên trang tính “${sh.name}” và cố định 2 dòng đầu.` }
+            : { passed: false, detail: `Cần đổi tên trang đầu thành “${seed.targetSheetName}” và cố định 2 dòng đầu (Freeze Panes tại A3).` };
         },
       }
     : manageMode === 1
@@ -155,14 +155,14 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
           instruction: `Thêm một trang tính mới đặt tên là “${seed.extraSheetName}” và trên trang dữ liệu chính gộp & căn giữa vùng tiêu đề A1:H1.`,
           instructionEn: `Add a new worksheet named “${seed.extraSheetName}” and merge A1:H1 on the main data sheet.`,
           copyTokens: [seed.extraSheetName, 'A1:H1'],
-          ribbonPath: 'Nút + thêm Sheet · Trang chủ → Gộp & Căn giữa (Merge & Center)',
+          ribbonPath: 'Nút + thêm Sheet · Home → Gộp ô → Gộp & Căn giữa (Merge & Center)',
           hint: `Bấm dấu + dưới đáy để tạo trang tính “${seed.extraSheetName}”, sau đó quay lại trang đầu quét chọn A1:H1 và bấm Gộp ô.`,
           points: 20,
           solution: {
             steps: [
               `Bấm nút (+) cạnh danh sách tab dưới cùng để thêm trang mới và đổi tên thành “${seed.extraSheetName}”.`,
               'Quay về trang dữ liệu đầu tiên, quét chọn vùng A1:H1.',
-              'Trên thẻ Trang chủ (Home), bấm nút Gộp & Căn giữa (Merge & Center).',
+              'Trên thẻ Trang chủ (Home), bấm Gộp ô → Gộp & Căn giữa (Merge & Center).',
             ],
             formulaOrValue: seed.extraSheetName,
             examTrap: 'Quét đủ tới cột H (A1:H1) bao trùm toàn bộ 8 cột của bảng.',
@@ -189,20 +189,20 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
           domainId: 'excel-format',
           title: 'Gộp tiêu đề A1:H1 và thiết lập trang in Ngang vừa 1 trang',
           titleEn: 'Merge A1:H1 and configure Landscape Fit-to-Page printing',
-          instruction: 'Trên trang dữ liệu chính, gộp vùng tiêu đề A1:H1, đồng thời thiết lập in ấn Hướng giấy Ngang (Landscape) và Co vừa trang (Fit to Page).',
+          instruction: 'Trên trang dữ liệu chính, gộp vùng tiêu đề A1:H1, đồng thời thiết lập in ấn Hướng giấy Ngang (Landscape) và Vừa 1 trang (Fit to Page).',
           instructionEn: 'Merge A1:H1 on the primary sheet, and set Print Orientation to Landscape with Fit to Page enabled.',
           copyTokens: ['A1:H1'],
-          ribbonPath: 'Trang chủ → Gộp ô · Bố cục trang / Tệp → In → Khổ ngang & Co vừa trang',
-          hint: 'Quét A1:H1 bấm Gộp ô, sau đó vào Bố cục trang (hoặc hộp thoại In) chọn Hướng Ngang và bật Fit to Page.',
+          ribbonPath: 'Home → Gộp ô · Page Layout → Khổ Ngang · Vừa 1 trang',
+          hint: 'Quét A1:H1 bấm Gộp ô, sau đó vào Page Layout đổi sang Khổ Ngang và bấm Vừa 1 trang.',
           points: 20,
           solution: {
             steps: [
               'Quét chọn vùng ô A1:H1 trên trang dữ liệu chính → bấm Gộp & Căn giữa (Merge & Center).',
-              'Mở thẻ Bố cục trang (Page Layout) hoặc nhấn Ctrl + P mở hộp thoại Thiết lập in.',
+              'Mở thẻ Page Layout hoặc nhấn Ctrl + P mở hộp thoại Thiết lập in.',
               'Chọn Hướng giấy Ngang (Landscape) và bật tuỳ chọn Co vừa 1 trang (Fit to Page).',
             ],
             shortcut: 'Ctrl + P',
-            examTrap: 'Kiểm tra đủ cả hai thiết lập in: Hướng Ngang và chế độ Co vừa trang.',
+            examTrap: 'Kiểm tra đủ cả hai thiết lập in: Hướng Ngang và chế độ Vừa 1 trang.',
             verifyTip: 'Tiêu đề gộp gọn A1:H1 và bản xem trước khi in nằm trọn trên 1 trang ngang.',
           },
           applySampleSolution: (sc) => {
@@ -233,7 +233,7 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
     title: 'Tính cột Thành tiền (F3:F8) và Tổng cộng tại F10',
     titleEn: 'Calculate row totals in F3:F8 and grand total in F10',
     instruction: `Tại F3:F8, lập công thức nhân ${seed.headers[3]} (cột D) với ${seed.headers[4]} (cột E), sau đó dùng hàm SUM tính tổng F3:F8 tại ô F10.`,
-    instructionEn: 'In F3:F8 multiply column D by column E (=D3*E3), then calculate =SUM(F3:F8) in cell F10.',
+    instructionEn: 'In F3:F8 multiply column D by column E, then use SUM to total F3:F8 in cell F10.',
     copyTokens: ['=D3*E3', '=SUM(F3:F8)'],
     ribbonPath: 'Ô F3: =D3*E3 · Ô F10: =SUM(F3:F8)',
     hint: 'Nhập =D3*E3 vào F3 rồi kéo xuống F8; tiếp theo tại F10 nhập =SUM(F3:F8).',
@@ -257,19 +257,14 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
       }
       sh.cellData[9] = { ...(sh.cellData[9] ?? {}), 5: { f: '=SUM(F3:F8)', s: { n: { pattern: '#,##0' } } } };
     },
-    check: (sc) => {
-      const sh = primarySheet(sc.workbook);
-      const rowsOk = [0, 1, 2, 3, 4, 5].every((i) => {
-        const r = i + 3;
-        const f = cleanFormula(formulaOf(cellAt(sh, i + 2, 5)));
-        return (f.includes(`D${r}*E${r}`) || f.includes(`E${r}*D${r}`) || f.includes(`PRODUCT(D${r}:E${r})`));
-      });
-      const sumF = cleanFormula(formulaOf(cellAt(sh, 9, 5)));
-      const sumOk = sumF.includes('SUM(F3:F8)');
-      return rowsOk && sumOk
-        ? { passed: true, detail: 'Đã tính đầy đủ cột F3:F8 và tổng cộng SUM(F3:F8) tại F10.' }
-        : { passed: false, detail: 'Cần điền đủ công thức =D*E cho F3:F8 và =SUM(F3:F8) tại F10.' };
-    },
+    check: formulaCheck({
+      goals: [
+        AMOUNT_GOAL,
+        { at: 'F10', formula: '=SUM(F3:F8)', uses: ['SUM'] },
+      ],
+      model: AMOUNT_MODEL,
+      done: 'Đã tính đầy đủ cột F3:F8 và tổng cộng SUM(F3:F8) tại F10.',
+    }),
   };
 
   const t3: MosExcelProject['tasks'][number] = {
@@ -278,9 +273,9 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
     title: `Phân loại tự động cột G3:G8 bằng hàm IF (>= ${seed.passThreshold.toLocaleString('vi-VN')})`,
     titleEn: `Classify rows in G3:G8 with IF (>= ${seed.passThreshold})`,
     instruction: `Tại vùng G3:G8, dùng hàm IF kiểm tra nếu Thành tiền (F3) >= ${seed.passThreshold} thì trả về “${seed.passLabel}”, ngược lại trả về “${seed.failLabel}”.`,
-    instructionEn: `In G3:G8, use =IF(F3>=${seed.passThreshold},"${seed.passLabel}","${seed.failLabel}") and fill down.`,
+    instructionEn: `In G3:G8, use IF: when the amount (F3) >= ${seed.passThreshold} return “${seed.passLabel}”, otherwise “${seed.failLabel}”.`,
     copyTokens: [`=IF(F3>=${seed.passThreshold},"${seed.passLabel}","${seed.failLabel}")`, seed.passLabel, seed.failLabel],
-    ribbonPath: 'Công thức (Formulas) → Logic → IF',
+    ribbonPath: 'Formulas → Thư viện (fx) → IF',
     hint: `Tại G3 nhập =IF(F3>=${seed.passThreshold},"${seed.passLabel}","${seed.failLabel}") rồi sao chép xuống G8.`,
     points: 20,
     solution: {
@@ -300,16 +295,13 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
         sh.cellData[i + 2][6] = { f: `=IF(F${i + 3}>=${seed.passThreshold},"${seed.passLabel}","${seed.failLabel}")` };
       }
     },
-    check: (sc) => {
-      const sh = primarySheet(sc.workbook);
-      const ok = [0, 1, 2, 3, 4, 5].every((i) => {
-        const f = cleanFormula(formulaOf(cellAt(sh, i + 2, 6)));
-        return f.includes('IF(') && f.includes(`F${i + 3}`) && f.includes(String(seed.passThreshold));
-      });
-      return ok
-        ? { passed: true, detail: 'Đã thiết lập công thức phân loại IF cho toàn bộ vùng G3:G8.' }
-        : { passed: false, detail: `Vùng G3:G8 chưa có đủ công thức IF so sánh cột F với ${seed.passThreshold}.` };
-    },
+    check: formulaCheck({
+      goals: [
+        { at: 'G3:G8', formula: `=IF(F3>=${seed.passThreshold},"${seed.passLabel}","${seed.failLabel}")`, uses: ['IF'] },
+      ],
+      model: AMOUNT_MODEL,
+      done: 'Đã thiết lập công thức phân loại IF cho toàn bộ vùng G3:G8.',
+    }),
   };
 
   const t4: MosExcelProject['tasks'][number] = version === '365'
@@ -319,9 +311,9 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
         title: `Tra cứu định mức phí (H3:H8) từ bảng “${seed.refSheetName}” bằng XLOOKUP`,
         titleEn: `Lookup fee in H3:H8 from “${seed.refSheetName}” using XLOOKUP`,
         instruction: `Tại H3:H8, kết hợp LEFT(A3,2) và hàm XLOOKUP tra mã 2 ký tự đầu của cột A trong vùng ${seed.refSheetName}!$A$2:$A$${seed.refRows.length + 1} để lấy định mức phí tại ${seed.refSheetName}!$B$2:$B$${seed.refRows.length + 1}.`,
-        instructionEn: `In H3:H8, use =XLOOKUP(LEFT(A3,2),${seed.refSheetName}!$A$2:$A$${seed.refRows.length + 1},${seed.refSheetName}!$B$2:$B$${seed.refRows.length + 1}) and fill down.`,
+        instructionEn: `In H3:H8, combine LEFT(A3,2) with XLOOKUP to find the first 2 characters of column A in ${seed.refSheetName}!$A$2:$A$${seed.refRows.length + 1} and return the fee from ${seed.refSheetName}!$B$2:$B$${seed.refRows.length + 1}.`,
         copyTokens: [`=XLOOKUP(LEFT(A3,2),${seed.refSheetName}!$A$2:$A$${seed.refRows.length + 1},${seed.refSheetName}!$B$2:$B$${seed.refRows.length + 1})`],
-        ribbonPath: 'Công thức → Tra cứu & Tham chiếu → XLOOKUP',
+        ribbonPath: 'Formulas → Thư viện (fx) → XLOOKUP',
         hint: `Nhập =XLOOKUP(LEFT(A3,2),${seed.refSheetName}!$A$2:$A$${seed.refRows.length + 1},${seed.refSheetName}!$B$2:$B$${seed.refRows.length + 1}) vào H3 rồi kéo xuống H8.`,
         points: 20,
         solution: {
@@ -342,17 +334,12 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
             sh.cellData[i + 2][7] = { f: `=XLOOKUP(LEFT(A${i + 3},2),${seed.refSheetName}!$A$2:$A$${endR},${seed.refSheetName}!$B$2:$B$${endR})` };
           }
         },
-        check: (sc) => {
-          const sh = primarySheet(sc.workbook);
-          const refUpper = seed.refSheetName.toUpperCase();
-          const ok = [0, 1, 2, 3, 4, 5].every((i) => {
-            const f = cleanFormula(formulaOf(cellAt(sh, i + 2, 7)));
-            return f.includes('XLOOKUP(') && f.includes(`A${i + 3}`) && f.includes(refUpper);
-          });
-          return ok
-            ? { passed: true, detail: 'Đã tra cứu thành công H3:H8 bằng hàm hiện đại XLOOKUP.' }
-            : { passed: false, detail: `Vùng H3:H8 chưa áp dụng đúng hàm XLOOKUP tham chiếu trang ${seed.refSheetName}.` };
-        },
+        check: formulaCheck({
+          goals: [
+            { at: 'H3:H8', formula: `=XLOOKUP(LEFT(A3,2),${seed.refSheetName}!$A$2:$A$${seed.refRows.length + 1},${seed.refSheetName}!$B$2:$B$${seed.refRows.length + 1})`, uses: ['XLOOKUP'] },
+          ],
+          done: 'Đã tra cứu thành công H3:H8 bằng hàm hiện đại XLOOKUP.',
+        }),
       }
     : {
         id: `${prefix}-t4`,
@@ -360,9 +347,9 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
         title: `Tra cứu định mức phí (H3:H8) từ “${seed.refSheetName}” bằng VLOOKUP`,
         titleEn: `Lookup fee in H3:H8 from “${seed.refSheetName}” using VLOOKUP`,
         instruction: `Tại H3:H8, dùng hàm VLOOKUP kết hợp LEFT(A3,2) tra chính xác (FALSE) trên bảng ${seed.refSheetName}!$A$2:$B$${seed.refRows.length + 1} để lấy cột thứ 2.`,
-        instructionEn: `In H3:H8, enter =VLOOKUP(LEFT(A3,2),${seed.refSheetName}!$A$2:$B$${seed.refRows.length + 1},2,FALSE) and copy down.`,
+        instructionEn: `In H3:H8, use VLOOKUP with LEFT(A3,2) and an exact match (FALSE) on ${seed.refSheetName}!$A$2:$B$${seed.refRows.length + 1} to return the second column.`,
         copyTokens: [`=VLOOKUP(LEFT(A3,2),${seed.refSheetName}!$A$2:$B$${seed.refRows.length + 1},2,FALSE)`],
-        ribbonPath: 'Công thức → Tra cứu & Tham chiếu → VLOOKUP',
+        ribbonPath: 'Formulas → Thư viện (fx) → VLOOKUP',
         hint: `Tại H3 nhập =VLOOKUP(LEFT(A3,2),${seed.refSheetName}!$A$2:$B$${seed.refRows.length + 1},2,FALSE) rồi kéo xuống H8.`,
         points: 20,
         solution: {
@@ -383,17 +370,12 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
             sh.cellData[i + 2][7] = { f: `=VLOOKUP(LEFT(A${i + 3},2),${seed.refSheetName}!$A$2:$B$${endR},2,FALSE)` };
           }
         },
-        check: (sc) => {
-          const sh = primarySheet(sc.workbook);
-          const refUpper = seed.refSheetName.toUpperCase();
-          const ok = [0, 1, 2, 3, 4, 5].every((i) => {
-            const f = cleanFormula(formulaOf(cellAt(sh, i + 2, 7)));
-            return f.includes('VLOOKUP(') && f.includes(`A${i + 3}`) && f.includes(refUpper) && (f.includes('FALSE') || f.includes(',0)') || f.includes(';0)'));
-          });
-          return ok
-            ? { passed: true, detail: 'Đã tra cứu chính xác cột H3:H8 bằng VLOOKUP + LEFT.' }
-            : { passed: false, detail: `Vùng H3:H8 cần dùng VLOOKUP khớp chính xác (FALSE/0) sang trang ${seed.refSheetName}.` };
-        },
+        check: formulaCheck({
+          goals: [
+            { at: 'H3:H8', formula: `=VLOOKUP(LEFT(A3,2),${seed.refSheetName}!$A$2:$B$${seed.refRows.length + 1},2,FALSE)`, uses: ['VLOOKUP'] },
+          ],
+          done: 'Đã tra cứu chính xác cột H3:H8 bằng VLOOKUP + LEFT.',
+        }),
       };
 
   const t5: MosExcelProject['tasks'][number] = version === '2016'
@@ -403,7 +385,7 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
         title: `Tính tổng có điều kiện SUMIF (F11) và đếm COUNTIF (F12) cho “${seed.targetGroup}”`,
         titleEn: `Conditional SUMIF in F11 and COUNTIF in F12 for “${seed.targetGroup}”`,
         instruction: `Tại F11 dùng SUMIF tính tổng Thành tiền (F3:F8) của nhóm “${seed.targetGroup}” (cột C3:C8); tại F12 dùng COUNTIF đếm số dòng thuộc nhóm “${seed.targetGroup}”.`,
-        instructionEn: `In F11 enter =SUMIF(C3:C8,"${seed.targetGroup}",F3:F8) and in F12 enter =COUNTIF(C3:C8,"${seed.targetGroup}").`,
+        instructionEn: `In F11, use SUMIF to total the amounts (F3:F8) of the group “${seed.targetGroup}” (C3:C8). In F12, use COUNTIF to count the rows in the group “${seed.targetGroup}”.`,
         copyTokens: [`=SUMIF(C3:C8,"${seed.targetGroup}",F3:F8)`, `=COUNTIF(C3:C8,"${seed.targetGroup}")`],
         ribbonPath: 'Ô F11: SUMIF · Ô F12: COUNTIF',
         hint: `Nhập =SUMIF(C3:C8,"${seed.targetGroup}",F3:F8) tại F11 và =COUNTIF(C3:C8,"${seed.targetGroup}") tại F12.`,
@@ -424,24 +406,22 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
           sh.cellData[10] = { ...(sh.cellData[10] ?? {}), 5: { f: `=SUMIF(C3:C8,"${seed.targetGroup}",F3:F8)` } };
           sh.cellData[11] = { ...(sh.cellData[11] ?? {}), 5: { f: `=COUNTIF(C3:C8,"${seed.targetGroup}")` } };
         },
-        check: (sc) => {
-          const sh = primarySheet(sc.workbook);
-          const f11 = cleanFormula(formulaOf(cellAt(sh, 10, 5)));
-          const f12 = cleanFormula(formulaOf(cellAt(sh, 11, 5)));
-          const ok11 = f11.includes('SUMIF(') && f11.includes('C3:C8') && f11.includes('F3:F8');
-          const ok12 = f12.includes('COUNTIF(') && f12.includes('C3:C8');
-          return ok11 && ok12
-            ? { passed: true, detail: 'Đã hoàn thành cặp công thức thống kê điều kiện SUMIF & COUNTIF.' }
-            : { passed: false, detail: 'Cần nhập đủ SUMIF tại F11 và COUNTIF tại F12 theo vùng C3:C8.' };
-        },
+        check: formulaCheck({
+          goals: [
+            { at: 'F11', formula: `=SUMIF(C3:C8,"${seed.targetGroup}",F3:F8)`, uses: ['SUMIF'] },
+            { at: 'F12', formula: `=COUNTIF(C3:C8,"${seed.targetGroup}")`, uses: ['COUNTIF'] },
+          ],
+          model: AMOUNT_MODEL,
+          done: 'Đã hoàn thành cặp công thức thống kê điều kiện SUMIF & COUNTIF.',
+        }),
       }
     : {
         id: `${prefix}-t5`,
         domainId: 'excel-formulas',
         title: `Tìm giá trị cao nhất theo nhóm bằng MAXIFS (F11) và ghép nhãn TEXTJOIN (F12)`,
         titleEn: `Conditional maximum with MAXIFS (F11) and TEXTJOIN label (F12)`,
-        instruction: `Tại F11 dùng hàm MAXIFS tìm Thành tiền (F3:F8) lớn nhất của nhóm “${seed.targetGroup}” (C3:C8); tại F12 dùng TEXTJOIN(" - ",TRUE,A3,C3) ghép mã và nhóm của dòng đầu.`,
-        instructionEn: `In F11 use =MAXIFS(F3:F8,C3:C8,"${seed.targetGroup}") and in F12 use =TEXTJOIN(" - ",TRUE,A3,C3).`,
+        instruction: `Tại F11 dùng hàm MAXIFS tìm Thành tiền (F3:F8) lớn nhất của nhóm “${seed.targetGroup}” (C3:C8); tại F12 dùng TEXTJOIN với dấu phân cách " - " và TRUE để ghép mã (A3) và nhóm (C3) của dòng đầu.`,
+        instructionEn: `In F11, use MAXIFS to find the largest amount (F3:F8) of the group “${seed.targetGroup}” (C3:C8). In F12, use TEXTJOIN with the delimiter " - " and TRUE to join the code (A3) and the group (C3) of the first row.`,
         copyTokens: [`=MAXIFS(F3:F8,C3:C8,"${seed.targetGroup}")`, '=TEXTJOIN(" - ",TRUE,A3,C3)'],
         ribbonPath: `Ô F11: MAXIFS · Ô F12: TEXTJOIN (${version === '2019' ? 'Chuẩn MO-200' : 'Chuẩn MO-210'})`,
         hint: `Nhập =MAXIFS(F3:F8,C3:C8,"${seed.targetGroup}") tại F11 và =TEXTJOIN(" - ",TRUE,A3,C3) tại F12.`,
@@ -462,16 +442,14 @@ function makeExcelAssocTasks(prefix: string, version: MosVersion, variant: numbe
           sh.cellData[10] = { ...(sh.cellData[10] ?? {}), 5: { f: `=MAXIFS(F3:F8,C3:C8,"${seed.targetGroup}")` } };
           sh.cellData[11] = { ...(sh.cellData[11] ?? {}), 5: { f: '=TEXTJOIN(" - ",TRUE,A3,C3)' } };
         },
-        check: (sc) => {
-          const sh = primarySheet(sc.workbook);
-          const f11 = cleanFormula(formulaOf(cellAt(sh, 10, 5)));
-          const f12 = cleanFormula(formulaOf(cellAt(sh, 11, 5)));
-          const ok11 = f11.includes('MAXIFS(') && f11.includes('F3:F8') && f11.includes('C3:C8');
-          const ok12 = (f12.includes('TEXTJOIN(') || f12.includes('CONCAT(')) && f12.includes('A3') && f12.includes('C3');
-          return ok11 && ok12
-            ? { passed: true, detail: 'Đã áp dụng chính xác bộ hàm MAXIFS và TEXTJOIN.' }
-            : { passed: false, detail: 'Cần dùng MAXIFS(F3:F8,C3:C8,...) tại F11 và TEXTJOIN(...,A3,C3) tại F12.' };
-        },
+        check: formulaCheck({
+          goals: [
+            { at: 'F11', formula: `=MAXIFS(F3:F8,C3:C8,"${seed.targetGroup}")`, uses: ['MAXIFS'] },
+            { at: 'F12', formula: '=TEXTJOIN(" - ",TRUE,A3,C3)', uses: ['TEXTJOIN'] },
+          ],
+          model: AMOUNT_MODEL,
+          done: 'Đã áp dụng chính xác bộ hàm MAXIFS và TEXTJOIN.',
+        }),
       };
 
   return [t1, t2, t3, t4, t5];
@@ -487,6 +465,7 @@ function expertAnalysisTask(prefix: string, examNumber: number, seed: ExcelDatas
       descriptionEn: `In F11, use AVERAGEIF to find the average amount for the “${seed.targetGroup}” group. In F12, use INDEX, MATCH and MIN to return the lowest-value item name.`,
       f11: `=AVERAGEIF(C3:C8,${group},F3:F8)`,
       f12: '=INDEX(B3:B8,MATCH(MIN(F3:F8),F3:F8,0))',
+      uses: [['AVERAGEIF'], ['INDEX+MATCH+MIN']],
     },
     {
       title: 'Đếm các dòng đạt chỉ tiêu và tìm giá trị lớn thứ hai',
@@ -494,8 +473,8 @@ function expertAnalysisTask(prefix: string, examNumber: number, seed: ExcelDatas
       description: `Tại F11, dùng COUNTIFS đếm số dòng thuộc nhóm “${seed.targetGroup}” có thành tiền từ ${seed.passThreshold} trở lên. Tại F12, dùng LARGE tìm thành tiền lớn thứ hai trong cả bảng.`,
       descriptionEn: `In F11, use COUNTIFS to count entries in the “${seed.targetGroup}” group with amounts of at least ${seed.passThreshold}. In F12, use LARGE to find the second-largest amount across all entries.`,
       f11: `=COUNTIFS(C3:C8,${group},F3:F8,">=${seed.passThreshold}")`,
-      alternateF11: `=COUNTIFS(F3:F8,">=${seed.passThreshold}",C3:C8,${group})`,
       f12: '=LARGE(F3:F8,2)',
+      uses: [['COUNTIFS'], ['LARGE']],
     },
     {
       title: 'Cộng số lượng theo nhóm và xác định trung vị thành tiền',
@@ -504,11 +483,10 @@ function expertAnalysisTask(prefix: string, examNumber: number, seed: ExcelDatas
       descriptionEn: `In F11, use SUMIF to add column D for the “${seed.targetGroup}” group in column C. In F12, use MEDIAN to calculate the median of the six amounts.`,
       f11: `=SUMIF(C3:C8,${group},D3:D8)`,
       f12: '=MEDIAN(F3:F8)',
+      uses: [['SUMIF'], ['MEDIAN']],
     },
   ];
   const analysis = analyses[(examNumber - 3) % analyses.length];
-  const canonical = (formula: string) => formula.toUpperCase()
-    .replace(/"(?:[^"]|"")*"|[\s$]|;/g, token => token.startsWith('"') ? token : token === ';' ? ',' : '');
 
   return {
     id: `${prefix}-t4`,
@@ -518,7 +496,7 @@ function expertAnalysisTask(prefix: string, examNumber: number, seed: ExcelDatas
     instruction: analysis.description,
     instructionEn: analysis.descriptionEn,
     copyTokens: [analysis.f11, analysis.f12],
-    ribbonPath: 'Công thức → Chèn hàm',
+    ribbonPath: 'Formulas → Thư viện (fx)',
     hint: `F11: ${analysis.f11} · F12: ${analysis.f12}`,
     points: 20,
     solution: {
@@ -536,13 +514,14 @@ function expertAnalysisTask(prefix: string, examNumber: number, seed: ExcelDatas
       sheet.cellData[10][5] = { ...sheet.cellData[10][5], f: analysis.f11 };
       sheet.cellData[11][5] = { ...sheet.cellData[11][5], f: analysis.f12 };
     },
-    check: sc => {
-      const sheet = primarySheet(sc.workbook);
-      const f11 = canonical(cellAt(sheet, 10, 5)?.f ?? '');
-      const passed = [analysis.f11, analysis.alternateF11].some(allowed => allowed && f11 === canonical(allowed))
-        && canonical(cellAt(sheet, 11, 5)?.f ?? '') === canonical(analysis.f12);
-      return { passed, detail: passed ? 'Công thức ở F11 và F12 chính xác.' : analysis.description };
-    },
+    check: formulaCheck({
+      goals: [
+        { at: 'F11', formula: analysis.f11, uses: analysis.uses[0] },
+        { at: 'F12', formula: analysis.f12, uses: analysis.uses[1] },
+      ],
+      model: AMOUNT_MODEL,
+      done: 'Công thức ở F11 và F12 chính xác.',
+    }),
   };
 }
 
@@ -554,15 +533,15 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
     domainId: 'excel-formulas',
     title: 'Tính Thành tiền F3:F8 kèm định dạng #,##0 và tổng đa điều kiện SUMIFS (F10)',
     titleEn: 'Compute F3:F8 with #,##0 format and multi-criteria SUMIFS in F10',
-    instruction: `Tính Thành tiền =D3*E3 cho F3:F8, sau đó tại F10 dùng hàm SUMIFS cộng vùng F3:F8 cho các dòng thuộc “${seed.targetGroup}” (C3:C8) và có cột D >= ${minQty} (D3:D8).`,
-    instructionEn: `Calculate =D3*E3 in F3:F8, then in F10 enter =SUMIFS(F3:F8,C3:C8,"${seed.targetGroup}",D3:D8,">=${minQty}").`,
+    instruction: `Tính Thành tiền cho F3:F8 bằng Số lượng (D) nhân Đơn giá (E) và định dạng F3:F8 kiểu #,##0, sau đó tại F10 dùng hàm SUMIFS cộng vùng F3:F8 cho các dòng thuộc “${seed.targetGroup}” (C3:C8) và có cột D >= ${minQty} (D3:D8).`,
+    instructionEn: `In F3:F8, multiply Quantity (D) by Unit Price (E) and format F3:F8 as #,##0. In F10, use SUMIFS to total F3:F8 for the rows in “${seed.targetGroup}” (C3:C8) where column D >= ${minQty} (D3:D8).`,
     copyTokens: ['=D3*E3', `=SUMIFS(F3:F8,C3:C8,"${seed.targetGroup}",D3:D8,">=${minQty}")`],
     ribbonPath: 'F3:F8 (=D3*E3) · F10 (=SUMIFS(...))',
-    hint: `Điền =D3*E3 cho F3:F8, rồi tại F10 nhập =SUMIFS(F3:F8,C3:C8,"${seed.targetGroup}",D3:D8,">=${minQty}").`,
+    hint: `Điền =D3*E3 cho F3:F8, định dạng số #,##0, rồi tại F10 nhập =SUMIFS(F3:F8,C3:C8,"${seed.targetGroup}",D3:D8,">=${minQty}").`,
     points: 20,
     solution: {
       steps: [
-        'Nhập =D3*E3 vào F3 và sao chép xuống hết F8.',
+        'Nhập =D3*E3 vào F3 và sao chép xuống hết F8, rồi định dạng F3:F8 kiểu #,##0.',
         `Chọn ô F10, nhập =SUMIFS(F3:F8,C3:C8,"${seed.targetGroup}",D3:D8,">=${minQty}").`,
         'Đảm bảo sum_range (F3:F8) đặt ở đối số đầu tiên của hàm SUMIFS.',
       ],
@@ -578,12 +557,16 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
     },
     check: (sc) => {
       const sh = primarySheet(sc.workbook);
-      const colOk = [0, 1, 2, 3, 4, 5].every((i) => cleanFormula(formulaOf(cellAt(sh, i + 2, 5))).includes(`D${i + 3}`));
-      const f10 = cleanFormula(formulaOf(cellAt(sh, 9, 5)));
-      const sumifsOk = f10.includes('SUMIFS(') && f10.includes('F3:F8') && f10.includes('C3:C8') && f10.includes('D3:D8');
-      return colOk && sumifsOk
-        ? { passed: true, detail: 'Đã hoàn thành F3:F8 và công thức đa điều kiện SUMIFS tại F10.' }
-        : { passed: false, detail: 'Cần lập đủ công thức nhân tại F3:F8 và SUMIFS(F3:F8,C3:C8,...,D3:D8,...) tại F10.' };
+      const review = reviewFormulas(sc, sh, [
+        AMOUNT_GOAL,
+        { at: 'F10', formula: `=SUMIFS(F3:F8,C3:C8,"${seed.targetGroup}",D3:D8,">=${minQty}")`, uses: ['SUMIFS'] },
+      ], AMOUNT_MODEL);
+      const formatted = [2, 3, 4, 5, 6, 7].every((row) => groupedThousands(resolveStyle(sc.workbook, cellAt(sh, row, 5))?.n?.pattern, false));
+      if (review.passed && formatted) return { passed: true, detail: 'Đã hoàn thành F3:F8 và công thức đa điều kiện SUMIFS tại F10.' };
+      const cells = review.wrong.join(', ');
+      return review.passed
+        ? { passed: false, detail: 'Công thức đã đúng, còn thiếu định dạng #,##0 cho F3:F8.', detailEn: 'The formulas are correct; F3:F8 still needs the #,##0 number format.' }
+        : { passed: false, detail: `Mới đúng ${review.matched}/${review.total} ô công thức. Cần xem lại: ${cells}.`, detailEn: `${review.matched} of ${review.total} formula cells are correct. Check again: ${cells}.` };
     },
   };
 
@@ -594,9 +577,9 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
         title: 'Phân loại đa điều kiện bằng IF kết hợp AND (G3:G8)',
         titleEn: 'Nested IF with AND classification in G3:G8',
         instruction: `Tại G3:G8, dùng hàm IF kết hợp AND: nếu cột D >= ${minQty} VÀ Thành tiền (F3) >= ${seed.passThreshold} thì trả về “${seed.passLabel}”, ngược lại trả về “${seed.failLabel}”.`,
-        instructionEn: `In G3:G8, use =IF(AND(D3>=${minQty},F3>=${seed.passThreshold}),"${seed.passLabel}","${seed.failLabel}").`,
+        instructionEn: `In G3:G8, use IF with AND: when column D >= ${minQty} AND the amount (F3) >= ${seed.passThreshold} return “${seed.passLabel}”, otherwise “${seed.failLabel}”.`,
         copyTokens: [`=IF(AND(D3>=${minQty},F3>=${seed.passThreshold}),"${seed.passLabel}","${seed.failLabel}")`],
-        ribbonPath: 'Công thức → Logic → IF + AND',
+        ribbonPath: 'Formulas → Thư viện (fx) → IF + AND',
         hint: `Nhập =IF(AND(D3>=${minQty},F3>=${seed.passThreshold}),"${seed.passLabel}","${seed.failLabel}") tại G3 rồi kéo xuống G8.`,
         points: 20,
         solution: {
@@ -617,16 +600,13 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
             sh.cellData[i + 2][6] = { f: `=IF(AND(D${r}>=${minQty},F${r}>=${seed.passThreshold}),"${seed.passLabel}","${seed.failLabel}")` };
           }
         },
-        check: (sc) => {
-          const sh = primarySheet(sc.workbook);
-          const ok = [0, 1, 2, 3, 4, 5].every((i) => {
-            const f = cleanFormula(formulaOf(cellAt(sh, i + 2, 6)));
-            return f.includes('IF(') && f.includes('AND(') && f.includes(`D${i + 3}`) && f.includes(`F${i + 3}`);
-          });
-          return ok
-            ? { passed: true, detail: 'Đã áp dụng chuẩn xác hàm lồng IF(AND(...)) trên G3:G8.' }
-            : { passed: false, detail: 'Vùng G3:G8 cần dùng hàm IF kết hợp AND kiểm tra cả cột D và cột F.' };
-        },
+        check: formulaCheck({
+          goals: [
+            { at: 'G3:G8', formula: `=IF(AND(D3>=${minQty},F3>=${seed.passThreshold}),"${seed.passLabel}","${seed.failLabel}")`, uses: ['IF+AND'] },
+          ],
+          model: AMOUNT_MODEL,
+          done: 'Đã áp dụng chuẩn xác hàm lồng IF(AND(...)) trên G3:G8.',
+        }),
       }
     : {
         id: `${prefix}-t2`,
@@ -634,9 +614,9 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
         title: 'Phân bậc 3 mức bằng hàm IFS (G3:G8)',
         titleEn: 'Three-tier classification using IFS in G3:G8',
         instruction: `Tại G3:G8, dùng hàm IFS phân 3 mức theo Thành tiền (F3): nếu F3 >= ${seed.passThreshold} là “${seed.passLabel}”, nếu F3 >= ${Math.round(seed.passThreshold * 0.6)} là “Trung bình”, còn lại (TRUE) là “${seed.failLabel}”.`,
-        instructionEn: `In G3:G8, use =IFS(F3>=${seed.passThreshold},"${seed.passLabel}",F3>=${Math.round(seed.passThreshold * 0.6)},"Trung bình",TRUE,"${seed.failLabel}").`,
+        instructionEn: `In G3:G8, use IFS to create 3 tiers from the amount (F3): F3 >= ${seed.passThreshold} returns “${seed.passLabel}”, F3 >= ${Math.round(seed.passThreshold * 0.6)} returns “Trung bình”, and everything else (TRUE) returns “${seed.failLabel}”.`,
         copyTokens: [`=IFS(F3>=${seed.passThreshold},"${seed.passLabel}",F3>=${Math.round(seed.passThreshold * 0.6)},"Trung bình",TRUE,"${seed.failLabel}")`],
-        ribbonPath: `Công thức → Logic → IFS (${version === '2019' ? 'MO-201' : 'MO-211'})`,
+        ribbonPath: `Formulas → Thư viện (fx) → IFS (${version === '2019' ? 'MO-201' : 'MO-211'})`,
         hint: 'Sử dụng hàm IFS với cặp cuối cùng TRUE để bắt mọi trường hợp còn lại, sao chép từ G3 xuống G8.',
         points: 20,
         solution: {
@@ -658,16 +638,13 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
             sh.cellData[i + 2][6] = { f: `=IFS(F${r}>=${seed.passThreshold},"${seed.passLabel}",F${r}>=${mid},"Trung bình",TRUE,"${seed.failLabel}")` };
           }
         },
-        check: (sc) => {
-          const sh = primarySheet(sc.workbook);
-          const ok = [0, 1, 2, 3, 4, 5].every((i) => {
-            const f = cleanFormula(formulaOf(cellAt(sh, i + 2, 6)));
-            return f.includes('IFS(') && f.includes(`F${i + 3}`) && f.includes('TRUE');
-          });
-          return ok
-            ? { passed: true, detail: 'Đã phân bậc 3 mức thành công bằng hàm IFS.' }
-            : { passed: false, detail: 'Vùng G3:G8 cần sử dụng hàm IFS có nhánh mặc định TRUE.' };
-        },
+        check: formulaCheck({
+          goals: [
+            { at: 'G3:G8', formula: `=IFS(F3>=${seed.passThreshold},"${seed.passLabel}",F3>=${Math.round(seed.passThreshold * 0.6)},"Trung bình",TRUE,"${seed.failLabel}")`, uses: ['IFS'] },
+          ],
+          model: AMOUNT_MODEL,
+          done: 'Đã phân bậc 3 mức thành công bằng hàm IFS.',
+        }),
       };
 
   const endR = seed.refRows.length + 1;
@@ -678,9 +655,9 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
         title: 'Tra cứu an toàn bằng XLOOKUP có giá trị dự phòng 0 (H3:H8)',
         titleEn: 'Fault-tolerant lookup with XLOOKUP fallback in H3:H8',
         instruction: `Tại H3:H8, dùng XLOOKUP tra LEFT(A3,2) trên ${seed.refSheetName}!$A$2:$A$${endR}, trả về ${seed.refSheetName}!$B$2:$B$${endR} và truyền tham số thứ 4 (if_not_found) bằng 0.`,
-        instructionEn: `In H3:H8, enter =XLOOKUP(LEFT(A3,2),${seed.refSheetName}!$A$2:$A$${endR},${seed.refSheetName}!$B$2:$B$${endR},0).`,
+        instructionEn: `In H3:H8, use XLOOKUP to find LEFT(A3,2) in ${seed.refSheetName}!$A$2:$A$${endR}, return ${seed.refSheetName}!$B$2:$B$${endR}, and pass 0 as the fourth argument (if_not_found).`,
         copyTokens: [`=XLOOKUP(LEFT(A3,2),${seed.refSheetName}!$A$2:$A$${endR},${seed.refSheetName}!$B$2:$B$${endR},0)`],
-        ribbonPath: 'Công thức → Tra cứu → XLOOKUP (kèm đối số if_not_found)',
+        ribbonPath: 'Formulas → Thư viện (fx) → XLOOKUP (kèm đối số if_not_found)',
         hint: `Nhập =XLOOKUP(LEFT(A3,2),${seed.refSheetName}!$A$2:$A$${endR},${seed.refSheetName}!$B$2:$B$${endR},0) tại H3 rồi kéo xuống H8.`,
         points: 20,
         solution: {
@@ -700,17 +677,12 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
             sh.cellData[i + 2][7] = { f: `=XLOOKUP(LEFT(A${i + 3},2),${seed.refSheetName}!$A$2:$A$${endR},${seed.refSheetName}!$B$2:$B$${endR},0)` };
           }
         },
-        check: (sc) => {
-          const sh = primarySheet(sc.workbook);
-          const refU = seed.refSheetName.toUpperCase();
-          const ok = [0, 1, 2, 3, 4, 5].every((i) => {
-            const f = cleanFormula(formulaOf(cellAt(sh, i + 2, 7)));
-            return f.includes('XLOOKUP(') && f.includes(refU) && (f.includes(',0)') || f.includes(';0)') || f.includes(',0,'));
-          });
-          return ok
-            ? { passed: true, detail: 'Đã sử dụng XLOOKUP kèm đối số bẫy lỗi if_not_found = 0.' }
-            : { passed: false, detail: 'Cần dùng XLOOKUP có đối số thứ 4 bằng 0 trên vùng H3:H8.' };
-        },
+        check: formulaCheck({
+          goals: [
+            { at: 'H3:H8', formula: `=XLOOKUP(LEFT(A3,2),${seed.refSheetName}!$A$2:$A$${endR},${seed.refSheetName}!$B$2:$B$${endR},0)`, uses: ['XLOOKUP'], avoid: ['IFERROR', 'IFNA'] },
+          ],
+          done: 'Đã sử dụng XLOOKUP kèm đối số bẫy lỗi if_not_found = 0.',
+        }),
       }
     : {
         id: `${prefix}-t3`,
@@ -718,9 +690,9 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
         title: 'Tra cứu hai chiều INDEX + MATCH bọc IFERROR (H3:H8)',
         titleEn: 'Fault-tolerant INDEX/MATCH wrapped in IFERROR (H3:H8)',
         instruction: `Tại H3:H8, kết hợp IFERROR với INDEX và MATCH để tra mã LEFT(A3,2) sang bảng ${seed.refSheetName}!$A$2:$B$${endR} (trả về 0 nếu không khớp).`,
-        instructionEn: `In H3:H8, use =IFERROR(INDEX(${seed.refSheetName}!$B$2:$B$${endR},MATCH(LEFT(A3,2),${seed.refSheetName}!$A$2:$A$${endR},0)),0).`,
+        instructionEn: `In H3:H8, combine IFERROR with INDEX and MATCH to look up LEFT(A3,2) in ${seed.refSheetName}!$A$2:$B$${endR}, returning 0 when there is no match.`,
         copyTokens: [`=IFERROR(INDEX(${seed.refSheetName}!$B$2:$B$${endR},MATCH(LEFT(A3,2),${seed.refSheetName}!$A$2:$A$${endR},0)),0)`],
-        ribbonPath: 'Công thức → IFERROR + INDEX + MATCH',
+        ribbonPath: 'Formulas → IFERROR + INDEX + MATCH',
         hint: `Nhập =IFERROR(INDEX(${seed.refSheetName}!$B$2:$B$${endR},MATCH(LEFT(A3,2),${seed.refSheetName}!$A$2:$A$${endR},0)),0) tại H3 và kéo xuống H8.`,
         points: 20,
         solution: {
@@ -742,17 +714,12 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
             };
           }
         },
-        check: (sc) => {
-          const sh = primarySheet(sc.workbook);
-          const refU = seed.refSheetName.toUpperCase();
-          const ok = [0, 1, 2, 3, 4, 5].every((i) => {
-            const f = cleanFormula(formulaOf(cellAt(sh, i + 2, 7)));
-            return f.includes('IFERROR(') && f.includes('INDEX(') && f.includes('MATCH(') && f.includes(refU);
-          });
-          return ok
-            ? { passed: true, detail: 'Đã triển khai chuẩn xác công thức IFERROR + INDEX + MATCH.' }
-            : { passed: false, detail: 'Vùng H3:H8 cần kết hợp đủ IFERROR, INDEX và MATCH.' };
-        },
+        check: formulaCheck({
+          goals: [
+            { at: 'H3:H8', formula: `=IFERROR(INDEX(${seed.refSheetName}!$B$2:$B$${endR},MATCH(LEFT(A3,2),${seed.refSheetName}!$A$2:$A$${endR},0)),0)`, uses: ['IFERROR+INDEX+MATCH'] },
+          ],
+          done: 'Đã triển khai chuẩn xác công thức IFERROR + INDEX + MATCH.',
+        }),
       };
 
   const t4: MosExcelProject['tasks'][number] = examNumber >= (version === '365' ? 4 : 3) ? expertAnalysisTask(prefix, examNumber, seed) : {
@@ -760,8 +727,8 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
     domainId: 'excel-formulas',
     title: 'Đếm đa điều kiện COUNTIFS (F11) và tìm tên mục dẫn đầu bằng INDEX/MATCH (F12)',
     titleEn: 'COUNTIFS in F11 and top-item lookup with INDEX/MATCH/MAX in F12',
-    instruction: `Tại F11 dùng COUNTIFS đếm số dòng thuộc “${seed.targetGroup}” (C3:C8) có cột D >= ${minQty}; tại F12 dùng INDEX(B3:B8,MATCH(MAX(F3:F8),F3:F8,0)) trả về tên mục có Thành tiền cao nhất.`,
-    instructionEn: `In F11 use =COUNTIFS(C3:C8,"${seed.targetGroup}",D3:D8,">=${minQty}") and in F12 use =INDEX(B3:B8,MATCH(MAX(F3:F8),F3:F8,0)).`,
+    instruction: `Tại F11 dùng COUNTIFS đếm số dòng thuộc “${seed.targetGroup}” (C3:C8) có cột D >= ${minQty}; tại F12 kết hợp INDEX, MATCH và MAX trả về tên mục (B3:B8) có Thành tiền (F3:F8) cao nhất.`,
+    instructionEn: `In F11, use COUNTIFS to count the rows in “${seed.targetGroup}” (C3:C8) where column D >= ${minQty}. In F12, combine INDEX, MATCH, and MAX to return the item name (B3:B8) with the highest amount (F3:F8).`,
     copyTokens: [`=COUNTIFS(C3:C8,"${seed.targetGroup}",D3:D8,">=${minQty}")`, '=INDEX(B3:B8,MATCH(MAX(F3:F8),F3:F8,0))'],
     ribbonPath: 'Ô F11: COUNTIFS · Ô F12: INDEX + MATCH + MAX',
     hint: 'Dán công thức COUNTIFS vào F11 và công thức INDEX(...,MATCH(MAX(F3:F8),F3:F8,0)) vào F12.',
@@ -782,16 +749,14 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
       sh.cellData[10] = { ...(sh.cellData[10] ?? {}), 5: { f: `=COUNTIFS(C3:C8,"${seed.targetGroup}",D3:D8,">=${minQty}")` } };
       sh.cellData[11] = { ...(sh.cellData[11] ?? {}), 5: { f: '=INDEX(B3:B8,MATCH(MAX(F3:F8),F3:F8,0))' } };
     },
-    check: (sc) => {
-      const sh = primarySheet(sc.workbook);
-      const f11 = cleanFormula(formulaOf(cellAt(sh, 10, 5)));
-      const f12 = cleanFormula(formulaOf(cellAt(sh, 11, 5)));
-      const ok11 = f11.includes('COUNTIFS(') && f11.includes('C3:C8') && f11.includes('D3:D8');
-      const ok12 = (f12.includes('INDEX(') && f12.includes('MATCH(') && f12.includes('MAX(')) || (f12.includes('XLOOKUP(') && f12.includes('MAX('));
-      return ok11 && ok12
-        ? { passed: true, detail: 'Đã hoàn thành COUNTIFS và tra cứu ngược hạng mục dẫn đầu.' }
-        : { passed: false, detail: 'Cần lập COUNTIFS tại F11 và INDEX/MATCH(MAX(...)) tại F12.' };
-    },
+    check: formulaCheck({
+      goals: [
+        { at: 'F11', formula: `=COUNTIFS(C3:C8,"${seed.targetGroup}",D3:D8,">=${minQty}")`, uses: ['COUNTIFS'] },
+        { at: 'F12', formula: '=INDEX(B3:B8,MATCH(MAX(F3:F8),F3:F8,0))', uses: ['INDEX+MATCH+MAX', 'XLOOKUP+MAX'] },
+      ],
+      model: AMOUNT_MODEL,
+      done: 'Đã hoàn thành COUNTIFS và tra cứu ngược hạng mục dẫn đầu.',
+    }),
   };
 
   const t5: MosExcelProject['tasks'][number] = orderIdx % 2 === 0
@@ -803,14 +768,14 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
         instruction: `Đổi tên trang chính thành “${seed.targetSheetName}”, cố định đồng thời 2 dòng đầu + cột A (chọn B3 bấm Freeze Panes) và bật in Ngang vừa 1 trang.`,
         instructionEn: `Rename main sheet to “${seed.targetSheetName}”, freeze panes at B3, and set Landscape + Fit to Page.`,
         copyTokens: [seed.targetSheetName],
-        ribbonPath: 'Đổi tên tab · Xem → Freeze Panes (tại B3) · Thiết lập in Ngang + Co vừa trang',
+        ribbonPath: 'Đổi tên tab · View → Cố định (tại B3) · Page Layout → Khổ Ngang + Vừa 1 trang',
         hint: `Đổi tên tab thành “${seed.targetSheetName}”, đặt ô chọn tại B3 bấm Freeze Panes và bật Landscape + Fit to Page.`,
         points: 20,
         solution: {
           steps: [
             `Đổi tên tab đầu tiên sang “${seed.targetSheetName}”.`,
-            'Đặt con trỏ ô tại B3 rồi vào thẻ Xem → Cố định vùng (Freeze Panes) để khoá cả dòng 1–2 và cột A.',
-            'Mở Thiết lập in (Ctrl + P) → chọn Hướng Ngang (Landscape) và bật Co vừa trang (Fit to Page).',
+            'Đặt con trỏ ô tại B3 rồi vào thẻ View → Cố định (Freeze Panes) để khoá cả dòng 1–2 và cột A.',
+            'Mở Thiết lập in (Ctrl + P) → chọn Hướng Ngang (Landscape) và bật Vừa 1 trang (Fit to Page).',
           ],
           formulaOrValue: seed.targetSheetName,
           examTrap: 'Chọn A3 chỉ khoá dòng mà không khoá cột A; muốn khoá cả cột A lẫn 2 dòng đầu phải chọn đúng ô B3.',
@@ -848,7 +813,7 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
         instruction: `Gộp vùng tiêu đề A1:H1, áp dụng định dạng phân tách hàng nghìn (#,##0) cho dải F3:F8 và thêm trang tính tổng hợp “${seed.extraSheetName}”.`,
         instructionEn: `Merge A1:H1, format F3:F8 with thousands separators (#,##0), and insert a sheet named “${seed.extraSheetName}”.`,
         copyTokens: [seed.extraSheetName, 'A1:H1'],
-        ribbonPath: 'Trang chủ → Gộp ô · Định dạng số #,##0 · Thêm Sheet mới',
+        ribbonPath: 'Home → Gộp ô · Định dạng số #,##0 · Nút + thêm Sheet',
         hint: `Gộp A1:H1, định dạng số có dấu phân cách nghìn cho F3:F8 và thêm trang tính tên “${seed.extraSheetName}”.`,
         points: 20,
         solution: {
@@ -876,7 +841,7 @@ function makeExcelExpertTasks(prefix: string, version: MosVersion, examNumber: M
         check: (sc) => {
           const sh = findSheet(sc.workbook, seed.rawSheetName) ?? primarySheet(sc.workbook);
           const merged = sh?.mergeData?.some(m => m.startRow === 0 && m.endRow === 0 && m.startColumn === 0 && m.endColumn === 7);
-          const fmtOk = [2, 3, 4, 5, 6, 7].every(row => resolveStyle(sc.workbook, cellAt(sh, row, 5))?.n?.pattern === '#,##0');
+          const fmtOk = [2, 3, 4, 5, 6, 7].every(row => groupedThousands(resolveStyle(sc.workbook, cellAt(sh, row, 5))?.n?.pattern, false));
           const addedSheet = sc.workbook.sheetOrder.map(id => sc.workbook.sheets[id])
             .find(sheet => sheet?.name.toUpperCase() === seed.extraSheetName.toUpperCase());
           const sheetOk = Boolean(addedSheet && addedSheet !== sh && sc.workbook.sheetOrder.length >= 3 && findSheet(sc.workbook, seed.refSheetName));

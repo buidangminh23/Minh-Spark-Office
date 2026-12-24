@@ -1,4 +1,6 @@
-import { coerceNumeric, colIndexToLetter, formatA1Cell } from './sheetUtils';
+import { dateTextSerial } from '../../lib/delimitedTable';
+import { formatSerialDateTime, isDateTimePattern } from '../../lib/xlsxConvert';
+import { coerceNumeric, colIndexToLetter, dateLabel, formatA1Cell } from './sheetUtils';
 
 export type GridValue = string | number | boolean | null;
 
@@ -117,62 +119,30 @@ const toFixedDecimal = (abs: number, decimals: number): string => {
   return Number.isSafeInteger(scaled) ? (scaled / 10 ** decimals).toFixed(decimals) : abs.toFixed(decimals);
 };
 
-const excelSerialToDate = (serial: number): Date => new Date(Math.round((serial - 25569) * 86400 * 1000));
-
-const pad2 = (n: number) => String(n).padStart(2, '0');
-
 export const formatNumberPreview = (value: unknown, pattern: string): string => {
   if (value === null || value === undefined || value === '') return '';
   const num = coerceNumeric(value);
   if (!pattern || pattern === 'General') return num === null ? String(value) : String(num).replace('.', ',');
   if (pattern === '@' || num === null) return String(value);
 
-  const patternCore = pattern.replace(/"[^"]*"/g, '').replace(/\\./g, '').replace(/_./g, '').replace(/\[[^\]]*\]/g, '');
-  if (/[dy]/i.test(patternCore) || /hh|ss|h:/i.test(patternCore)) {
-    const d = excelSerialToDate(num);
-    if (Number.isNaN(d.getTime())) return String(value);
-    const tokenPattern = /"([^"]*)"|\\(.)|AM\/PM|yyyy|yy|dd|d|hh|h|mm|m|ss|s/gi;
-    const kinds = [...pattern.matchAll(tokenPattern)].map((token) => (token[1] !== undefined || token[2] !== undefined ? 'literal' : token[0].toLowerCase()));
-    const hours = kinds.includes('am/pm') ? d.getUTCHours() % 12 || 12 : d.getUTCHours();
-    let index = -1;
-    return pattern.replace(tokenPattern, (_all, quoted: string | undefined, escaped: string | undefined) => {
-        index += 1;
-        const kind = kinds[index];
-        if (kind === 'literal') return quoted ?? escaped ?? '';
-        if (kind === 'am/pm') return d.getUTCHours() < 12 ? 'AM' : 'PM';
-        const wide = kind.length === 2;
-        switch (kind[0]) {
-          case 'y':
-            return kind === 'yyyy' ? String(d.getUTCFullYear()) : pad2(d.getUTCFullYear() % 100);
-          case 'd':
-            return wide ? pad2(d.getUTCDate()) : String(d.getUTCDate());
-          case 'h':
-            return wide ? pad2(hours) : String(hours);
-          case 's':
-            return wide ? pad2(d.getUTCSeconds()) : String(d.getUTCSeconds());
-          default: {
-            const previous = kinds.slice(0, index).reverse().find((k) => k !== 'literal');
-            const next = kinds.slice(index + 1).find((k) => k !== 'literal');
-            const isMinute = previous?.[0] === 'h' || next?.[0] === 's';
-            const part = isMinute ? d.getUTCMinutes() : d.getUTCMonth() + 1;
-            return wide ? pad2(part) : String(part);
-          }
-        }
-    });
-  }
+  if (isDateTimePattern(pattern)) return formatSerialDateTime(num, pattern);
 
   const sections = pattern.split(';');
   let section = sections[0];
   let value2 = num;
-  if (num < 0 && sections[1]) {
+  if (num < 0 && sections[1] !== undefined) {
     section = sections[1];
     value2 = Math.abs(num);
-  } else if (num === 0 && sections[2]) {
+  } else if (num === 0 && sections[2] !== undefined) {
     section = sections[2];
   }
   section = section.replace(/_./g, '').replace(/\*./g, '');
   const { prefix, suffix } = quotedLiterals(section);
-  const core = section.replace(/"[^"]*"/g, '');
+  const masked = section.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, '');
+  if (!/[0#?]|General/i.test(masked)) return `${value2 < 0 ? '-' : ''}${prefix}`;
+  const scaling = /([0#?]),+(?=\.|[^0#?,.]*$)/;
+  value2 /= 1000 ** ((scaling.exec(masked)?.[0].length ?? 1) - 1);
+  const core = section.replace(/"[^"]*"/g, '').replace(scaling, '$1');
 
   if (/E\+/i.test(core)) {
     const decimals = countDecimals(core);
@@ -249,7 +219,8 @@ export const buildSubtotalGrid = (
   groupCol: number,
   fn: SubtotalFn,
   valueCols: number[],
-  sortByGroup = true
+  sortByGroup = true,
+  formats: (string | null)[] = []
 ): SubtotalResult => {
   const code = SUBTOTAL_FN_CODES[fn];
   const label = fn === 'SUM' ? 'Tổng' : fn === 'COUNT' ? 'Số lượng' : fn === 'AVERAGE' ? 'Trung bình' : fn === 'MAX' ? 'Lớn nhất' : 'Nhỏ nhất';
@@ -259,7 +230,7 @@ export const buildSubtotalGrid = (
         const ka = String(a.r[groupCol] ?? '');
         const kb = String(b.r[groupCol] ?? '');
         const cmp = ka.localeCompare(kb, 'vi', { numeric: true });
-        return cmp !== 0 ? cmp : a.i - b.i;
+        return cmp || (ka < kb ? -1 : ka > kb ? 1 : a.i - b.i);
       }).map((x) => x.r)
     : rows;
 
@@ -283,13 +254,15 @@ export const buildSubtotalGrid = (
   };
 
   let currentKey: string | null = null;
+  let currentLabel = '';
   for (const row of ordered) {
     const key = String(row[groupCol] ?? '');
-    if (currentKey !== null && key !== currentKey) flush(currentKey);
+    if (currentKey !== null && key !== currentKey) flush(currentLabel);
     currentKey = key;
+    currentLabel = dateLabel(row[groupCol], formats[groupCol]);
     grid.push(Array.from({ length: width }, (_, c) => row[c] ?? null));
   }
-  if (currentKey !== null) flush(currentKey);
+  if (currentKey !== null) flush(currentLabel);
 
   const grand: GridValue[] = Array.from({ length: width }, () => null);
   grand[groupCol] = `${label} chung`;
@@ -440,8 +413,9 @@ const normalizeText = (v: unknown) => String(v ?? '').trim().toLocaleLowerCase('
 export const matchesCriterion = (cell: unknown, criterion: FilterCriterion): boolean => {
   const text = normalizeText(cell);
   const target = normalizeText(criterion.value);
-  const numCell = coerceNumeric(cell);
-  const numTarget = coerceNumeric(criterion.value);
+  const date = typeof cell === 'number' ? dateTextSerial(criterion.value) : null;
+  const numCell = date?.dayOnly ? Math.floor(cell as number) : coerceNumeric(cell);
+  const numTarget = date ? date.serial : coerceNumeric(criterion.value);
   const bothNumeric = numCell !== null && numTarget !== null;
   switch (criterion.operator) {
     case 'blank':
@@ -847,7 +821,7 @@ export const parseNumberList = (text: string): number[] => {
 export const numberFormatForValues = (values: unknown[]): string | null => {
   const nums = values.map((v) => (typeof v === 'number' ? v : null)).filter((v): v is number => v !== null);
   if (!nums.length) return null;
-  if (nums.every((n) => Math.abs(n) <= 1) && nums.some((n) => n !== 0 && Math.abs(n) < 1)) return '0.00%';
+  if (nums.some((n) => Number(n.toPrecision(15)) !== Number(n.toFixed(2)))) return null;
   return nums.every((n) => Number.isInteger(n)) ? '#,##0' : '#,##0.00';
 };
 

@@ -1,5 +1,7 @@
-import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFObject, PDFObjectCopier, PDFPage, PDFPageLeaf, PDFRef, StandardFonts, degrees, rgb } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFImage, PDFName, PDFObject, PDFObjectCopier, PDFPage, PDFPageLeaf, PDFRef, PDFString, StandardFonts, degrees, rgb } from 'pdf-lib';
 import JSZip from 'jszip';
+import { jpegOrientation } from './jpegOrientation';
+import { copyOutline } from './pdfOutline';
 
 export class PdfToolError extends Error {
   constructor(message: string) {
@@ -36,12 +38,34 @@ export async function loadPdf(bytes: Uint8Array, options: PdfToolOptions = {}): 
   }
 }
 
+function infoText(doc: PDFDocument, key: string): string {
+  const info = doc.context.lookup(doc.context.trailerInfo.Info);
+  const value = info instanceof PDFDict ? info.lookup(PDFName.of(key)) : undefined;
+  if (!(value instanceof PDFString) && !(value instanceof PDFHexString)) return '';
+  const bytes = value.asBytes();
+  return bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? new TextDecoder().decode(bytes) : value.decodeText();
+}
+
+function normalizedBox({ x, y, width, height }: Box): Box {
+  return { x: Math.min(x, x + width), y: Math.min(y, y + height), width: Math.abs(width), height: Math.abs(height) };
+}
+
+export function visibleBox(page: PDFPage): Box {
+  const media = normalizedBox(page.getMediaBox());
+  const crop = normalizedBox(page.getCropBox());
+  const x = Math.max(media.x, crop.x);
+  const y = Math.max(media.y, crop.y);
+  const width = Math.min(media.x + media.width, crop.x + crop.width) - x;
+  const height = Math.min(media.y + media.height, crop.y + crop.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : media;
+}
+
 function copyAttributes(source: PDFDocument, target: PDFDocument) {
-  const title = source.getTitle();
-  const author = source.getAuthor();
-  const subject = source.getSubject();
-  const keywords = source.getKeywords();
-  const creator = source.getCreator();
+  const title = infoText(source, 'Title');
+  const author = infoText(source, 'Author');
+  const subject = infoText(source, 'Subject');
+  const keywords = infoText(source, 'Keywords');
+  const creator = infoText(source, 'Creator');
   if (title) target.setTitle(title);
   if (author) target.setAuthor(author);
   if (subject) target.setSubject(subject);
@@ -89,8 +113,7 @@ function checkPdfStructure(doc: PDFDocument, merging: boolean) {
   }
 }
 
-function appendPdfPages(source: PDFDocument, target: PDFDocument, indices: number[]) {
-  const copier = PDFObjectCopier.for(source.context, target.context);
+function appendPdfPages(source: PDFDocument, target: PDFDocument, indices: number[], copier = PDFObjectCopier.for(source.context, target.context)) {
   for (const index of indices) {
     const page = source.getPage(index);
     const ref = copier.copy(page.ref);
@@ -155,10 +178,12 @@ export async function splitPdf(bytes: Uint8Array, ranges: PageRange[], options: 
     if (options.keepAttributes && source.context.trailerInfo.Info) target.context.trailerInfo.Info = copier.copy(source.context.trailerInfo.Info);
     const restoreAnnotations = hideLinksToDroppedPages(source, range.pages);
     try {
-      appendPdfPages(source, target, range.pages);
+      appendPdfPages(source, target, range.pages, copier);
     } finally {
       restoreAnnotations();
     }
+    const kept = new Set(range.pages.map((index) => source.getPage(index).ref));
+    copyOutline(source, target, copier, (destination) => !pointsToDroppedPage(source, destination, kept));
     const retained = new Set(target.getPages().map(page => page.ref));
     if (target.context.enumerateIndirectObjects().some(([ref, object]) => object instanceof PDFPageLeaf && !retained.has(ref))) {
       throw new PdfToolError('Trang PDF có liên kết đến trang bị bỏ. Hãy tách các trang liên quan vào cùng một tệp.');
@@ -225,7 +250,7 @@ export async function cropPdf(bytes: Uint8Array, margins: Margins, pageIndexes: 
   for (const index of targets) {
     const page = pages[index];
     if (!page) throw new PdfToolError(`Không có trang ${index + 1}.`);
-    const box = croppedBox(page.getCropBox(), margins, page.getRotation().angle);
+    const box = croppedBox(visibleBox(page), margins, page.getRotation().angle);
     if (box.width < MIN_PAGE_SIZE_PT || box.height < MIN_PAGE_SIZE_PT) {
       throw new PdfToolError(`Lề quá lớn: trang ${index + 1} sẽ không còn nội dung.`);
     }
@@ -284,7 +309,7 @@ export async function stampSignature(bytes: Uint8Array, png: Uint8Array, request
   } catch {
     throw new PdfToolError('Không đọc được ảnh chữ ký.');
   }
-  const box = page.getCropBox();
+  const box = visibleBox(page);
   const rotation = page.getRotation().angle;
   const visual = visualSize(box, rotation);
   const rect = placeSignature(visual.width, visual.height, image.width, image.height, request.anchor, request.widthFraction);
@@ -354,7 +379,7 @@ function referenceSize(doc: PDFDocument, index: number) {
   const pages = doc.getPages();
   const page = pages[Math.min(Math.max(index, 0), pages.length - 1)];
   if (!page) return { width: 595.28, height: 841.89 };
-  return visualSize(page.getCropBox(), page.getRotation().angle);
+  return visualSize(visibleBox(page), page.getRotation().angle);
 }
 
 const A4_PAGE_PT: [number, number] = [595.28, 841.89];
@@ -376,22 +401,51 @@ export async function insertBlankPage(bytes: Uint8Array, afterIndex: number, opt
 export type ImagePageInput = { bytes: Uint8Array; format: 'png' | 'jpeg' };
 
 const IMAGE_PAGE_MARGIN_PT = 36;
+const IMAGE_PAGE_MARGIN_RATIO = 0.1;
+
+type UprightImage = { image: PDFImage; orientation: number; width: number; height: number };
+
+async function embedUpright(doc: PDFDocument, input: ImagePageInput): Promise<UprightImage> {
+  const image = input.format === 'png' ? await doc.embedPng(input.bytes) : await doc.embedJpg(input.bytes);
+  const orientation = input.format === 'jpeg' ? jpegOrientation(input.bytes) : 1;
+  return orientation >= 5 ? { image, orientation, width: image.height, height: image.width } : { image, orientation, width: image.width, height: image.height };
+}
+
+function orientedPlacement(orientation: number, width: number, height: number): DrawPlacement {
+  switch (orientation) {
+    case 2: return { x: width, y: 0, width: -width, height, rotate: 0 };
+    case 3: return { x: width, y: height, width, height, rotate: 180 };
+    case 4: return { x: 0, y: height, width, height: -height, rotate: 0 };
+    case 5: return { x: width, y: height, width: height, height: -width, rotate: -90 };
+    case 6: return { x: 0, y: height, width: height, height: width, rotate: -90 };
+    case 7: return { x: 0, y: 0, width: height, height: -width, rotate: 90 };
+    case 8: return { x: width, y: 0, width: height, height: width, rotate: 90 };
+    default: return { x: 0, y: 0, width, height, rotate: 0 };
+  }
+}
+
+function drawUpright(page: PDFPage, { image, orientation }: UprightImage, rect: DrawPlacement, opacity?: number) {
+  const place = orientedPlacement(orientation, rect.width, rect.height);
+  const offset = rotatePoint(place.x, place.y, rect.rotate);
+  page.drawImage(image, { x: rect.x + offset.x, y: rect.y + offset.y, width: place.width, height: place.height, rotate: degrees(rect.rotate + place.rotate), opacity });
+}
 
 export async function insertImagePage(bytes: Uint8Array, image: ImagePageInput, afterIndex: number, options: PdfToolOptions = {}) {
   const doc = await loadPdf(bytes, options);
-  let embedded;
+  let embedded: UprightImage;
   try {
-    embedded = image.format === 'png' ? await doc.embedPng(image.bytes) : await doc.embedJpg(image.bytes);
+    embedded = await embedUpright(doc, image);
   } catch {
     throw new PdfToolError('Không đọc được ảnh. Chọn ảnh PNG hoặc JPG.');
   }
   const insertAt = Math.min(Math.max(afterIndex + 1, 0), doc.getPageCount());
   const size = referenceSize(doc, afterIndex);
   const page = doc.insertPage(insertAt, [size.width, size.height]);
-  const scale = Math.min((size.width - IMAGE_PAGE_MARGIN_PT * 2) / embedded.width, (size.height - IMAGE_PAGE_MARGIN_PT * 2) / embedded.height, 1);
+  const margin = Math.min(IMAGE_PAGE_MARGIN_PT, Math.min(size.width, size.height) * IMAGE_PAGE_MARGIN_RATIO);
+  const scale = Math.min((size.width - margin * 2) / embedded.width, (size.height - margin * 2) / embedded.height, 1);
   const width = embedded.width * scale;
   const height = embedded.height * scale;
-  page.drawImage(embedded, { x: (size.width - width) / 2, y: (size.height - height) / 2, width, height });
+  drawUpright(page, embedded, { x: (size.width - width) / 2, y: (size.height - height) / 2, width, height, rotate: 0 });
   return { bytes: await doc.save(), pageNumber: insertAt + 1, pageCount: doc.getPageCount() };
 }
 
@@ -411,7 +465,7 @@ export async function addPageNumbers(bytes: Uint8Array, position: PageNumberPosi
   const pages = doc.getPages();
   pages.forEach((page, index) => {
     const text = pageNumberLabel(index + 1, pages.length, format);
-    const box = page.getCropBox();
+    const box = visibleBox(page);
     const rotation = page.getRotation().angle;
     const visual = visualSize(box, rotation);
     const width = font.widthOfTextAtSize(text, PAGE_NUMBER_SIZE);
@@ -428,20 +482,20 @@ export type PdfProperties = { title: string; author: string; subject: string; ke
 export async function readProperties(bytes: Uint8Array): Promise<PdfProperties> {
   const doc = await loadPdf(bytes, { keepAttributes: true });
   return {
-    title: doc.getTitle() ?? '',
-    author: doc.getAuthor() ?? '',
-    subject: doc.getSubject() ?? '',
-    keywords: doc.getKeywords() ?? '',
+    title: infoText(doc, 'Title'),
+    author: infoText(doc, 'Author'),
+    subject: infoText(doc, 'Subject'),
+    keywords: infoText(doc, 'Keywords'),
   };
 }
 
 export async function writeProperties(bytes: Uint8Array, properties: PdfProperties) {
   const doc = await loadPdf(bytes, { keepAttributes: true });
-  doc.setTitle(properties.title.trim());
-  doc.setAuthor(properties.author.trim());
-  doc.setSubject(properties.subject.trim());
-  if (properties.keywords.trim() !== (doc.getKeywords() ?? '').trim()) doc.context.lookup(doc.context.trailerInfo.Info, PDFDict).set(PDFName.of('Keywords'), PDFHexString.fromText(properties.keywords.trim()));
   doc.setModificationDate(new Date());
+  const info = doc.context.lookup(doc.context.trailerInfo.Info, PDFDict);
+  for (const [key, value] of [['Title', properties.title], ['Author', properties.author], ['Subject', properties.subject], ['Keywords', properties.keywords]]) {
+    if (value.trim() !== infoText(doc, key).trim()) info.set(PDFName.of(key), PDFHexString.fromText(value.trim()));
+  }
   return doc.save();
 }
 
@@ -471,7 +525,7 @@ const rotatePoint = (x: number, y: number, degreesValue: number) => {
 };
 
 function placeAtCenter(page: PDFPage, width: number, height: number, angle: number) {
-  const box = page.getCropBox();
+  const box = visibleBox(page);
   const rotation = page.getRotation().angle;
   const visual = visualSize(box, rotation);
   const offset = rotatePoint(-width / 2, -height / 2, angle);
@@ -487,14 +541,14 @@ export async function addWatermark(bytes: Uint8Array, mark: PdfWatermark, option
   const targets = options.pageIndexes?.length ? options.pageIndexes.filter((index) => index >= 0 && index < pages.length) : pages.map((_, index) => index);
   if (mark.kind === 'image') {
     if (!mark.image) throw new PdfToolError('Chưa chọn ảnh hình mờ.');
-    const image = mark.image.format === 'png' ? await doc.embedPng(mark.image.bytes) : await doc.embedJpg(mark.image.bytes);
+    const image = await embedUpright(doc, mark.image);
     for (const index of targets) {
       const page = pages[index];
-      const visual = visualSize(page.getCropBox(), page.getRotation().angle);
+      const visual = visualSize(visibleBox(page), page.getRotation().angle);
       const width = Math.min(visual.width, visual.height) * WATERMARK_IMAGE_WIDTH;
       const height = width * (image.height / image.width);
       const place = placeAtCenter(page, width, height, angle);
-      page.drawImage(image, { x: place.x, y: place.y, width, height, rotate: degrees(place.rotate), opacity });
+      drawUpright(page, image, { x: place.x, y: place.y, width, height, rotate: place.rotate }, opacity);
     }
   } else {
     const text = (mark.text ?? '').trim();
@@ -508,7 +562,7 @@ export async function addWatermark(bytes: Uint8Array, mark: PdfWatermark, option
     const color = watermarkRgb(mark.color);
     for (const index of targets) {
       const page = pages[index];
-      const visual = visualSize(page.getCropBox(), page.getRotation().angle);
+      const visual = visualSize(visibleBox(page), page.getRotation().angle);
       let size = (mark.size ?? 64) * WATERMARK_PX_TO_PT;
       const span = angle ? Math.hypot(visual.width, visual.height) : visual.width;
       const width = font.widthOfTextAtSize(text, size);

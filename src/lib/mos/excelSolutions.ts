@@ -15,7 +15,7 @@ export const EXCEL_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Nhấp giữ ô A1 và kéo ngang sang phải đến ô F1 để chọn vùng A1:F1.',
       'Mở thẻ Home (Trang chủ) → nhóm Căn chỉnh (Alignment).',
-      'Bấm nút Gộp & căn giữa (Merge & Center).',
+      'Bấm nút Gộp ô → Gộp & Căn giữa (Merge & Center).',
     ],
     examTrap: 'Chọn đúng vùng A1:F1 (6 cột), không kéo lố sang cột G hoặc thiếu cột F.',
     verifyTip: 'Tiêu đề “BÁO CÁO DOANH THU BÁN LẺ QUÝ III/2026” gộp thành 1 ô lớn kéo dài từ A1 đến F1.',
@@ -37,15 +37,15 @@ export const EXCEL_SOLUTIONS: Record<string, RawSolutionEntry> = {
       'Chọn ô F12 (Đơn hàng cao nhất) → gõ =MAX(F3:F8) rồi nhấn Enter.',
     ],
     formulaOrValue: 'F9: =SUM(F3:F8) | F11: =AVERAGE(F3:F8) | F12: =MAX(F3:F8)',
-    shortcut: 'Alt + =',
+    shortcut: 'Alt + = (chỉ tại F9)',
     examTrap: 'Kiểm tra đúng địa chỉ dòng: Tổng ở F9, Trung bình ở F11 (bỏ trống dòng 10), Cao nhất ở F12.',
     verifyTip: 'Cả 3 ô F9, F11, F12 đều hiển thị kết quả số hợp lệ và chứa đúng hàm SUM, AVERAGE, MAX.',
   },
   'e1-t5': {
     steps: [
       'Nhấp chọn ô A3 (ngay bên dưới 2 dòng tiêu đề cần cố định).',
-      'Mở thẻ View (Xem) trên thanh Ribbon → bấm Cố định khung (Freeze Panes).',
-      'Chọn Cố định tại ô đang chọn (hoặc Cố định 2 dòng đầu).',
+      'Mở thẻ View trên thanh Ribbon → bấm Cố định (Freeze Panes).',
+      'Chọn Cố định tại vị trí con trỏ (hoặc Cố định 2 dòng đầu).',
     ],
     examTrap: 'Bấm Freeze Top Row chỉ khoá mỗi dòng 1 (thiếu dòng tiêu đề bảng ở dòng 2) — phải chọn A3 để khoá cả dòng 1 và 2.',
     verifyTip: 'Cuộn trang tính xuống dưới thấy cả dòng 1 và dòng 2 đứng yên phía trên.',
@@ -144,7 +144,7 @@ export const EXCEL_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'e3-t5': {
     steps: [
       'Bôi chọn vùng H3:H7 → trên thẻ Home bấm nút định dạng phân tách hàng nghìn (#,##0).',
-      'Chuyển sang thẻ Page Layout (Bố cục trang) → bấm Hướng trang (Orientation) → chọn Ngang (Landscape).',
+      'Chuyển sang thẻ Page Layout (Bố cục trang) → bấm Khổ Dọc để đổi sang Khổ Ngang (Landscape).',
       'Xác nhận thiết lập đã lưu.',
     ],
     examTrap: 'Nhớ thực hiện cả 2 yêu cầu: định dạng số cho H3:H7 VÀ đổi hướng in sang Ngang.',
@@ -192,8 +192,8 @@ export const EXCEL_SOLUTIONS: Record<string, RawSolutionEntry> = {
   },
   'e4a-t5': {
     steps: [
-      'Bôi chọn vùng A1:G1 → mở thẻ Home → bấm Gộp & căn giữa (Merge & Center).',
-      'Mở thẻ Page Layout → chuyển Hướng trang sang Ngang (Landscape) hoặc bỏ chọn In đường lưới (Gridlines).',
+      'Bôi chọn vùng A1:G1 → mở thẻ Home → bấm Gộp ô → Gộp & Căn giữa (Merge & Center).',
+      'Mở thẻ Page Layout → bấm Khổ Dọc để đổi sang Khổ Ngang (Landscape) hoặc bỏ chọn In đường lưới (Gridlines).',
       'Kiểm tra bảng tiêu đề căn gọn trên 7 cột A–G.',
     ],
     examTrap: 'Gộp đúng đến cột G (A1:G1), không dừng ở cột F.',
@@ -231,8 +231,8 @@ export const EXCEL_SOLUTIONS: Record<string, RawSolutionEntry> = {
   },
   'e5a-t4': {
     steps: [
-      'Mở thẻ View (Xem) trên thanh Ribbon.',
-      'Bấm nút Cố định khung (Freeze Panes).',
+      'Mở thẻ View trên thanh Ribbon.',
+      'Bấm nút Cố định (Freeze Panes).',
       'Chọn Cố định cột đầu tiên (Freeze First Column).',
     ],
     examTrap: 'Chọn Freeze First Column (khoá cột A), không bấm nhầm Freeze Top Row.',
@@ -340,8 +340,8 @@ export const EXCEL_SOLUTIONS: Record<string, RawSolutionEntry> = {
   },
   'e7a-t5': {
     steps: [
-      'Bôi chọn vùng A1:E1 → thẻ Home → bấm Gộp & căn giữa (Merge & Center).',
-      'Chọn ô A3 → mở thẻ View → bấm Cố định khung (Freeze Panes) → chọn Cố định tại ô đang chọn.',
+      'Bôi chọn vùng A1:E1 → thẻ Home → bấm Gộp ô → Gộp & Căn giữa (Merge & Center).',
+      'Chọn ô A3 → mở thẻ View → bấm Cố định (Freeze Panes) → chọn Cố định tại vị trí con trỏ.',
       'Kiểm tra cả tiêu đề đã gộp và 2 dòng đầu đã cố định.',
     ],
     examTrap: 'Nhớ thực hiện đủ 2 thao tác: gộp A1:E1 và cố định 2 dòng đầu.',
@@ -490,7 +490,7 @@ export const EXCEL_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'ee3-t5': {
     steps: [
       'Bôi chọn vùng E3:E7 → thẻ Home → bấm biểu tượng % (Percentage).',
-      'Bôi chọn vùng tiêu đề A1:F1 → thẻ Home → bấm Gộp & căn giữa (Merge & Center).',
+      'Bôi chọn vùng tiêu đề A1:F1 → thẻ Home → bấm Gộp ô → Gộp & Căn giữa (Merge & Center).',
       'Kiểm tra đủ cả 2 thao tác.',
     ],
     examTrap: 'Gộp đúng A1:F1 (đủ 6 cột), không gộp thiếu cột F.',
@@ -539,8 +539,8 @@ export const EXCEL_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'ee4-t5': {
     steps: [
       'Nhấp chọn chính xác ô B3 (giao điểm ngay dưới dòng 2 và ngay bên phải cột A).',
-      'Mở thẻ View (Xem) → bấm Cố định khung (Freeze Panes).',
-      'Chọn Cố định tại ô đang chọn để khoá đồng thời cả 2 dòng đầu và cột A.',
+      'Mở thẻ View → bấm Cố định (Freeze Panes).',
+      'Chọn Cố định tại vị trí con trỏ để khoá đồng thời cả 2 dòng đầu và cột A.',
     ],
     examTrap: 'Chọn nhầm A3 sẽ chỉ khoá dòng mà không khoá cột A; phải chọn đúng ô B3.',
     verifyTip: 'Cuộn xuống giữ dòng 1–2 và cuộn ngang giữ cột A.',
@@ -588,7 +588,7 @@ export const EXCEL_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'ee5-t5': {
     steps: [
       'Trên trang TongHop6Thang, bôi chọn A1:E1 → thẻ Home → bấm Gộp & căn giữa.',
-      'Mở thẻ Page Layout → bấm Hướng trang (Orientation) → chọn Ngang (Landscape).',
+      'Mở thẻ Page Layout → bấm Khổ Dọc để đổi sang Khổ Ngang (Landscape).',
       'Kiểm tra hoàn tất cả 2 yêu cầu.',
     ],
     examTrap: 'Đảm bảo đang đứng ở đúng trang TongHop6Thang khi gộp A1:E1.',

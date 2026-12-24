@@ -42,7 +42,7 @@ export class VbaArray {
   clone(): VbaArray {
     const copy = new VbaArray([]);
     copy.bounds = this.bounds.map((bound) => ({ ...bound }));
-    copy.data = this.data.map((value) => (value instanceof VbaArray ? value.clone() : value));
+    copy.data = this.data.map((value) => (value instanceof VbaArray || value instanceof VbaRecord ? value.clone() : value));
     return copy;
   }
 
@@ -114,6 +114,44 @@ export abstract class VbaObject {
   hasMember?(name: string): boolean;
   unload?(): void;
   load?(): void;
+}
+
+export class VbaRecord extends VbaObject {
+  readonly typeName: string;
+  readonly fields = new Map<string, { value: VbaValue; typeName: string }>();
+  private readonly coerce: (value: VbaValue, typeName: string) => VbaValue;
+  constructor(typeName: string, coerce: (value: VbaValue, typeName: string) => VbaValue) {
+    super();
+    this.typeName = typeName;
+    this.coerce = coerce;
+  }
+
+  clone(): VbaRecord {
+    const copy = new VbaRecord(this.typeName, this.coerce);
+    for (const [name, { value, typeName }] of this.fields) copy.fields.set(name, { value: value instanceof VbaArray || value instanceof VbaRecord ? value.clone() : value, typeName });
+    return copy;
+  }
+
+  get(name: string, args: VbaArgs): VbaValue {
+    const field = this.fields.get(name);
+    if (!field) return super.get(name, args);
+    if (!args.values.length) return field.value;
+    if (field.value instanceof VbaArray) return field.value.get(args.values.map((item) => toInteger(item)));
+    if (field.value instanceof VbaObject) return field.value.defaultGet(args);
+    return super.defaultGet(args);
+  }
+
+  set(name: string, args: VbaArgs, value: VbaValue): boolean {
+    const field = this.fields.get(name);
+    if (!field) return false;
+    if (args.values.length) {
+      if (!(field.value instanceof VbaArray)) return false;
+      field.value.set(args.values.map((item) => toInteger(item)), this.coerce(value, field.typeName));
+      return true;
+    }
+    field.value = value instanceof VbaArray ? value.clone() : this.coerce(value, field.typeName);
+    return true;
+  }
 }
 
 export type VbaValue = number | string | boolean | null | undefined | VbaDate | VbaErrorValue | VbaArray | VbaObject | typeof NOTHING | typeof MISSING;

@@ -32,20 +32,20 @@ test('decoder reads UTF-8 with BOM and falls back to Windows-1258 for legacy Vie
 });
 
 test('cell inference keeps codes as text and recognises numbers, percentages and dates', () => {
-  assert.deepEqual(inferDelimitedCell('00123', ','), { kind: 'text', value: '00123' });
-  assert.deepEqual(inferDelimitedCell('12345678901234567890', ','), { kind: 'text', value: '12345678901234567890' });
-  assert.deepEqual(inferDelimitedCell('+84912345678', ','), { kind: 'text', value: '+84912345678' });
-  assert.deepEqual(inferDelimitedCell('1500.25', ','), { kind: 'number', value: 1500.25 });
-  assert.deepEqual(inferDelimitedCell('1,234,567', ','), { kind: 'number', value: 1234567, format: '#,##0' });
-  assert.deepEqual(inferDelimitedCell('1.234.567,5', ';'), { kind: 'number', value: 1234567.5, format: '#,##0.0' });
-  assert.deepEqual(inferDelimitedCell('12,5', ';'), { kind: 'number', value: 12.5, format: '0.0' });
-  assert.deepEqual(inferDelimitedCell('12,5%', ';'), { kind: 'number', value: 0.125, format: '0.0%' });
-  const date = inferDelimitedCell('25/12/2026', ',');
+  assert.deepEqual(inferDelimitedCell('00123'), { kind: 'text', value: '00123' });
+  assert.deepEqual(inferDelimitedCell('12345678901234567890'), { kind: 'text', value: '12345678901234567890' });
+  assert.deepEqual(inferDelimitedCell('+84912345678'), { kind: 'text', value: '+84912345678' });
+  assert.deepEqual(inferDelimitedCell('1500.25'), { kind: 'number', value: 1500.25 });
+  assert.deepEqual(inferDelimitedCell('1,234,567'), { kind: 'number', value: 1234567, format: '#,##0' });
+  assert.deepEqual(inferDelimitedCell('1.234.567,5'), { kind: 'number', value: 1234567.5, format: '#,##0.0' });
+  assert.deepEqual(inferDelimitedCell('12,5'), { kind: 'number', value: 12.5, format: '0.0' });
+  assert.deepEqual(inferDelimitedCell('12,5%'), { kind: 'number', value: 0.125, format: '0.0%' });
+  const date = inferDelimitedCell('25/12/2026');
   assert.equal(date.kind, 'date');
   assert.equal(date.kind === 'date' && date.format, 'dd/mm/yyyy');
   assert.equal(date.kind === 'date' && date.value.toISOString(), '2026-12-25T00:00:00.000Z');
-  assert.deepEqual(inferDelimitedCell('31/02/2026', ','), { kind: 'text', value: '31/02/2026' });
-  assert.deepEqual(inferDelimitedCell('=HYPERLINK("x")', ','), { kind: 'text', value: '=HYPERLINK("x")' });
+  assert.deepEqual(inferDelimitedCell('31/02/2026'), { kind: 'text', value: '31/02/2026' });
+  assert.deepEqual(inferDelimitedCell('=HYPERLINK("x")'), { kind: 'text', value: '=HYPERLINK("x")' });
 });
 
 test('CSV to Excel puts every field in its own column inside a formatted table', async () => {
@@ -86,5 +86,5 @@ test('duplicate and empty headers become unique table column names', async () =>
 
 test('CSV to other targets also splits by the detected delimiter', async () => {
   const result = await convertOfficeFile(new File(['a;b\n1;2\n'], 'x.csv'), 'json');
-  assert.deepEqual(JSON.parse(await result.files[0].blob.text()), [['a', 'b'], ['1', '2']]);
+  assert.deepEqual(JSON.parse(await result.files[0].blob.text()), [['a', 'b'], [1, 2]]);
 });

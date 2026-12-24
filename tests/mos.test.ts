@@ -263,12 +263,13 @@ test('MOS Word Associate full 7-project exam (35 tasks) grades to 1000/1000', ()
         ],
       },
       { type: 'pageBreak', attrs: { kind: 'page' } },
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Phần 2: Quy trình ứng phó sự cố' }] },
       {
         type: 'orderedList',
         content: [
-          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Bước 1' }] }] },
-          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Bước 2' }] }] },
-          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Bước 3' }] }] },
+          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Báo cáo ngay cho bộ phận vận hành' }] }] },
+          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Cô lập thiết bị nghi ngờ bị xâm nhập' }] }] },
+          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Lập biên bản sự cố' }] }] },
         ],
       },
     ],
@@ -284,9 +285,9 @@ test('MOS Word Associate full 7-project exam (35 tasks) grades to 1000/1000', ()
       {
         type: 'bulletList',
         content: [
-          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Tính năng 1' }] }] },
-          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Tính năng 2' }] }] },
-          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Tính năng 3' }] }] },
+          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Tự động bật tắt đèn' }] }] },
+          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Cảnh báo rò rỉ nước' }] }] },
+          { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Hỗ trợ điều khiển giọng nói' }] }] },
         ],
       },
       {
@@ -295,7 +296,7 @@ test('MOS Word Associate full 7-project exam (35 tasks) grades to 1000/1000', ()
           {
             type: 'paragraph',
             content: [
-              { type: 'text', text: 'Giảm ' },
+              { type: 'text', text: 'Khách hàng chia sẻ: Giảm ' },
               { type: 'text', text: '28%', marks: [{ type: 'bold' }] },
               { type: 'text', text: ' tiền điện.' },
             ],
@@ -340,11 +341,11 @@ test('MOS Word Associate full 7-project exam (35 tasks) grades to 1000/1000', ()
         type: 'paragraph',
         attrs: { dropCap: 'dropped' },
         content: [
-          { type: 'text', text: 'Quý IV ra mắt ' },
+          { type: 'text', text: 'Quý IV ghi nhận cột mốc ra mắt ' },
           { type: 'text', text: 'Office 23', marks: [{ type: 'italic' }] },
         ],
       },
-      { type: 'paragraph', content: [{ type: 'bookmark', attrs: { name: 'SuKienCuoiNam' } }] },
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Sự kiện cuối năm' }, { type: 'bookmark', attrs: { name: 'SuKienCuoiNam' } }] },
     ],
   };
 
@@ -452,6 +453,7 @@ test('MOS Word Expert full 5-project exam (25 tasks) grades to 1000/1000', () =>
       { type: 'figureList', attrs: {} },
       { type: 'paragraph', content: [{ type: 'equation', attrs: { latex: 'x = 1' } }] },
       { type: 'pageBreak', attrs: { kind: 'page' } },
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Phụ lục dữ liệu đo kiểm' }] },
     ],
   };
 
@@ -461,8 +463,9 @@ test('MOS Word Expert full 5-project exam (25 tasks) grades to 1000/1000', () =>
   w5.json = {
     type: 'doc',
     content: [
-      { type: 'heading', attrs: { level: 1, textAlign: 'center' }, content: [{ type: 'text', text: 'HỒ SƠ NĂNG LỰC CÔNG TY MINH SPARK' }] },
+      { type: 'paragraph', attrs: { cover: true }, content: [{ type: 'text', text: 'Hồ sơ năng lực' }] },
       { type: 'pageBreak', attrs: { kind: 'page' } },
+      { type: 'heading', attrs: { level: 1, textAlign: 'center' }, content: [{ type: 'text', text: 'HỒ SƠ NĂNG LỰC CÔNG TY MINH SPARK' }] },
       { type: 'paragraph', content: [{ type: 'text', text: 'Link', marks: [{ type: 'link', attrs: { href: 'https://office.minhspark.com' } }] }] },
       { type: 'paragraph', content: [{ type: 'text', text: 'A' }] },
       { type: 'paragraph', content: [{ type: 'text', text: 'B' }] },

@@ -177,7 +177,7 @@ export function VbaEditorModal({
                 <option key={`${proc.module}.${proc.name}`} value={`${proc.module}.${proc.name}`}>{`${proc.name} (${proc.module})`}</option>
               ))}
             </select>
-            <span style={{ color: errors.length ? '#dc2626' : '#16a34a', fontWeight: 600 }}>{errors.length ? `${errors.length} lỗi cú pháp` : 'Cú pháp hợp lệ'}</span>
+            <span style={{ color: errors.length ? '#dc2626' : '#15803d', fontWeight: 600 }}>{errors.length ? `${errors.length} lỗi cú pháp` : 'Cú pháp hợp lệ'}</span>
           </div>
           {current ? (
             <textarea

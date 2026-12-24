@@ -1,4 +1,4 @@
-import { parseModule, type Arg, type DimItem, type Expr, type ParsedModule, type Proc, type Stmt } from './vbaParser';
+import { parseModule, type Arg, type DimItem, type Expr, type ParsedModule, type Proc, type RedimItem, type Stmt } from './vbaParser';
 import { BUILTINS, CONSTANTS, type BuiltinContext } from './vbaBuiltins';
 import {
   MISSING,
@@ -11,6 +11,7 @@ import {
   VbaError,
   VbaErrorValue,
   VbaObject,
+  VbaRecord,
   VbaSuspend,
   binaryOp,
   compareValues,
@@ -66,6 +67,13 @@ export class Box {
   constructor(value: VbaValue, typeName = 'variant') {
     this.v = value;
     this.typeName = typeName;
+  }
+}
+
+class SlotBox extends Box {
+  constructor(read: () => VbaValue, write: (value: VbaValue) => void, typeName: string) {
+    super(undefined, typeName);
+    Object.defineProperty(this, 'v', { get: read, set: write });
   }
 }
 
@@ -125,13 +133,16 @@ interface Frame {
 }
 
 const NUMERIC_TYPES = new Set(['integer', 'long', 'longlong', 'longptr', 'byte']);
+const FIXED_STRING = /^string\*(\d+)$/;
 const FLOAT_TYPES = new Set(['double', 'single', 'currency', 'decimal']);
 
-const isPrimitiveType = (typeName: string) => NUMERIC_TYPES.has(typeName) || FLOAT_TYPES.has(typeName) || typeName === 'string' || typeName === 'boolean' || typeName === 'date';
+const isPrimitiveType = (typeName: string) => NUMERIC_TYPES.has(typeName) || FLOAT_TYPES.has(typeName) || typeName === 'string' || typeName === 'boolean' || typeName === 'date' || FIXED_STRING.test(typeName);
 
 function defaultFor(typeName: string): VbaValue {
   if (NUMERIC_TYPES.has(typeName) || FLOAT_TYPES.has(typeName)) return 0;
   if (typeName === 'string') return '';
+  const fixed = FIXED_STRING.exec(typeName);
+  if (fixed) return '\0'.repeat(Number(fixed[1]));
   if (typeName === 'boolean') return false;
   if (typeName === 'date') return new VbaDate(0);
   if (typeName === 'variant') return undefined;
@@ -150,6 +161,8 @@ function coerce(value: VbaValue, typeName: string): VbaValue {
   if (FLOAT_TYPES.has(typeName)) return toNumber(value);
   if (value instanceof VbaErrorValue) throw new VbaError(13, `Kiểu không khớp: giá trị lỗi ${value.code}`);
   if (typeName === 'string') return toStr(value);
+  const fixed = FIXED_STRING.exec(typeName);
+  if (fixed) return toStr(value).slice(0, Number(fixed[1])).padEnd(Number(fixed[1]));
   if (typeName === 'boolean') return toBool(value);
   if (typeName === 'date') {
     const v = scalar(value);
@@ -455,14 +468,15 @@ export class VbaInterpreter {
         if (!supplied || supplied.value === MISSING) {
           if (!param.optional) throw new VbaError(450, `Thiếu đối số "${param.name}" khi gọi ${proc.name}`);
           if (param.defaultExpr) frame.vars.set(key, new Box(coerce(this.evalValue(param.defaultExpr, frame), param.typeName), param.typeName));
-          else frame.vars.set(key, param.typeName === 'variant' || param.isArray ? new Box(MISSING) : new Box(defaultFor(param.typeName), param.typeName));
+          else frame.vars.set(key, param.typeName === 'variant' || param.isArray ? new Box(MISSING) : new Box(this.initialValue(param.typeName, module), param.typeName));
           return;
         }
-        if (supplied.box && !param.byVal) frame.vars.set(key, supplied.box);
+        const converts = supplied.box instanceof SlotBox && param.typeName !== 'variant' && param.typeName !== supplied.box.typeName;
+        if (supplied.box && !param.byVal && !converts) frame.vars.set(key, supplied.box);
         else if (supplied.value instanceof VbaArray) frame.vars.set(key, new Box(param.byVal ? supplied.value.clone() : supplied.value, param.typeName));
         else frame.vars.set(key, new Box(coerce(supplied.value, param.typeName), param.typeName));
       });
-      if (proc.kind === 'function' || proc.kind === 'get') frame.vars.set(proc.name.toLowerCase(), new Box(defaultFor(proc.returnType), proc.returnType));
+      if (proc.kind === 'function' || proc.kind === 'get') frame.vars.set(proc.name.toLowerCase(), new Box(this.initialValue(proc.returnType, module), proc.returnType));
       try {
         yield* this.execBlock(proc.body, frame);
       } catch (error) {
@@ -613,7 +627,7 @@ export class VbaInterpreter {
       case 'erase':
         for (const name of statement.names) {
           const box = this.lookupBox(name.toLowerCase(), frame);
-          if (box?.v instanceof VbaArray) box.v = new VbaArray(box.v.bounds, defaultFor(box.typeName));
+          if (box?.v instanceof VbaArray) box.v = this.newArray(box.v.bounds, box.typeName, frame.module);
         }
         return;
       case 'assign':
@@ -675,13 +689,35 @@ export class VbaInterpreter {
       return;
     }
     let value: VbaValue;
-    if (item.isArray) value = item.bounds ? new VbaArray(this.evalBounds(item.bounds, frame), defaultFor(item.typeName)) : new VbaArray([]);
+    if (item.isArray) value = item.bounds ? this.newArray(this.evalBounds(item.bounds, frame), item.typeName, frame.module) : new VbaArray([]);
     else if (item.isNew) value = this.createNew(item.typeName, frame);
-    else value = defaultFor(item.typeName);
+    else value = this.initialValue(item.typeName, frame.module);
     const box = new Box(value, item.isArray ? 'variant' : item.typeName);
     if (item.isArray) box.typeName = item.typeName;
     frame.vars.set(key, box);
     if (isStatic) frame.module.vars.set(`${frame.proc.name.toLowerCase()}::${key}`, box);
+  }
+
+  private initialValue(typeName: string, module: ModuleRuntime): VbaValue {
+    if (isPrimitiveType(typeName) || typeName === 'variant' || typeName === 'object') return defaultFor(typeName);
+    const [scope, bare] = typeName.includes('.') ? typeName.split('.') : ['', typeName];
+    const owner = [module, ...this.modules].find((item) => item.parsed.types.has(bare) && (!scope || item.name.toLowerCase() === scope));
+    if (!owner) return defaultFor(typeName);
+    const frame = this.newFrame(owner, { kind: 'sub', name: '(type)', params: [], body: [], isPrivate: true, line: 0, returnType: 'variant' });
+    const record = new VbaRecord(bare, coerce);
+    for (const field of owner.parsed.types.get(bare)!) {
+      this.declare(field, frame, false);
+      const box = frame.vars.get(field.name.toLowerCase())!;
+      record.fields.set(field.name.toLowerCase(), { value: box.v, typeName: box.typeName });
+    }
+    return record;
+  }
+
+  private newArray(bounds: VbaArray['bounds'], typeName: string, module: ModuleRuntime): VbaArray {
+    const first = this.initialValue(typeName, module);
+    const array = new VbaArray(bounds, first);
+    if (first instanceof VbaRecord) array.data = array.data.map(() => first.clone());
+    return array;
   }
 
   private evalBounds(bounds: NonNullable<DimItem['bounds']>, frame: Frame) {
@@ -691,16 +727,17 @@ export class VbaInterpreter {
     }));
   }
 
-  private redim(item: DimItem, frame: Frame, preserve: boolean) {
+  private redim(item: RedimItem, frame: Frame, preserve: boolean) {
     const key = item.name.toLowerCase();
-    let box = this.lookupBox(key, frame);
+    let box = item.target ? this.referenceOf(item.target, frame) : this.lookupBox(key, frame);
+    if (!box && item.target) throw new VbaError(438, `Không có trường mảng "${item.name}" để ReDim`);
     if (!box) {
       box = new Box(undefined, item.typeName);
       frame.vars.set(key, box);
     }
     if (!item.bounds) throw new VbaError(5, 'ReDim cần kích thước');
     const typeName = item.typeName !== 'variant' ? item.typeName : box.typeName;
-    const next = new VbaArray(this.evalBounds(item.bounds, frame), defaultFor(typeName));
+    const next = this.newArray(this.evalBounds(item.bounds, frame), typeName, frame.module);
     const previous = box.v;
     if (preserve && previous instanceof VbaArray && previous.data.length) {
       if (previous.bounds.length === 1) {
@@ -832,13 +869,33 @@ export class VbaInterpreter {
     };
   }
 
+  private moduleNamed(name: string, frame: Frame): ModuleRuntime | undefined {
+    if (this.lookupBox(name, frame) || this.findProc(name, frame.module)) return undefined;
+    return name === 'me' ? frame.module : this.modules.find((item) => item.name.toLowerCase() === name);
+  }
+
+  private referenceOf(expr: Expr, frame: Frame, recordsOnly = false): Box | null {
+    if (expr.t === 'id') return this.lookupBox(expr.name, frame) ?? null;
+    if (expr.t === 'member') {
+      const module = expr.obj?.t === 'id' ? this.moduleNamed(expr.obj.name, frame) : undefined;
+      if (module) return module.vars.get(expr.name) ?? null;
+      const owner = expr.obj ? this.referenceOf(expr.obj, frame, true)?.v : this.withTarget(frame);
+      const field = owner instanceof VbaRecord ? owner.fields.get(expr.name) : undefined;
+      return field ? new SlotBox(() => field.value, (value) => (field.value = value), field.typeName) : null;
+    }
+    if (expr.t !== 'call') return null;
+    const target = this.referenceOf(expr.callee, frame);
+    const array = target?.v;
+    if (!target || !(array instanceof VbaArray) || (recordsOnly && !(array.data[0] instanceof VbaRecord))) return null;
+    const position = array.offset(this.evalArgs(expr.args, frame).values.map((item) => toInteger(item)));
+    return new SlotBox(() => array.data[position], (value) => (array.data[position] = value), target.typeName);
+  }
+
   private procArgs(args: Arg[], frame: Frame): Array<{ value: VbaValue; box?: Box; name?: string }> {
     return args.map((item): { value: VbaValue; box?: Box; name?: string } => {
       if (!item.expr) return { value: MISSING as VbaValue, name: item.name };
-      if (item.expr.t === 'id') {
-        const box = this.lookupBox(item.expr.name, frame);
-        if (box) return { value: box.v, box, name: item.name };
-      }
+      const box = this.referenceOf(item.expr, frame);
+      if (box) return { value: box.v, box, name: item.name };
       return { value: this.evalExpr(item.expr, frame), name: item.name };
     });
   }
@@ -899,6 +956,8 @@ export class VbaInterpreter {
       }
       case 'un':
         return unaryOp(expr.op, this.evalExpr(expr.e, frame));
+      case 'paren':
+        return this.evalExpr(expr.e, frame);
       case 'new':
         return this.createNew(expr.typeName, frame);
       case 'typeof': {
@@ -939,7 +998,7 @@ export class VbaInterpreter {
     const proc = module.procs.get(name);
     if (!proc) {
       const box = module.vars.get(name);
-      if (box) return box.v;
+      if (box) return this.applyArgs(box.v, args, name);
       throw new VbaError(438, `Module ${module.name} không có "${name}"`);
     }
     return this.callProc(module, proc, args.values.map((value, index) => ({ value, name: args.names[index] })), null, site);
@@ -1063,16 +1122,22 @@ export class VbaInterpreter {
     return true;
   }
 
-  assignModuleVar(name: string, module: ModuleRuntime, value: VbaValue): boolean {
+  assignModuleVar(name: string, module: ModuleRuntime, args: VbaArgs, value: VbaValue): boolean {
     const box = module.vars.get(name);
     if (!box) return false;
+    if (args.values.length) {
+      if (box.v instanceof VbaArray) box.v.set(args.values.map((item) => toInteger(item)), value instanceof VbaArray ? value.clone() : coerce(value, box.typeName));
+      else if (box.v instanceof VbaObject) box.v.defaultSet(args, value);
+      else return false;
+      return true;
+    }
     box.v = value instanceof VbaArray ? value.clone() : coerce(value, box.typeName);
     return true;
   }
 
   private assign(target: Expr, valueExpr: Expr, isSet: boolean, frame: Frame) {
     let value = this.evalExpr(valueExpr, frame);
-    if (!isSet && value instanceof VbaObject) value = scalar(value);
+    if (!isSet && value instanceof VbaObject) value = value instanceof VbaRecord ? value.clone() : scalar(value);
     if (isSet && !(value instanceof VbaObject) && value !== NOTHING) throw new VbaError(424, 'Set cần một đối tượng ở vế phải');
     switch (target.t) {
       case 'id': {
@@ -1181,7 +1246,7 @@ class ModuleObject extends VbaObject {
     this.typeName = document?.typeName ?? 'Module';
   }
   hasProc(name: string): boolean {
-    return this.module.procs.has(name) || !this.document;
+    return this.module.procs.has(name) || (!this.document && !this.module.vars.has(name));
   }
   get(name: string, args: VbaArgs, site?: object): VbaValue {
     if (this.document && !this.module.procs.has(name) && !this.module.vars.has(name)) return this.document.get(name, args);
@@ -1190,7 +1255,7 @@ class ModuleObject extends VbaObject {
   set(name: string, args: VbaArgs, value: VbaValue): boolean {
     const isSet = value instanceof VbaObject || value === NOTHING;
     if (this.interpreter.assignProperty(name, this.module, args.values, value, isSet, true)) return true;
-    if (!args.values.length && this.interpreter.assignModuleVar(name, this.module, value)) return true;
+    if (this.interpreter.assignModuleVar(name, this.module, args, value)) return true;
     return this.document ? this.document.set(name, args, value) : super.set(name, args, value);
   }
   defaultGet(args: VbaArgs): VbaValue {

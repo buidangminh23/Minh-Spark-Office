@@ -1,5 +1,9 @@
 import type { JSONContent } from '@tiptap/react';
+import { cleanPdfText } from './conversionTypes';
 import { safeCssColor } from './xlsxShared';
+import { withListMarkers } from './listFrames';
+
+const BLOCK_TAGS = new Set(['div', 'section', 'article', 'header', 'footer', 'main', 'aside', 'nav', 'dl', 'dt', 'dd', 'figure', 'figcaption', 'center', 'address', 'fieldset', 'legend', 'form', 'details', 'summary', 'caption']);
 
 export function escapeConversionHtml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!);
@@ -7,7 +11,8 @@ export function escapeConversionHtml(value: string): string {
 
 export function textConversionDocument(text: string): JSONContent {
   const content: JSONContent[] = [];
-  for (const line of text.replace(/\r\n?/g, '\n').split('\n')) {
+  const clean = text.split('\f').map((part) => cleanPdfText(part.replace(/\r\n?/g, '\n'))).join('\f');
+  for (const line of clean.split('\n')) {
     if (!line) content.push({ type: 'paragraph', content: [] });
     for (const [index, part] of line.split('\f').entries()) {
       if (index) content.push({ type: 'pageBreak' });
@@ -25,6 +30,29 @@ export function conversionNodeText(node: JSONContent): string {
   return node.text ?? (node.content ?? []).filter(child => child.type !== 'image').map(conversionNodeText).join(separator);
 }
 
+function inlineStyle(element: HTMLElement, property: string): string | undefined {
+  return new RegExp(`(?:^|;)\\s*${property}\\s*:\\s*([^;]+)`, 'i').exec(element.getAttribute('style') ?? '')?.[1].replace(/\s*!important\s*$/i, '').trim();
+}
+
+function styledMarks(element: HTMLElement, tag: string, marks: NonNullable<JSONContent['marks']>): NonNullable<JSONContent['marks']> {
+  const color = safeCssColor(inlineStyle(element, 'color') ?? (tag === 'font' ? element.getAttribute('color') : undefined));
+  const family = (inlineStyle(element, 'font-family') ?? (tag === 'font' ? element.getAttribute('face') : undefined))?.split(',')[0].replace(/["']/g, '').trim();
+  const size = /^\d+(?:\.\d+)?(?:pt|px)$/i.exec(inlineStyle(element, 'font-size') ?? '')?.[0].toLowerCase();
+  const attrs = { ...(color ? { color } : {}), ...(family && /^[\p{L}\d ._-]{1,100}$/u.test(family) ? { fontFamily: family } : {}), ...(size ? { fontSize: size } : {}) };
+  let result = marks;
+  const add = (type: string, markAttrs?: Record<string, unknown>) => { result = [...result.filter((mark) => mark.type !== type), { type, ...(markAttrs ? { attrs: markAttrs } : {}) }]; };
+  if (Object.keys(attrs).length) add('textStyle', { ...marks.find((mark) => mark.type === 'textStyle')?.attrs, ...attrs });
+  if (tag !== 'span' && tag !== 'font' && tag !== 'mark') return result;
+  if (/^(?:bold|bolder|[6-9]00)$/i.test(inlineStyle(element, 'font-weight') ?? '')) add('bold');
+  if (/^(?:italic|oblique)/i.test(inlineStyle(element, 'font-style') ?? '')) add('italic');
+  const decoration = inlineStyle(element, 'text-decoration(?:-line)?') ?? '';
+  if (/underline/i.test(decoration)) add('underline');
+  if (/line-through/i.test(decoration)) add('strike');
+  const background = safeCssColor(inlineStyle(element, 'background(?:-color)?'));
+  if (background || tag === 'mark') add('highlight', { color: background ?? '#fff3a3' });
+  return result;
+}
+
 export function htmlConversionDocument(html: string): { json: JSONContent; warnings: string[] } {
   const template = document.createElement('template');
   template.innerHTML = html;
@@ -39,7 +67,7 @@ export function conversionHtmlFragment(parsed: DocumentFragment): { json: JSONCo
     visited += 1;
     if (visited > 100_000 || depth > 100) throw new Error('Tài liệu quá phức tạp để chuyển đổi trong trình duyệt.');
     if (node.nodeType === 3) {
-      const collapsed = (node.textContent ?? '').replace(/[ \t\r\n\f]+/g, ' ');
+      const collapsed = (node.textContent ?? '').replace(/[ \t\r\n\f]+/g, (space) => /[\r\n\f]/.test(space) ? ' ' : space.replace(/ *\t */g, '\t').replace(/ +/g, ' '));
       return collapsed ? [{ type: 'text', text: collapsed, ...(marks.length ? { marks } : {}) }] : [];
     }
     if (node.nodeType !== 1) return [];
@@ -61,7 +89,7 @@ export function conversionHtmlFragment(parsed: DocumentFragment): { json: JSONCo
       return [{ type: 'text', text: value || element.getAttribute('placeholder') || '________', ...(marks.length ? { marks } : {}) }];
     }
     const markTypes: Record<string, string> = { strong: 'bold', b: 'bold', em: 'italic', i: 'italic', u: 'underline', s: 'strike', del: 'strike', sub: 'subscript', sup: 'superscript', code: 'code' };
-    const nextMarks = [...marks];
+    const nextMarks = [...styledMarks(element, tag, marks)];
     if (markTypes[tag]) nextMarks.push({ type: markTypes[tag] });
     if (tag === 'a') {
       const href = element.getAttribute('href') ?? '';
@@ -88,23 +116,36 @@ export function conversionHtmlFragment(parsed: DocumentFragment): { json: JSONCo
     const align = alignment ? { textAlign: alignment.toLowerCase() } : {};
     if (/^h[1-6]$/.test(tag)) return [{ type: 'heading', attrs: { level: Number(tag[1]), ...align }, content: trimInline(content) }];
     if (tag === 'p') return [{ type: 'paragraph', ...(alignment ? { attrs: align } : {}), content: trimInline(content) }];
-    if (tag === 'pre') return [{ type: 'codeBlock', content: [{ type: 'text', text: element.textContent ?? '' }] }];
+    if (tag === 'pre') return [{ type: 'codeBlock', content: [{ type: 'text', text: preformattedText(element) }] }];
     if (tag === 'blockquote') return [{ type: 'blockquote', content: blockify(content) }];
     if (tag === 'ul' || tag === 'ol') {
       const items = listItems(content);
       if (!items.length) return [];
       const start = parseInt(element.getAttribute('start') ?? '', 10);
       if (tag === 'ul' && items.every((item) => item.type === 'taskItem')) return [{ type: 'taskList', content: items }];
-      return [{ type: tag === 'ul' ? 'bulletList' : 'orderedList', ...(tag === 'ol' && start >= 0 && start !== 1 ? { attrs: { start } } : {}), content: items.map((item) => (item.type === 'taskItem' ? { type: 'listItem', content: item.content } : item)) }];
+      const listStyle = tag === 'ol' ? element.getAttribute('data-list-style') : null;
+      const attrs = { ...(tag === 'ol' && start >= 0 && start !== 1 ? { start } : {}), ...(listStyle ? { listStyle } : {}) };
+      return [{ type: tag === 'ul' ? 'bulletList' : 'orderedList', ...(Object.keys(attrs).length ? { attrs } : {}), content: items.map((item) => (item.type === 'taskItem' ? { type: 'listItem', content: item.content } : item)) }];
     }
-    if (tag === 'li') return [{ ...(element.getAttribute('data-type') === 'taskItem' ? { type: 'taskItem', attrs: { checked: element.getAttribute('data-checked') === 'true' } } : { type: 'listItem' }), content: blockify(content) }];
-    if (tag === 'table') return [{ type: 'table', content: content.filter((item) => item.type === 'tableRow') }];
+    if (tag === 'li') return [{ ...(element.getAttribute('data-type') === 'taskItem' ? { type: 'taskItem', attrs: { checked: element.getAttribute('data-checked') === 'true' } } : { type: 'listItem', ...(element.hasAttribute('data-marker') ? { attrs: { marker: element.getAttribute('data-marker')! } } : {}) }), content: blockify(content) }];
+    if (tag === 'table') return [...blockify(content.filter((item) => item.type !== 'tableRow')), { type: 'table', content: content.filter((item) => item.type === 'tableRow') }];
     if (tag === 'tr') return [{ type: 'tableRow', content: content.filter((item) => item.type === 'tableCell' || item.type === 'tableHeader') }];
-    if (tag === 'td' || tag === 'th') return [{ type: tag === 'td' ? 'tableCell' : 'tableHeader', attrs: { colspan: Math.min(100, Math.max(1, Number(element.getAttribute('colspan')) || 1)), rowspan: Math.min(1000, Math.max(1, Number(element.getAttribute('rowspan')) || 1)) }, content: blockify(content) }];
-    if (['div', 'section', 'article', 'header', 'footer'].includes(tag)) return blockify(content);
+    if (tag === 'td' || tag === 'th') return [{ type: tag === 'td' ? 'tableCell' : 'tableHeader', attrs: { colspan: Math.min(100, Math.max(1, Number(element.getAttribute('colspan')) || 1)), rowspan: Math.min(1000, Math.max(1, Number(element.getAttribute('rowspan')) || 1)), ...cellLook(element) }, content: blockify(content) }];
+    if (BLOCK_TAGS.has(tag)) return blockify(content);
     return content;
   };
   return { json: { type: 'doc', content: blockify(Array.from(parsed.childNodes).flatMap((node) => parse(node))) }, warnings: [...warnings] };
+}
+
+function cellLook(element: HTMLElement) {
+  const backgroundColor = safeCssColor(inlineStyle(element, 'background(?:-color)?') ?? element.getAttribute('bgcolor'));
+  const vAlign = /^(?:middle|bottom)$/i.exec(inlineStyle(element, 'vertical-align') ?? element.getAttribute('valign') ?? '')?.[0].toLowerCase();
+  return { ...(backgroundColor ? { backgroundColor } : {}), ...(vAlign ? { vAlign } : {}) };
+}
+
+function preformattedText(node: Node): string {
+  if (node.nodeType === 1 && (node as Element).tagName.toLowerCase() === 'br') return '\n';
+  return node.nodeType === 3 ? node.textContent ?? '' : Array.from(node.childNodes).map(preformattedText).join('');
 }
 
 function listItems(content: JSONContent[]): JSONContent[] {
@@ -141,16 +182,30 @@ function blockify(content: JSONContent[]): JSONContent[] {
   return result;
 }
 
+export const listMarker = (list: JSONContent, index: number): string => {
+  const start = Math.floor(Number(list.attrs?.start ?? 1));
+  return String(list.content?.[index]?.attrs?.marker ?? `${(Number.isFinite(start) ? start : 1) + index}.`);
+};
+
+const markerStyle = (marker: string) => `list-style-type:${marker ? `'${`${marker} `.replace(/['\\;:\r\n]/g, (char) => `\\${char.charCodeAt(0).toString(16)} `)}'` : 'none'}`;
+
+export const listMarkerAttributes = (item: JSONContent): string => {
+  if (item.attrs?.marker === undefined) return '';
+  const marker = String(item.attrs.marker);
+  return ` data-marker="${escapeConversionHtml(marker)}" style="${escapeConversionHtml(markerStyle(marker))}"`;
+};
+
 export function conversionDocumentHtml(json: JSONContent, title: string): string {
   const notes: string[] = [];
   const render = (node: JSONContent): string => {
     const content = () => (node.content ?? []).map(render).join('');
     if (node.type === 'text') {
-      let text = escapeConversionHtml(node.text ?? '');
+      let text = escapeConversionHtml(node.text ?? '').replace(/\t+/g, (tabs) => `<span style="white-space:pre">${tabs}</span>`);
       const tags: Record<string, string> = { bold: 'strong', italic: 'em', underline: 'u', strike: 's', subscript: 'sub', superscript: 'sup', code: 'code' };
       for (const mark of node.marks ?? []) {
         const tag = tags[mark.type];
         if (tag) text = `<${tag}>${text}</${tag}>`;
+        else if (mark.type === 'highlight') text = `<mark style="background-color:${safeCssColor(mark.attrs?.color) ?? '#fff3a3'}">${text}</mark>`;
         else if (mark.type === 'link' && /^(https?:|mailto:|#)/i.test(String(mark.attrs?.href ?? ''))) text = `<a href="${escapeConversionHtml(String(mark.attrs!.href))}">${text}</a>`;
         else if (mark.type === 'textStyle') {
           const color = safeCssColor(mark.attrs?.color);
@@ -165,9 +220,12 @@ export function conversionDocumentHtml(json: JSONContent, title: string): string
     if (node.type === 'image') {
       const width = Number(node.attrs?.width);
       const height = Number(node.attrs?.height);
-      return `<img src="${escapeConversionHtml(String(node.attrs?.src ?? ''))}" alt="${escapeConversionHtml(String(node.attrs?.alt ?? ''))}"${width > 0 && Number.isFinite(width) ? ` width="${Math.round(width)}"` : ''}${height > 0 && Number.isFinite(height) ? ` height="${Math.round(height)}"` : ''}>`;
+      const href = String(node.marks?.find((mark) => mark.type === 'link')?.attrs?.href ?? '');
+      const image = `<img src="${escapeConversionHtml(String(node.attrs?.src ?? ''))}" alt="${escapeConversionHtml(String(node.attrs?.alt ?? ''))}"${width > 0 && Number.isFinite(width) ? ` width="${Math.round(width)}"` : ''}${height > 0 && Number.isFinite(height) ? ` height="${Math.round(height)}"` : ''}>`;
+      return /^(https?:|mailto:|#)/i.test(href) ? `<a href="${escapeConversionHtml(href)}">${image}</a>` : image;
     }
     if (node.type === 'hardBreak') return '<br>';
+    if (node.type === 'bookmark') return node.attrs?.name ? `<a id="bm-${escapeConversionHtml(String(node.attrs.name))}"></a>` : '';
     if (node.type === 'equation' || node.type === 'mergeField') return escapeConversionHtml(conversionNodeText(node));
     if (node.type === 'footnote') {
       notes.push(String(node.attrs?.text ?? ''));
@@ -187,15 +245,16 @@ export function conversionDocumentHtml(json: JSONContent, title: string): string
     if (node.type === 'paragraph') return `<p${alignment}>${content()}</p>`;
     if (node.type === 'orderedList') {
       const start = Math.floor(Number(node.attrs?.start ?? 1));
-      return `<ol${Number.isFinite(start) && start !== 1 ? ` start="${start}"` : ''}>${content()}</ol>`;
+      return `<ol${Number.isFinite(start) && start !== 1 ? ` start="${start}"` : ''}${node.attrs?.listStyle ? ` data-list-style="${escapeConversionHtml(String(node.attrs.listStyle))}"` : ''}>${content()}</ol>`;
     }
+    if (node.type === 'listItem') return `<li${listMarkerAttributes(node)}>${content()}</li>`;
     if (node.type === 'taskList') return `<ul style="list-style:none;padding-left:0">${content()}</ul>`;
     if (node.type === 'taskItem') return `<li><input type="checkbox" disabled${node.attrs?.checked ? ' checked' : ''}> ${content()}</li>`;
-    const tags: Record<string, string> = { bulletList: 'ul', listItem: 'li', table: 'table', tableRow: 'tr', codeBlock: 'pre', blockquote: 'blockquote' };
+    const tags: Record<string, string> = { bulletList: 'ul', table: 'table', tableRow: 'tr', codeBlock: 'pre', blockquote: 'blockquote' };
     const tag = tags[node.type ?? ''];
     return tag ? `<${tag}>${content()}</${tag}>` : content();
   };
-  const body = render(json);
+  const body = render(withListMarkers(json));
   const noteList = notes.length ? `<hr><ol>${notes.map((text, index) => `<li id="note-${index + 1}">${escapeConversionHtml(text)} <a href="#ref-${index + 1}">↩</a></li>`).join('')}</ol>` : '';
   return `<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeConversionHtml(title)}</title><style>body{font:16px/1.6 Arial,sans-serif;max-width:1000px;margin:40px auto;padding:0 24px;color:#172033}img{max-width:100%;height:auto}table{border-collapse:collapse;max-width:100%}td,th{border:1px solid #ccd2dc;padding:6px;vertical-align:top}pre{white-space:pre-wrap;overflow-wrap:anywhere}@media print{body{margin:0}}</style></head><body>${body}${noteList}</body></html>`;
 }

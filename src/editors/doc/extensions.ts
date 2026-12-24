@@ -379,6 +379,12 @@ export const imageSizeStyle = (width: unknown, height: unknown) => {
   return height && w.endsWith('px') ? `width: ${w}; height: ${cssLength(height)}` : `width: ${w}`;
 };
 
+export const imageWidth = (value: string | null | undefined) => {
+  const raw = value?.trim();
+  if (!raw) return null;
+  return /^\d+(\.\d+)?(px)?$/.test(raw) ? parseFloat(raw) : raw;
+};
+
 export const LayoutImage = Image.extend({
   addAttributes() {
     return {
@@ -413,7 +419,7 @@ export const LayoutImage = Image.extend({
       },
       width: {
         default: null,
-        parseHTML: (element) => element.getAttribute('width') ?? element.style.width ?? null,
+        parseHTML: (element) => imageWidth(element.getAttribute('width') ?? element.style.width),
         renderHTML: (attributes) => (attributes.width ? { style: imageSizeStyle(attributes.width, attributes.height) } : {}),
       },
     };

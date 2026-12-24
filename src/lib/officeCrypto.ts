@@ -1,4 +1,5 @@
 import CFB from 'cfb';
+import { decryptLockedWorkbook, decryptStandardPackage, hasLockedWorkbook } from './legacyOfficeCrypto';
 
 const BLOCK_VERIFIER_INPUT = new Uint8Array([0xfe, 0xa7, 0xd2, 0x76, 0x3b, 0x4b, 0x9e, 0x79]);
 const BLOCK_VERIFIER_VALUE = new Uint8Array([0xd7, 0xaa, 0x0f, 0x6d, 0x30, 0x61, 0x34, 0x4e]);
@@ -187,7 +188,7 @@ export function isEncryptedOffice(bytes: Uint8Array) {
   if (!isOleCompound(bytes)) return false;
   try {
     const container = CFB.read(bytes, { type: 'array' });
-    return Boolean(CFB.find(container, 'EncryptionInfo') && CFB.find(container, 'EncryptedPackage'));
+    return Boolean(CFB.find(container, 'EncryptionInfo') && CFB.find(container, 'EncryptedPackage')) || hasLockedWorkbook(container);
   } catch {
     return false;
   }
@@ -197,9 +198,17 @@ export async function decryptOfficeFile(bytes: Uint8Array, password: string) {
   const container = CFB.read(bytes, { type: 'array' });
   const infoEntry = CFB.find(container, 'EncryptionInfo');
   const packageEntry = CFB.find(container, 'EncryptedPackage');
-  if (!infoEntry || !packageEntry) throw new Error('NOT_ENCRYPTED');
+  const checked = (opened: Uint8Array | 'WRONG') => {
+    if (opened === 'WRONG') throw new WrongPasswordError();
+    return opened;
+  };
+  if (!infoEntry || !packageEntry) {
+    if (!hasLockedWorkbook(container)) throw new Error('NOT_ENCRYPTED');
+    return checked(await decryptLockedWorkbook(container, password));
+  }
   const info = Uint8Array.from(infoEntry.content as ArrayLike<number>);
   const encrypted = Uint8Array.from(packageEntry.content as ArrayLike<number>);
+  if (info[2] === 2) return checked(await decryptStandardPackage(info, encrypted, password));
   const { keyParams, passwordParams } = parseEncryptionInfo(info);
   const secret = await deriveSecretKey(password, passwordParams);
   return decryptPackage(secret, keyParams, encrypted);

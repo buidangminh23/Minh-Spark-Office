@@ -79,7 +79,7 @@ function StyleGallery() {
   };
   return (
     <div className="style-gallery" data-version={version}>
-      <div className="style-strip" ref={strip} role="listbox" aria-label="Bộ kiểu tài liệu">
+      <div className="style-strip" ref={strip} role="group" aria-label="Bộ kiểu tài liệu">
         {sets.map((set) => <StyleThumb key={set.id} set={set} active={current === set.id} onClick={() => pick(set)} />)}
       </div>
       <div className="style-strip-nav">
@@ -138,7 +138,7 @@ function ColorsMenu() {
   const ctx = useDoc();
   const { page, setPage } = ctx;
   return (
-    <Dropdown large title="Bảng màu cho tiêu đề và đề mục" trigger={<><Paintbrush size={22} color="#d97706" /><span>Màu</span></>} width={300}>
+    <Dropdown large title="Bảng màu cho tiêu đề và đề mục" trigger={<><Paintbrush size={22} color="#b45309" /><span>Màu</span></>} width={300}>
       {(close) => (
         <>
           {allPalettes().map((item) => <MenuItem key={item.id} active={page.colorsId === item.id} label={<span className="palette-row"><span className="swatch-row">{paletteSwatches(item).map((color, i) => <i key={i} style={{ background: color }} />)}</span>{item.label}</span>} onClick={() => { close(); setPage(palettePatch(page, item)); }} />)}
@@ -491,7 +491,7 @@ function ArrangeGroup({ fmt }: { fmt: FormatState }) {
           )}
         </Dropdown>
       </Guarded>
-      <Big icon={<Layers size={22} color="#d97706" />} label="Ngăn chọn" title="Danh sách ảnh và hộp chữ trong tài liệu" active={view.sidePanel === 'selection'} onClick={() => setView({ sidePanel: view.sidePanel === 'selection' ? null : 'selection' })} />
+      <Big icon={<Layers size={22} color="#b45309" />} label="Ngăn chọn" title="Danh sách ảnh và hộp chữ trong tài liệu" active={view.sidePanel === 'selection'} onClick={() => setView({ sidePanel: view.sidePanel === 'selection' ? null : 'selection' })} />
       <Rows>
         {has ? (
           <Dropdown title="Căn ảnh theo lề" trigger={<><AlignStartHorizontal size={14} /><span>Căn</span></>}>

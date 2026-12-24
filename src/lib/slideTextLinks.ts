@@ -28,6 +28,9 @@ export function slideTextSegments(text: string, start: number, end: number, link
 }
 
 export function updateTextLinks(before: string, after: string, links: SlideTextLink[]) {
+  if (before.length === after.length && before.toLocaleLowerCase('vi') === after.toLocaleLowerCase('vi')) {
+    return links.map((link) => ({ ...link, text: after.slice(link.start, link.start + link.text.length) }));
+  }
   let prefix = 0;
   while (prefix < before.length && prefix < after.length && before[prefix] === after[prefix]) prefix++;
   let suffix = 0;

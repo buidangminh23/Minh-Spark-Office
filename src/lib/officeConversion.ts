@@ -1,15 +1,19 @@
 import { openOfficeZip, openSpreadsheetPackage } from './openOfficeZip';
-import { readDelimitedTable } from './delimitedTable';
+import { readDelimitedTable, type DelimitedTable } from './delimitedTable';
+import { exchangedDate } from './exchangeLocale';
 import { decodeTextFile } from './importTarget';
 import type { JSONContent } from '@tiptap/react';
-import type { WorkBook, WorkSheet } from 'xlsx';
+import type { CellObject, WorkBook, WorkSheet } from 'xlsx';
 import type { FormButton, FormImageMap } from './formButtons';
 import { checkConversionAbort, conversionBaseName, type ConversionOptions, type ConversionResult } from './conversionTypes';
 import { officeConversionTargets, officeFileKind } from './officeConversionFormats';
-import { conversionDocumentHtml, conversionNodeText, htmlConversionDocument, textConversionDocument } from './officeConversionDocument';
+import { conversionDocumentHtml, conversionHtmlFragment, conversionNodeText, htmlConversionDocument, textConversionDocument } from './officeConversionDocument';
 import { spreadsheetDocumentTable } from './officeConversionTables';
 import { isDataExchangeFormat } from './dataExchangeFormats';
 import type { BookLooks } from './bookLooks';
+import { picturePainter } from './conversionMetafiles';
+import { applyPictureLooks, lostPicturesWarning } from './conversionPictures';
+import { hiddenCellsList, hiddenLines, type HiddenLines } from './hiddenCells';
 import { lossWarnings, ruleLosses, type RuleLosses } from './ruleLosses';
 import { shownFilter, type BookRules } from './xlsxRuleModel';
 import type JSZip from 'jszip';
@@ -19,6 +23,10 @@ export { officeConversionTargets } from './officeConversionFormats';
 const MAX_BYTES = 50 * 1024 * 1024;
 const MAX_CELLS = 250_000;
 const MAX_TEXT = 2_000_000;
+const UNTITLED_SHEET = 'Sheet1';
+const UNTITLED_SOURCES = ['csv', 'tsv', 'json', 'slk', 'dif', 'dbf'];
+const VISIBILITY_FORMATS = ['xlsx', 'xlsb', 'ods', 'xml'];
+const DATA_TARGETS = ['csv', 'tsv', 'json', 'txt'];
 const page = { size: 'A4' as const, orientation: 'portrait' as const, margins: { top: 72, right: 72, bottom: 72, left: 72 }, header: '', footer: '', pageNumbers: true };
 const textBlob = (value: string, mime: string) => new Blob([value], { type: `${mime};charset=utf-8` });
 const mimeTypes: Record<string, string> = {
@@ -53,7 +61,13 @@ export async function convertOfficeFile(file: File, target: string, options: Con
     if (!zip.file('ppt/presentation.xml')) throw new Error('Tệp không phải bài trình chiếu PowerPoint hợp lệ.');
     if (target === 'pptx' && ext === 'pptx') return { files: [{ name: `${base}.pptx`, blob: new Blob([buffer], { type: mimeTypes.pptx }) }], warnings };
     if (target === 'pptx') return { files: [{ name: `${base}.pptx`, blob: await convertOfficePackage(zip, 'pptx') }], warnings };
-    json = await (await import('./slideConversionOutline')).readSlideOutline(zip, options);
+    const { readSlideOutline, withoutSlideLinks } = await import('./slideConversionOutline');
+    json = await readSlideOutline(zip, { ...options, onWarning: (warning) => warnings.push(warning) });
+    if (target !== 'docx' && target !== 'html') {
+      const plain = withoutSlideLinks(json);
+      json = plain.json;
+      if (plain.removed) warnings.push('Liên kết giữa các trang chiếu không có trong kết quả. Chọn Word hoặc HTML nếu cần giữ các liên kết này.');
+    }
     warnings.push('Đã trích văn bản, bảng và ảnh nhúng theo thứ tự trang chiếu. Vị trí, hiệu ứng, biểu đồ, SmartArt và video có thể thay đổi hoặc bị lược bỏ.');
   } else if (ext === 'epub') {
     const zip = await openOfficeZip(buffer);
@@ -69,9 +83,13 @@ export async function convertOfficeFile(file: File, target: string, options: Con
     if (target === 'docx' && ext === 'docx') return { files: [{ name: `${base}.docx`, blob: new Blob([buffer], { type: mimeTypes.docx }) }], warnings };
     if (target === 'docx') return { files: [{ name: `${base}.docx`, blob: await convertOfficePackage(zip, 'docx') }], warnings };
     const { importDocx } = await import('./docxConvert');
-    const parsed = htmlConversionDocument(await importDocx(buffer));
+    const pictures = await applyPictureLooks(zip, 'word/document.xml', picturePainter(options));
+    const exposed = await (await import('./docxConversionText')).exposeDocxText(zip);
+    const { markNumberedParagraphs, numberedHtml } = await import('./docxConversionNumbers');
+    const numbered = await markNumberedParagraphs(zip);
+    const parsed = numbered ? conversionHtmlFragment(numberedHtml(await importDocx(numbered.buffer), numbered.numbers)) : htmlConversionDocument(await importDocx(pictures.changed || exposed ? await zip.generateAsync({ type: 'arraybuffer' }) : buffer));
     json = await (await import('./docxConversionRegions')).includeDocxConversionRegions(zip, parsed.json);
-    warnings.push(...parsed.warnings, 'Giữ nội dung, bảng, danh sách và ảnh được hỗ trợ; kiểu trang, đầu/chân trang, chú thích, công thức và đối tượng Word nâng cao có thể thay đổi.');
+    warnings.push(...parsed.warnings, ...lostPicturesWarning(pictures.lost), 'Giữ nội dung, bảng, danh sách và ảnh được hỗ trợ; kiểu trang, đầu/chân trang, chú thích, công thức và đối tượng Word nâng cao có thể thay đổi.');
   } else {
     const text = decodeTextFile(new Uint8Array(buffer));
     if (text.length > MAX_TEXT) throw new Error('Văn bản vượt giới hạn 2 triệu ký tự.');
@@ -128,26 +146,37 @@ function checkWorkbook(book: WorkBook) {
   }
 }
 
-function delimitedBook(XLSX: typeof import('xlsx'), rows: string[][]): WorkBook {
+async function delimitedBook(XLSX: typeof import('xlsx'), { rows }: DelimitedTable): Promise<WorkBook> {
+  const { typedTextSheet } = await import('./sheetJsReader');
   const book = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), 'Sheet1');
+  XLSX.utils.book_append_sheet(book, typedTextSheet(XLSX, rows), UNTITLED_SHEET);
   return book;
 }
 
-function worksheetRows(sheet: WorkSheet, xlsx: typeof import('xlsx'), delimiter?: string) {
+const hiddenSheetNames = (book: WorkBook) => book.SheetNames.filter((_, index) => book.Workbook?.Sheets?.[index]?.Hidden);
+
+function jsonCellValue(cell: CellObject | undefined, xlsx: typeof import('xlsx'), date1904: boolean) {
+  if (cell?.f && cell.v == null) return `=${cell.f}`;
+  if (cell?.t === 'e') return cell.w ?? xlsx.utils.format_cell(cell);
+  if (cell?.t === 'n' && cell.z && xlsx.SSF.is_date(String(cell.z))) {
+    const elapsed = /\[[hms]+\]/i.test(String(cell.z)) ? xlsx.utils.format_cell(cell) : undefined;
+    return elapsed || exchangedDate(cell, xlsx, date1904)?.replace(' ', 'T') || cell.v;
+  }
+  return cell?.v ?? null;
+}
+
+function worksheetRows(sheet: WorkSheet, xlsx: typeof import('xlsx'), delimiter?: string, date1904 = false) {
   const range = xlsx.utils.decode_range(sheet['!ref'] || 'A1');
   const rows: unknown[][] = [];
-  for (let row = range.s.r; row <= range.e.r; row++) {
+  for (let row = 0; row <= range.e.r; row++) {
     const values: unknown[] = [];
-    for (let col = range.s.c; col <= range.e.c; col++) {
+    for (let col = 0; col <= range.e.c; col++) {
       const cell = sheet[xlsx.utils.encode_cell({ r: row, c: col })];
       if (delimiter) {
         const text = cell ? xlsx.utils.format_cell(cell) : '';
-        const quote = text.includes(delimiter) || /["\r\n]/.test(text) || (text === 'ID' && row === range.s.r && col === range.s.c);
+        const quote = text.includes(delimiter) || /["\r\n]/.test(text) || (text === 'ID' && !row && !col);
         values.push(quote ? '"' + text.replaceAll('"', '""') + '"' : text);
-      } else if (cell?.f && cell.v == null) values.push(`=${cell.f}`);
-      else if (cell?.t === 'e') values.push(cell.w ?? xlsx.utils.format_cell(cell));
-      else values.push(cell?.v ?? null);
+      } else values.push(jsonCellValue(cell, xlsx, date1904));
     }
     rows.push(values);
   }
@@ -221,7 +250,15 @@ async function withLooks(bytes: ArrayBuffer, target: string, looks: BookLooks | 
   return zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
 }
 
+const TYPED_TARGETS = ['xlsx', 'xls', 'xlsb', 'ods', 'json', 'xml', 'slk', 'dif', 'dbf'];
+
 async function convertSpreadsheet(buffer: ArrayBuffer, ext: string, base: string, target: string, options: ConversionOptions): Promise<ConversionResult> {
+  const notices: string[] = [];
+  const result = await convertWorkbook(buffer, ext, base, target, options, notices);
+  return { ...result, warnings: [...result.warnings, ...notices] };
+}
+
+async function convertWorkbook(buffer: ArrayBuffer, ext: string, base: string, target: string, options: ConversionOptions, notices: string[]): Promise<ConversionResult> {
   const XLSX = await import('xlsx');
   const zip = await openSpreadsheetPackage(buffer, ext);
   const delimited = ext === 'csv' || ext === 'tsv' ? readDelimitedTable(buffer, ext) : null;
@@ -236,9 +273,10 @@ async function convertSpreadsheet(buffer: ArrayBuffer, ext: string, base: string
   }
   const book = isDataExchangeFormat(ext) ? await (await import('./dataExchangeConversion')).readDataExchangeWorkbook(buffer, ext, XLSX)
     : ext === 'json' ? (await import('./jsonWorkbook')).readJsonWorkbook(buffer, XLSX)
-    : delimited ? delimitedBook(XLSX, delimited.rows) : await (await import('./sheetJsReader')).readWithSheetJs(XLSX, buffer, ext, { cellStyles: true, cellNF: true, cellFormula: true });
+    : delimited ? await delimitedBook(XLSX, delimited) : await (await import('./sheetJsReader')).readWithSheetJs(XLSX, buffer, ext, { cellStyles: true, cellNF: true, cellFormula: true });
   checkWorkbook(book);
   checkConversionAbort(options);
+  if (TYPED_TARGETS.includes(target)) notices.push(...(await import('./sheetJsReader')).ambiguousSheetNotices(book));
   if (isDataExchangeFormat(ext) && target === ext) return { files: [{ name: `${base}.${ext}`, blob: new Blob([buffer]) }], warnings: [] };
   if (target === ext && ['xlsx', 'xlsb', 'ods', 'json', 'csv', 'tsv'].includes(ext)) return { files: [{ name: `${base}.${target}`, blob: new Blob([buffer], { type: mimeTypes[target] ?? (ext === 'csv' ? 'text/csv' : 'text/tab-separated-values') }) }], warnings: [] };
   for (const name of book.SheetNames) {
@@ -274,8 +312,16 @@ async function convertSpreadsheet(buffer: ArrayBuffer, ext: string, base: string
     const filter = shownFilter(own);
     if (filter && book.Sheets[name]) book.Sheets[name]['!autofilter'] = { ref: filter.ref };
   }
-  if (isDataExchangeFormat(target)) return (await import('./dataExchangeConversion')).writeDataExchangeWorkbook(book, target, base, options, XLSX, looks, rules);
-  const warnings = ['Chuyển đổi giữ dữ liệu ô và công thức được hỗ trợ. Macro, biểu đồ, ảnh, xác thực dữ liệu và định dạng nâng cao có thể không đi theo; công thức không được tính lại.'];
+  const hidden = VISIBILITY_FORMATS.includes(target) ? [] : hiddenSheetNames(book);
+  const hiddenWarnings = hidden.length ? [`Kết quả gồm cả trang tính đang ẩn trong tệp gốc: ${hidden.join(', ')}.`] : [];
+  const showsHidden = DATA_TARGETS.includes(target) || isDataExchangeFormat(target);
+  const hiddenCells = VISIBILITY_FORMATS.includes(target) ? '' : hiddenCellsList(book);
+  if (hiddenCells) hiddenWarnings.push(showsHidden ? `Kết quả gồm cả hàng và cột đang ẩn trong tệp gốc: ${hiddenCells}.` : `Đã bỏ hàng và cột đang ẩn trong tệp gốc: ${hiddenCells}.`);
+  if (isDataExchangeFormat(target)) {
+    const result = await (await import('./dataExchangeConversion')).writeDataExchangeWorkbook(book, target, base, options, XLSX, looks, rules);
+    return { ...result, warnings: [...result.warnings, ...hiddenWarnings] };
+  }
+  const warnings = ['Chuyển đổi giữ dữ liệu ô và công thức được hỗ trợ. Macro, biểu đồ, ảnh, xác thực dữ liệu và định dạng nâng cao có thể không đi theo; công thức không được tính lại.', ...hiddenWarnings];
   if (target === 'xlsx' || target === 'ods' || target === 'xlsb') {
     const outputWarnings = target === 'xlsb' ? prepareBinaryWorkbook(book, XLSX, !!looks) : warnings;
     const written = XLSX.write(book, { type: 'array', bookType: target, cellStyles: true, bookSST: true }) as ArrayBuffer;
@@ -287,7 +333,7 @@ async function convertSpreadsheet(buffer: ArrayBuffer, ext: string, base: string
     warnings.push('Mỗi trang tính được xuất thành một tệp dữ liệu. Công thức chưa có kết quả được xuất dạng chữ. Ô gộp và định dạng không đi theo.');
     const files = sheets.map(({ name, sheet }, index) => {
       const stem = sheets.length > 1 ? `${base} - ${index + 1} - ${conversionBaseName(name)}` : base;
-      if (target === 'json') return { name: `${stem}.json`, blob: textBlob(JSON.stringify(worksheetRows(sheet, XLSX), null, 2), 'application/json') };
+      if (target === 'json') return { name: `${stem}.json`, blob: textBlob(JSON.stringify(worksheetRows(sheet, XLSX, undefined, !!book.Workbook?.WBProps?.date1904), null, 2), 'application/json') };
       const delimiter = target === 'tsv' ? '\t' : ',';
       const value = worksheetRows(sheet, XLSX, delimiter).map(row => row.join(delimiter)).join('\r\n');
       return { name: `${stem}.${target}`, blob: textBlob(`\uFEFF${value}`, target === 'tsv' ? 'text/tab-separated-values' : 'text/csv') };
@@ -296,40 +342,62 @@ async function convertSpreadsheet(buffer: ArrayBuffer, ext: string, base: string
   }
   const content: JSONContent[] = [];
   const richTarget = target === 'docx' || target === 'html';
+  let fonts: import('./xlsxExtras').WorkbookFonts | undefined;
   let styles: import('exceljs').Workbook | undefined;
   let drawings: Awaited<ReturnType<typeof import('./formButtons').readSheetObjects>> | undefined;
   if (zip?.file('xl/workbook.xml')) {
     const { worksheetPaths } = await import('./xlsmPackage');
+    let lost = 0;
+    if (target !== 'txt') for (const { name } of zip.file(/^xl\/drawings\/[^/]+\.xml$/)) lost += (await applyPictureLooks(zip, name, picturePainter(options))).lost;
+    warnings.push(...lostPicturesWarning(lost));
     drawings = await (await import('./formButtons')).readSheetObjects(zip, await worksheetPaths(zip));
-    if (richTarget) {
-      const { default: ExcelJS } = await import('exceljs');
-      try { styles = await new ExcelJS.Workbook().xlsx.load(buffer); }
-      catch { warnings.push('Một số kiểu chữ và kiểu ô Excel chưa đọc được. Bản chuyển dùng giá trị hiển thị của các ô.'); }
-    }
+    const { default: ExcelJS } = await import('exceljs');
+    try {
+      fonts = await (await import('./xlsxExtras')).readWorkbookFonts(zip, 'vi');
+      const { valuePackage } = await import('./xlsxPreserve');
+      styles = await new ExcelJS.Workbook().xlsx.load(buffer).catch(async () => new ExcelJS.Workbook().xlsx.load(await valuePackage(zip)));
+    } catch { warnings.push('Một số kiểu chữ và kiểu ô Excel chưa đọc được. Bản chuyển dùng giá trị hiển thị của các ô.'); }
   }
   for (const [index, { name, sheet }] of sheets.entries()) {
     checkConversionAbort(options);
     if (index) content.push({ type: 'pageBreak' });
-    content.push({ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: name }] });
+    content.push({ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: sheets.length === 1 && name === UNTITLED_SHEET && UNTITLED_SOURCES.includes(ext) ? base : name }] });
     const bounds = sheetBounds(sheet);
+    const skipped: HiddenLines | undefined = showsHidden ? undefined : hiddenLines(sheet);
     const attachments = new Map<string, JSONContent[]>();
     const extra: JSONContent[] = [];
     for (const shape of drawings?.objects[index] ?? []) {
       const node = spreadsheetDrawing(shape, drawings!.images);
       if (!node) continue;
-      const { row: r, column: c } = shape.from;
+      if (skipped && collapsedDrawing(shape, skipped)) continue;
+      const r = nextShown(shape.from.row, skipped?.rows);
+      const c = nextShown(shape.from.column, skipped?.columns);
       if (!richTarget || shape.at || r >= bounds.rows || c >= bounds.columns) { extra.push(node); continue; }
       const merged = sheet['!merges']?.find(({ s, e }) => s.r <= r && s.c <= c && e.r >= r && e.c >= c);
-      const address = XLSX.utils.encode_cell(merged?.s ?? { r, c });
+      const address = XLSX.utils.encode_cell(merged ? { r: nextShown(merged.s.r, skipped?.rows), c: nextShown(merged.s.c, skipped?.columns) } : { r, c });
       const nodes = attachments.get(address) ?? [];
       nodes.push(node);
       attachments.set(address, nodes);
     }
-    if (bounds.rows) content.push(spreadsheetDocumentTable(sheet, bounds.rows, bounds.columns, XLSX.utils.encode_cell, XLSX.utils.format_cell, styles?.getWorksheet(name), attachments));
+    const table = bounds.rows ? spreadsheetDocumentTable(sheet, bounds.rows, bounds.columns, XLSX.utils.encode_cell, XLSX.utils.format_cell, styles?.getWorksheet(name), attachments, fonts, skipped) : null;
+    if (table) content.push(table);
     content.push(...extra);
   }
-  warnings.push('Bản Word/HTML giữ ô gộp và độ rộng cột được hỗ trợ. PDF/ảnh dàn lại bảng theo trang; kiểu ô và vùng in có thể thay đổi. Công thức chưa có giá trị đã lưu được hiển thị dưới dạng công thức.');
+  warnings.push('Bản Word/HTML giữ ô gộp và độ rộng cột được hỗ trợ. PDF/ảnh dàn lại bảng theo trang và giữ phông, màu, căn lề của ô; đường viền, khổ giấy và vùng in có thể khác tệp gốc. Công thức chưa có giá trị đã lưu được hiển thị dưới dạng công thức.');
   return exportConversionDocument({ type: 'doc', content }, base, target, warnings, options);
+}
+
+function nextShown(index: number, hidden: ReadonlySet<number> | undefined) {
+  let next = index;
+  while (hidden?.has(next)) next += 1;
+  return next;
+}
+
+function collapsedDrawing({ from, to, size }: FormButton, hidden: HiddenLines) {
+  if (size) return false;
+  const lastRow = to.rowOffset ? to.row : Math.max(from.row, to.row - 1);
+  const lastColumn = to.columnOffset ? to.column : Math.max(from.column, to.column - 1);
+  return nextShown(from.row, hidden.rows) > lastRow || nextShown(from.column, hidden.columns) > lastColumn;
 }
 
 function spreadsheetDrawing(shape: FormButton, images: FormImageMap): JSONContent | undefined {
@@ -343,8 +411,8 @@ export async function exportConversionDocument(json: JSONContent, base: string, 
   options.onProgress?.('Đang tạo tệp kết quả…');
   const one = (blob: Blob): ConversionResult => ({ files: [{ name: `${base}.${target}`, blob }], warnings });
   if (['pdf', 'png', 'jpg', 'webp'].includes(target)) {
-    warnings.push('Các trang được dàn lại để đọc; vị trí, phông chữ và ngắt trang có thể khác tệp gốc.');
-    return { files: await (await import('./officeConversionRender')).renderConversionDocument(json, base, target, options), warnings };
+    warnings.push('Các trang được dàn lại trên khổ A4 dọc; khổ giấy, lề, vị trí đầu/chân trang và chỗ ngắt trang có thể khác tệp gốc.');
+    return { files: await (await import('./officeConversionRender')).renderConversionDocument(json, base, target, { ...options, onWarning: (warning) => warnings.push(warning) }), warnings };
   }
   if (target === 'html') return one(textBlob(conversionDocumentHtml(json, base), 'text/html'));
   if (target === 'docx') return one(await (await import('./docxConvert')).exportDocx(json, page, base));

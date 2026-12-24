@@ -63,7 +63,7 @@ export type BlockNode = { type?: string; text?: string; attrs?: Record<string, u
 
 const MAX_SIZE = 20000;
 const TREE_ROOTS = new Set(['wsp', 'wgp', 'graphicFrame']);
-const NEW_ATTRIBUTES = ['insertedBreak', 'deletedBreak', 'wordShape', 'wordObjects'];
+const NEW_ATTRIBUTES = ['insertedBreak', 'deletedBreak', 'wordShape', 'wordObjects', 'numberLabel', 'numberSlot', 'series'];
 const BARE_AMPERSAND = /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);)/i;
 const HOSTS = new Set(['paragraph', 'heading']);
 

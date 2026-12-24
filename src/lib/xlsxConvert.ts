@@ -112,6 +112,7 @@ const isMinuteToken = (tokens: DateToken[], index: number) => {
 
 export const formatSerialDateTime = (serial: number, pattern: string): string => {
   const tokens = tokenizeDatePattern(pattern);
+  if (serial < 0 && tokens.some((token) => token.kind === 'part' && token.text.startsWith('['))) return `-${formatSerialDateTime(-serial, pattern)}`;
   const fractionDigits = tokens.find((token) => token.kind === 'part' && token.text.startsWith('.'))?.text.length ?? 1;
   const precision = 10 ** Math.max(0, fractionDigits - 1);
   const totalUnits = Math.round(serial * 86400 * precision);

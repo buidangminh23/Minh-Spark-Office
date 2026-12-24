@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { X } from 'lucide-react';
 import { colorForUid, initials, ROLE_LABEL, type TeamRole } from '../../lib/teams';
 
 export function TeamAvatar({ name, color, size = 48 }: { name: string; color: string; size?: number }) {
@@ -39,7 +40,7 @@ export function TmModal({ title, subtitle, onClose, children, footer, wide, labe
             <h2 id={labelledBy}>{title}</h2>
             {subtitle && <p>{subtitle}</p>}
           </div>
-          <button type="button" className="tm-icon-btn" onClick={onClose} aria-label="Đóng">×</button>
+          <button type="button" className="tm-icon-btn" onClick={onClose} aria-label="Đóng"><X size={18} aria-hidden="true" /></button>
         </header>
         <div className="tm-modal-body">{children}</div>
         {footer && <footer className="tm-modal-foot">{footer}</footer>}

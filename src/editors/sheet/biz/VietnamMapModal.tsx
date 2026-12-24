@@ -117,7 +117,7 @@ export function VietnamMapModal({
                 <span style={{ height: 8, borderRadius: 4, background: fill(p.region, 1), width: `${maxProvince ? Math.max(2, (Math.abs(p.value) / maxProvince) * 100) : 0}%` }} />
                 <span style={{ textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{fmt(p.value)}</span>
               </div>
-            )) : <div style={{ fontSize: 12, color: '#94a3b8', padding: 8 }}>Không nhận ra tỉnh thành nào trong cột "{headers[provinceCol]}". Hãy chọn cột chứa tên tỉnh hoặc địa chỉ.</div>}
+            )) : <div style={{ fontSize: 12, color: '#64748b', padding: 8 }}>Không nhận ra tỉnh thành nào trong cột "{headers[provinceCol]}". Hãy chọn cột chứa tên tỉnh hoặc địa chỉ.</div>}
           </div>
           {summary.unmatched.length > 0 && (
             <div style={{ fontSize: 12, color: '#b45309' }}>

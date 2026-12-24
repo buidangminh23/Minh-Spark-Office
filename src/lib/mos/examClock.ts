@@ -1,4 +1,4 @@
-export function createExamClock(initialSec: number, now: () => number = Date.now) {
+export function createExamClock(initialSec: number, now: () => number = () => performance.now()) {
   const base = now() - Math.max(0, initialSec) * 1000;
   return { elapsed: () => Math.max(0, Math.floor((now() - base) / 1000)) };
 }

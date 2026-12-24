@@ -7,7 +7,7 @@
   --doc: var(--oc-app);
   --sheet: var(--oc-app);
   --ppt-accent: var(--oc-app);
-  --ppt-accent-hover: color-mix(in srgb, var(--oc-app) 85%, white);
+  --ppt-accent-hover: color-mix(in srgb, var(--oc-app) 90%, black);
   --ppt-accent-active: color-mix(in srgb, var(--oc-app) 82%, black);
   --ppt-accent-light: color-mix(in srgb, var(--oc-app) 12%, white);
 }
@@ -48,6 +48,13 @@
   background: var(--oc-primary-bg);
   color: var(--oc-primary-fg);
   border-color: transparent;
+}
+
+:root[data-office][data-office-family] .editor-top :is(.btn-doc, .btn-sheet, .btn-primary):hover,
+:root[data-office][data-office-family] .ppt-present-top-btn:hover {
+  background: var(--oc-primary-bg);
+  color: var(--oc-primary-fg);
+  filter: brightness(0.92);
 }
 
 :root[data-office][data-office-family] .ribbon {
@@ -128,6 +135,101 @@
   color: var(--oc-pressed-fg);
 }
 
+:root[data-office][data-office-family] .group-launcher {
+  color: var(--oc-group-label);
+}
+
+:root[data-office][data-office-family] :is(.ribbon-btn-large, .ribbon-btn-small, .ribbon-btn-compact, .ppt-tool-btn, .ppt-tool-btn-large) svg.lucide {
+  filter: var(--oc-icon-filter);
+}
+
+:root[data-office][data-office-family] :is(.ribbon-btn-large, .ribbon-btn-small, .ribbon-btn-compact, .ppt-tool-btn, .ppt-tool-btn-large):disabled:hover {
+  background: transparent;
+  border-color: transparent;
+}
+
+:root[data-office][data-office-family] :is(.ribbon-btn-large, .ribbon-btn-small, .ribbon-btn-compact, .ppt-tool-btn, .ppt-tool-btn-large):is(:hover:not(:disabled), .active, .is-active) svg.lucide {
+  filter: var(--oc-icon-filter-on);
+}
+
+:root[data-office][data-office-family] .ppt-titlebar :is(.ppt-quick-btn, .ppt-save-badge) {
+  color: inherit;
+}
+
+:root[data-office][data-office-family] .ppt-titlebar :is(.ppt-quick-btn, .ppt-save-badge) svg {
+  stroke: currentColor;
+}
+
+:root[data-office][data-office-family] .ppt-titlebar .ppt-quick-btn:hover:not(:disabled) {
+  background: var(--oc-tab-hover-bg);
+}
+
+:root[data-office][data-office-family] .group-launcher:hover,
+:root[data-office][data-office-family] .ppx-launcher,
+:root[data-office][data-office-family] .ppx-launcher:hover {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--oc-group-label);
+}
+
+:root[data-office][data-office-family] :is(.ribbon-body, .ppt-ribbon-body) :is(.ppx-split-arrow, .ppt-timing-label, .ppt-checkbox-label, .ppx-inline, .spinner-head):not(:is(.ribbon-menu, .ppx-menu, .styles-gallery-container, [role='menu'], [role='dialog'], [role='listbox']) *) {
+  color: var(--oc-ribbon-fg);
+}
+
+:root[data-office][data-office-family] .ribbon-btn-large.active .zoom-chip.big {
+  color: inherit;
+}
+
+:root[data-office][data-office-family] .ppt-titlebar .ppt-quick-btn:disabled:hover,
+:root[data-office][data-office-family] .ppx-split-arrow:disabled,
+:root[data-office][data-office-family] .ppx-split-arrow:disabled:hover {
+  background: transparent;
+}
+
+:root[data-office][data-office-family] .ppx-split:hover .ppx-split-arrow:not(:disabled) {
+  background: var(--oc-hover-bg);
+  color: var(--oc-hover-fg);
+}
+
+:root[data-office][data-office-family] .spinner-box {
+  background: var(--oc-input-bg);
+  color: var(--oc-input-fg);
+  border-color: var(--oc-input-border);
+}
+
+:root[data-office][data-office-family] .combo-toggle {
+  color: inherit;
+}
+
+:root[data-office][data-office-family] .combo-toggle:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+:root[data-office][data-office-family] .ribbon-select::placeholder {
+  color: color-mix(in srgb, currentColor 80%, transparent);
+}
+
+:root[data-office][data-office-family] .ribbon-top-actions .ribbon-share-btn,
+:root[data-office][data-office-family] .ribbon-top-actions .ribbon-share-btn:hover {
+  background: var(--oc-primary-bg) !important;
+  color: var(--oc-primary-fg);
+}
+
+:root[data-office='o16-black'] :is(.ribbon-body, .ppt-ribbon-body) :is(svg.lucide, span, strong, label):not(:is(.ribbon-menu, .ppx-menu, .styles-gallery-container, .style-strip, .style-strip-nav, .ppt-ribbon-gallery-cards, .ppt-ribbon-gallery-controls, .ppt-theme-card-btn, .ppt-stepper-control, .ppt-stepper-btn, [role='menu'], [role='dialog'], [role='listbox']) *) {
+  color: var(--oc-ribbon-fg) !important;
+}
+
+:root[data-office='o16-black'] :is(.ribbon-body, .ppt-ribbon-body) svg.lucide:not(:is(.ribbon-menu, .ppx-menu, .styles-gallery-container, .style-strip, .style-strip-nav, .ppt-ribbon-gallery-cards, .ppt-ribbon-gallery-controls, .ppt-theme-card-btn, .ppt-stepper-control, .ppt-stepper-btn, [role='menu'], [role='dialog'], [role='listbox']) *) {
+  stroke: var(--oc-ribbon-fg);
+}
+
+:root[data-office][data-office-family] .ribbon-tab.active:not(.file-tab, .oc-file-tab) {
+  color: var(--oc-tab-active-fg) !important;
+}
+
+:root[data-office='o16-black'] :is(.styles-gallery-container, .style-strip-nav) svg.lucide {
+  stroke: #475066;
+}
+
 :root[data-office][data-office-family] :is(.ribbon-select, .combo, .ribbon-pill-btn) {
   background: var(--oc-input-bg);
   color: var(--oc-input-fg);
@@ -152,6 +254,16 @@
 }
 
 :root[data-office][data-office-family] :is(.editor-status, .sheet-status-bar, .ppt-statusbar) :is(span, button, label, strong, small, div) {
+  color: inherit;
+}
+
+:root[data-office][data-office-family] :is(.editor-status, .sheet-status-bar, .ppt-statusbar) .sheet-stat-pill {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border-color: color-mix(in srgb, currentColor 28%, transparent);
+}
+
+:root[data-office][data-office-family] :is(.editor-status, .sheet-status-bar, .ppt-statusbar) button:is(:hover:not(:disabled), .on, .active, .is-active) {
+  background: color-mix(in srgb, currentColor 9%, transparent);
   color: inherit;
 }
 
@@ -223,7 +335,8 @@
   :root[data-density='compact'] .ribbon-section { padding: 1px 5px 1px 4px; }
   :root[data-density='compact'] .ppt-ribbon-group { padding: 0 6px; }
   :root[data-density='compact'] :is(.ribbon-btn-large, .ppt-tool-btn-large) { height: 58px; gap: 2px; }
-  :root[data-density='compact'] .ribbon-btn-small { width: 22px; height: 22px; }
+  :root[data-density='compact'] .ribbon-btn-small { height: 24px; }
+  :root[data-density='compact'] .ribbon-btn-small:not(.with-label) { width: 24px; }
   :root[data-density='compact'] .ribbon-btn-compact { height: 24px; padding: 0 6px; gap: 4px; }
   :root[data-density='compact'] .ppt-tool-btn { min-width: 26px; height: 26px; padding: 3px; }
   :root[data-density='compact'] :is(.editor-status, .sheet-status-bar) { height: 24px; padding: 0 12px; }
@@ -243,9 +356,19 @@
 :root[data-density='comfortable'] .ribbon-section { padding: 4px 9px 4px 8px; }
 :root[data-density='comfortable'] .ppt-ribbon-group { padding: 0 10px; }
 :root[data-density='comfortable'] :is(.ribbon-btn-large, .ppt-tool-btn-large) { height: 70px; gap: 4px; font-size: 12px; }
-:root[data-density='comfortable'] .ribbon-btn-small { width: 28px; height: 28px; }
-:root[data-density='comfortable'] .ribbon-btn-compact { height: 30px; padding: 0 9px; gap: 6px; font-size: 12px; }
+:root[data-density='comfortable'] .ribbon-btn-small { height: 28px; }
+:root[data-density='comfortable'] .ribbon-btn-small:not(.with-label) { width: 28px; }
+:root[data-density='comfortable'] .ribbon-select { height: 28px; }
+:root[data-density='comfortable'] .ribbon-btn-compact { height: 28px; padding: 0 9px; gap: 6px; font-size: 12px; }
 :root[data-density='comfortable'] .ppt-tool-btn { min-width: 32px; height: 32px; padding: 5px; }
 :root[data-density='comfortable'] :is(.ribbon-group-label, .ppt-group-footer) { font-size: 11.5px; }
 :root[data-density='comfortable'] :is(.editor-status, .sheet-status-bar) { height: 32px; padding: 0 20px; font-size: 12px; }
 :root[data-density='comfortable'] .ppt-statusbar { height: 34px; padding: 0 20px; font-size: 13px; }
+
+:root[data-office='o16-black'] .style-strip-nav .ribbon-dropdown > button:is(:hover, .active) svg.lucide {
+  stroke: var(--oc-hover-fg);
+}
+
+:root[data-office][data-office-family] .spinner-arrows button:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}

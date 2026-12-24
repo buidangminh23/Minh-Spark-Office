@@ -1,16 +1,18 @@
 import PptxGenJS from 'pptxgenjs';
 import JSZip from 'jszip';
 import type { ChartSeries, PresentationData, SlideBackground, SlideElement } from './slideTypes';
-import { approximateGradientColor, parseCssColor } from './pptxColor';
+import { approximateGradientColor, cssAlpha, parseCssColor } from './pptxColor';
 import { elementToken, finishSlideXml } from './pptxSlideXml';
 import { FOOTER_NAMES, autoDateFormat, withFooterPlaceholders, withNotesHeaderFooter } from './pptxHeaderFooter';
 import { presentationSections, withSectionList } from './pptxSections';
 import { masterForSlide } from './slideHeaderFooter';
 import { displayText } from './slideTextOps';
+import { PIE_COLORS } from './slideChartSvg';
 import { iconDataUrl } from './slideIconImage';
 import { tableSpanLookup } from './slideTableMerge';
 import { downloadBlob } from './download';
 import { hasComments, writePptxComments } from './pptxComments';
+import { sourceSlideName } from './pptxPreserve';
 import { orderPackage } from './ooxmlOrder';
 import { buildPptxKeepingSource, shapeKey, type PptxShapeIds } from './sourceExport';
 import { activeGeometry, getShapeDef, parseSimplePath } from './slideShapes';
@@ -191,10 +193,12 @@ function textMargin(el: SlideElement, padding: number): number | [number, number
 function textOptions(el: SlideElement, defaults: { color: string; size: number; align: string; valign: string }) {
   const outlineColor = parseCssColor(el.textOutline);
   const glowColor = parseCssColor(el.textGlow);
+  const alpha = clampOpacity(el.opacity ?? 1) * cssAlpha(el.color);
   return {
     fontSize: el.fontSize || defaults.size,
     fontFace: fontFace(el),
     color: colorOr(el.color, defaults.color),
+    transparency: alpha < 1 ? Math.round((1 - alpha) * 100) : undefined,
     bold: isBold(el),
     italic: el.fontStyle === 'italic',
     underline: el.textDecoration === 'underline' ? ({ style: 'sng' } as const) : undefined,
@@ -350,6 +354,8 @@ export async function addSlideTransitions(
     if (!part) continue;
     const relsPath = `ppt/slides/_rels/slide${index + 1}.xml.rels`;
     let source = uniqueShapeIds(singleParagraphProps(await part.async('string')));
+    const importedFrom = /^imported-slide-(\d+)-/.exec(slide.id);
+    if (importedFrom) source = source.replace(/<p:cSld\b[^>]*>/, `<p:cSld name="${sourceSlideName(Number(importedFrom[1]))}">`);
     let tableIndex = 0;
     source = source.replace(/<a:tblPr\/>/g, (original) => tables[tableIndex++]?.tableHeaderRow ? '<a:tblPr firstRow="1"/>' : original);
     const finished = finishSlideXml({ xml: source, rels: (await zip.file(relsPath)?.async('string')) ?? '', slide, slides: presentation.slides, ratio: slideWidthIn(presentation) / SLIDE_HEIGHT_IN, dateFormat: autoDateFormat(presentation, slide) });
@@ -633,9 +639,11 @@ export function createPptxDocument(presentation: PresentationData, scatterCharts
         }));
         const colors = el.chartSeries.map((s) => parseCssColor(s.color)).filter((hex): hex is string => hex !== null);
         const perSeriesColors =
-          colors.length === el.chartSeries.length &&
-          presChartType !== pres.ChartType.pie &&
-          presChartType !== pres.ChartType.doughnut;
+          colors.length === el.chartSeries.length;
+
+        const round = presChartType === pres.ChartType.pie || presChartType === pres.ChartType.doughnut;
+        const pieColors = Array.from({ length: el.chartSeries[0]?.values.length ?? 0 }, (_, index) => PIE_COLORS[index % PIE_COLORS.length].slice(1));
+        const [catAxis, valAxis] = el.chartType === 'bar' ? [el.chartYAxis, el.chartXAxis] : [el.chartXAxis, el.chartYAxis];
 
         const combo = comboPlots(el);
         const chartOptions: PptxGenJS.IChartOpts = {
@@ -643,20 +651,20 @@ export function createPptxDocument(presentation: PresentationData, scatterCharts
           barDir: el.chartType === 'bar' ? 'bar' : 'col',
           barGrouping: el.chartGrouping,
           barGapWidthPct: el.chartGapWidth,
-          catAxisTitle: el.chartXAxis?.title,
-          valAxisTitle: el.chartYAxis?.title,
-          showCatAxisTitle: Boolean(el.chartXAxis?.title),
-          showValAxisTitle: Boolean(el.chartYAxis?.title),
-          catAxisMinVal: el.chartXAxis?.min,
-          catAxisMaxVal: el.chartXAxis?.max,
-          catAxisMajorUnit: el.chartXAxis?.majorUnit,
-          valAxisMinVal: el.chartYAxis?.min,
-          valAxisMaxVal: el.chartYAxis?.max,
-          valAxisMajorUnit: el.chartYAxis?.majorUnit,
-          catGridLine: el.chartXAxis?.gridLines === false ? { style: 'none' } : undefined,
-          valGridLine: el.chartYAxis?.gridLines === false ? { style: 'none' } : undefined,
-          chartColors: perSeriesColors ? colors : undefined,
-          showLegend: el.chartLegend ?? el.chartSeries.length > 1,
+          catAxisTitle: catAxis?.title,
+          valAxisTitle: valAxis?.title,
+          showCatAxisTitle: Boolean(catAxis?.title),
+          showValAxisTitle: Boolean(valAxis?.title),
+          catAxisMinVal: catAxis?.min,
+          catAxisMaxVal: catAxis?.max,
+          catAxisMajorUnit: catAxis?.majorUnit,
+          valAxisMinVal: valAxis?.min,
+          valAxisMaxVal: valAxis?.max,
+          valAxisMajorUnit: valAxis?.majorUnit,
+          catGridLine: catAxis?.gridLines === false ? { style: 'none' } : undefined,
+          valGridLine: valAxis?.gridLines === false ? { style: 'none' } : undefined,
+          chartColors: round ? pieColors : perSeriesColors ? colors : undefined,
+          showLegend: el.chartLegend ?? (round || el.chartSeries.length > 1),
           legendPos: 'b',
           showTitle: Boolean(el.chartTitle),
           title: el.chartTitle || '',
@@ -671,6 +679,8 @@ export function createPptxDocument(presentation: PresentationData, scatterCharts
         }
         slide.addShape('custGeom' as PptxGenJS.SHAPE_NAME, {
           ...box,
+          rotate,
+          ...flips,
           points,
           line: { color: parseCssColor(el.inkColor) ?? '000000', width: el.inkWidth || 3 },
         });

@@ -1,6 +1,7 @@
 import { useState, type CSSProperties } from 'react';
 import { Stamp, Upload, X } from 'lucide-react';
 import ComboBox from './ComboBox';
+import { useDialogKeys } from './useDialogKeys';
 import { pickFile, readAsDataUrl } from '../lib/download';
 import {
   DEFAULT_WATERMARK,
@@ -31,6 +32,7 @@ type Props = {
 const PREVIEW_SCALE = 0.22;
 
 export default function WatermarkDialog({ title = 'Hình mờ', initial, aspect = 'portrait', note, applyLabel = 'Áp dụng', allowNone = true, onApply, onClose, onError }: Props) {
+  const keys = useDialogKeys(onClose);
   const start = initial ?? null;
   const [kind, setKind] = useState<Kind>(start ? start.kind : allowNone ? 'none' : 'text');
   const [text, setText] = useState(start?.text || DEFAULT_WATERMARK.text!);
@@ -63,8 +65,8 @@ export default function WatermarkDialog({ title = 'Hình mờ', initial, aspect 
   const preview = draft ? watermarkCss(draft, PREVIEW_SCALE) : null;
 
   return (
-    <div className="dialog-backdrop" onClick={onClose}>
-      <div className="dialog wide watermark-dialog" role="dialog" aria-label={title} onClick={(event) => event.stopPropagation()}>
+    <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section {...keys} className="dialog wide watermark-dialog" role="dialog" aria-modal="true" aria-label={title} style={{ outline: 'none' }}>
         <div className="watermark-dialog-head">
           <h2><Stamp size={18} /> {title}</h2>
           <button type="button" className="icon-btn" aria-label="Đóng" onClick={onClose}><X size={18} /></button>
@@ -106,7 +108,7 @@ export default function WatermarkDialog({ title = 'Hình mờ', initial, aspect 
           <button type="button" className="btn" onClick={onClose}>Huỷ</button>
           <button type="button" className="btn btn-primary" disabled={kind !== 'none' && !draft} onClick={apply}>{applyLabel}</button>
         </div>
-      </div>
+      </section>
     </div>
   );
 }

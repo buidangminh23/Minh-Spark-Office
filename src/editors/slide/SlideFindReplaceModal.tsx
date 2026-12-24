@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Search, Replace, X, ChevronRight, CheckCircle2 } from 'lucide-react';
 import type { PresentationData } from '../../lib/slideTypes';
 import { findInSlides } from '../../lib/slideFindText';
+import { usePopoverEscape } from '../../lib/popoverEscape';
 
 interface SlideFindReplaceModalProps {
   isOpen: boolean;
@@ -23,6 +24,7 @@ export function SlideFindReplaceModal({
   const [matchCase, setMatchCase] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
+  usePopoverEscape(isOpen, onClose);
   if (!isOpen) return null;
 
   const matches = findInSlides(presentation.slides, findText, matchCase);
@@ -111,7 +113,7 @@ export function SlideFindReplaceModal({
 
           {statusMessage && (
             <div className="ppt-dialog-status-success">
-              <CheckCircle2 size={16} color="#10B981" /> {statusMessage}
+              <CheckCircle2 size={16} color="#047857" /> {statusMessage}
             </div>
           )}
         </div>

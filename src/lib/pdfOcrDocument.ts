@@ -5,6 +5,7 @@ import {
   setTextMatrix, setTextRenderingMode, showText,
   type PDFFont, type PDFOperator, type PDFPage,
 } from 'pdf-lib';
+import { savedPdf } from './pdfLibPages';
 import fontkit, { type Font } from '@pdf-lib/fontkit';
 import type { EditablePdfLine, EditablePdfPage, EditablePdfPageInput } from './pdfOcrTypes';
 
@@ -178,7 +179,7 @@ async function renderPage(doc: PDFDocument, page: PDFPage, meta: Metadata, cache
 }
 
 export async function buildEditablePdf(source: ArrayBuffer | undefined, pages: EditablePdfPageInput[], fontLoader: PdfOcrFontLoader = bundledFont): Promise<Uint8Array> {
-  if (!pages.length || pages.length > 1000) throw invalidMetadata();
+  if (!pages.length) throw invalidMetadata();
   const indices = new Set<number>();
   for (const page of pages) {
     validatePage(page);
@@ -209,7 +210,7 @@ export async function buildEditablePdf(source: ArrayBuffer | undefined, pages: E
     const meta: Metadata = { version: 1, background, width: input.width, height: input.height, lines: input.lines.map(copyLine), scales: input.lines.map(() => 1), sizes: input.lines.map((line) => line.fontSize), contentHash: '' };
     await renderPage(doc, page, meta, cache, fontLoader, false);
   }
-  return doc.save();
+  return savedPdf(doc, false);
 }
 
 export async function readEditablePdfPages(source: ArrayBuffer | Uint8Array): Promise<EditablePdfPage[]> {
@@ -235,5 +236,5 @@ export async function updateEditablePdfText(source: ArrayBuffer | Uint8Array, pa
   line.text = text;
   doc.registerFontkit(fontkit);
   await renderPage(doc, page, meta, new Map(), fontLoader, true);
-  return doc.save();
+  return savedPdf(doc, false);
 }

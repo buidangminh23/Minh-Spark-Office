@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, type ReactNode } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -35,6 +35,7 @@ import {
   MoveRight,
   ShieldAlert,
   Undo2,
+  Redo2,
   Paintbrush,
   Sun,
   Contrast,
@@ -42,14 +43,21 @@ import {
 } from 'lucide-react';
 
 import { SuiteLogo } from '../../components/SuiteLogo';
+import { useDialogKeys } from '../../components/useDialogKeys';
 import { useAccount } from '../../components/Authentication';
 import { useWorkspace } from '../../lib/storage';
 import { useExternalRename } from '../../lib/externalRename';
 import { saveAccountSnapshot } from '../../lib/accountSnapshots';
 import { useDocumentCloser } from '../../lib/documentCloser';
+import { createEditTracker } from '../../lib/editTracker';
+import { getSettings } from '../../lib/appSettings';
 import { useUi } from '../../components/ui';
 import { ImagePrintDialog } from './ImagePrintDialog';
-import { cropPercentsForAspect } from './cropMath';
+import { cropPercentsForView, cropRect, imageSideForView } from './cropMath';
+import { dataUrlBytes, dataUrlMime, imageBaseName, imageNameForType, imageTypeLabel } from './imageName';
+import { fitImageZoom, lowestZoom, startsInStageControl } from './viewMath';
+import { createEditHistory } from '../../lib/editHistory';
+import { isEditingBlocked, isTextEntry, undoShortcut } from '../../lib/undoShortcut';
 import { currentAuthorName } from '../../lib/currentAuthor';
 import { downloadBlob } from '../../lib/download';
 import {
@@ -66,20 +74,27 @@ import type {
   FileVersion,
   CommentItem,
 } from '../../lib/storage';
-import { drawMarkupText, flattenEncoding, isMarkupBlank, screenOffsetToImagePoint, strokeMarkupPath, type MarkupPoint } from './markupMath';
-import { IMAGE_FILTER_PRESETS as PRESET_FILTERS, buildImageFilter, parseImageFilter } from './imageFilters';
+import { drawMarkup, flattenEncoding, markupTouchesImage, screenOffsetToImagePoint, type MarkupShape, type MarkupTool } from './markupMath';
+import { IMAGE_FILTER_PRESETS as PRESET_FILTERS, buildImageFilter, parseImageFilter, type ImageFilterSettings } from './imageFilters';
 import { trackWorkspaceOperation } from '../../lib/workspaceLifecycle';
 import './imageEditor.css';
+
+function HistoryDialog({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+  const keys = useDialogKeys(onClose);
+  return <section {...keys} style={{ outline: 'none' }} className="sync-dialog" role="dialog" aria-modal="true" aria-labelledby="history-modal-title">{children}</section>;
+}
 
 interface ImageEditorProps {
   meta: FileMeta;
   content: ImageContent;
+  startUnsaved?: boolean;
   onSave: (
     meta: FileMeta,
     content: ImageContent,
     explicit?: boolean
   ) => Promise<boolean>;
   onRename: (name: string) => void;
+  onOpenFile: (file: File) => void;
   onBack: () => void;
   onOpenInDoc?: (dataUrl: string, name: string) => void;
   onOpenInSheet?: (dataUrl: string, name: string) => void;
@@ -89,15 +104,40 @@ interface ImageEditorProps {
 type RibbonTab = 'view' | 'crop' | 'adjust' | 'markup' | 'office' | 'info';
 type Backdrop = 'dark' | 'light' | 'checker';
 
+type ImageEditState = {
+  url: string;
+  mime: string;
+  width: number;
+  height: number;
+  rotation: number;
+  flipX: boolean;
+  flipY: boolean;
+  filter: ImageFilterSettings;
+  markup: MarkupShape[];
+  comments: CommentItem[];
+};
+
+const NO_CROP = { top: 0, right: 0, bottom: 0, left: 0 };
+
+function encodeCanvas(canvas: HTMLCanvasElement, mimeType: string) {
+  const { mime, quality } = flattenEncoding(mimeType);
+  const url = canvas.toDataURL(mime, quality);
+  if (!url.startsWith('data:image/')) throw new Error('Canvas too large');
+  canvas.width = canvas.height = 0;
+  return { url, mime: dataUrlMime(url, mime) };
+}
+
 export default function ImageEditor({
   meta,
   content,
   onSave,
   onRename,
+  onOpenFile,
   onBack,
   onOpenInDoc,
   onOpenInSheet,
   onOpenInSlide,
+  startUnsaved = false,
 }: ImageEditorProps) {
   const ui = useUi();
   const { user, login } = useAccount();
@@ -105,10 +145,10 @@ export default function ImageEditor({
   const { listVersions, deleteVersion } = sourceStorage;
 
   const [activeTab, setActiveTab] = useState<RibbonTab>('view');
-  const [title, setTitle] = useState(meta.name);
+  const [title, setTitle] = useState(() => (startUnsaved ? imageNameForType(meta.name, content.mimeType || 'image/png') : meta.name));
   useExternalRename(setTitle);
   const [printJob, setPrintJob] = useState<{ src: string; width: number; height: number } | null>(null);
-  const [savedStatus, setSavedStatus] = useState<'saved' | 'saving'>('saved');
+  const [savedStatus, setSavedStatus] = useState<'saved' | 'saving' | 'unsaved'>(startUnsaved ? 'unsaved' : 'saved');
   const [currentDataUrl, setCurrentDataUrl] = useState(content.imageDataUrl);
   const [mimeType, setMimeType] = useState(content.mimeType || 'image/png');
   const [dimensions, setDimensions] = useState({
@@ -130,16 +170,11 @@ export default function ImageEditor({
   const [cropAspect, setCropAspect] = useState<
     'free' | '1:1' | '4:3' | '16:9' | '3:2' | '9:16'
   >('free');
-  const [cropPercents, setCropPercents] = useState({
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-  });
+  const [cropPercents, setCropPercents] = useState(NO_CROP);
 
-  const [markupTool, setMarkupTool] = useState<
-    'none' | 'pen' | 'highlighter' | 'rect' | 'circle' | 'arrow' | 'censor' | 'text'
-  >('none');
+  const [markupTool, setMarkupTool] = useState<'none' | MarkupTool>('none');
+  const [markup, setMarkup] = useState<MarkupShape[]>([]);
+  const [flattened, setFlattened] = useState({ base: content.imageDataUrl, size: meta.size });
   const [markupColor, setMarkupColor] = useState('#ef4444');
   const [brushSize, setBrushSize] = useState(4);
   const [textInput, setTextInput] = useState('');
@@ -160,80 +195,121 @@ export default function ImageEditor({
 
   const stageRef = useRef<HTMLDivElement>(null);
   const markupCanvasRef = useRef<HTMLCanvasElement>(null);
-  const isDrawingMarkup = useRef(false);
-  const markupHistory = useRef<ImageData[]>([]);
-  const clearMarkupAfterCommit = useRef(false);
-  const strokePoints = useRef<MarkupPoint[]>([]);
+  const draftShape = useRef<MarkupShape | null>(null);
 
-  const clearMarkupCanvas = useCallback(() => {
+  const paintMarkup = useCallback((shapes: MarkupShape[]) => {
     const canvas = markupCanvasRef.current;
-    canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
-    markupHistory.current = [];
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawMarkup(ctx, shapes);
   }, []);
 
   useLayoutEffect(() => {
-    if (!clearMarkupAfterCommit.current) return;
-    clearMarkupAfterCommit.current = false;
-    clearMarkupCanvas();
-  }, [currentDataUrl, clearMarkupCanvas]);
+    paintMarkup(markup);
+  }, [markup, dimensions.width, dimensions.height, paintMarkup]);
 
-  const flattenMarkup = useCallback(async (): Promise<{ url: string; mime: string }> => {
-    const canvas = markupCanvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx || canvas.width === 0 || canvas.height === 0) return { url: currentDataUrl, mime: mimeType };
-    if (isMarkupBlank(ctx.getImageData(0, 0, canvas.width, canvas.height).data)) return { url: currentDataUrl, mime: mimeType };
+  const paintPicture = useCallback(async (): Promise<HTMLImageElement | HTMLCanvasElement> => {
     const img = new Image();
     img.src = currentDataUrl;
     await img.decode();
+    if (markup.length === 0) return img;
     const out = document.createElement('canvas');
-    out.width = canvas.width;
-    out.height = canvas.height;
+    out.width = dimensions.width;
+    out.height = dimensions.height;
     const outCtx = out.getContext('2d');
     if (!outCtx) throw new Error('Canvas unavailable');
-    const encoding = flattenEncoding(mimeType);
-    if (encoding.mime === 'image/jpeg') {
-      outCtx.fillStyle = '#ffffff';
-      outCtx.fillRect(0, 0, out.width, out.height);
-    }
     outCtx.drawImage(img, 0, 0, out.width, out.height);
-    outCtx.drawImage(canvas, 0, 0);
-    return { url: out.toDataURL(encoding.mime, encoding.quality), mime: encoding.mime };
-  }, [currentDataUrl, mimeType]);
+    drawMarkup(outCtx, markup);
+    return out;
+  }, [currentDataUrl, markup, dimensions.width, dimensions.height]);
 
-  const commitMarkup = useCallback((): Promise<{ url: string; mime: string }> => trackWorkspaceOperation(async () => {
-    const flat = await flattenMarkup();
-    if (flat.url === currentDataUrl) return flat;
-    const preload = new Image();
-    preload.src = flat.url;
-    await preload.decode().catch(() => undefined);
-    clearMarkupAfterCommit.current = true;
-    setCurrentDataUrl(flat.url);
-    setMimeType(flat.mime);
-    return flat;
-  }), [flattenMarkup, currentDataUrl]);
+  const flattenMarkup = useCallback(async (): Promise<{ url: string; mime: string }> => {
+    const picture = await (markup.length === 0 ? null : paintPicture());
+    return picture && 'toDataURL' in picture ? encodeCanvas(picture, mimeType) : { url: currentDataUrl, mime: mimeType };
+  }, [currentDataUrl, mimeType, markup, paintPicture]);
 
-  const changeRevision = useRef(0);
+  const commitMarkup = useCallback(() => trackWorkspaceOperation(flattenMarkup), [flattenMarkup]);
+
+  const [revision, setRevision] = useState(0);
+  const [edits] = useState(() => createEditTracker(startUnsaved));
   const markDirty = useCallback(() => {
-    changeRevision.current++;
+    setRevision(edits.edit());
     setSavedStatus('saving');
-  }, []);
+  }, [edits]);
+
+  const [history] = useState(() => createEditHistory<ImageEditState>({ payloads: (state) => [state.url] }));
+  const editState = useRef<ImageEditState | null>(null);
+  editState.current = { url: currentDataUrl, mime: mimeType, width: dimensions.width, height: dimensions.height, rotation, flipX, flipY, filter: filterSettings, markup, comments };
+
+  const showEdit = (next: ImageEditState) => {
+    if (next.url !== editState.current?.url) {
+      setCurrentDataUrl(next.url);
+      setMimeType(next.mime);
+      setDimensions({ width: next.width, height: next.height });
+      setCropPercents(NO_CROP);
+      setTitle((name) => imageNameForType(name, next.mime));
+    }
+    setRotation(next.rotation);
+    setFlipX(next.flipX);
+    setFlipY(next.flipY);
+    setFilterSettings(next.filter);
+    setMarkup(next.markup);
+    setComments(next.comments);
+    editState.current = next;
+    markDirty();
+  };
+
+  const applyEdit = (patch: Partial<ImageEditState>, group?: string) => {
+    const before = editState.current;
+    if (!before) return;
+    const after = { ...before, ...patch };
+    history.record(before, after, group);
+    showEdit(after);
+  };
+
+  const stepHistory = (direction: 'undo' | 'redo') => {
+    if (draftShape.current || !editState.current) return;
+    const next = history[direction](editState.current);
+    if (next) showEdit(next);
+  };
+  const handleUndo = () => stepHistory('undo');
+  const handleRedo = () => stepHistory('redo');
 
   useEffect(() => {
+    let current = true;
     const img = new Image();
     img.onload = () => {
+      if (!current) return;
       setDimensions({
         width: img.naturalWidth || 800,
         height: img.naturalHeight || 600,
       });
     };
     img.src = currentDataUrl;
+    return () => { current = false; };
   }, [currentDataUrl]);
 
   const activeCssFilter = buildImageFilter(filterSettings);
+  const pictureSize = markup.length > 0 && flattened.base === currentDataUrl ? flattened.size : dataUrlBytes(currentDataUrl, meta.size);
+  const pictureMime = markup.length > 0 ? flattenEncoding(mimeType).mime : mimeType;
+
+  const describeSaved = useCallback((flat: { url: string; mime: string }, toFile: boolean) => {
+    const typed = title.trim() || meta.name;
+    const changed = flat.url !== content.imageDataUrl;
+    const size = dataUrlBytes(flat.url, meta.size);
+    const typeOnly = !toFile && typed === imageNameForType(meta.name, flat.mime);
+    return {
+      name: typeOnly ? meta.name : changed ? imageNameForType(typed, toFile ? flat.mime : content.mimeType) : typed,
+      size,
+      preview: `${dimensions.width} × ${dimensions.height} · ${formatFileSize(size)}`,
+    };
+  }, [title, meta.name, meta.size, content.imageDataUrl, content.mimeType, dimensions.width, dimensions.height]);
 
   const persistImage = useCallback(
     (explicit = false) => trackWorkspaceOperation(async () => {
-      const savedRevision = changeRevision.current;
+      const savedRevision = edits.current();
+      const toFile = explicit || getSettings().autoSave;
       let flat: { url: string; mime: string };
       try {
         flat = await commitMarkup();
@@ -241,14 +317,8 @@ export default function ImageEditor({
         ui.toast('Không ghép được nét vẽ vào ảnh nên chưa lưu. Nét vẽ vẫn còn trên ảnh.', true);
         return false;
       }
-      const updatedMeta: FileMeta = {
-        ...meta,
-        name: title.trim() || meta.name,
-        updatedAt: Date.now(),
-        preview: `${dimensions.width} × ${dimensions.height} · ${formatFileSize(
-          meta.size
-        )}`,
-      };
+      const described = describeSaved(flat, toFile);
+      const updatedMeta: FileMeta = { ...meta, ...described, updatedAt: Date.now() };
       const updatedContent: ImageContent = {
         kind: 'image',
         imageDataUrl: flat.url,
@@ -264,15 +334,23 @@ export default function ImageEditor({
       };
 
       const saved = await onSave(updatedMeta, updatedContent, explicit);
-      if (saved && changeRevision.current === savedRevision) {
-        setSavedStatus('saved');
+      if (saved) {
+        edits.stored(savedRevision, toFile);
+        setFlattened({ base: currentDataUrl, size: described.size });
+        if (toFile) setTitle((name) => (name === title ? described.name : name));
+      }
+      if (saved && edits.current() === savedRevision) {
+        setSavedStatus(toFile ? 'saved' : 'unsaved');
       }
       return saved;
     }),
     [
+      edits,
       meta,
       title,
       dimensions,
+      currentDataUrl,
+      describeSaved,
       commitMarkup,
       ui,
       comments,
@@ -285,18 +363,43 @@ export default function ImageEditor({
     ]
   );
 
-  useDocumentCloser((close) =>
-    persistImage(false).then((saved) => {
-      if (saved && close) onBack();
-      return saved;
-    })
-  );
+  const finish = async (close: boolean) => {
+    const saved = !edits.needsSave(getSettings().autoSave) || await persistImage(false);
+    if (saved && close) onBack();
+    return saved;
+  };
+  useDocumentCloser(finish);
 
   const handleSaveNow = async () => {
     if (await persistImage(true)) {
       ui.toast('Đã lưu hình ảnh vào không gian làm việc!');
     }
   };
+
+  useEffect(() => {
+    if (savedStatus !== 'saving') return;
+    const timer = setTimeout(() => void persistImage(false), 800);
+    return () => clearTimeout(timer);
+  }, [savedStatus, persistImage, revision]);
+
+  useEffect(() => {
+    if (savedStatus === 'saved') return;
+    const flush = () => { if (edits.needsSave(getSettings().autoSave)) void persistImage(false); };
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      flush();
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    const visibility = () => { if (document.visibilityState === 'hidden') flush(); };
+    window.addEventListener('beforeunload', beforeUnload);
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      window.removeEventListener('beforeunload', beforeUnload);
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', visibility);
+    };
+  }, [savedStatus, persistImage]);
 
   const handleTitleBlur = () => {
     const trimmed = title.trim();
@@ -336,7 +439,7 @@ export default function ImageEditor({
       flipY,
       filter: activeCssFilter,
     };
-    const currentMeta = { ...meta, name: title, updatedAt: Date.now() };
+    const currentMeta = { ...meta, ...describeSaved(flat, true), updatedAt: Date.now() };
     try {
       if (!user) await sourceStorage.saveFile(currentMeta, draft);
       const account = await login();
@@ -362,35 +465,30 @@ export default function ImageEditor({
     ui.toast('Đã xoá phiên bản lưu');
   });
 
-  const handleZoomIn = () => setZoom((z) => Math.min(800, z + 25));
-  const handleZoomOut = () => setZoom((z) => Math.max(10, z - 25));
+  const zoomBy = (delta: number) => {
+    setAutoFit(false);
+    setZoom((z) => Math.min(800, Math.max(Math.min(z, lowestZoom(fitZoomRef.current)), Math.round(z + delta))));
+  };
+  const handleZoomIn = () => zoomBy(25);
+  const handleZoomOut = () => zoomBy(-25);
   const handleResetZoom = () => {
+    setAutoFit(false);
     setZoom(100);
     setPan({ x: 0, y: 0 });
   };
   const fitToStage = useCallback(() => {
     const stage = stageRef.current;
     if (!stage || !dimensions.width || !dimensions.height) return;
-    const margin = stage.clientWidth < 600 ? 32 : 80;
-    const scale = Math.min(
-      (stage.clientWidth - margin) / dimensions.width,
-      (stage.clientHeight - margin) / dimensions.height,
-      1
-    );
-    const next = Math.max(10, Math.round(scale * 100));
+    const next = fitImageZoom({ width: stage.clientWidth, height: stage.clientHeight }, dimensions, rotation);
     fitZoomRef.current = next;
     setZoom(next);
     setPan({ x: 0, y: 0 });
-  }, [dimensions.width, dimensions.height]);
+  }, [dimensions, rotation]);
 
   const handleFitScreen = () => {
     setAutoFit(true);
     fitToStage();
   };
-
-  useEffect(() => {
-    if (zoom !== fitZoomRef.current) setAutoFit(false);
-  }, [zoom]);
 
   useEffect(() => {
     const stage = stageRef.current;
@@ -402,10 +500,11 @@ export default function ImageEditor({
   }, [autoFit, fitToStage]);
 
   const handleWheel = (e: React.WheelEvent) => {
+    if (startsInStageControl(e.target)) return;
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       const delta = e.deltaY < 0 ? 15 : -15;
-      setZoom((z) => Math.max(10, Math.min(800, z + delta)));
+      zoomBy(delta);
     } else if (zoom > 100) {
       setPan((p) => ({
         x: p.x - e.deltaX * 0.8,
@@ -423,7 +522,8 @@ export default function ImageEditor({
     );
   };
 
-  const handleMouseDown = (e: React.MouseEvent) => {
+  const handleMouseDown = (e: React.PointerEvent) => {
+    if (startsInStageControl(e.target)) return;
     if (markupTool === 'none' || e.button !== 0) {
       setIsPanning(true);
       panStartRef.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
@@ -431,55 +531,26 @@ export default function ImageEditor({
     }
     const canvas = markupCanvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    if (markupTool === 'text' && !textInput.trim()) return;
-
-    markupHistory.current.push(
-      ctx.getImageData(0, 0, canvas.width, canvas.height)
-    );
-    if (markupHistory.current.length > 20) markupHistory.current.shift();
-
-    const { x, y } = markupPoint(e, canvas);
-
-    isDrawingMarkup.current = true;
-    ctx.lineWidth = brushSize;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    if (markupTool === 'pen') {
-      ctx.strokeStyle = markupColor;
-      ctx.globalAlpha = 1.0;
-      strokePoints.current = [{ x, y }];
-      strokeMarkupPath(ctx, [{ x, y }, { x, y }]);
-      markDirty();
-    } else if (markupTool === 'highlighter') {
-      ctx.strokeStyle = markupColor;
-      ctx.globalAlpha = 0.35;
-      ctx.lineWidth = brushSize * 3;
-      strokePoints.current = [{ x, y }];
-      strokeMarkupPath(ctx, [{ x, y }, { x, y }]);
-      markDirty();
-    } else if (markupTool === 'censor') {
-      ctx.fillStyle = '#0f172a';
-      ctx.globalAlpha = 1.0;
-      panStartRef.current = { x, y };
-    } else if (
-      markupTool === 'rect' ||
-      markupTool === 'circle' ||
-      markupTool === 'arrow'
-    ) {
-      panStartRef.current = { x, y };
-    } else if (markupTool === 'text') {
-      if (textInput.trim()) {
-        drawMarkupText(ctx, textInput.trim(), { x, y }, markupColor, brushSize);
-        markDirty();
-      }
+    const text = textInput.trim();
+    if (markupTool === 'text' && !text) return;
+    const shape: MarkupShape = { tool: markupTool, color: markupColor, size: brushSize, points: [markupPoint(e, canvas)], text: markupTool === 'text' ? text : undefined };
+    if (markupTool === 'text') {
+      addShape(shape);
+      return;
     }
+    draftShape.current = shape;
+    stageRef.current?.setPointerCapture?.(e.pointerId);
+    paintMarkup([...markup, shape]);
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if ((isPanning || isDrawingMarkup.current) && e.buttons === 0) {
+  const addShape = (shape: MarkupShape) => {
+    if (markupTouchesImage(shape, dimensions.width, dimensions.height)) applyEdit({ markup: [...markup, shape] });
+    else paintMarkup(markup);
+  };
+
+  const handleMouseMove = (e: React.PointerEvent) => {
+    const shape = draftShape.current;
+    if ((isPanning || shape) && e.buttons === 0) {
       handleMouseUp(e);
       return;
     }
@@ -490,156 +561,55 @@ export default function ImageEditor({
       });
       return;
     }
-
-    if (!isDrawingMarkup.current) return;
     const canvas = markupCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const { x, y } = markupPoint(e, canvas);
-
-    if (markupTool === 'pen' || markupTool === 'highlighter') {
-      const snapshot = markupHistory.current[markupHistory.current.length - 1];
-      if (snapshot) ctx.putImageData(snapshot, 0, 0);
-      strokePoints.current.push({ x, y });
-      strokeMarkupPath(ctx, strokePoints.current);
-      markDirty();
-    }
+    if (!shape || !canvas || (shape.tool !== 'pen' && shape.tool !== 'highlighter')) return;
+    shape.points.push(markupPoint(e, canvas));
+    paintMarkup([...markup, shape]);
   };
 
-  const handleMouseUp = (e: React.MouseEvent) => {
+  const handleMouseUp = (e: React.PointerEvent) => {
     if (isPanning) {
       setIsPanning(false);
       return;
     }
-    if (!isDrawingMarkup.current) return;
-    isDrawingMarkup.current = false;
-
+    const shape = draftShape.current;
+    draftShape.current = null;
     const canvas = markupCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const { x: currentX, y: currentY } = markupPoint(e, canvas);
-    const startX = panStartRef.current.x;
-    const startY = panStartRef.current.y;
-
-    if (markupTool === 'rect') {
-      ctx.strokeStyle = markupColor;
-      ctx.lineWidth = brushSize;
-      ctx.globalAlpha = 1.0;
-      ctx.strokeRect(startX, startY, currentX - startX, currentY - startY);
-      markDirty();
-    } else if (markupTool === 'circle') {
-      ctx.strokeStyle = markupColor;
-      ctx.lineWidth = brushSize;
-      ctx.globalAlpha = 1.0;
-      const radiusX = Math.abs(currentX - startX) / 2;
-      const radiusY = Math.abs(currentY - startY) / 2;
-      const centerX = Math.min(startX, currentX) + radiusX;
-      const centerY = Math.min(startY, currentY) + radiusY;
-      ctx.beginPath();
-      ctx.ellipse(centerX, centerY, radiusX, radiusY, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      markDirty();
-    } else if (markupTool === 'arrow') {
-      ctx.strokeStyle = markupColor;
-      ctx.fillStyle = markupColor;
-      ctx.lineWidth = brushSize;
-      ctx.globalAlpha = 1.0;
-      ctx.beginPath();
-      ctx.moveTo(startX, startY);
-      ctx.lineTo(currentX, currentY);
-      ctx.stroke();
-
-      const angle = Math.atan2(currentY - startY, currentX - startX);
-      const headLen = Math.max(12, brushSize * 3);
-      ctx.beginPath();
-      ctx.moveTo(currentX, currentY);
-      ctx.lineTo(
-        currentX - headLen * Math.cos(angle - Math.PI / 6),
-        currentY - headLen * Math.sin(angle - Math.PI / 6)
-      );
-      ctx.lineTo(
-        currentX - headLen * Math.cos(angle + Math.PI / 6),
-        currentY - headLen * Math.sin(angle + Math.PI / 6)
-      );
-      ctx.closePath();
-      ctx.fill();
-      markDirty();
-    } else if (markupTool === 'censor') {
-      const rx = Math.min(startX, currentX);
-      const ry = Math.min(startY, currentY);
-      const rw = Math.abs(currentX - startX);
-      const rh = Math.abs(currentY - startY);
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(rx, ry, rw, rh);
-      ctx.strokeStyle = '#475569';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(rx, ry, rw, rh);
-      markDirty();
-    }
+    if (!shape || !canvas) return;
+    if (shape.tool !== 'pen' && shape.tool !== 'highlighter') shape.points.push(markupPoint(e, canvas));
+    addShape(shape);
   };
 
   const handlePointerCancel = () => {
     setIsPanning(false);
-    if (!isDrawingMarkup.current) return;
-    isDrawingMarkup.current = false;
-    const canvas = markupCanvasRef.current;
-    const snapshot = markupHistory.current.pop();
-    if (canvas && snapshot) canvas.getContext('2d')?.putImageData(snapshot, 0, 0);
-  };
-
-  const handleUndoMarkup = () => {
-    const canvas = markupCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const prev = markupHistory.current.pop();
-    if (!prev) return;
-    ctx.putImageData(prev, 0, 0);
-    markDirty();
+    if (!draftShape.current) return;
+    draftShape.current = null;
+    paintMarkup(markup);
   };
 
   const handleClearMarkup = () => {
-    const canvas = markupCanvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    markDirty();
+    if (markup.length === 0) return;
+    applyEdit({ markup: [] });
     ui.toast('Đã xoá các nét vẽ');
   };
 
   const handleApplyCrop = async () => {
+    if (Object.values(cropPercents).every((percent) => percent === 0)) {
+      ui.toast('Chưa chọn phần cần cắt.', true);
+      return;
+    }
     ui.showBusy('Đang cắt ảnh…');
     try {
-      const source = (await commitMarkup()).url;
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.src = source;
-      await img.decode();
-      const { left, right, top, bottom } = cropPercents;
-      const sx = (img.naturalWidth * left) / 100;
-      const sy = (img.naturalHeight * top) / 100;
-      const sw = img.naturalWidth * (1 - (left + right) / 100);
-      const sh = img.naturalHeight * (1 - (top + bottom) / 100);
-
+      const source = await trackWorkspaceOperation(paintPicture);
+      const natural = 'naturalWidth' in source ? { width: source.naturalWidth, height: source.naturalHeight } : source;
+      const rect = cropRect(natural.width || dimensions.width, natural.height || dimensions.height, cropPercents);
       const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(sw));
-      canvas.height = Math.max(1, Math.round(sh));
+      canvas.width = rect.width;
+      canvas.height = rect.height;
       const ctx = canvas.getContext('2d');
       if (!ctx) throw new Error('Canvas unavailable');
-
-      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-      const croppedUrl = canvas.toDataURL('image/png');
-      clearMarkupAfterCommit.current = true;
-      setCurrentDataUrl(croppedUrl);
-      setMimeType('image/png');
-      setDimensions({ width: canvas.width, height: canvas.height });
-      setCropPercents({ top: 0, right: 0, bottom: 0, left: 0 });
-      markDirty();
+      ctx.drawImage(source, rect.x, rect.y, rect.width, rect.height, 0, 0, rect.width, rect.height);
+      applyEdit({ ...encodeCanvas(canvas, mimeType), width: rect.width, height: rect.height, markup: [] });
       ui.toast('Đã cắt ảnh thành công');
     } catch {
       ui.toast('Không cắt được ảnh. Ảnh và nét vẽ vẫn được giữ lại.', true);
@@ -649,9 +619,7 @@ export default function ImageEditor({
   };
 
   const handleBakeAllToDataUrl = async (): Promise<string> => {
-    const img = new Image();
-    img.src = (await flattenMarkup()).url;
-    await img.decode();
+    const img = await paintPicture();
 
     const isQuarter = rotation % 180 !== 0;
     const w = isQuarter ? dimensions.height : dimensions.width;
@@ -695,7 +663,7 @@ export default function ImageEditor({
     try {
       ui.showBusy(`Đang xuất ảnh dưới dạng ${format.toUpperCase()}…`);
       const bakedUrl = await handleBakeAllToDataUrl();
-      const baseTitle = title.replace(/\.[^/.]+$/, '');
+      const baseTitle = imageBaseName(title);
 
       if (format === 'pdf') {
         const pdfBlob = await exportImageAsPdf(bakedUrl, title);
@@ -754,14 +722,23 @@ export default function ImageEditor({
     }
   };
 
-  const openPrintRef = useRef(handleOpenPrint);
-  openPrintRef.current = handleOpenPrint;
+  const shortcutActions = { print: handleOpenPrint, save: handleSaveNow, undo: handleUndo, redo: handleRedo };
+  const shortcutRef = useRef(shortcutActions);
+  shortcutRef.current = shortcutActions;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'p') {
+      const step = undoShortcut(event);
+      if (step) {
+        if (isTextEntry(event.target) || isEditingBlocked()) return;
         event.preventDefault();
-        void openPrintRef.current();
+        shortcutRef.current[step]();
+        return;
       }
+      if ((!event.ctrlKey && !event.metaKey) || event.shiftKey || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key !== 'p' && key !== 's') return;
+      event.preventDefault();
+      if (!event.repeat) void (key === 'p' ? shortcutRef.current.print() : shortcutRef.current.save());
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -786,17 +763,20 @@ export default function ImageEditor({
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
+    if (currentDataUrl) {
+      onOpenFile(file);
+      return;
+    }
     try {
       ui.showBusy(`Đang tải ảnh ${file.name}…`);
       const parsed = await readImageFile(file);
+      showEdit({
+        url: parsed.dataUrl, mime: parsed.mimeType, width: parsed.width, height: parsed.height,
+        rotation: 0, flipX: false, flipY: false, filter: parseImageFilter(undefined), markup: [], comments,
+      });
       setTitle(file.name);
-      setCurrentDataUrl(parsed.dataUrl);
-      setMimeType(parsed.mimeType);
-      setDimensions({ width: parsed.width, height: parsed.height });
-      handleResetZoom();
-      setCropPercents({ top: 0, right: 0, bottom: 0, left: 0 });
-      handleClearMarkup();
-      markDirty();
+      history.clear();
+      setAutoFit(true);
       ui.toast(`Đã nạp ảnh "${file.name}"`);
     } catch {
       ui.toast('Không đọc được tệp ảnh này', true);
@@ -814,24 +794,21 @@ export default function ImageEditor({
       createdAt: Date.now(),
       resolved: false,
     };
-    setComments((prev) => [cmt, ...prev]);
+    applyEdit({ comments: [cmt, ...comments] });
     setNewCommentText('');
-    markDirty();
     ui.toast('Đã thêm ghi chú bình luận');
   };
 
   return (
     <div className="image-editor-shell">
-      {printJob && <ImagePrintDialog src={printJob.src} width={printJob.width} height={printJob.height} title={title.replace(/\.[^/.]+$/, '')} onClose={() => setPrintJob(null)} />}
+      {printJob && <ImagePrintDialog src={printJob.src} width={printJob.width} height={printJob.height} title={imageBaseName(title)} onClose={() => setPrintJob(null)} />}
       {/* Top Bar */}
       <header className="image-editor-top">
         <div className="image-title-group">
           <button
             className="icon-btn"
             onClick={() => {
-              void persistImage(false).then((saved) => {
-                if (saved) onBack();
-              });
+              void finish(true);
             }}
             title="Quay lại danh sách tệp"
           >
@@ -847,6 +824,7 @@ export default function ImageEditor({
             }}
             onBlur={handleTitleBlur}
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+            aria-label="Tên tệp"
             title="Nhấp để đổi tên tệp ảnh"
           />
           <div
@@ -863,10 +841,16 @@ export default function ImageEditor({
             ) : (
               <>
                 <Clock size={13} />
-                <span>{user ? 'Đang lưu…' : 'Đang lưu nháp…'}</span>
+                <span>{savedStatus === 'unsaved' ? 'Chưa lưu' : user ? 'Đang lưu…' : 'Đang lưu nháp…'}</span>
               </>
             )}
           </div>
+          <button className="icon-btn" disabled={!history.canUndo()} onClick={handleUndo} title="Hoàn tác (Ctrl+Z)" aria-label="Hoàn tác">
+            <Undo2 size={16} />
+          </button>
+          <button className="icon-btn" disabled={!history.canRedo()} onClick={handleRedo} title="Làm lại (Ctrl+Y)" aria-label="Làm lại">
+            <Redo2 size={16} />
+          </button>
         </div>
 
         <div className="image-top-actions">
@@ -891,7 +875,7 @@ export default function ImageEditor({
           <button
             className="image-tool-btn"
             onClick={handleSaveNow}
-            title="Lưu chính thức"
+            title="Lưu (Ctrl+S)"
           >
             <Save size={14} />
             <span>Lưu</span>
@@ -1019,10 +1003,7 @@ export default function ImageEditor({
               <div className="image-tool-group">
                 <button
                   className="image-tool-btn"
-                  onClick={() => {
-                    setRotation((r) => (r + 270) % 360);
-                    markDirty();
-                  }}
+                  onClick={() => applyEdit({ rotation: (rotation + 270) % 360 })}
                   title="Xoay trái 90°"
                 >
                   <RotateCcw size={14} />
@@ -1030,10 +1011,7 @@ export default function ImageEditor({
                 </button>
                 <button
                   className="image-tool-btn"
-                  onClick={() => {
-                    setRotation((r) => (r + 90) % 360);
-                    markDirty();
-                  }}
+                  onClick={() => applyEdit({ rotation: (rotation + 90) % 360 })}
                   title="Xoay phải 90°"
                 >
                   <RotateCw size={14} />
@@ -1041,10 +1019,7 @@ export default function ImageEditor({
                 </button>
                 <button
                   className={`image-tool-btn ${flipX ? 'active' : ''}`}
-                  onClick={() => {
-                    setFlipX(!flipX);
-                    markDirty();
-                  }}
+                  onClick={() => applyEdit({ flipX: !flipX })}
                   title="Lật ngang"
                 >
                   <FlipHorizontal size={14} />
@@ -1052,10 +1027,7 @@ export default function ImageEditor({
                 </button>
                 <button
                   className={`image-tool-btn ${flipY ? 'active' : ''}`}
-                  onClick={() => {
-                    setFlipY(!flipY);
-                    markDirty();
-                  }}
+                  onClick={() => applyEdit({ flipY: !flipY })}
                   title="Lật dọc"
                 >
                   <FlipVertical size={14} />
@@ -1114,7 +1086,7 @@ export default function ImageEditor({
                       onClick={() => {
                         setCropAspect(ratio);
                         if (ratio !== 'free') {
-                          setCropPercents(cropPercentsForAspect(dimensions.width, dimensions.height, ratio));
+                          setCropPercents(cropPercentsForView(dimensions.width, dimensions.height, ratio, { rotation, flipX, flipY }));
                         }
                       }}
                     >
@@ -1136,16 +1108,16 @@ export default function ImageEditor({
                       type="range"
                       min={0}
                       max={45}
-                      value={cropPercents[side]}
+                      value={cropPercents[imageSideForView(side, { rotation, flipX, flipY })]}
                       onChange={(e) => {
                         setCropAspect('free');
                         setCropPercents({
                           ...cropPercents,
-                          [side]: Number(e.target.value),
+                          [imageSideForView(side, { rotation, flipX, flipY })]: Number(e.target.value),
                         });
                       }}
                     />
-                    <span>{cropPercents[side]}%</span>
+                    <span>{cropPercents[imageSideForView(side, { rotation, flipX, flipY })]}%</span>
                   </label>
                 ))}
               </div>
@@ -1162,7 +1134,7 @@ export default function ImageEditor({
                 <button
                   className="image-tool-btn"
                   onClick={() =>
-                    setCropPercents({ top: 0, right: 0, bottom: 0, left: 0 })
+                    setCropPercents(NO_CROP)
                   }
                 >
                   <span>Huỷ</span>
@@ -1181,10 +1153,7 @@ export default function ImageEditor({
                       className={`filter-thumb ${
                         selectedFilter === preset.id ? 'active' : ''
                       }`}
-                      onClick={() => {
-                        setFilterSettings((current) => ({ ...current, preset: preset.id, preservedFilter: '' }));
-                        markDirty();
-                      }}
+                      onClick={() => applyEdit({ filter: { ...filterSettings, preset: preset.id, preservedFilter: '' } })}
                     >
                       <span>{preset.name}</span>
                     </button>
@@ -1201,11 +1170,7 @@ export default function ImageEditor({
                     min={40}
                     max={200}
                     value={brightness}
-                    onChange={(e) => {
-                      const value = Number(e.target.value);
-                      setFilterSettings((current) => ({ ...current, brightness: value }));
-                      markDirty();
-                    }}
+                    onChange={(e) => applyEdit({ filter: { ...filterSettings, brightness: Number(e.target.value) } }, 'brightness')}
                   />
                   <span>{brightness}%</span>
                 </label>
@@ -1217,11 +1182,7 @@ export default function ImageEditor({
                     min={40}
                     max={200}
                     value={contrast}
-                    onChange={(e) => {
-                      const value = Number(e.target.value);
-                      setFilterSettings((current) => ({ ...current, contrast: value }));
-                      markDirty();
-                    }}
+                    onChange={(e) => applyEdit({ filter: { ...filterSettings, contrast: Number(e.target.value) } }, 'contrast')}
                   />
                   <span>{contrast}%</span>
                 </label>
@@ -1233,11 +1194,7 @@ export default function ImageEditor({
                     min={0}
                     max={250}
                     value={saturation}
-                    onChange={(e) => {
-                      const value = Number(e.target.value);
-                      setFilterSettings((current) => ({ ...current, saturation: value }));
-                      markDirty();
-                    }}
+                    onChange={(e) => applyEdit({ filter: { ...filterSettings, saturation: Number(e.target.value) } }, 'saturation')}
                   />
                   <span>{saturation}%</span>
                 </label>
@@ -1246,10 +1203,7 @@ export default function ImageEditor({
               <div className="image-tool-group">
                 <button
                   className="image-tool-btn"
-                  onClick={() => {
-                    setFilterSettings(parseImageFilter(undefined));
-                    markDirty();
-                  }}
+                  onClick={() => applyEdit({ filter: parseImageFilter(undefined) })}
                 >
                   <span>Đặt lại màu</span>
                 </button>
@@ -1398,14 +1352,6 @@ export default function ImageEditor({
               <div className="image-tool-group">
                 <button
                   className="image-tool-btn"
-                  onClick={handleUndoMarkup}
-                  title="Hoàn tác nét vẽ"
-                >
-                  <Undo2 size={14} />
-                  <span>Hoàn tác</span>
-                </button>
-                <button
-                  className="image-tool-btn"
                   onClick={handleClearMarkup}
                   title="Xoá tất cả nét vẽ"
                 >
@@ -1475,12 +1421,11 @@ export default function ImageEditor({
                 {formatAspectRatio(dimensions.width, dimensions.height)}
               </span>
               <span>
-                <strong>Dung lượng:</strong> {formatFileSize(meta.size)}
+                <strong>Dung lượng:</strong> {formatFileSize(pictureSize)}
               </span>
               <span>
                 <strong>Định dạng:</strong>{' '}
-                {title.split('.').pop()?.toUpperCase() ?? 'IMAGE'} (
-                {content.mimeType || 'image/png'})
+                {imageTypeLabel(title, pictureMime)} ({pictureMime})
               </span>
             </div>
           )}
@@ -1510,13 +1455,13 @@ export default function ImageEditor({
           title="Thông số hiển thị của hình ảnh"
         >
           <span className="image-info-badge">
-            {title.split('.').pop()?.toUpperCase() ?? 'IMG'}
+            {imageTypeLabel(title, pictureMime)}
           </span>
           <span>
             {dimensions.width} × {dimensions.height}
           </span>
           <span>·</span>
-          <span>{formatFileSize(meta.size)}</span>
+          <span>{formatFileSize(pictureSize)}</span>
         </div>
 
         <div
@@ -1651,15 +1596,10 @@ export default function ImageEditor({
       {/* Version History Modal */}
       {showHistoryModal && (
         <div className="sync-dialog-backdrop">
-          <section
-            className="sync-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="history-modal-title"
-          >
+          <HistoryDialog onClose={() => setShowHistoryModal(false)}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
               <h2 id="history-modal-title">Lịch sử phiên bản hình ảnh</h2>
-              <button className="icon-btn" onClick={() => setShowHistoryModal(false)}>
+              <button className="icon-btn" onClick={() => setShowHistoryModal(false)} aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
@@ -1667,7 +1607,7 @@ export default function ImageEditor({
 
             <div style={{ maxHeight: '240px', overflowY: 'auto', width: '100%', display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {versions.length === 0 ? (
-                <div style={{ color: '#94a3b8', fontSize: '13px', textAlign: 'center', padding: '20px 0' }}>
+                <div style={{ color: 'inherit', opacity: 0.8, fontSize: '13px', textAlign: 'center', padding: '20px 0' }}>
                   Chưa có bản chụp lưu nào được ghi nhận.
                 </div>
               ) : (
@@ -1688,7 +1628,7 @@ export default function ImageEditor({
                       <div style={{ fontWeight: 600, fontSize: '13px', color: '#f8fafc' }}>
                         {ver.label}
                       </div>
-                      <div style={{ fontSize: '11px', color: '#94a3b8' }}>
+                      <div style={{ fontSize: '11px', color: 'inherit', opacity: 0.8 }}>
                         {new Date(ver.timestamp).toLocaleString('vi-VN')}
                       </div>
                     </div>
@@ -1698,22 +1638,21 @@ export default function ImageEditor({
                         style={{ padding: '4px 8px', fontSize: '11px' }}
                         onClick={() => {
                           if (ver.content.kind === 'image') {
-                            clearMarkupCanvas();
-                            setCurrentDataUrl(ver.content.imageDataUrl);
-                            setMimeType(ver.content.mimeType || 'image/png');
-                            setRotation(ver.content.rotation || 0);
-                            setFlipX(ver.content.flipX || false);
-                            setFlipY(ver.content.flipY || false);
-                            setFilterSettings(parseImageFilter(ver.content.filter));
-                            setComments(ver.content.comments || []);
+                            applyEdit({
+                              url: ver.content.imageDataUrl,
+                              mime: ver.content.mimeType || 'image/png',
+                              width: ver.content.width || 800,
+                              height: ver.content.height || 600,
+                              rotation: ver.content.rotation || 0,
+                              flipX: ver.content.flipX || false,
+                              flipY: ver.content.flipY || false,
+                              filter: parseImageFilter(ver.content.filter),
+                              markup: [],
+                              comments: ver.content.comments || [],
+                            });
                             setZoom(ver.content.zoom || 100);
                             setAutoFit(false);
                             setPan({ x: 0, y: 0 });
-                            setDimensions({
-                              width: ver.content.width || 800,
-                              height: ver.content.height || 600,
-                            });
-                            markDirty();
                             setShowHistoryModal(false);
                             ui.toast('Đã khôi phục phiên bản đã chọn');
                           }
@@ -1746,7 +1685,7 @@ export default function ImageEditor({
                 Tạo bản chụp mới
               </button>
             </div>
-          </section>
+          </HistoryDialog>
         </div>
       )}
     </div>

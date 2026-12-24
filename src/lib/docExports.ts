@@ -4,6 +4,11 @@ import { fieldZones } from '../editors/doc/pageFormat';
 import { resolveStyles } from '../editors/doc/docStyles';
 import { PAGE_SIZES, type DocStyleDef, type PageSettings } from './storage';
 import { conversionTableGrid } from './officeConversionTables';
+import { listMarkerAttributes } from './officeConversionDocument';
+import { colorHex } from './docColors';
+import { isLegalLabel, listLabel, numberText } from './docxNumbering';
+import { frameLabel, listFrame, listStart, outlineFormat, type ListFrame } from './listFrames';
+import { withoutDeletedText } from './docRevisions';
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
 
@@ -25,13 +30,6 @@ export function placeTable(table: JSONContent) {
   }
   return { rowCount: rows.length, columns: Math.max(1, rows[0]?.length ?? 0), at: (row: number, column: number) => at.get(`${row}:${column}`) };
 }
-const toHex = (color: unknown) => {
-  const value = String(color ?? '');
-  const short = /^#([0-9a-f]{3})$/i.exec(value);
-  if (short) return short[1].split('').map((c) => c + c).join('').toLowerCase();
-  const long = /^#([0-9a-f]{6})/i.exec(value);
-  return long ? long[1].toLowerCase() : null;
-};
 const pointSize = (size: unknown) => {
   const value = parseFloat(String(size ?? ''));
   if (!value) return null;
@@ -121,35 +119,9 @@ const rtfImage = (node: JSONContent, maxWidth: number) => {
   return `{\\pict${RTF_IMAGE_KIND[match[1]]}\\picwgoal${Math.round(width * TWIP)}\\pichgoal${Math.round(height * TWIP)} ${hex}}`;
 };
 
-const letters = (value: number) => {
-  let rest = value;
-  let out = '';
-  while (rest > 0) {
-    out = String.fromCharCode(97 + ((rest - 1) % 26)) + out;
-    rest = Math.floor((rest - 1) / 26);
-  }
-  return out;
-};
-
-const roman = (value: number) => {
-  const table: [number, string][] = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']];
-  let rest = value;
-  let out = '';
-  for (const [size, digits] of table) while (rest >= size) { out += digits; rest -= size; }
-  return out;
-};
-
 const ORDERED_FORMATS: Record<string, string> = { decimal: '1', 'decimal-leading-zero': '1', 'lower-alpha': 'a', 'upper-alpha': 'A', 'lower-roman': 'i', 'upper-roman': 'I', 'multi-legal': '1' };
 const BULLETS: Record<string, string> = { disc: '●', circle: '○', square: '■' };
-const orderedFormat = (style: string, depth: number) => ORDERED_FORMATS[style] ?? ['1', 'a', 'i'][depth % 3];
-const orderedLabel = (style: string, depth: number, value: number) => {
-  const format = orderedFormat(style, depth);
-  if (format === '1') return style === 'decimal-leading-zero' ? String(value).padStart(2, '0') : String(value);
-  const label = format.toLowerCase() === 'a' ? letters(value) : roman(value);
-  return format === format.toLowerCase() ? label : label.toUpperCase();
-};
-const listStart = (node: JSONContent) => Math.max(1, Math.floor(Number(node.attrs?.start)) || 1);
-
+const orderedFormat = (style: string, depth: number) => ORDERED_FORMATS[style === 'multi-outline' ? outlineFormat(depth) : style] ?? '1';
 const regionVariants = (page: PageSettings) => ({
   first: page.differentFirstPage ? { ...page, header: page.headerFirst ?? '', footer: page.footerFirst ?? '', pageNumbers: false } : null,
   even: page.differentOddEven ? { ...page, header: page.headerEven ?? '', footer: page.footerEven ?? '' } : null,
@@ -187,7 +159,7 @@ const rtfRegion = (page: PageSettings, zone: 'header' | 'footer', contentWidth: 
 
 const bareFont = (family: unknown) => String(family ?? '').split(',')[0].replaceAll(/["';{}\\]/g, '').trim();
 const effectiveAlign = (node?: JSONContent) => String(node?.attrs?.textAlign || (node?.content?.length === 1 && node.content[0].type === 'image' ? node.content[0].attrs?.align ?? '' : ''));
-const cellFill = (cell?: JSONContent) => toHex(cell?.attrs?.backgroundColor);
+const cellFill = (cell?: JSONContent) => colorHex(cell?.attrs?.backgroundColor);
 const styleOf = (styles: Record<string, DocStyleDef>, node: JSONContent) => styles[node.type === 'heading' ? `h${Math.min(6, Math.max(1, Number(node.attrs?.level) || 1))}` : String(node.attrs?.styleId || 'normal')] ?? styles.normal;
 const boldText = (node: JSONContent): JSONContent => (node.type === 'text'
   ? { ...node, marks: [...(node.marks ?? []), { type: 'bold' }] }
@@ -203,7 +175,8 @@ const wrapInline = (nodes: JSONContent[] = []): JSONContent[] => nodes.reduce<{ 
   return { blocks: [...state.blocks, open], open };
 }, { blocks: [], open: null }).blocks;
 
-export function exportRtf(json: JSONContent, page: PageSettings, title = ''): Blob {
+export function exportRtf(source: JSONContent, page: PageSettings, title = ''): Blob {
+  const json = withoutDeletedText(source);
   const size = PAGE_SIZES[page.size];
   const landscape = page.orientation === 'landscape';
   const contentWidth = Math.max(200, (landscape ? size.height : size.width) - page.margins.left - page.margins.right);
@@ -234,10 +207,10 @@ export function exportRtf(json: JSONContent, page: PageSettings, title = ''): Bl
       if (mark.type === 'superscript') open += '\\super ';
       if (mark.type === 'subscript') open += '\\sub ';
       if (mark.type === 'code') open += `\\f${fontIndex('Consolas')} `;
-      const shade = mark.type === 'highlight' ? toHex(mark.attrs?.color) ?? 'fff59d' : mark.type === 'textStyle' ? toHex(mark.attrs?.backgroundColor) : null;
+      const shade = mark.type === 'highlight' ? colorHex(mark.attrs?.color) ?? 'fff59d' : mark.type === 'textStyle' ? colorHex(mark.attrs?.backgroundColor) : null;
       if (shade) open += `\\chshdng0\\chcbpat${colorIndex(shade)} `;
       if (mark.type === 'textStyle') {
-        const color = toHex(mark.attrs?.color);
+        const color = colorHex(mark.attrs?.color);
         if (color) open += `\\cf${colorIndex(color)} `;
         const size = pointSize(mark.attrs?.fontSize);
         if (size) open += `\\fs${Math.round(size * 2)} `;
@@ -252,9 +225,10 @@ export function exportRtf(json: JSONContent, page: PageSettings, title = ''): Bl
   const alignOf = (node?: JSONContent) => ({ center: '\\qc', right: '\\qr', justify: '\\qj' })[effectiveAlign(node)] ?? '\\ql';
   const styles = resolveStyles(page);
   const styleRun = (def: DocStyleDef) => {
-    const color = toHex(def.color);
+    const color = colorHex(def.color);
     return `${def.bold ? '\\b' : ''}${def.italic ? '\\i' : ''}${def.underline ? '\\ul' : ''}${def.caps ? '\\caps' : ''}${def.size ? `\\fs${Math.round(def.size * 2)}` : ''}${def.font ? `\\f${fontIndex(bareFont(def.font))}` : ''}${color ? `\\cf${colorIndex(color)}` : ''}`;
   };
+  let frame: ListFrame | null = null;
   let inCell = false;
   const cellFlag = () => (inCell ? '\\intbl' : '');
   const paragraph = (node: JSONContent, prefix = '', extra = '', left = 0) => {
@@ -266,7 +240,7 @@ export function exportRtf(json: JSONContent, page: PageSettings, title = ''): Bl
     const line = Number(attrs.lineHeight) || Number(def.line) || 0;
     const run = def === styles.normal ? '' : styleRun(def);
     const spacing = (value: unknown, word: string, fallback: string) => (value !== null && value !== undefined && Number.isFinite(Number(value)) ? `${word}${Math.round(Number(value) * 20)}` : fallback);
-    const shade = toHex(attrs.shading);
+    const shade = colorHex(attrs.shading);
     return `{\\pard${cellFlag()}${alignOf({ ...node, attrs: { ...attrs, textAlign: attrs.textAlign || def.align } })}${indent ? `\\li${indent}` : ''}${right ? `\\ri${right}` : ''}${first && !extra.includes('\\fi') ? `\\fi${first}` : ''}${line > 0 ? `\\sl${Math.round(line * 240)}\\slmult1` : ''}${attrs.keepNext ? '\\keepn' : ''}${attrs.pageBreakBefore ? '\\pagebb' : ''}${shade ? `\\cbpat${colorIndex(shade)}` : ''}${extra}${spacing(attrs.spaceBefore ?? def.before, '\\sb', '')}${spacing(attrs.spaceAfter ?? def.after, '\\sa', '\\sa120')}${run} ${prefix}${inline(node.content)}\\par}\n`;
   };
   const listItems = (node: JSONContent, depth: number, label: (index: number, item: JSONContent) => string): string => (node.content ?? []).map((item, n) => wrapInline(item.content).map((child, i) => {
@@ -274,10 +248,17 @@ export function exportRtf(json: JSONContent, page: PageSettings, title = ''): Bl
     if (i === 0) return child.type === 'paragraph' || child.type === 'heading' ? paragraph(child, `${label(n, item)}\\tab `, '\\fi-360', left) : `${paragraph({}, `${label(n, item)}\\tab `, '\\fi-360', left)}${block(child, depth + 1)}`;
     return child.type === 'paragraph' ? paragraph(child, '', '', left) : block(child, depth + 1);
   }).join('')).join('');
+  const framed = (own: ListFrame | null, write: () => string) => {
+    const outer = frame;
+    frame = own;
+    const written = write();
+    frame = outer;
+    return written;
+  };
   const cellText = (cell: JSONContent): string => {
     const outer = inCell;
     inCell = true;
-    const text = wrapInline(cell.content).map((child) => block(child)).join('');
+    const text = framed(null, () => wrapInline(cell.content).map((child) => block(child)).join(''));
     inCell = outer;
     const last = text.lastIndexOf('\\par}\n');
     return last < 0 ? '{\\pard\\intbl \\cell}' : `${text.slice(0, last)}\\cell}`;
@@ -294,9 +275,15 @@ export function exportRtf(json: JSONContent, page: PageSettings, title = ''): Bl
   const block = (node: JSONContent, depth = 0): string => {
     switch (node.type) {
       case 'heading': return paragraph(node, '', '\\keepn');
-      case 'bulletList': return listItems(node, depth, () => (BULLETS[String(node.attrs?.listStyle ?? '')] ? rtfEscape(BULLETS[String(node.attrs?.listStyle)]) : '\\bullet'));
-      case 'orderedList': return listItems(node, depth, (n) => `${orderedLabel(String(node.attrs?.listStyle ?? ''), depth, listStart(node) + n)}.`);
-      case 'taskList': return listItems(node, depth, (_, item) => rtfEscape(item.attrs?.checked ? '☑' : '☐'));
+      case 'bulletList': return framed(null, () => listItems(node, depth, () => (BULLETS[String(node.attrs?.listStyle ?? '')] ? rtfEscape(BULLETS[String(node.attrs?.listStyle)]) : '\\bullet')));
+      case 'orderedList': {
+        const own = listFrame(node, depth, frame);
+        return framed(own, () => listItems(node, depth, (index) => {
+          own.path[own.path.length - 1] = listStart(node) + index;
+          return rtfEscape(frameLabel(own, depth));
+        }));
+      }
+      case 'taskList': return framed(null, () => listItems(node, depth, (_, item) => rtfEscape(item.attrs?.checked ? '☑' : '☐')));
       case 'blockquote': return wrapInline(node.content).map((child) => (child.type === 'paragraph' ? paragraph(child, '', '', 567 + 360 * depth) : block(child, depth))).join('');
       case 'pageBreak': return inCell ? '' : '\\page\n';
       case 'horizontalRule': return `{\\pard${cellFlag()}\\brdrb\\brdrs\\brdrw10\\sa120\\par}\n`;
@@ -373,7 +360,8 @@ const odtRegion = (page: PageSettings, zone: 'header' | 'footer', title: string,
   return `<style:${zone}${variant}><text:p text:style-name="Region">${part(zones[0])}<text:tab/>${part(zones[1])}<text:tab/>${part(zones[2])}</text:p></style:${zone}${variant}>`;
 };
 
-export async function exportOdt(json: JSONContent, page: PageSettings, title: string): Promise<Blob> {
+export async function exportOdt(source: JSONContent, page: PageSettings, title: string): Promise<Blob> {
+  const json = withoutDeletedText(source);
   const zip = new JSZip();
   zip.file('mimetype', 'application/vnd.oasis.opendocument.text', { compression: 'STORE' });
   const styles = new Map<string, string>();
@@ -399,11 +387,11 @@ export async function exportOdt(json: JSONContent, page: PageSettings, title: st
       if (mark.type === 'subscript') props.set('style:text-position', 'sub 58%');
       if (mark.type === 'link') props.set('style:text-underline-style', 'solid').set('style:text-underline-width', 'auto').set('fo:color', props.get('fo:color') ?? '#0563c1');
       if (mark.type === 'code') props.set('style:font-name', 'Consolas').set('fo:font-family', 'Consolas');
-      if (mark.type === 'highlight') props.set('fo:background-color', `#${toHex(mark.attrs?.color) ?? 'fff59d'}`);
+      if (mark.type === 'highlight') props.set('fo:background-color', `#${colorHex(mark.attrs?.color) ?? 'fff59d'}`);
       if (mark.type === 'textStyle') {
-        const color = toHex(mark.attrs?.color);
+        const color = colorHex(mark.attrs?.color);
         if (color) props.set('fo:color', `#${color}`);
-        const background = toHex(mark.attrs?.backgroundColor);
+        const background = colorHex(mark.attrs?.backgroundColor);
         if (background) props.set('fo:background-color', `#${background}`);
         const size = pointSize(mark.attrs?.fontSize);
         if (size) props.set('fo:font-size', `${size}pt`);
@@ -438,7 +426,7 @@ export async function exportOdt(json: JSONContent, page: PageSettings, title: st
     }
     if (attrs.keepNext) props.push('fo:keep-with-next="always"');
     if (attrs.pageBreakBefore) props.push('fo:break-before="page"');
-    const shade = toHex(attrs.shading);
+    const shade = colorHex(attrs.shading);
     if (shade) props.push(`fo:background-color="#${shade}"`);
     return props.length ? register(`para:${parent}:${props.join(' ')}`, 'P') : parent;
   };
@@ -472,7 +460,7 @@ export async function exportOdt(json: JSONContent, page: PageSettings, title: st
   const paragraph = (node: JSONContent, prefix = '', left = 0) => {
     return `<text:p text:style-name="${paragraphStyle(node, parentStyle(node), left)}">${prefix}${inline(node.content)}</text:p>`;
   };
-  const block = (node: JSONContent, depth = 0, available = contentWidth): string => {
+  const block = (node: JSONContent, depth = 0, available = contentWidth, frame: ListFrame | null = null): string => {
     switch (node.type) {
       case 'heading': {
         const level = Math.min(6, Number(node.attrs?.level) || 1);
@@ -483,9 +471,10 @@ export async function exportOdt(json: JSONContent, page: PageSettings, title: st
       case 'orderedList': {
         const ordered = node.type === 'orderedList';
         const start = ordered ? listStart(node) : 1;
-        const style = String(node.attrs?.listStyle ?? '');
-        const name = style ? register(`list:${ordered ? 'ol' : 'ul'}:${style}`, 'L') : ordered ? 'ListNumber' : 'ListBullet';
-        return `<text:list text:style-name="${name}">${(node.content ?? []).map((item, index) => `<text:list-item${!index && start > 1 ? ` text:start-value="${start}"` : ''}>${wrapInline(item.content).map((child) => block(child, depth + 1, available)).join('') || '<text:p text:style-name="Standard"/>'}</text:list-item>`).join('')}</text:list>`;
+        const own = ordered ? listFrame(node, depth, frame) : null;
+        const style = own ? own.style : String(node.attrs?.listStyle ?? '');
+        const name = style ? register(`list:${own ? `ol:${isLegalLabel(style) ? own.ordered : own.from}` : 'ul:0'}:${style}`, 'L') : ordered ? 'ListNumber' : 'ListBullet';
+        return `<text:list text:style-name="${name}">${(node.content ?? []).map((item, index) => `<text:list-item${!index && start > 1 ? ` text:start-value="${start}"` : ''}>${wrapInline(item.content).map((child) => block(child, depth + 1, available, own)).join('') || '<text:p text:style-name="Standard"/>'}</text:list-item>`).join('')}</text:list>`;
       }
       case 'taskList':
         return (node.content ?? []).map((item) => wrapInline(item.content).map((child, index) => {
@@ -534,21 +523,32 @@ export async function exportOdt(json: JSONContent, page: PageSettings, title: st
     return `<text:${tag} text:style-name="${register(`first:${known ?? `para:${name}:`}`, 'P')}"`;
   });
   const styleXml = (name: string, display: string, def: DocStyleDef, extra = '') => {
-    const color = toHex(def.color);
+    const color = colorHex(def.color);
     const paragraphProps = [def.align ? `fo:text-align="${{ left: 'start', right: 'end' }[def.align as string] ?? def.align}"` : '', def.line ? `fo:line-height="${Math.round(def.line * 100)}%"` : '', def.before !== undefined ? `fo:margin-top="${def.before}pt"` : '', def.after !== undefined ? `fo:margin-bottom="${def.after}pt"` : '', /^h\d$/.test(extra) ? 'fo:keep-with-next="always"' : ''].filter(Boolean).join(' ');
     const family = bareFont(def.font);
     const textProps = [family ? `style:font-name="${escapeXml(family)}" fo:font-family="${escapeXml(family)}"` : '', def.size ? `fo:font-size="${def.size}pt"` : '', color ? `fo:color="#${color}"` : '', def.bold !== undefined ? `fo:font-weight="${def.bold ? 'bold' : 'normal'}"` : '', def.italic ? 'fo:font-style="italic"' : '', def.underline ? 'style:text-underline-style="solid" style:text-underline-width="auto"' : '', def.caps ? 'fo:text-transform="uppercase"' : ''].filter(Boolean).join(' ');
     return `<style:style style:name="${name}" style:display-name="${escapeXml(display)}" style:family="paragraph"${name === 'Standard' ? '' : ' style:parent-style-name="Standard" style:next-style-name="Standard"'}${/^h\d$/.test(extra) ? ` style:default-outline-level="${extra.slice(1)}"` : ''}><style:paragraph-properties ${paragraphProps}/><style:text-properties ${textProps}/></style:style>`;
   };
   const FAMILIES: Record<string, string> = { text: 'text', column: 'table-column', cell: 'table-cell', table: 'table' };
-  const listStyle = (name: string, ordered: boolean, style: string) => `<text:list-style style:name="${name}">${Array.from({ length: 9 }, (_, level) => {
-    const position = `<style:list-level-properties text:space-before="${(0.6 * (level + 1)).toFixed(1)}cm" text:min-label-width="0.6cm"/>`;
-    if (ordered) return `<text:list-level-style-number text:level="${level + 1}" style:num-format="${orderedFormat(style, level)}" style:num-suffix="."${style === 'multi-legal' && level ? ` text:display-levels="${level + 1}"` : ''}>${position}</text:list-level-style-number>`;
+  const numFormat = (format: string) => `style:num-format="${format === '01' ? '01, 02, 03, ...' : format}"${/^a$/i.test(format) ? ' style:num-letter-sync="true"' : ''}`;
+  const listStyle = (name: string, ordered: boolean, style: string, from = 0) => `<text:list-style style:name="${name}">${Array.from({ length: 9 }, (_, level) => {
+    const position = `<style:list-level-properties text:space-before="${(0.6 * (level + 1)).toFixed(1)}cm" text:min-label-width="0.6cm" text:min-label-distance="0.15cm"/>`;
+    const display = level > from ? ` text:display-levels="${level - from + 1}"` : '';
+    const label = ordered ? listLabel(style) : null;
+    if (label) {
+      const [before, after] = label.text.split(/%[NL]/);
+      const format = label.format === 'none' || after === undefined ? '' : isLegalLabel(style) ? '1' : numberText(label.format, 1);
+      return `<text:list-level-style-number text:level="${level + 1}" ${numFormat(format)} style:num-prefix="${escapeXml(before)}" style:num-suffix="${escapeXml(after ?? '')}"${isLegalLabel(style) ? display : ''}>${position}</text:list-level-style-number>`;
+    }
+    if (ordered) return `<text:list-level-style-number text:level="${level + 1}" ${numFormat(style === 'decimal-leading-zero' ? '01' : orderedFormat(style, level - from))} style:num-suffix="."${style === 'multi-legal' ? display : ''}>${position}</text:list-level-style-number>`;
     return `<text:list-level-style-bullet text:level="${level + 1}" text:bullet-char="${escapeXml(BULLETS[style] ?? [...style][0] ?? ['•', '○', '■'][level % 3])}">${position}</text:list-level-style-bullet>`;
   }).join('')}</text:list-style>`;
   const automatic = [...styles.entries()].map(([key, name]) => {
     const [kind, props] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
-    if (kind === 'list') return listStyle(name, props.startsWith('ol:'), props.slice(3));
+    if (kind === 'list') {
+      const [, type, from, style] = /^(ol|ul):(\d+):(.*)$/s.exec(props)!;
+      return listStyle(name, type === 'ol', style, Number(from));
+    }
     if (kind === 'first') {
       const rest = props.slice(5);
       return `<style:style style:name="${name}" style:family="paragraph" style:parent-style-name="${rest.slice(0, rest.indexOf(':'))}" style:master-page-name="Standard"><style:paragraph-properties style:page-number="${start}" ${rest.slice(rest.indexOf(':') + 1)}/></style:style>`;
@@ -577,7 +577,8 @@ export async function exportOdt(json: JSONContent, page: PageSettings, title: st
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.oasis.opendocument.text' });
 }
 
-export async function exportEpub(json: JSONContent, page: PageSettings, title: string): Promise<Blob> {
+export async function exportEpub(source: JSONContent, page: PageSettings, title: string): Promise<Blob> {
+  const json = withoutDeletedText(source);
   const zip = new JSZip();
   zip.file('mimetype', 'application/epub+zip', { compression: 'STORE' });
   zip.file('META-INF/container.xml', '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>');
@@ -607,6 +608,8 @@ export async function exportEpub(json: JSONContent, page: PageSettings, title: s
       if (mark.type === 'italic') text = `<em>${text}</em>`;
       if (mark.type === 'underline') text = `<u>${text}</u>`;
       if (mark.type === 'strike') text = `<s>${text}</s>`;
+      if (mark.type === 'superscript') text = `<sup>${text}</sup>`;
+      if (mark.type === 'subscript') text = `<sub>${text}</sub>`;
       if (mark.type === 'code') text = `<code>${text}</code>`;
       if (mark.type === 'link' && !/^(?:#|$)/.test(String(mark.attrs?.href ?? '').trim())) text = `<a href="${escapeXml(String(mark.attrs?.href ?? ''))}">${text}</a>`;
     }
@@ -620,7 +623,7 @@ export async function exportEpub(json: JSONContent, page: PageSettings, title: s
       }
       case 'paragraph': return `<p>${inline(node.content)}</p>`;
       case 'bulletList': return `<ul>${(node.content ?? []).map((item) => `<li>${(item.content ?? []).map(block).join('')}</li>`).join('')}</ul>`;
-      case 'orderedList': return `<ol${Number(node.attrs?.start) > 1 ? ` start="${Math.floor(Number(node.attrs?.start))}"` : ''}>${(node.content ?? []).map((item) => `<li>${(item.content ?? []).map(block).join('')}</li>`).join('')}</ol>`;
+      case 'orderedList': return `<ol${Number(node.attrs?.start) > 1 ? ` start="${Math.floor(Number(node.attrs?.start))}"` : ''}>${(node.content ?? []).map((item) => `<li${listMarkerAttributes(item)}>${(item.content ?? []).map(block).join('')}</li>`).join('')}</ol>`;
       case 'taskList': return `<ul>${(node.content ?? []).map((item) => `<li>${item.attrs?.checked ? '☑' : '☐'} ${inline(item.content?.[0]?.content)}${(item.content ?? []).slice(1).map(block).join('')}</li>`).join('')}</ul>`;
       case 'blockquote': return `<blockquote>${(node.content ?? []).map(block).join('')}</blockquote>`;
       case 'codeBlock': return `<pre>${escapeXml(nodeText(node))}</pre>`;

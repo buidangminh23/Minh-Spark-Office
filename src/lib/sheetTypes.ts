@@ -60,6 +60,8 @@ export type SourcePackage = { archive: string; sheets: Record<string, string>; o
 
 export type ImportTruncation = { sheet: string; rows: number; columns: number; keptRows: number; keptColumns: number };
 
+export type SheetNamedTable = { name: string; source?: string; sheetId: string; range: string; color?: string; totals?: boolean; resized?: boolean };
+
 export type WorkbookData = {
   id: string;
   name: string;
@@ -77,6 +79,7 @@ export type WorkbookData = {
   formButtons?: FormButtonMap;
   formImages?: FormImageMap;
   sourcePackage?: SourcePackage;
+  tables?: SheetNamedTable[];
   pageSetup?: SheetPageSetup;
   outlines?: Outlines;
 };

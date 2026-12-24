@@ -391,7 +391,7 @@ export function NavigationModal({ entries, onClose }: { entries: NavigationEntry
           <div key={group}>
             <div style={{ fontSize: 11, fontWeight: 700, color: '#475569', margin: '8px 0 2px' }}>{group}</div>
             {shown.filter((entry) => entry.group === group).map((entry) => (
-              <button key={entry.id} className="sheet-popover-item" onClick={entry.go}><span>{entry.label}</span><span style={{ color: '#94a3b8', fontSize: 11 }}>{entry.detail}</span></button>
+              <button key={entry.id} className="sheet-popover-item" onClick={entry.go}><span>{entry.label}</span><span style={{ color: '#64748b', fontSize: 11 }}>{entry.detail}</span></button>
             ))}
           </div>
         ))}
@@ -411,7 +411,7 @@ export function CustomViewsModal({ views, onAdd, onShow, onDelete, onClose }: { 
       <div style={{ marginTop: 8 }}>
         {views.map((view) => (
           <div key={view.id} style={{ display: 'flex', gap: 4, alignItems: 'center', borderBottom: '1px solid #f1f5f9', padding: '4px 0' }}>
-            <span style={{ flex: 1 }}>{view.name} <span style={{ color: '#94a3b8', fontSize: 11 }}>{view.zoom}% · {view.selection}</span></span>
+            <span style={{ flex: 1 }}>{view.name} <span style={{ color: '#64748b', fontSize: 11 }}>{view.zoom}% · {view.selection}</span></span>
             <button className="btn" onClick={() => onShow(view)}>Hiện</button>
             <button className="btn" onClick={() => onDelete(view)}><Trash2 size={14} /></button>
           </div>

@@ -77,7 +77,7 @@ export function SelectionPane({ onClose }: { onClose: () => void }) {
   );
 }
 
-const SEVERITY_ICON = { error: <AlertCircle size={14} color="#DC2626" />, warning: <AlertTriangle size={14} color="#D97706" />, tip: <Lightbulb size={14} color="#2563EB" /> };
+const SEVERITY_ICON = { error: <AlertCircle size={14} color="#DC2626" />, warning: <AlertTriangle size={14} color="#b45309" />, tip: <Lightbulb size={14} color="#2563EB" /> };
 const SEVERITY_LABEL = { error: 'Lỗi', warning: 'Cảnh báo', tip: 'Mẹo' };
 
 export function AccessibilityPane({ onClose }: { onClose: () => void }) {

@@ -9,6 +9,7 @@ import { teamErrorMessage, type TeamStore } from '../../lib/teamStore';
 import { can, canDeleteItem, canEditItem, type TeamItem, type TeamItemKind, type TeamItemType, type TeamMember, type TeamRole } from '../../lib/teams';
 import { PublishDialog } from './PublishDialog';
 import { PersonAvatar, TmButton } from './TeamParts';
+import { moveTabFocus } from '../../lib/tabList';
 
 const KIND_TABS: Array<'all' | TeamItemKind> = ['all', 'doc', 'sheet', 'slide', 'pdf'];
 const KIND_LABEL: Record<'all' | TeamItemKind, string> = { all: 'Tất cả', doc: 'Docs', sheet: 'Sheets', slide: 'Slides', pdf: 'PDF' };
@@ -81,9 +82,9 @@ export function TeamLibrary({ store, teamId, type, role, items, members, files, 
   return (
     <section className="tm-library" aria-label={isTemplate ? 'Mẫu chung' : 'Tài liệu chung'}>
       <div className="tm-toolbar">
-        <div className="ws-tabs" role="tablist" aria-label="Lọc theo loại">
+        <div className="ws-tabs" role="tablist" onKeyDown={moveTabFocus} aria-label="Lọc theo loại">
           {KIND_TABS.map((tab) => (
-            <button key={tab} role="tab" aria-selected={kind === tab} className={kind === tab ? 'is-active' : ''} onClick={() => setKind(tab)}>{KIND_LABEL[tab]}</button>
+            <button key={tab} role="tab" aria-selected={kind === tab} tabIndex={kind === tab ? 0 : -1} className={kind === tab ? 'is-active' : ''} onClick={() => setKind(tab)}>{KIND_LABEL[tab]}</button>
           ))}
         </div>
         {categories.length > 0 && (

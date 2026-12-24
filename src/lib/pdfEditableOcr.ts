@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { ConversionOptions } from './conversionTypes';
+import { MAX_MEMORY_OUTPUT_BYTES } from './conversionLimits';
 import { checkConversionAbort } from './conversionTypes';
 import type { MediaPage } from './mediaConversion';
 import type { EditablePdfPageInput } from './pdfOcrTypes';
@@ -60,7 +61,7 @@ export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, sourc
   checkConversionAbort(options);
   const existing = new Set((await readEditablePdfPages(source)).map((page) => page.pageIndex));
   const numbers = options.pageNumbers ?? Array.from({ length: doc.numPages }, (_, index) => index + 1);
-  if (!numbers.length || numbers.length > 200 || numbers.some((number) => !Number.isInteger(number) || number < 1 || number > doc.numPages)) throw new Error('Chọn từ 1 đến 200 trang hợp lệ để OCR.');
+  if (!numbers.length || numbers.some((number) => !Number.isInteger(number) || number < 1 || number > doc.numPages)) throw new Error('Chọn ít nhất một trang hợp lệ để OCR.');
   const pages: EditablePdfPageInput[] = [];
   let backgroundBytes = 0;
   const warnings = new Set<string>();
@@ -104,7 +105,7 @@ export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, sourc
     prepared.warnings.forEach((message) => warnings.add(message));
     if (!prepared.page.lines.length) continue;
     backgroundBytes += prepared.page.background.byteLength;
-    if (backgroundBytes > 200 * 1024 * 1024) throw new Error('Kết quả OCR vượt 200 MB. Hãy nhận dạng từng phần nhỏ hơn.');
+    if (backgroundBytes > MAX_MEMORY_OUTPUT_BYTES) throw new Error('Kết quả OCR vượt 200 MB. Hãy nhận dạng từng phần nhỏ hơn.');
     pages.push(prepared.page);
   }
   checkConversionAbort(options);

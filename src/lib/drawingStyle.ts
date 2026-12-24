@@ -15,7 +15,7 @@ export interface ColorContext {
   clrMap: Record<string, string>;
 }
 
-const PRESET_COLORS: Record<string, string> = {
+export const PRESET_COLORS: Record<string, string> = {
   aliceblue: 'F0F8FF',
   antiquewhite: 'FAEBD7',
   aqua: '00FFFF',

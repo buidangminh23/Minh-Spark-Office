@@ -15,3 +15,11 @@ export const suiteLogos: Record<FileKind, string> = {
   slide: '/logos/minh-slides-256.webp',
   image: '/logos/minh-photos-256.webp',
 };
+
+export const suiteNames: Record<FileKind, string> = {
+  doc: '23 Docs',
+  sheet: '23 Sheets',
+  pdf: '23 PDF',
+  slide: '23 Slides',
+  image: '23 Photos',
+};

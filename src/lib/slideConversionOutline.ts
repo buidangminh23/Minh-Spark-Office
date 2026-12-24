@@ -1,6 +1,8 @@
 import type JSZip from 'jszip';
 import type { JSONContent } from '@tiptap/react';
 import { checkConversionAbort, type ConversionOptions } from './conversionTypes';
+import { picturePainter } from './conversionMetafiles';
+import { applyPictureLooks, lostPicturesWarning } from './conversionPictures';
 import { parseXml, localName, type XmlNode } from './miniXml';
 
 const children = (node: XmlNode | undefined, tag: string) => node?.children.filter(child => localName(child.name) === tag) ?? [];
@@ -23,36 +25,89 @@ async function readPart(zip: JSZip, path: string) {
   return parseXml(source).children[0];
 }
 
-async function relationships(zip: JSZip, path: string) {
+async function relationships(zip: JSZip, path: string, links?: Map<string, string>) {
   const resolved = new Map<string, string>();
   const relsPath = path.replace(/([^/]+)$/, '_rels/$1.rels');
   if (!zip.file(relsPath)) return resolved;
   for (const { attrs } of children(await readPart(zip, relsPath), 'Relationship')) {
-    if (attrs.TargetMode?.toLowerCase() === 'external') continue;
+    if (attrs.TargetMode?.toLowerCase() === 'external') {
+      if (/^(https?:|mailto:)/i.test(attrs.Target ?? '')) links?.set(attrs.Id, attrs.Target);
+      continue;
+    }
     const part = resolvePart(path, attrs.Target);
     if (part) resolved.set(attrs.Id, part);
   }
   return resolved;
 }
 
-function paragraph(node: XmlNode): JSONContent {
+const SLIDE_LINK = '#bm-trang-chieu-';
+const slideHref = (index: number) => `${SLIDE_LINK}${index + 1}`;
+const isSlideLink = (mark: { type: string; attrs?: Record<string, unknown> }) => mark.type === 'link' && String(mark.attrs?.href ?? '').startsWith(SLIDE_LINK);
+
+type ShapeLink = { href: string; used: boolean };
+type SlideLinks = { external: Map<string, string>; jump: (click: XmlNode) => string | undefined };
+
+function clickHref(click: XmlNode | undefined, links: SlideLinks | undefined) {
+  return click && links ? links.external.get(click.attrs['r:id'] ?? '') ?? links.jump(click) : undefined;
+}
+
+function slideJump(slides: readonly (string | undefined)[], current: number, relations: Map<string, string>) {
+  return (click: XmlNode): string | undefined => {
+    const action = (click.attrs.action ?? '').toLowerCase();
+    const show = /^ppaction:\/\/hlinkshowjump\?jump=(\w+)/.exec(action)?.[1];
+    const index = show ? { firstslide: 0, lastslide: slides.length - 1, nextslide: current + 1, previousslide: current - 1 }[show] ?? -1 : slides.indexOf(relations.get(click.attrs['r:id'] ?? '') ?? '-');
+    return index >= 0 && index < slides.length ? slideHref(index) : undefined;
+  };
+}
+
+export function withoutSlideLinks(json: JSONContent): { json: JSONContent; removed: boolean } {
+  let removed = false;
+  const visit = (node: JSONContent): JSONContent => {
+    const marks = node.marks?.filter((mark) => !isSlideLink(mark));
+    if (marks && marks.length !== node.marks!.length) removed = true;
+    const content = node.content?.filter((child) => child.type !== 'bookmark').map(visit);
+    const { marks: _, ...rest } = node;
+    return { ...rest, ...(marks?.length ? { marks } : {}), ...(content ? { content } : {}) };
+  };
+  return { json: visit(json), removed };
+}
+
+function markLinkedSlides(content: JSONContent[]): JSONContent[] {
+  const wanted = new Set<string>();
+  const collect = (node: JSONContent) => {
+    for (const mark of node.marks ?? []) if (isSlideLink(mark)) wanted.add(String(mark.attrs!.href));
+    node.content?.forEach(collect);
+  };
+  content.forEach(collect);
+  let slide = -1;
+  return content.map((node) => {
+    if (node.type !== 'heading') return node;
+    slide += 1;
+    return wanted.has(slideHref(slide)) ? { ...node, content: [{ type: 'bookmark', attrs: { name: slideHref(slide).slice('#bm-'.length) } }, ...node.content!] } : node;
+  });
+}
+
+function paragraph(node: XmlNode, links?: SlideLinks, shapeHref?: string): JSONContent {
   const content: JSONContent[] = [];
   for (const item of node.children) {
     const tag = localName(item.name);
     if (tag === 'br') { content.push({ type: 'hardBreak' }); continue; }
     if (tag !== 'r' && tag !== 'fld') continue;
-    const props = first(item, 'rPr')?.attrs ?? {};
+    const look = first(item, 'rPr');
+    const props = look?.attrs ?? {};
+    const href = clickHref(first(look, 'hlinkClick'), links) ?? shapeHref;
     const marks: NonNullable<JSONContent['marks']> = [];
     if (enabled(props.b)) marks.push({ type: 'bold' });
     if (enabled(props.i)) marks.push({ type: 'italic' });
     if (props.u && props.u !== 'none') marks.push({ type: 'underline' });
     if (props.strike && props.strike !== 'noStrike') marks.push({ type: 'strike' });
+    if (href) marks.push({ type: 'link', attrs: { href } });
     for (const { text } of children(item, 't')) if (text) content.push({ type: 'text', text, ...(marks.length ? { marks } : {}) });
   }
   return { type: 'paragraph', content };
 }
 
-function table(node: XmlNode): JSONContent {
+function table(node: XmlNode, links: SlideLinks): JSONContent {
   const widths = children(first(node, 'tblGrid'), 'gridCol').map(col => Math.round(Number(col.attrs.w) / 9525));
   const rows = children(node, 'tr').map(row => {
     const content: JSONContent[] = [];
@@ -62,7 +117,7 @@ function table(node: XmlNode): JSONContent {
       const rowspan = Number(cell.attrs.rowSpan ?? 1);
       if (!Number.isInteger(colspan) || colspan < 1 || colspan > 100 || !Number.isInteger(rowspan) || rowspan < 1 || rowspan > 1000) throw new Error('Vùng ô gộp PowerPoint quá lớn hoặc không hợp lệ.');
       const colwidth = widths.slice(index, index + colspan);
-      const paragraphs = children(first(cell, 'txBody'), 'p').map(paragraph);
+      const paragraphs = children(first(cell, 'txBody'), 'p').map((item) => paragraph(item, links));
       content.push({ type: 'tableCell', attrs: { colspan, rowspan, ...(colwidth.length && colwidth.every(width => width > 0) ? { colwidth } : {}) }, content: paragraphs });
     }
     return { type: 'tableRow', content };
@@ -133,6 +188,16 @@ function chartOutline(root: XmlNode): JSONContent[] {
   return content;
 }
 
+async function speakerNotes(zip: JSZip, path: string): Promise<JSONContent[]> {
+  const external = new Map<string, string>();
+  await relationships(zip, path, external);
+  const links: SlideLinks = { external, jump: () => undefined };
+  const shapes = children(first(first(await readPart(zip, path), 'cSld'), 'spTree'), 'sp');
+  const body = shapes.filter((shape) => first(first(first(shape, 'nvSpPr'), 'nvPr'), 'ph')?.attrs.type === 'body');
+  const blocks = body.flatMap((shape) => children(first(shape, 'txBody'), 'p').map((item) => paragraph(item, links))).filter((block) => block.content?.length);
+  return blocks.length ? [{ type: 'paragraph', content: [{ type: 'text', text: 'Ghi chú diễn giả:', marks: [{ type: 'bold' }] }] }, ...blocks] : [];
+}
+
 export async function readSlideOutline(zip: JSZip, options: ConversionOptions): Promise<JSONContent> {
   const presentation = 'ppt/presentation.xml';
   const ids = children(first(await readPart(zip, presentation), 'sldIdLst'), 'sldId');
@@ -140,7 +205,11 @@ export async function readSlideOutline(zip: JSZip, options: ConversionOptions): 
   if (!ids.length || ids.length > 500) throw new Error('Bài trình chiếu phải có từ 1 đến 500 trang chiếu hợp lệ.');
   const content: JSONContent[] = [];
   const imageCache = new Map<string, string>();
+  const hidden: number[] = [];
+  const slides = ids.map(({ attrs }) => parts.get(attrs['r:id']));
   let imageBytes = 0;
+  let lostPictures = 0;
+  let lostJumps = 0;
   for (const [index, slide] of ids.entries()) {
     checkConversionAbort(options);
     options.onProgress?.(`Đang đọc trang chiếu ${index + 1}/${ids.length}…`);
@@ -148,16 +217,23 @@ export async function readSlideOutline(zip: JSZip, options: ConversionOptions): 
     if (!path) throw new Error(`Thiếu dữ liệu trang chiếu ${index + 1}.`);
     if (index) content.push({ type: 'pageBreak' });
     content.push({ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: `Trang chiếu ${index + 1}` }] });
-    const rels = await relationships(zip, path);
-    const pending = [await readPart(zip, path)];
+    lostPictures += (await applyPictureLooks(zip, path, picturePainter(options))).lost;
+    const external = new Map<string, string>();
+    const rels = await relationships(zip, path, external);
+    const links: SlideLinks = { external, jump: slideJump(slides, index, rels) };
+    const root = await readPart(zip, path);
+    if (root.attrs.show === '0' || root.attrs.show === 'false') hidden.push(index + 1);
+    const shapeLinks: ShapeLink[] = [];
+    const pending: { node: XmlNode; shapeLink?: ShapeLink }[] = [{ node: root }];
     while (pending.length) {
-      const node = pending.pop()!;
+      const { node, shapeLink } = pending.pop()!;
       const tag = localName(node.name);
       if (tag === 'p') {
-        const block = paragraph(node);
+        const block = paragraph(node, links, shapeLink?.href);
         if (block.content?.length) content.push(block);
+        if (block.content?.length && shapeLink) shapeLink.used = true;
       } else if (tag === 'tbl') {
-        content.push(table(node));
+        content.push(table(node, links));
       } else if (tag === 'chart' && node.attrs['r:id']) {
         const part = rels.get(node.attrs['r:id']);
         if (part && zip.file(part)) for (const block of chartOutline(await readPart(zip, part))) content.push(block);
@@ -169,14 +245,25 @@ export async function readSlideOutline(zip: JSZip, options: ConversionOptions): 
         if (!src) { src = `data:image/${extension === 'jpg' ? 'jpeg' : extension};base64,${await zip.file(part)!.async('base64')}`; imageCache.set(part, src); }
         imageBytes += src.length;
         if (imageBytes > 80_000_000) throw new Error('Ảnh trong bài trình chiếu quá lớn để chuyển đổi trên thiết bị.');
-        content.push({ type: 'image', attrs: { src, alt: `Ảnh trang chiếu ${index + 1}` } });
+        content.push({ type: 'image', attrs: { src, alt: `Ảnh trang chiếu ${index + 1}` }, ...(shapeLink ? { marks: [{ type: 'link', attrs: { href: shapeLink.href } }] } : {}) });
+        if (shapeLink) shapeLink.used = true;
       } else if (tag === 'AlternateContent') {
         const selected = first(node, 'Fallback') ?? first(node, 'Choice');
-        if (selected) pending.push(selected);
+        if (selected) pending.push({ node: selected, shapeLink });
       } else {
-        for (let i = node.children.length - 1; i >= 0; i--) pending.push(node.children[i]);
+        const named = /^(?:sp|pic|graphicFrame|grpSp|cxnSp)$/.test(tag) ? first(node.children.find(({ name }) => /^nv\w+Pr$/.test(localName(name))), 'cNvPr') : undefined;
+        const href = clickHref(first(named, 'hlinkClick'), links);
+        const own = href ? { href, used: false } : undefined;
+        if (own) shapeLinks.push(own);
+        for (let i = node.children.length - 1; i >= 0; i--) pending.push({ node: node.children[i], shapeLink: own ?? shapeLink });
       }
     }
+    lostJumps += shapeLinks.filter(({ href, used }) => !used && href.startsWith(SLIDE_LINK)).length;
+    const notes = [...rels.values()].find((part) => /(?:^|\/)notesSlides\/[^/]+\.xml$/i.test(part) && zip.file(part));
+    if (notes) for (const block of await speakerNotes(zip, notes)) content.push(block);
   }
-  return { type: 'doc', content };
+  for (const warning of lostPicturesWarning(lostPictures)) options.onWarning?.(warning);
+  if (lostJumps) options.onWarning?.(`${lostJumps} liên kết trang chiếu gắn trên ảnh hoặc hình không có chữ không có trong kết quả.`);
+  if (hidden.length) options.onWarning?.(`Kết quả gồm cả trang chiếu đang ẩn trong tệp gốc: ${hidden.join(', ')}.`);
+  return { type: 'doc', content: markLinkedSlides(content) };
 }

@@ -2,9 +2,14 @@ import type { IFD } from 'utif';
 import pako from 'pako';
 import createHeifModule from 'libheif-js/libheif-wasm/libheif-bundle.mjs';
 import decodeAvif from '@jsquash/avif/decode';
-import { MAX_IMAGE_PAGES, checkImageSize } from './mediaConversionRaster';
+import { checkSourceImageSize, fittedImageSize, shrinkPixels } from './mediaConversionRaster';
 
-export type ImageFrame = { width: number; height: number; data: Uint8ClampedArray<ArrayBuffer>; orientation: number };
+export type ImageFrame = { width: number; height: number; data: Uint8ClampedArray<ArrayBuffer>; orientation: number; scale?: number };
+
+export function fitImageFrame(frame: ImageFrame): ImageFrame {
+  const { width, height, scale } = fittedImageSize(frame.width, frame.height);
+  return scale === 1 ? frame : { ...frame, scale, width, height, data: shrinkPixels(frame.data, frame.width, frame.height, width, height) };
+}
 
 function checkDirectories(buffer: ArrayBuffer) {
   const view = new DataView(buffer);
@@ -13,13 +18,14 @@ function checkDirectories(buffer: ArrayBuffer) {
   const little = view.getUint16(0) === 0x4949;
   if ((!little && view.getUint16(0) !== 0x4d4d) || view.getUint16(2, little) !== 42) throw invalid();
   const seen = new Set<number>();
+  let used = 0;
   let offset = view.getUint32(4, little);
   while (offset) {
     if (seen.has(offset) || offset < 8 || offset + 2 > view.byteLength) throw invalid();
     seen.add(offset);
-    if (seen.size > MAX_IMAGE_PAGES) throw new Error('Tệp TIFF vượt giới hạn 200 trang.');
     const end = offset + 2 + 12 * view.getUint16(offset, little);
-    if (end + 4 > view.byteLength) throw invalid();
+    used += end + 4 - offset;
+    if (end === offset + 2 || end + 4 > view.byteLength || used > view.byteLength) throw invalid();
     for (let entry = offset + 2; entry < end; entry += 12) {
       const tag = view.getUint16(entry, little);
       const type = view.getUint16(entry + 2, little);
@@ -73,8 +79,8 @@ export async function* decodeImageFrames(buffer: ArrayBuffer, format: 'heif' | '
   if (format === 'avif') {
     const image = await decodeAvif(buffer);
     if (!image) throw new Error('Không giải mã được ảnh AVIF.');
-    checkImageSize(image.width, image.height);
-    yield { width: image.width, height: image.height, data: image.data as Uint8ClampedArray<ArrayBuffer>, orientation: 1 };
+    checkSourceImageSize(image.width, image.height);
+    yield fitImageFrame({ width: image.width, height: image.height, data: image.data as Uint8ClampedArray<ArrayBuffer>, orientation: 1 });
     return;
   }
   if (format === 'tiff') {
@@ -83,11 +89,12 @@ export async function* decodeImageFrames(buffer: ArrayBuffer, format: 'heif' | '
     const { default: utif } = await import('utif');
     const pages = utif.decode(buffer).filter((ifd) => !(value(ifd, 254) & 5) && value(ifd, 255) !== 2);
     if (!pages.length) throw new Error('Tệp TIFF thiếu trang ảnh.');
-    for (const page of pages) {
+    for (let index = 0; index < pages.length; index++) {
+      const page = pages[index];
       const width = value(page, 256);
       const height = value(page, 257);
-      checkImageSize(width, height);
-      if (page.t322) checkImageSize(value(page, 322), value(page, 323));
+      checkSourceImageSize(width, height);
+      if (page.t322) checkSourceImageSize(value(page, 322), value(page, 323));
       const compression = value(page, 259, 1);
       const channels = value(page, 277, 1);
       const bits = value(page, 258, 1);
@@ -115,7 +122,8 @@ export async function* decodeImageFrames(buffer: ArrayBuffer, format: 'heif' | '
         if (a && a < 255) for (let c = 0; c < 3; c++) rgba[i + c] = Math.min(255, Math.round(rgba[i + c] * 255 / a));
       }
       page.data = new Uint8Array();
-      yield { width, height, orientation: value(page, 274, 1), data: new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength) };
+      pages[index] = {} as IFD;
+      yield fitImageFrame({ width, height, orientation: value(page, 274, 1), data: new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength) });
     }
     return;
   }
@@ -126,15 +134,16 @@ export async function* decodeImageFrames(buffer: ArrayBuffer, format: 'heif' | '
     images = decoder.decode(new Uint8Array(buffer));
     if (!images.length) throw new Error('Không đọc được ảnh trong tệp HEIC/HEIF.');
     if (libheif.heif_js_context_get_list_of_top_level_image_IDs(decoder.decoder)?.length !== images.length) throw new Error('Có ảnh trong tệp HEIC/HEIF không đọc được.');
-    if (images.length > MAX_IMAGE_PAGES) throw new Error('Tệp HEIC/HEIF vượt giới hạn 200 ảnh.');
-    for (const image of images) {
+    while (images.length) {
+      const image = images[0];
       const width = image.get_width();
       const height = image.get_height();
-      checkImageSize(width, height);
+      checkSourceImageSize(width, height);
       const frame = { width, height, orientation: 1, data: new Uint8ClampedArray(width * height * 4) };
       const decoded = await new Promise<ImageFrame | null>((resolve) => image.display(frame, resolve));
       if (!decoded) throw new Error('Không giải mã được ảnh HEIC/HEIF.');
-      yield decoded;
+      images.shift()!.free();
+      yield fitImageFrame(decoded);
     }
   } finally {
     for (const image of images) image.free();

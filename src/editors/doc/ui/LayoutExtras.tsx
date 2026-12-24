@@ -13,6 +13,7 @@ import Modal from './Modal';
 import './layout.css';
 import ComboBox from '../../../components/ComboBox';
 import NumberField from './NumberField';
+import { moveTabFocus } from '../../../lib/tabList';
 
 const WATERMARK_TEXTS = ['BẢN NHÁP', 'MẬT', 'TUYỆT MẬT', 'LƯU HÀNH NỘI BỘ', 'KHẨN', 'MẪU', 'CONFIDENTIAL', 'DRAFT'];
 const WATERMARK_SIZES = [24, 32, 40, 48, 64, 80, 96, 120, 160, 200];
@@ -60,7 +61,7 @@ function PageSetupDialog({ onClose }: { onClose: () => void }) {
   const numberField = (label: string, value: string, set: (v: string) => void) => <label className="field"><span className="field-label">{label}</span><input className="text-field" type="number" step={0.1} min={0} value={value} onChange={(e) => set(e.target.value)} /></label>;
   return (
     <Modal title="Thiết lập trang" icon={<LayoutTemplate size={20} />} onClose={onClose} width={640} actions={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn btn-primary" onClick={apply}>Áp dụng</button></>}>
-      <div className="layout-dialog-tabs" role="tablist">{PAGE_TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'on' : ''} onClick={() => setTab(item.id)}>{item.label}</button>)}</div>
+      <div className="layout-dialog-tabs" role="tablist" onKeyDown={moveTabFocus}>{PAGE_TABS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} className={tab === item.id ? 'on' : ''} onClick={() => setTab(item.id)}>{item.label}</button>)}</div>
       <div className="page-setup-body">
         <div className="page-setup-form">
           {tab === 'margins' && (

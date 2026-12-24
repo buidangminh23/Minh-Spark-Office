@@ -42,7 +42,7 @@ export function fillEditableDeck(deck: PptxGenJS, slides: EditableSlide[], title
     for (const line of page.lines) {
       const box = textBoxFor(line, page.scale, frame);
       slide.addText(
-        line.runs.map((run) => ({ text: run.text, options: { bold: run.bold } })),
+        line.runs.map((run) => ({ text: run.text, options: { bold: run.bold, ...(run.link ? { hyperlink: { url: run.link } } : {}) } })),
         { ...box, fontFace: FONT_FACE, color: rgbHex(line.color), margin: 0, valign: 'top', wrap: false, fit: 'none', paraSpaceBefore: 0, paraSpaceAfter: 0, lineSpacingMultiple: 1 },
       );
     }

@@ -1,8 +1,14 @@
 import {
   AlignmentType,
+  BookmarkEnd,
+  BookmarkStart,
   BorderStyle,
+  CommentRangeEnd,
+  CommentRangeStart,
+  CommentReference,
   DeletedTextRun,
   Document,
+  EndnoteReferenceRun,
   ExternalHyperlink,
   FootnoteReferenceRun,
   Footer,
@@ -12,9 +18,13 @@ import {
   HorizontalPositionAlign,
   HorizontalPositionRelativeFrom,
   ImageRun,
+  InternalHyperlink,
   type IFloating,
   InsertedTextRun,
+  Level,
   LevelFormat,
+  LevelOverride,
+  LevelSuffix,
   Math as DocxMath,
   NumberFormat,
   PageBreak,
@@ -37,11 +47,13 @@ import {
   VerticalAlignTable,
   VerticalPositionRelativeFrom,
   WidthType,
+  type ICommentOptions,
+  type ILevelsOptions,
   type IParagraphOptions,
   type ParagraphChild,
 } from 'docx';
 import type { JSONContent } from '@tiptap/react';
-import { PAGE_SIZES, type DocStyleDef, type PageSettings } from './storage';
+import { PAGE_SIZES, type CommentItem, type DocStyleDef, type PageSettings } from './storage';
 import { resolveStyles } from '../editors/doc/docStyles';
 import { latexToMath as docxLatexToMath } from 'docx/math';
 import { latexToMath as fallbackLatexToMath } from './docxMath';
@@ -53,6 +65,9 @@ import { readStamp } from '../editors/doc/breakStamp';
 import { readArea, shapeOf, withHostedShapes, type BlockNode } from './docShapeBlocks';
 import { placedShapeObjects, restartShapeIds, shapeRun } from './docShapeXml';
 import { diagramMembers, writtenShape } from './docShapes';
+import { colorHex } from './docColors';
+import { listFrame, listStart, outlineFormat, type ListFrame } from './listFrames';
+import { cssFormat, inferLevel, isLegalLabel, labelValue, labelWith, listLabel, type NumberLevel } from './docxNumbering';
 import { docWatermarkSpec, injectDocxWatermark } from './watermarkDocx';
 
 const TWIP = 15;
@@ -65,12 +80,21 @@ const ALIGN: Record<string, (typeof AlignmentType)[keyof typeof AlignmentType]> 
 const HEADINGS = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4, HeadingLevel.HEADING_5, HeadingLevel.HEADING_6];
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
-type Context = { listDepth: number; ordered: boolean; listInstance: number; listReference?: string; inTable: boolean; quote: boolean; contentWidth: number };
+type ListLook = Pick<ListFrame, 'style' | 'from' | 'ordered'>;
+type ListPlan = ListLook & { start: number; bullet?: boolean };
+type ListTree = { reference: string; instance: number; levels: ListPlan[]; counters: Map<number, number>; used: Set<number>; looks: Map<number, ListLook> };
+type ListRestart = { reference: string; instance: number; level: number; start: number; look?: ListLook; parents?: [number, ListLook][] };
+type Context = { listDepth: number; ordered: boolean; listInstance: number; listReference?: string; listFrame: ListFrame | null; listTree?: ListTree; inTable: boolean; quote: boolean; contentWidth: number };
 
-let footnoteStore: Record<string, { children: Paragraph[] }> = {};
+type Notes = Record<string, { children: Paragraph[] }>;
+type CommentRange = { ids: number[]; left: number; open: boolean };
+
+let footnoteStore: Notes = {};
+let endnoteStore: Notes = {};
+let commentRanges = new Map<string, CommentRange>();
+let bookmarkCounter = 0;
 
 let orderedInstanceCounter = 0;
-let endnoteCounter = 0;
 let equationCounter = 0;
 const TAB = String.fromCharCode(9);
 
@@ -84,14 +108,55 @@ export function equationToMath(latex: string) {
 }
 let revisionCounter = 0;
 let listFormats = new Map<string, string>();
+let listRestarts: ListRestart[] = [];
+let headingLevels = new Map<number, NumberLevel>();
+let headingCounters = new Map<number, number>();
+let headingRun = { instance: 0, level: -1, opened: new Set<number>(), implied: new Set<number>() };
 
-const LOWER_ROMAN: [number, string][] = [[100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']];
-const toLowerRoman = (value: number) => {
-  let rest = value;
-  let out = '';
-  for (const [n, s] of LOWER_ROMAN) while (rest >= n) { out += s; rest -= n; }
-  return out;
-};
+const LEVEL_FORMATS: Record<string, (typeof LevelFormat)[keyof typeof LevelFormat]> = { none: LevelFormat.NONE, decimal: LevelFormat.DECIMAL, 'decimal-leading-zero': LevelFormat.DECIMAL_ZERO, 'lower-alpha': LevelFormat.LOWER_LETTER, 'upper-alpha': LevelFormat.UPPER_LETTER, 'lower-roman': LevelFormat.LOWER_ROMAN, 'upper-roman': LevelFormat.UPPER_ROMAN };
+
+export const wordBookmark = (name: string) => name.replace(/[^\p{L}\p{M}\p{N}_]/gu, '_').replace(/^(?=[^\p{L}_])/u, '_').slice(0, 40);
+
+const commentsOf = (node: JSONContent) => ((node.marks ?? []) as Mark[]).filter((mark) => mark.type === 'comment').map((mark) => String(mark.attrs?.commentId ?? ''));
+
+function planComments(json: JSONContent, comments: CommentItem[]) {
+  commentRanges = new Map();
+  const known = new Map(comments.map((item) => [item.id, item]));
+  const written: ICommentOptions[] = [];
+  const story = (text: string) => text.split('\n').map((line) => new Paragraph({ children: [new TextRun({ text: line })] }));
+  const add = (item: { author: string; text: string; createdAt: number }, rest: Partial<ICommentOptions> = {}) => {
+    const id = written.length;
+    const author = item.author || 'Office 23';
+    written.push({ id, author, initials: author.split(/\s+/).map((word) => word[0] ?? '').join('').slice(0, 4), date: new Date(item.createdAt || Date.now()), children: story(item.text), ...rest });
+    return id;
+  };
+  const walk = (node: JSONContent) => {
+    if (node.type === 'codeBlock' || node.type === 'shapeGroup' || (node.type === 'textBox' && node.attrs?.wordShape)) return;
+    for (const commentId of commentsOf(node)) {
+      const range = commentRanges.get(commentId);
+      const item = known.get(commentId);
+      if (range) range.left += 1;
+      else if (item) {
+        const parentId = add(item, item.resolved ? { resolved: true } : {});
+        commentRanges.set(commentId, { ids: [parentId, ...(item.replies ?? []).map((reply) => add(reply, { parentId }))], left: 1, open: false });
+      }
+    }
+    (node.content ?? []).forEach(walk);
+  };
+  walk(json);
+  return written;
+}
+
+function commented(node: JSONContent, children: ParagraphChild[]): ParagraphChild[] {
+  const ranges = commentsOf(node).flatMap((id) => commentRanges.get(id) ?? []);
+  if (!ranges.length) return children;
+  const starts = ranges.filter((range) => !range.open).flatMap((range) => {
+    range.open = true;
+    return range.ids.map((id) => new CommentRangeStart(id));
+  });
+  const ends = ranges.filter((range) => (range.left -= 1) === 0).flatMap((range) => range.ids.flatMap((id) => [new CommentRangeEnd(id), new TextRun({ children: [new CommentReference(id)] })]));
+  return [...starts, ...children, ...ends];
+}
 
 const UNDERLINES: Record<string, (typeof UnderlineType)[keyof typeof UnderlineType]> = { solid: UnderlineType.SINGLE, double: UnderlineType.DOUBLE, dotted: UnderlineType.DOTTED, dashed: UnderlineType.DASH, wavy: UnderlineType.WAVE };
 const BORDER_STYLES: Record<string, (typeof BorderStyle)[keyof typeof BorderStyle]> = { solid: BorderStyle.SINGLE, double: BorderStyle.DOUBLE, dashed: BorderStyle.DASHED, dotted: BorderStyle.DOTTED };
@@ -106,17 +171,7 @@ const NUMBER_FORMATS: Record<string, { format: (typeof LevelFormat)[keyof typeof
 };
 const BULLET_TEXT: Record<string, string> = { disc: '●', circle: '○', square: '■' };
 
-const hex = (color?: unknown) => {
-  if (typeof color !== 'string' || !color) return undefined;
-  const value = color.trim();
-  if (value.startsWith('#')) {
-    const raw = value.slice(1);
-    return raw.length === 3 ? raw.split('').map((char) => char + char).join('').toUpperCase() : raw.slice(0, 6).toUpperCase();
-  }
-  const match = /rgba?\((\d+),\s*(\d+),\s*(\d+)/i.exec(value);
-  if (match) return match.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('').toUpperCase();
-  return undefined;
-};
+const hex = (color?: unknown) => colorHex(color)?.toUpperCase();
 
 const halfPoints = (size?: unknown) => {
   if (typeof size !== 'string') return undefined;
@@ -241,31 +296,41 @@ async function imageRun(node: JSONContent, maxWidth: number): Promise<ImageRun |
   }
 }
 
+function noteReference(node: JSONContent, base: Record<string, unknown>): ParagraphChild {
+  const [store, Reference] = node.attrs?.kind === 'end' ? [endnoteStore, EndnoteReferenceRun] : [footnoteStore, FootnoteReferenceRun];
+  const id = Object.keys(store).length + 1;
+  store[String(id)] = { children: [new Paragraph({ children: [new TextRun({ ...base, text: String(node.attrs?.text ?? '') })] })] };
+  return new Reference(id);
+}
+
+function linkRun(href: string, run: ParagraphChild): ParagraphChild {
+  if (!href.startsWith('#')) return new ExternalHyperlink({ link: href, children: [run] });
+  return new InternalHyperlink({ anchor: wordBookmark(href.slice(1).replace(/^bm-/, '')), children: [run] });
+}
+
+function linkedImage(node: JSONContent, run: ParagraphChild): ParagraphChild {
+  const href = String(node.marks?.find((mark) => mark.type === 'link')?.attrs?.href ?? '');
+  return href ? linkRun(href, run) : run;
+}
+
 async function inlineChildren(nodes: JSONContent[] = [], context: Context, base: Record<string, unknown> = {}): Promise<ParagraphChild[]> {
-  const children: ParagraphChild[] = [];
+  const output: ParagraphChild[] = [];
   for (const node of nodes) {
+    const children: ParagraphChild[] = [];
     if (node.type === 'text') {
       const marks = (node.marks ?? []) as Mark[];
       const link = marks.find((mark) => mark.type === 'link');
-      const options = runOptions(marks, base);
+      const options = { ...runOptions(marks, base), text: node.text ?? '', ...(link ? { style: 'Hyperlink' } : {}) };
       const revision = marks.find((mark) => mark.type === 'insertion' || mark.type === 'deletion');
-      if (revision) {
-        const change = revisionChange(revision);
-        const text = node.text ?? '';
-        children.push(revision.type === 'insertion' ? new InsertedTextRun({ ...options, text, ...change }) : new DeletedTextRun({ ...options, text, ...change }));
-      } else if (link) {
-        children.push(new ExternalHyperlink({ link: String(link.attrs?.href ?? ''), children: [new TextRun({ ...options, text: node.text ?? '', style: 'Hyperlink' })] }));
-      } else {
-        children.push(new TextRun({ ...options, text: node.text ?? '' }));
-      }
-    } else if (node.type === 'footnote' && node.attrs?.kind === 'end') {
-      children.push(new TextRun({ ...base, text: toLowerRoman(++endnoteCounter), superScript: true }));
+      const run = !revision ? new TextRun(options) : revision.type === 'insertion' ? new InsertedTextRun({ ...options, ...revisionChange(revision) }) : new DeletedTextRun({ ...options, ...revisionChange(revision) });
+      children.push(link ? linkRun(String(link.attrs?.href ?? ''), run) : run);
+    } else if (node.type === 'bookmark' && node.attrs?.name) {
+      const id = ++bookmarkCounter;
+      children.push(new BookmarkStart(wordBookmark(String(node.attrs.name)), id) as unknown as ParagraphChild, new BookmarkEnd(id) as unknown as ParagraphChild);
     } else if (node.type === 'equation') {
       children.push(new DocxMath({ children: equationToMath(String(node.attrs?.latex ?? '')) }));
     } else if (node.type === 'footnote') {
-      const id = String(Object.keys(footnoteStore).length + 1);
-      footnoteStore[id] = { children: [new Paragraph({ children: [new TextRun({ text: String(node.attrs?.text ?? '') })] })] };
-      children.push(new FootnoteReferenceRun(Number(id)));
+      children.push(noteReference(node, {}));
     } else if (node.type === 'mergeField') {
       children.push(new TextRun({ ...runOptions(node.marks as Mark[], base), text: `«${String(node.attrs?.name ?? '')}»` }));
     } else if (node.type === 'mergeBlock') {
@@ -274,13 +339,14 @@ async function inlineChildren(nodes: JSONContent[] = [], context: Context, base:
       children.push(new TextRun({ text: '', break: 1 }));
     } else if (node.type === 'image') {
       const run = await imageRun(node, context.contentWidth);
-      if (run) children.push(run);
+      if (run) children.push(linkedImage(node, run));
     } else if (node.type === 'textBox' || node.type === 'shapeGroup') {
       const run = await wordShapeRun(node, context);
       if (run) children.push(run);
     }
+    output.push(...commented(node, children));
   }
-  return children;
+  return output;
 }
 
 async function wordShapeRun(node: JSONContent, context: Context): Promise<ParagraphChild | null> {
@@ -295,7 +361,7 @@ async function wordShapeRun(node: JSONContent, context: Context): Promise<Paragr
   const contents = new Map(boxes.map((box) => [box.member, (box.content ?? []) as BlockNode[]]));
   for (const box of boxes) {
     if (drawn.has(box.member)) continue;
-    const inside = { ...context, listDepth: 0, ordered: false, quote: false, inTable: false, contentWidth: Math.max(16, box.width) };
+    const inside = { ...context, listDepth: 0, ordered: false, listFrame: null, listTree: undefined, quote: false, inTable: false, contentWidth: Math.max(16, box.width) };
     const content = await blockNodes(box.content, inside);
     if (!content.length || content[content.length - 1] instanceof Table) content.push(new Paragraph({ children: [] }));
     texts.set(box.member, content);
@@ -419,7 +485,8 @@ async function blockNode(node: JSONContent, context: Context): Promise<(Paragrap
       return blockNodes(node.content, context);
     case 'heading': {
       const level = Math.min(6, Math.max(1, Number(node.attrs?.level) || 1));
-      return [new Paragraph({ ...paragraphBase(node, context), heading: HEADINGS[level - 1], children: await inlineChildren(node.content, context) })];
+      const label = String(node.attrs?.numberLabel ?? '');
+      return [new Paragraph({ ...paragraphBase(node, context), heading: HEADINGS[level - 1], ...(label ? { numbering: headingNumber(label, level - 1) } : {}), children: await inlineChildren(node.content, context) })];
     }
     case 'blockquote':
       return blockNodes(node.content, { ...context, quote: true });
@@ -437,29 +504,29 @@ async function blockNode(node: JSONContent, context: Context): Promise<(Paragrap
       return [new Paragraph({ children: [new PageBreak()] })];
     case 'image': {
       const run = await imageRun(node, context.contentWidth);
-      return run ? [new Paragraph({ alignment: AlignmentType.CENTER, children: [run] })] : [];
+      return run ? [new Paragraph({ alignment: AlignmentType.CENTER, children: [linkedImage(node, run)] })] : [];
     }
     case 'bulletList':
     case 'orderedList': {
       const ordered = node.type === 'orderedList';
       const style = node.attrs?.listStyle ? String(node.attrs.listStyle) : '';
-      const inheritMulti = !style && ordered && context.ordered && context.listDepth > 0 && Boolean(context.listReference) && (listFormats.get(context.listReference ?? '') ?? '').startsWith('ol:multi-');
-      if (inheritMulti) {
-        const nested: (Paragraph | Table)[] = [];
-        for (const item of node.content ?? []) nested.push(...(await listItem(item, { ...context, listDepth: context.listDepth + 1 })));
-        return nested;
+      const tree = ordered && context.listDepth < MAX_LEVELS ? (context.ordered ? context.listTree : undefined) ?? plannedTree(node, context.listDepth) : undefined;
+      const frame = ordered ? listFrame(node, context.listDepth, context.listFrame) : null;
+      const plan = tree?.levels[context.listDepth];
+      if (tree && frame && plan && (sameLook(plan, frame) || needsPath(node, frame))) {
+        const listInstance = treeInstance(tree, context.listDepth, frame, listStart(node));
+        const items: (Paragraph | Table)[] = [];
+        for (const item of node.content ?? []) items.push(...(await listItem(item, { ...context, listDepth: context.listDepth + 1, ordered, listInstance, listReference: tree.reference, listFrame: frame, listTree: tree })));
+        return items;
       }
       const instance = ordered ? ++orderedInstanceCounter : context.listInstance;
-      const start = ordered ? Math.floor(Number(node.attrs?.start)) : 1;
-      const restart = ordered && Number.isFinite(start) && start > 1;
+      const start = ordered ? listStart(node) : 1;
+      const restart = start > 1;
       const formatName = style || (restart ? 'outline-default' : '');
-      const formatValue = formatName ? `${ordered ? 'ol' : 'ul'}:${formatName}${restart ? `:${start}:${context.listDepth}` : ''}` : '';
-      const reference = formatName ? `minh-${ordered ? 'ol' : 'ul'}-${listFormats.size}` : '';
-      const known = formatName ? [...listFormats.entries()].find(([, value]) => value === formatValue)?.[0] : '';
-      if (formatName && !known) listFormats.set(reference, formatValue);
+      const reference = formatName ? listReference(`${ordered ? 'ol' : 'ul'}:${restart ? `${start}:${context.listDepth}` : ':'}:${formatName}`) : '';
       const out: (Paragraph | Table)[] = [];
       for (const item of node.content ?? []) {
-        out.push(...(await listItem(item, { ...context, listDepth: context.listDepth + 1, ordered, listInstance: instance, listReference: known || reference })));
+        out.push(...(await listItem(item, { ...context, listDepth: context.listDepth + 1, ordered, listInstance: instance, listReference: reference, listFrame: frame, listTree: undefined })));
       }
       return out;
     }
@@ -470,7 +537,7 @@ async function blockNode(node: JSONContent, context: Context): Promise<(Paragrap
         const [first, ...rest] = withHostedShapes((item.content ?? []) as BlockNode[]) as JSONContent[];
         const children = await inlineChildren(first?.content, context);
         out.push(new Paragraph({ ...paragraphBase(first ?? {}, context), indent: { left: 360 * (context.listDepth + 1) }, children: [new TextRun({ text: checked ? '☑ ' : '☐ ' }), ...children] }));
-        out.push(...(await blockNodes(rest.map((child) => (child.type === 'paragraph' ? listContinuation(child, (context.listDepth + 1) / 2) : child)), { ...context, listDepth: context.listDepth + 1 })));
+        out.push(...(await blockNodes(rest.map((child) => (child.type === 'paragraph' ? listContinuation(child, (context.listDepth + 1) / 2) : child)), { ...context, listDepth: context.listDepth + 1, ordered: false, listFrame: null, listTree: undefined })));
       }
       return out;
     }
@@ -482,12 +549,95 @@ async function blockNode(node: JSONContent, context: Context): Promise<(Paragrap
   }
 }
 
+const listReference = (format: string) => {
+  const known = [...listFormats.entries()].find(([, value]) => value === format)?.[0];
+  if (known) return known;
+  const reference = `minh-${format.slice(0, 2)}-${listFormats.size}`;
+  listFormats.set(reference, format);
+  return reference;
+};
+
+const MAX_LEVELS = 9;
+const HEADING_LIST = 'minh-headings';
+
+const nestedLists = (list: JSONContent) => (list.content ?? []).flatMap((item) => item.content ?? []).filter((child) => child.type === 'orderedList');
+const isMultilevel = (style: string) => style.startsWith('multi-');
+const nestedFrame = (list: JSONContent, outer: ListFrame) => listFrame(list, outer.ordered + outer.path.length, outer);
+const needsPath = (list: JSONContent, frame: ListFrame): boolean => isLegalLabel(frame.style) || isMultilevel(frame.style) || nestedLists(list).some((nested) => needsPath(nested, nestedFrame(nested, frame)));
+const sameLook = (left: ListLook, right: ListLook) => left.style === right.style && (!isMultilevel(left.style) || left.from === right.from) && (!isLegalLabel(left.style) || left.ordered === right.ordered);
+const printsLegal = ({ style, from, ordered }: ListLook, level: number) => (style === 'multi-legal' && level > from) || (isLegalLabel(style) && level > ordered);
+const startsUnnumbered = (list: JSONContent): boolean => (list.content ?? []).some((item) => !['paragraph', 'heading'].includes(item.content?.[0]?.type ?? '')) || nestedLists(list).some(startsUnnumbered);
+
+function plannedTree(root: JSONContent, depth: number): ListTree | undefined {
+  const rootFrame = listFrame(root, depth, null);
+  if (!needsPath(root, rootFrame)) return undefined;
+  const planned = new Map<number, ListPlan>();
+  const visit = (list: JSONContent, level: number, frame: ListFrame, every: boolean) => {
+    const plan = { style: frame.style, from: frame.from, ordered: depth, start: listStart(list) };
+    const known = planned.get(level);
+    if (known ? printsLegal(known, level) && !printsLegal(plan, level) : every || needsPath(list, frame)) planned.set(level, plan);
+    nestedLists(list).forEach((nested) => visit(nested, level + 1, nestedFrame(nested, frame), every));
+  };
+  visit(root, depth, rootFrame, false);
+  visit(root, depth, rootFrame, true);
+  const levels = Array.from({ length: MAX_LEVELS }, (_, level) => planned.get(level) ?? { style: isMultilevel(rootFrame.style) ? rootFrame.style : '', from: depth, ordered: depth, start: 1, ...(level < depth && { bullet: true }) });
+  const instance = ++orderedInstanceCounter;
+  return { reference: listReference(`tree:${startsUnnumbered(root) ? instance : ''}:${JSON.stringify(levels)}`), instance, levels, counters: new Map(), used: new Set(), looks: new Map() };
+}
+
+function treeInstance(tree: ListTree, level: number, { style, from, ordered }: ListFrame, start: number): number {
+  const look = { style, from, ordered };
+  const plan = tree.levels[level];
+  const next = (tree.counters.get(level) ?? plan.start - 1) + 1;
+  tree.looks.set(level, look);
+  const parents = style === 'multi-legal' || isLegalLabel(style) ? [...tree.looks].filter(([at, own]) => at < level && !sameLook(tree.levels[at], own)) : [];
+  if (!parents.length && sameLook(plan, look) && start === next && (tree.used.has(level) || start === plan.start)) {
+    tree.used.add(level);
+    return tree.instance;
+  }
+  const instance = ++orderedInstanceCounter;
+  listRestarts.push({ reference: tree.reference, instance, level, start, parents, ...(sameLook(plan, look) ? {} : { look }) });
+  tree.counters.set(level, start - 1);
+  return instance;
+}
+
+function countItem(counters: Map<number, number>, level: number, value: number) {
+  counters.set(level, value);
+  for (const deeper of [...counters.keys()]) if (deeper > level) counters.delete(deeper);
+}
+
+function headingNumber(label: string, level: number) {
+  const learned = headingLevels.has(level) ? null : inferLevel(label, level, headingLevels, headingCounters);
+  const inferred = learned && { ...learned, start: 1 };
+  if (inferred && labelValue(label, level, new Map(headingLevels).set(level, inferred), headingCounters) !== null) headingLevels.set(level, inferred);
+  const value = labelValue(label, level, headingLevels, headingCounters);
+  if (value === null) return { reference: listReference(`ol:::heading:${label}`), level: 0, instance: 0 };
+  const opens = !headingRun.instance && !headingRun.opened.has(level);
+  const next = opens ? headingLevels.get(level)!.start : (headingCounters.get(level) ?? 0) + 1;
+  const continues = value === next && ((headingCounters.has(level) && !headingRun.implied.has(level)) || headingRun.level !== level);
+  headingRun.opened.add(level);
+  countItem(headingCounters, level, value);
+  headingRun.implied.delete(level);
+  for (let at = 0; at < level; at += 1) {
+    if (headingCounters.has(at)) continue;
+    headingCounters.set(at, 1);
+    headingRun.implied.add(at);
+  }
+  if (continues) return { reference: HEADING_LIST, level, instance: headingRun.instance };
+  const instance = ++orderedInstanceCounter;
+  headingRun = { ...headingRun, instance, level };
+  listRestarts.push({ reference: HEADING_LIST, instance, level, start: value });
+  return { reference: HEADING_LIST, level, instance };
+}
+
 async function listItem(item: JSONContent, context: Context): Promise<(Paragraph | Table)[]> {
   const out: (Paragraph | Table)[] = [];
   let first = true;
   for (const child of withHostedShapes((item.content ?? []) as BlockNode[]) as JSONContent[]) {
     if (first && (child.type === 'paragraph' || child.type === 'heading')) {
       const level = Math.min(8, context.listDepth - 1);
+      const tree = context.ordered ? context.listTree : undefined;
+      if (tree) countItem(tree.counters, level, (tree.counters.get(level) ?? tree.levels[level].start - 1) + 1);
       const numbering = context.listReference
         ? { numbering: { reference: context.listReference, level, instance: context.ordered ? context.listInstance : 0 } }
         : context.ordered
@@ -538,6 +688,25 @@ const TEXT_DIRECTION: Record<string, (typeof TextDirection)[keyof typeof TextDir
 const TABLE_ALIGN: Record<string, (typeof AlignmentType)[keyof typeof AlignmentType]> = { center: AlignmentType.CENTER, right: AlignmentType.RIGHT };
 const V_ALIGN: Record<string, (typeof VerticalAlignTable)[keyof typeof VerticalAlignTable]> = { top: VerticalAlignTable.TOP, middle: VerticalAlignTable.CENTER, bottom: VerticalAlignTable.BOTTOM };
 
+const MIN_COLUMN = 25;
+
+function cellColumns(table: JSONContent): Map<JSONContent, number> {
+  const columns = new Map<JSONContent, number>();
+  const covered: number[] = [];
+  for (const row of table.content ?? []) {
+    let column = 0;
+    const taken: [number, number][] = [];
+    for (const cell of row.content ?? []) {
+      while (covered[column] > 0) column += 1;
+      columns.set(cell, column);
+      for (let index = 0; index < (Number(cell.attrs?.colspan) || 1); index += 1, column += 1) taken.push([column, Number(cell.attrs?.rowspan) || 1]);
+    }
+    covered.forEach((rows, index) => { covered[index] = Math.max(0, rows - 1); });
+    taken.forEach(([index, rows]) => { covered[index] = rows - 1; });
+  }
+  return columns;
+}
+
 async function tableNode(node: JSONContent, context: Context): Promise<Table> {
   const preset = String(node.attrs?.tableStyle ?? 'grid');
   const headFill = HEADER_FILLS[preset];
@@ -549,11 +718,19 @@ async function tableNode(node: JSONContent, context: Context): Promise<Table> {
     return widths?.length ? widths.map((value) => Math.round(value * TWIP)) : Array.from({ length: Number(cell.attrs?.colspan) || 1 }, () => 0);
   });
   const hasWidths = columnWidths.some(Boolean);
-  const fallback = columnWidths.length ? Math.round((context.contentWidth * TWIP) / columnWidths.length) : 0;
   const padding = node.attrs?.cellPadding === null || node.attrs?.cellPadding === undefined ? null : Math.round(Number(node.attrs.cellPadding) * TWIP);
   const cellMargins = padding === null ? { top: 80, bottom: 80, left: 120, right: 120 } : { top: padding, bottom: padding, left: padding, right: padding };
   const autofit = String(node.attrs?.autofit ?? '');
   const tableWidth = Number(node.attrs?.tableWidth);
+  const open = columnWidths.filter((value) => !value).length;
+  const room = context.contentWidth * TWIP * (tableWidth > 0 ? tableWidth / 100 : 1) - columnWidths.reduce((sum, value) => sum + value, 0);
+  const fallback = open ? Math.round(Math.max(room / open, MIN_COLUMN * TWIP)) : 0;
+  const cellRoom = (column: number, span: number) => {
+    if (autofit === 'contents' || !columnWidths.length) return context.contentWidth;
+    const width = columnWidths.slice(column, column + span).reduce((sum, value) => sum + (value || fallback), 0);
+    return Math.min(context.contentWidth, Math.max(MIN_COLUMN, (width - cellMargins.left - cellMargins.right) / TWIP));
+  };
+  const map = cellColumns(node);
   for (const row of node.content ?? []) {
     const cells: TableCell[] = [];
     let header = false;
@@ -564,7 +741,7 @@ async function tableNode(node: JSONContent, context: Context): Promise<Table> {
       const cellContent = isHeaderCell
         ? (cell.content ?? []).map((paragraph) => ({ ...paragraph, content: (paragraph.content ?? []).map((text) => ({ ...text, marks: [...(text.marks ?? []), { type: 'bold' }, ...(headerText.color ? [{ type: 'textStyle', attrs: { color: `#${headerText.color}` } }] : [])] })) }))
         : cell.content;
-      const children = await blockNodes(cellContent, { ...context, inTable: true, listDepth: 0 });
+      const children = await blockNodes(cellContent, { ...context, contentWidth: cellRoom(map.get(cell) ?? 0, Number(cell.attrs?.colspan) || 1), inTable: true, listDepth: 0, ordered: false, listFrame: null, listTree: undefined });
       const stripe = preset === 'striped' && rowIndex % 2 === 0 && cell.type !== 'tableHeader' ? 'F5F7FB' : undefined;
       const background = hex(cell.attrs?.backgroundColor) ?? (cell.type === 'tableHeader' ? headFill?.fill : stripe);
       const content = children.length ? children : [new Paragraph({ children: [] })];
@@ -670,46 +847,91 @@ const docStyles = (page: PageSettings) => {
   return { default: defaults, paragraphStyles };
 };
 
-const MULTILEVEL_FORMATS: Record<string, (level: number) => { format: (typeof LevelFormat)[keyof typeof LevelFormat]; text: string }> = {
-  'multi-outline': (level) => ({ format: [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN][level % 3], text: `%${level + 1}.` }),
-  'outline-default': (level) => ({ format: [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN][level % 3], text: `%${level + 1}.` }),
-  'multi-legal': (level) => ({ format: LevelFormat.DECIMAL, text: `${Array.from({ length: level + 1 }, (_, i) => `%${i + 1}`).join('.')}.` }),
+const levelPath = (from: number, level: number) => Array.from({ length: level - from + 1 }, (_, index) => `%${from + index + 1}`).join('.');
+const MULTILEVEL_FORMATS: Record<string, (level: number, from: number) => { format: (typeof LevelFormat)[keyof typeof LevelFormat]; text: string }> = {
+  'multi-outline': (level, from) => ({ format: LEVEL_FORMATS[outlineFormat(level - from)], text: `%${level + 1}.` }),
+  'multi-legal': (level, from) => ({ format: LevelFormat.DECIMAL, text: `${levelPath(from, level)}.` }),
 };
 
+function levelOptions(kind: string, style: string, level: number, start?: number, { from, ordered } = { from: 0, ordered: 0 }): ILevelsOptions {
+  if (style.startsWith('heading:')) return { level, format: LevelFormat.NONE, text: style.slice('heading:'.length), suffix: LevelSuffix.SPACE, alignment: AlignmentType.START, style: { paragraph: { indent: { left: 0, firstLine: 0 } } } };
+  const label = kind === 'ol' ? listLabel(style) : null;
+  const number = NUMBER_FORMATS[style];
+  const multi = MULTILEVEL_FORMATS[style]?.(level, Math.min(from, level));
+  return {
+    level,
+    format: label ? LEVEL_FORMATS[label.format] ?? LevelFormat.DECIMAL : multi?.format ?? (kind === 'ol' ? (number?.format ?? LevelFormat.DECIMAL) : LevelFormat.BULLET),
+    text: label ? labelWith(label.text, `%${level + 1}`, levelPath(Math.min(ordered, level), level)) : multi?.text ?? (kind === 'ol' ? (number?.text(level + 1) ?? `%${level + 1}.`) : (BULLET_TEXT[style] ?? style)),
+    ...(start === undefined ? {} : { start }),
+    ...(printsLegal({ style, from, ordered }, level) ? { isLegalNumberingStyle: true } : {}),
+    alignment: AlignmentType.START,
+    style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
+  };
+}
+
+const headingOptions = (): ILevelsOptions[] => Array.from({ length: MAX_LEVELS }, (_, level) => {
+  const known = headingLevels.get(level);
+  return {
+    level,
+    format: known ? LEVEL_FORMATS[cssFormat(known.format)] : LevelFormat.NONE,
+    text: known?.text ?? '',
+    start: known?.start ?? 1,
+    ...(known?.legal ? { isLegalNumberingStyle: true } : {}),
+    suffix: LevelSuffix.SPACE,
+    alignment: AlignmentType.START,
+    style: { paragraph: { indent: { left: 0, firstLine: 0 } } },
+  };
+});
+
+class ReplacedLevel extends LevelOverride {
+  constructor(level: number, look?: ListLook, start?: number) {
+    super(level, start);
+    if (look) this.root.push(new Level(levelOptions('ol', look.style || 'outline-default', level, start, look)));
+  }
+}
+
+function applyRestarts(numbering: Document['Numbering']) {
+  for (const restart of listRestarts) {
+    numbering.createConcreteNumberingInstance(restart.reference, restart.instance);
+    const created = numbering.ConcreteNumbering.at(-1);
+    if (created) (created as unknown as { root: unknown[] }).root.splice(2, Infinity, ...(restart.parents ?? []).map(([at, look]) => new ReplacedLevel(at, look)), new ReplacedLevel(restart.level, restart.look, restart.start));
+  }
+}
+
 const listLevels = () => {
-  const config: { reference: string; levels: unknown[] }[] = [];
+  const config: { reference: string; levels: ILevelsOptions[] }[] = headingLevels.size ? [{ reference: HEADING_LIST, levels: headingOptions() }] : [];
   for (const [reference, value] of listFormats) {
-    const [kind, style, startValue, startLevel] = value.split(':');
-    const levels = Array.from({ length: 9 }, (_, level) => {
-      const number = NUMBER_FORMATS[style];
-      const multi = MULTILEVEL_FORMATS[style]?.(level);
-      return {
-        level,
-        format: multi?.format ?? (kind === 'ol' ? (number?.format ?? LevelFormat.DECIMAL) : LevelFormat.BULLET),
-        text: multi?.text ?? (kind === 'ol' ? (number?.text(level + 1) ?? `%${level + 1}.`) : (BULLET_TEXT[style] ?? style)),
-        ...(startValue && Number(startLevel) === level ? { start: Number(startValue) } : {}),
-        alignment: AlignmentType.START,
-        style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
-      };
-    });
+    if (value.startsWith('tree:')) {
+      const plans: ListPlan[] = JSON.parse(value.slice(value.indexOf('[')));
+      config.push({ reference, levels: plans.map((plan, level) => plan.bullet ? levelOptions('ul', 'disc', level) : levelOptions('ol', plan.style || 'outline-default', level, plan.start, plan)) });
+      continue;
+    }
+    const [kind, startValue, startLevel, ...named] = value.split(':');
+    const levels = Array.from({ length: MAX_LEVELS }, (_, level) => levelOptions(kind, named.join(':'), level, startValue && Number(startLevel) === level ? Number(startValue) : undefined));
     config.push({ reference, levels });
   }
   return config;
 };
 
-export async function exportDocx(json: JSONContent, page: PageSettings, title: string): Promise<Blob> {
+export async function exportDocx(json: JSONContent, page: PageSettings, title: string, comments: CommentItem[] = []): Promise<Blob> {
   orderedInstanceCounter = 0;
-  endnoteCounter = 0;
+  bookmarkCounter = 0;
   equationCounter = 0;
   revisionCounter = 0;
   restartShapeIds();
   listFormats = new Map();
+  listRestarts = [];
+  headingLevels = new Map();
+  headingCounters = new Map();
+  headingRun = { instance: 0, level: -1, opened: new Set(), implied: new Set() };
   footnoteStore = {};
+  endnoteStore = {};
+  const writtenComments = planComments(json, comments);
   const size = PAGE_SIZES[page.size];
   const landscape = page.orientation === 'landscape';
   const width = landscape ? size.height : size.width;
   const contentWidth = Math.max(200, width - page.margins.left - page.margins.right);
-  const context: Context = { listDepth: 0, ordered: false, listInstance: 0, inTable: false, quote: false, contentWidth };
+  const context: Context = { listDepth: 0, ordered: false, listInstance: 0, listFrame: null, inTable: false, quote: false, contentWidth };
   const groups: { columns: number; nodes: JSONContent[] }[] = [];
   const baseColumns = page.columns ?? 1;
   for (const node of json.content ?? []) {
@@ -723,7 +945,7 @@ export async function exportDocx(json: JSONContent, page: PageSettings, title: s
   for (const group of groups) sectionBodies.push({ columns: group.columns, children: await blockNodes(group.nodes, context) });
   const levels = Array.from({ length: 9 }, (_, level) => ({
     level,
-    format: [LevelFormat.DECIMAL, LevelFormat.LOWER_LETTER, LevelFormat.LOWER_ROMAN][level % 3],
+    format: LevelFormat.DECIMAL,
     text: `%${level + 1}.`,
     alignment: AlignmentType.START,
     style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
@@ -747,6 +969,8 @@ export async function exportDocx(json: JSONContent, page: PageSettings, title: s
     keywords: page.properties?.keywords,
     styles: docStyles(page) as never,
     footnotes: footnoteStore,
+    ...(Object.keys(endnoteStore).length ? { endnotes: endnoteStore } : {}),
+    ...(writtenComments.length ? { comments: { children: writtenComments } } : {}),
     evenAndOddHeaderAndFooters: Boolean(page.differentOddEven),
     numbering: { config: [{ reference: 'minh-ordered', levels }, ...listLevels()] as never },
     sections: sectionBodies.map((body, index) => ({
@@ -764,6 +988,7 @@ export async function exportDocx(json: JSONContent, page: PageSettings, title: s
       children: body.children.length ? body.children : [new Paragraph({ children: [] })],
     })),
   });
+  applyRestarts(document.Numbering);
   const blob = await Packer.toBlob(document);
   const watermark = docWatermarkSpec(page);
   const placed = placedShapeObjects();
@@ -780,9 +1005,11 @@ export async function exportDocx(json: JSONContent, page: PageSettings, title: s
 }
 
 export async function importDocx(buffer: ArrayBuffer): Promise<string> {
-  const mammoth = await import('mammoth');
-  const result = await mammoth.convertToHtml({ arrayBuffer: buffer }, {
+  const [mammoth, { markDocxLook }] = await Promise.all([import('mammoth'), import('./docxImport')]);
+  const look = await markDocxLook(buffer).catch(() => ({ buffer, styleMap: [] as string[], restore: (html: string) => html }));
+  const result = await mammoth.convertToHtml({ arrayBuffer: look.buffer }, {
     styleMap: [
+      ...look.styleMap,
       "p[style-name='Title'] => h1:fresh",
       "p[style-name='Subtitle'] => h2:fresh",
       "p[style-name='Quote'] => blockquote > p:fresh",
@@ -791,7 +1018,7 @@ export async function importDocx(buffer: ArrayBuffer): Promise<string> {
       'strike => s',
     ],
   });
-  return result.value;
+  return look.restore(result.value);
 }
 
 export { jsonToMarkdown } from './docMarkdown';

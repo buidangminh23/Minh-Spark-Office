@@ -1,5 +1,5 @@
 import { getSettings, subscribeSettings, type AppSettings } from './appSettings';
-import { chromeFamily, chromeStyleSheet, customColorOf, hslString, themeVars } from './chromeThemes';
+import { chromeFamily, chromeStyleSheet, customColorOf, hslString, relativeLuminance, themeVars } from './chromeThemes';
 
 const TITLE_ATTR = 'title';
 const ORIGINAL_ATTR = 'data-title-original';
@@ -37,10 +37,14 @@ function applyOfficeChrome(html: HTMLElement, settings: AppSettings) {
   if (style.textContent !== css) style.textContent = css;
 }
 
+const READABLE_ON_WHITE = 0.15;
+
 function accentColor(settings: AppSettings) {
   if (settings.theme !== 'custom') return DEFAULT_ACCENT;
   const color = customColorOf(settings);
-  return hslString(color.hue, color.sat, color.light);
+  let light = color.light;
+  while (light > 10 && relativeLuminance(color.hue, color.sat, light) > READABLE_ON_WHITE) light--;
+  return hslString(color.hue, color.sat, light);
 }
 
 export function tooltipFor(original: string, settings: Pick<AppSettings, 'tooltips' | 'tooltipShortcuts'>) {
@@ -106,8 +110,8 @@ export function applyChromeSettings(settings = getSettings()) {
   const accent = accentColor(settings);
   html.dataset.theme = theme;
   html.dataset.density = settings.density;
-  html.style.colorScheme = theme;
   html.style.setProperty('--app-accent', accent);
+  html.style.setProperty('--app-accent-text', theme === 'dark' ? `color-mix(in srgb, ${accent} 52%, white)` : accent);
   html.style.setProperty('--app-accent-hover', `color-mix(in srgb, ${accent} 84%, black)`);
   html.style.setProperty('--app-accent-soft', `color-mix(in srgb, ${accent} ${theme === 'dark' ? 24 : 10}%, ${theme === 'dark' ? '#161c28' : 'white'})`);
   applyOfficeChrome(html, settings);

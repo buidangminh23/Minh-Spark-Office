@@ -302,7 +302,12 @@ export function parseDelimited(text: string): { headers: string[]; rows: Record<
   row.push(cell);
   if (row.some((c) => c.trim())) lines.push(row);
   const [head = [], ...body] = lines;
-  const headers = head.map((h, i) => h.trim() || `Cột ${i + 1}`);
+  const headers = head.reduce<string[]>((names, title, index) => {
+    const name = title.trim() || `Cột ${index + 1}`;
+    let unique = name;
+    for (let copy = 2; names.includes(unique); copy += 1) unique = `${name} (${copy})`;
+    return [...names, unique];
+  }, []);
   return { headers, rows: body.map((cells) => Object.fromEntries(headers.map((h, i) => [h, (cells[i] ?? '').trim()]))) };
 }
 

@@ -245,7 +245,7 @@ export function PythonSandboxModal({
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                color: '#94a3b8',
+                color: '#64748b',
                 fontSize: 13,
                 textAlign: 'center',
                 padding: 16,

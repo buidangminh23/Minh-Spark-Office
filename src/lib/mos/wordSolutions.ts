@@ -87,7 +87,7 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'w2-t4': {
     steps: [
       'Đặt con trỏ ngay sau cụm từ “MOS” trong đoạn văn cần giải thích.',
-      'Mở thẻ Tham chiếu (References) → bấm Chèn chú thích chân trang (Insert Footnote).',
+      'Mở thẻ Tham chiếu (References) → bấm Chèn chú thích (Insert Footnote).',
       'Nhập nội dung giải thích (ví dụ: “Microsoft Office Specialist — Chứng chỉ tin học văn phòng quốc tế”) rồi bấm Lưu.',
     ],
     shortcut: 'Ctrl + Alt + F',
@@ -128,9 +128,9 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Bôi đen cả 3 dòng bước ứng phó sự cố dưới Phần 2.',
       'Trên thẻ Trang chủ (Home), bấm nút Danh sách đánh số (Numbered List — 1. 2. 3.).',
-      'Bôi chọn từ “bắt buộc” trong văn bản → bấm nút Tô sáng văn bản (Text Highlight Color) chọn màu vàng hoặc xanh nhạt.',
+      'Bôi chọn từ “bắt buộc” trong văn bản → bấm nút Màu tô sáng chữ (Text Highlight Color) chọn màu vàng hoặc xanh nhạt.',
     ],
-    examTrap: 'Phải dùng Danh sách đánh số (1. 2. 3.), không chọn nhầm Danh sách dấu đầu dòng (Bullet).',
+    examTrap: 'Phải dùng Danh sách đánh số (1. 2. 3.), không chọn nhầm Dấu đầu dòng (Bullet).',
     verifyTip: '3 bước hiển thị số thứ tự 1, 2, 3 tự động và từ “bắt buộc” có nền tô sáng nổi bật.',
   },
   'w3-t4': {
@@ -250,7 +250,7 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'w6a-t1': {
     steps: [
       'Đặt con trỏ vào đoạn mở đầu bắt đầu bằng “Quý IV ghi nhận…”.',
-      'Mở thẻ Chèn (Insert) → tìm nút Chữ lớn đầu đoạn (Drop Cap).',
+      'Mở thẻ Chèn (Insert) → tìm nút Chữ hoa lớn (Drop Cap).',
       'Chọn kiểu Thả trong đoạn (Dropped) hoặc Ra lề (In margin).',
     ],
     examTrap: 'Không phóng to riêng chữ “Q” bằng cỡ chữ 48pt — phải bật đúng thuộc tính Drop Cap.',

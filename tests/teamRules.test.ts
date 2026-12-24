@@ -1,7 +1,12 @@
+import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import { collection, collectionGroup, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch, type Firestore } from 'firebase/firestore';
+import { createTeamStore } from '../src/lib/teamStore.ts';
+import { createLiveDocument } from '../src/lib/live/liveDoc.ts';
+import type { PeerMesh } from '../src/lib/live/peerMesh.ts';
+import type { FileContent } from '../src/lib/storage.ts';
 
 const TEAM = 'T'.repeat(20);
 const INVITE = 'I'.repeat(24);
@@ -297,5 +302,88 @@ describe('team rules', { skip: !process.env.FIRESTORE_EMULATOR_HOST }, () => {
     await assertFails(getDoc(live('stranger', 'head')));
     await assertFails(deleteDoc(live('editor', 'head')));
     await assertSucceeds(deleteDoc(live('admin', 'head')));
+  });
+
+  test('replacing a shared document drops its live copy and shuts out sessions opened before', async () => {
+    const store = (who: Person) => createTeamStore(as(who), { uid: people[who].uid, name: who, email: people[who].email, photoURL: '' });
+    const body = (text: string) => ({ kind: 'doc', json: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] }, page: { size: 'A4', orientation: 'portrait', margins: { top: 20, right: 20, bottom: 20, left: 20 } } }) as unknown as FileContent;
+    const editor = store('editor');
+    const id = await editor.publishItem(TEAM, { type: 'document', kind: 'doc', name: 'Biên bản', description: '', category: '', content: body('cũ') });
+    const live = (who: Person, name: string) => doc(as(who), 'teams', TEAM, 'items', id, 'live', name);
+    const liveChunk = doc(as('editor'), 'teams', TEAM, 'items', id, 'liveChunks', `${REVISION}_0`);
+    await assertSucceeds(setDoc(liveChunk, { revision: REVISION, index: 0, data: 'AAA' }));
+    await assertSucceeds(setDoc(live('editor', 'head'), head('editor')));
+    await assertSucceeds(setDoc(live('viewer', 'lock'), { peerId: peerId('viewer'), uid: 'viewer', at: serverTimestamp() }));
+    const before = (await editor.getItem(TEAM, id))!;
+    assert.equal(before.liveEpoch, 0);
+    await assertFails(store('viewer').replaceItemContent(before, body('lạ'), {}, { resetLive: true }));
+
+    await editor.replaceItemContent(before, body('mới'), {}, { resetLive: true });
+    const after = (await editor.getItem(TEAM, id))!;
+    assert.equal(after.liveEpoch, 1);
+    assert.deepEqual(await editor.loadItemContent(after), body('mới'));
+    for (const gone of [live('editor', 'head'), live('editor', 'lock'), liveChunk]) assert.equal((await getDoc(gone)).exists(), false);
+
+    const peers = collection(as('viewer'), 'teams', TEAM, 'items', id, 'peers');
+    await assertFails(setDoc(live('editor', 'head'), head('editor')));
+    await assertFails(setDoc(live('viewer', 'lock'), { peerId: peerId('viewer'), uid: 'viewer', at: serverTimestamp() }));
+    await assertFails(setDoc(doc(peers, peerId('viewer')), peer('viewer', 'viewer')));
+    await assertFails(editor.replaceItemContent(before, body('ghi đè')));
+    await assertSucceeds(setDoc(live('editor', 'head'), { ...head('editor'), epoch: 1 }));
+    await assertSucceeds(setDoc(doc(peers, peerId('viewer')), { ...peer('viewer', 'viewer'), epoch: 1 }));
+    await assertFails(deleteDoc(live('editor', 'head')));
+    await editor.replaceItemContent(after, body('ảnh chụp'));
+    assert.equal((await editor.getItem(TEAM, id))!.liveEpoch, 1);
+
+    await editor.replaceItemContent(before, body('lần ba'), {}, { resetLive: true });
+    const third = (await editor.getItem(TEAM, id))!;
+    assert.deepEqual((await editor.loadItem(after)).item.liveEpoch, 2);
+    await assertFails(setDoc(doc(as('editor'), 'teams', TEAM, 'items', 'N'.repeat(20)), { ...item('editor', 'document', OTHER_REVISION), liveEpoch: 9 }));
+    await assertSucceeds(setDoc(doc(as('editor'), 'teams', TEAM, 'items', 'N'.repeat(20)), item('editor', 'document', OTHER_REVISION)));
+    assert.equal(third.liveEpoch, 2);
+    assert.deepEqual(await editor.loadItemContent(third), body('lần ba'));
+    await assertFails(setDoc(doc(as('editor'), 'teams', TEAM, 'items', id), { ...item('editor', 'document', OTHER_REVISION), createdAt: Timestamp.fromMillis(third.createdAt), liveEpoch: 9 }));
+  });
+
+  test('a session left open on replaced content cannot save it back, and a new session starts from the new content', async () => {
+    await seedDocument();
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: Object.assign(new EventTarget(), { visibilityState: 'visible' }) });
+    const session = (epoch: number) => {
+      const kept: { update: Uint8Array | null } = { update: null };
+      const mesh = { peerId: peerId('editor'), send() {}, serverNow: Date.now, status: () => 'alone', onMessage: () => () => undefined, onJoin: () => () => undefined } as unknown as PeerMesh;
+      const recovery = { read: async () => kept.update, write: async (update: Uint8Array) => { kept.update = update; }, clear: async () => { kept.update = null; } };
+      return { kept, live: createLiveDocument(as('editor'), { teamId: TEAM, itemId: DOC, epoch }, mesh, { canWrite: true, userName: 'editor', uid: 'editor', recovery }) };
+    };
+    const old = session(0);
+    assert.equal(await old.live.open(), 'seed');
+    old.live.start();
+    old.live.ydoc.getText('body').insert(0, 'cũ');
+    await old.live.save(true);
+    assert.equal(old.live.saveState(), 'saved');
+
+    const editor = createTeamStore(as('editor'), { uid: 'editor', name: 'editor', email: people.editor.email, photoURL: '' });
+    const content = { kind: 'doc', json: { type: 'doc', content: [] }, page: { size: 'A4', orientation: 'portrait', margins: { top: 20, right: 20, bottom: 20, left: 20 } } } as unknown as FileContent;
+    await editor.replaceItemContent((await editor.getItem(TEAM, DOC))!, content, {}, { resetLive: true });
+    old.live.ydoc.getText('body').insert(0, 'gõ sau khi thay ');
+    await old.live.save();
+    assert.equal(old.live.saveState(), 'error');
+    assert.ok(old.kept.update);
+    const headRef = doc(as('editor'), 'teams', TEAM, 'items', DOC, 'live', 'head');
+    assert.equal((await getDoc(headRef)).exists(), false);
+    await old.live.destroy(true);
+    assert.ok(old.kept.update);
+    old.kept.update = null;
+    const stale = session(0);
+    assert.equal(await stale.live.open(), 'wait');
+    await stale.live.destroy(true);
+
+    const fresh = session(1);
+    assert.equal(await fresh.live.open(), 'seed');
+    fresh.live.start();
+    fresh.live.ydoc.getText('body').insert(0, 'mới');
+    await fresh.live.save(true);
+    assert.equal(fresh.live.saveState(), 'saved');
+    assert.equal((await getDoc(headRef)).data()?.epoch, 1);
+    await fresh.live.destroy(true);
   });
 });

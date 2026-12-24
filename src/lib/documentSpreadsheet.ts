@@ -2,12 +2,14 @@ import type { JSONContent } from '@tiptap/react';
 import type { Workbook, Worksheet } from 'exceljs';
 import type { Range } from 'xlsx';
 import { checkConversionAbort, type ConversionOptions, type ConversionResult } from './conversionTypes';
-import { conversionNodeText } from './officeConversionDocument';
+import { conversionNodeText, listMarker } from './officeConversionDocument';
+import { withListMarkers } from './listFrames';
 import { conversionTableGrid } from './officeConversionTables';
+import { ambiguousColumnsNotice, inferDelimitedRows, type DelimitedCell } from './delimitedTable';
 
 type Picture = { node: JSONContent; row: number; column: number };
-type Section = { rows: string[][]; merges: Range[]; pictures: Picture[]; headings: number[]; tableRows: Set<number>; widths: number[] };
-const newSection = (): Section => ({ rows: [], merges: [], pictures: [], headings: [], tableRows: new Set(), widths: [] });
+type Section = { rows: string[][]; merges: Range[]; pictures: Picture[]; headings: number[]; tables: { start: number; rows: number }[]; widths: number[] };
+const newSection = (): Section => ({ rows: [], merges: [], pictures: [], headings: [], tables: [], widths: [] });
 const imagesOf = (node: JSONContent): JSONContent[] => node.type === 'image' ? [node] : (node.content ?? []).flatMap(imagesOf);
 
 function documentSections(json: JSONContent, options: ConversionOptions) {
@@ -41,13 +43,15 @@ function documentSections(json: JSONContent, options: ConversionOptions) {
           if (Number.isFinite(width) && width > 0) section.widths[column + index] = Math.max(section.widths[column + index] ?? 0, width);
         });
       });
-      for (const row of grid.rows) { section.tableRows.add(section.rows.length); append(row); }
+      section.tables.push({ start: offset, rows: grid.rows.length });
+      for (const row of grid.rows) append(row);
       for (const { s, e } of grid.merges) section.merges.push({ s: { r: s.r + offset, c: s.c }, e: { r: e.r + offset, c: e.c } });
       return;
     }
-    if (node.type === 'bulletList' || node.type === 'orderedList') {
+    if (node.type === 'bulletList' || node.type === 'orderedList' || node.type === 'taskList') {
       (node.content ?? []).forEach((item, index) => {
-        (item.content ?? []).forEach((block, blockIndex) => write(block, blockIndex ? '' : node.type === 'orderedList' ? `${(Number(node.attrs?.start) || 1) + index}. ` : '• '));
+        const marker = node.type === 'taskList' ? item.attrs?.checked ? '☑ ' : '☐ ' : node.type === 'orderedList' ? `${listMarker(node, index)} `.trimStart() : '• ';
+        (item.content ?? []).forEach((block, blockIndex) => write(block, blockIndex ? '' : marker));
       });
       return;
     }
@@ -72,6 +76,20 @@ function documentSections(json: JSONContent, options: ConversionOptions) {
   }
   return { sections, hasTable, tablesOnly };
 }
+
+function typedTableCells({ rows, tables, pictures }: Section) {
+  const typed = new Map<number, DelimitedCell[]>();
+  const illustrated = new Set(pictures.map(({ row, column }) => `${row}/${column}`));
+  for (const { start, rows: count } of tables) {
+    const body = rows.slice(start, start + count);
+    inferDelimitedRows(body, body[0]?.length ?? 0).forEach((cells, index) => typed.set(start + index, cells.map((cell, column) =>
+      illustrated.has(`${start + index}/${column}`) ? { kind: 'text', value: body[index][column] } : cell)));
+  }
+  return typed;
+}
+
+const jsonValue = (cell: DelimitedCell | undefined, text: string) => !cell || cell.kind === 'text' ? text
+  : cell.kind === 'date' ? cell.value.toISOString().slice(0, cell.format.includes('h') ? 19 : 10) : cell.value;
 
 async function pictureSource(node: JSONContent) {
   const src = String(node.attrs?.src ?? '');
@@ -140,16 +158,22 @@ async function embedPictures(book: Workbook, sheet: Worksheet, section: Section,
 }
 
 export async function exportDocumentSpreadsheet(json: JSONContent, base: string, target: string, warnings: string[], options: ConversionOptions): Promise<ConversionResult> {
-  const { sections, hasTable, tablesOnly } = documentSections(json, options);
+  const { sections, hasTable, tablesOnly } = documentSections(withListMarkers(json), options);
   if (!hasTable) warnings.push('Tài liệu được sắp theo thứ tự gốc, mỗi đoạn văn nằm trên một dòng của trang tính.');
+  if (target === 'xlsx' || target === 'json') for (const { rows, tables } of sections) for (const { start, rows: count } of tables) {
+    const ambiguous = ambiguousColumnsNotice(rows.slice(start, start + count));
+    if (ambiguous && !warnings.includes(ambiguous)) warnings.push(ambiguous);
+  }
   if (target !== 'xlsx') {
     const separator = target === 'csv' ? ',' : '\t';
     const escape = (value: string) => /["\r\n\t,]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
     if (sections.some((sheet) => sheet.pictures.length)) warnings.push('Ảnh được xuất dưới dạng mô tả trong tệp dữ liệu.');
-    const files = sections.map(({ rows, pictures }, index) => {
+    const files = sections.map((section, index) => {
+      const { rows, pictures } = section;
+      const typed = target === 'json' ? typedTableCells(section) : undefined;
       for (const { node, row, column } of pictures) rows[row][column] += `${rows[row][column] ? ' ' : ''}[${node.attrs?.alt || 'Ảnh'}]`;
       const name = `${base}${sections.length > 1 ? ` - ${tablesOnly ? 'bang' : 'trang'} ${index + 1}` : ''}.${target}`;
-      if (target === 'json') return { name, blob: new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json;charset=utf-8' }) };
+      if (target === 'json') return { name, blob: new Blob([JSON.stringify(rows.map((row, r) => row.map((text, column) => jsonValue(typed!.get(r)?.[column], text))), null, 2)], { type: 'application/json;charset=utf-8' }) };
       const content = rows.map((row) => row.map(escape).join(separator)).join('\r\n');
       return { name, blob: new Blob(['\uFEFF', content, '\r\n'], { type: `${target === 'csv' ? 'text/csv' : 'text/tab-separated-values'};charset=utf-8` }) };
     });
@@ -164,14 +188,18 @@ export async function exportDocumentSpreadsheet(json: JSONContent, base: string,
     const name = tablesOnly ? `Bảng ${index + 1}` : sections.length > 1 ? `Trang ${index + 1}` : 'Nội dung';
     const sheet = book.addWorksheet(name);
     const widths: number[] = [];
+    const typed = typedTableCells(section);
     for (const [r, values] of section.rows.entries()) {
       if (values.some((value) => value.length > 32767)) throw new Error('Nội dung một ô vượt giới hạn 32.767 ký tự của Excel. Hãy chọn định dạng khác hoặc chia nhỏ đoạn văn.');
-      const row = sheet.addRow(values);
+      const cells = typed.get(r);
+      const row = sheet.addRow(values.map((text, column) => cells?.[column] && cells[column].kind !== 'text' ? cells[column].value : text));
       row.eachCell((cell, column) => {
-        const textWidth = Math.min(72, Math.max(12, ...String(cell.value).split('\n').map((v) => v.length + 2)));
+        const source = cells?.[column - 1];
+        if ((source?.kind === 'number' || source?.kind === 'date') && source.format) cell.numFmt = source.format;
+        const textWidth = Math.min(72, Math.max(12, ...values[column - 1].split('\n').map((v) => v.length + 2)));
         widths[column - 1] = Math.max(widths[column - 1] || 0, textWidth);
         cell.alignment = { vertical: 'top', wrapText: true };
-        if (section.tableRows.has(r)) cell.border = { top: line, right: line, bottom: line, left: line };
+        if (cells) cell.border = { top: line, right: line, bottom: line, left: line };
       });
     }
     widths.forEach((width, c) => { sheet.getColumn(c + 1).width = Math.min(255, Math.max(3, section.widths[c] ? section.widths[c] / 7 : width)); });

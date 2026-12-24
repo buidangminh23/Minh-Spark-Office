@@ -6,6 +6,7 @@ import { DonePanel } from './fileParts/DonePanel';
 import type { DoneResult } from './fileParts/shared';
 import './conversion.css';
 import './fileParts/fileParts.css';
+import { moveTabFocus } from '../lib/tabList';
 
 type Mode = 'merge' | 'split';
 
@@ -36,8 +37,8 @@ export function FilePartsDialog({ onClose, onOpenFile }: { onClose: () => void; 
         <span className="fp-heading-icon"><Files size={22} aria-hidden="true" /></span>
         <div><h2 id="parts-title">Gộp và tách tệp</h2><p>Xử lý ngay trên máy, tệp không gửi lên mạng</p></div>
       </div>
-      <div className="fp-tabs" role="tablist" aria-label="Thao tác">
-        {(['merge', 'split'] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={mode === value} disabled={running} onClick={() => switchMode(value)}>{value === 'merge' ? <><Merge size={18} aria-hidden="true" />Gộp tệp</> : <><Scissors size={18} aria-hidden="true" />Tách tệp</>}</button>)}
+      <div className="fp-tabs" role="tablist" onKeyDown={moveTabFocus} aria-label="Thao tác">
+        {(['merge', 'split'] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={mode === value} tabIndex={mode === value ? 0 : -1} disabled={running} onClick={() => switchMode(value)}>{value === 'merge' ? <><Merge size={18} aria-hidden="true" />Gộp tệp</> : <><Scissors size={18} aria-hidden="true" />Tách tệp</>}</button>)}
       </div>
       <button type="button" className="icon-btn" aria-label="Đóng" disabled={running} onClick={onClose}><X size={20} /></button>
     </header>

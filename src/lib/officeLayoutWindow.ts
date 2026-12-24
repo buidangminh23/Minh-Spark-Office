@@ -27,20 +27,30 @@ function start() {
   let active = '';
   let lastPing = Date.now();
   let disposed = false;
+  const page = crypto.randomUUID();
   const notify = (message: string) => {
     status.textContent = message;
     channel.postMessage({ type: 'progress', id: active, message });
   };
-  const stop = () => {
-    if (disposed) return;
+  const release = () => {
     disposed = true;
     clearInterval(heartbeat);
     lifetime.abort();
     worker?.terminate();
     urls.forEach(URL.revokeObjectURL);
+  };
+  const stop = () => {
+    if (disposed) return;
+    release();
     channel.postMessage({ type: 'closed' });
     channel.close();
     window.close();
+  };
+  const restart = () => {
+    if (disposed) return;
+    release();
+    channel.close();
+    location.reload();
   };
   const heartbeat = window.setInterval(() => {
     if (Date.now() - lastPing > 120_000) stop();
@@ -91,7 +101,7 @@ function start() {
     const url = (name: string) => new URL(assetRoot + name, location.href).href;
     const [wasm, data, script] = await Promise.all([
       assetUrl('soffice.wasm.gz', 'application/wasm'), assetUrl('soffice.data.gz', 'application/octet-stream'),
-      location.hostname === 'tauri.localhost' ? assetUrl('soffice.js', 'text/javascript') : url('soffice.js?threads=16'),
+      location.hostname === 'tauri.localhost' ? assetUrl('soffice.js', 'text/javascript') : url('soffice.js?threads=16&fonts=2'),
     ]);
     for (const [attempt, stallLimit] of START_STALL_LIMITS.entries()) {
       worker = new Worker(url('browser.worker.global.js?formats=4'));
@@ -108,7 +118,8 @@ function start() {
     }
   }
   channel.onmessage = async ({ data }) => {
-    if (data?.type === 'ping') { lastPing = Date.now(); channel.postMessage({ type: 'ready' }); return; }
+    if (data?.type === 'ping') { lastPing = Date.now(); channel.postMessage({ type: 'ready', page }); return; }
+    if (data?.type === 'restart') { restart(); return; }
     if (data?.type === 'close') { stop(); return; }
     if (data?.type !== 'render' || active || !(data.file instanceof File)) return;
     active = data.id;
@@ -149,10 +160,11 @@ function start() {
       if (binaryFormat === 'doc' && /^do[ct][xm]$/.test(sourceExt)) bytes = await (await import('./docShapeTypes')).keepNativeDocShapes(bytes, source).catch(() => bytes!);
       if (outputFormat === 'rtf' && /^do[ct][xm]$/.test(sourceExt)) bytes = await (await import('./docShapeTypes')).keepNativeRtfShapes(bytes, written).catch(() => bytes!);
       const losses = (await import('./ruleLosses')).ruleLosses();
-      if (binaryFormat === 'xls') bytes = await (await import('./xlsEngineSource')).repairEngineXls(bytes, await (await import('./bookRules')).readFileRules(written, losses), losses);
+      if (binaryFormat === 'xls') bytes = await (await import('./xlsEngineSource')).repairEngineXls(bytes, await (await import('./bookRules')).readFileRules(written, losses), losses, { bytes: written, extension: sourceExt });
       if (outputFormat === 'dot' || outputFormat === 'xlt') bytes = await (await import('./legacyOfficeTemplates')).createLegacyTemplate(bytes, outputFormat);
       if (outputFormat === 'xlsx') bytes = await (await import('./xlsxEngineRepair')).repairEngineXlsx(bytes);
       if (outputFormat === 'xlsx' && /^xl(?:s|t|sb)$/.test(sourceExt)) bytes = await (await import('./bookRules')).carrySourceRules(bytes, written);
+      bytes = await (await import('./engineBooleans')).carrySourceBooleans(bytes, outputFormat, written, sourceExt);
       if (['odt', 'fodt', 'odp', 'fodp'].includes(outputFormat)) bytes = await (await import('./odfShapeRepair')).repairEngineOdf(bytes, outputFormat);
       const blob = new Blob([bytes], { type: nativeOutputMime(outputFormat) });
       await checkNativeFile(await blob.arrayBuffer(), outputFormat);
@@ -167,7 +179,7 @@ function start() {
       }
     } finally { active = ''; }
   };
-  channel.postMessage({ type: 'ready' });
+  channel.postMessage({ type: 'ready', page });
 }
 
 if (/^[a-f\d-]{36}$/i.test(token)) start();

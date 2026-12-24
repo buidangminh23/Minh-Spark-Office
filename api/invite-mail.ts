@@ -1,6 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { buildInviteMail, inviteSendable, parseSendRequest, toInviteRecord, type FirestoreDocument, type InviteRecord } from './_shared/inviteMail.js';
-import { DAILY_MAIL_LIMIT, reserveInviteMail } from './_shared/inviteMailQuota.js';
+import { DAILY_MAIL_LIMIT, finishInviteMail, MAX_MAIL_ATTEMPTS, reserveInviteMail, type MailClaim } from './_shared/inviteMailQuota.js';
+import { deliverMails, deliveryAnswer } from './_shared/inviteMailDelivery.js';
 import { isKeyServiceFailure } from './_shared/tokenFailure.js';
 
 const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || 'minh-spark-office';
@@ -9,6 +10,8 @@ const MAIL_FROM = (process.env.INVITE_MAIL_FROM ?? '').trim() || 'Office 23 <off
 const MAX_BODY_BYTES = 8_000;
 const GOOGLE_KEYS = createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const ALLOWED_ORIGINS = new Set(['https://office.minhspark.com', 'https://minh-spark-office.vercel.app', 'https://minhsparkoffice.minhspark.com', 'http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost']);
+
+const MAIL_TIMEOUT_MS = 20_000;
 
 type Caller = { uid: string; token: string; email: string };
 
@@ -47,8 +50,8 @@ async function loadInvite(caller: Caller, teamId: string, inviteId: string): Pro
   return toInviteRecord(teamId, inviteId, await response.json() as FirestoreDocument);
 }
 
-async function sendBatch(invites: InviteRecord[], caller: Caller) {
-  const messages = invites.map((invite) => {
+async function sendBatch(claims: MailClaim[], caller: Caller, signal: AbortSignal) {
+  const messages = claims.map(({ invite }) => {
     const mail = buildInviteMail(invite, caller.email);
     return { from: MAIL_FROM, to: [invite.email], subject: mail.subject, html: mail.html, text: mail.text, reply_to: caller.email };
   });
@@ -56,8 +59,21 @@ async function sendBatch(invites: InviteRecord[], caller: Caller) {
     method: 'POST',
     headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(messages),
+    signal,
   });
-  if (!response.ok) throw new Error(`Resend HTTP ${response.status}`);
+  if (!response.ok) console.error(`invite-mail: Resend HTTP ${response.status}`);
+  return deliveryAnswer(response.status);
+}
+
+async function recordResult(caller: Caller, claims: MailClaim[], state: 'sent' | 'failed') {
+  if (!claims.length) return true;
+  try {
+    await finishInviteMail(PROJECT_ID, caller.uid, caller.token, claims, state);
+    return true;
+  } catch (error) {
+    console.error('invite-mail: result not recorded', error instanceof Error ? error.message : error);
+    return false;
+  }
 }
 
 export async function POST(request: Request) {
@@ -81,19 +97,21 @@ export async function POST(request: Request) {
   if (!sendable.length) return reply(request, 403, { error: 'Không có lời mời nào của bạn còn hiệu lực để gửi.', code: 'not-allowed', skipped: parsed.inviteIds });
   let reservation;
   try {
-    reservation = await reserveInviteMail(PROJECT_ID, caller.uid, caller.token, sendable);
+    reservation = await reserveInviteMail(PROJECT_ID, caller.uid, caller.token, sendable, fetch, parsed.resend);
   } catch {
     return reply(request, 503, { error: 'Chưa kiểm tra được lượt gửi thư. Vui lòng thử lại.', code: 'mail-unavailable' });
   }
   if (reservation.status === 'limit') return reply(request, 429, { error: `Mỗi tài khoản được gửi tối đa ${DAILY_MAIL_LIMIT} thư mời mỗi ngày.`, code: 'mail-limit' });
-  const sent = reservation.invites.map((invite) => invite.id);
-  const skipped = parsed.inviteIds.filter((id) => !sent.includes(id));
-  if (!sent.length) return reply(request, 409, { error: 'Các lời mời này đã được xử lý. Bạn có thể chia sẻ liên kết mời.', code: 'already-claimed', skipped });
-  try {
-    await sendBatch(reservation.invites, caller);
-  } catch (error) {
-    console.error('invite-mail: send failed', error instanceof Error ? error.message : error);
-    return reply(request, 502, { error: 'Chưa xác nhận được thư đã gửi. Bạn có thể chia sẻ liên kết mời.', code: 'send-failed' });
-  }
-  return reply(request, 200, { sent, skipped });
+  if (reservation.status === 'cooldown') return reply(request, 429, { error: reservation.refused ? 'Máy chủ thư vừa từ chối thư này. Hãy đợi 1 phút rồi gửi lại.' : 'Thư mời vừa được gửi. Hãy đợi 10 phút rồi gửi lại.', code: 'resend-cooldown', retryAt: reservation.retryAt });
+  if (reservation.status === 'exhausted') return reply(request, 409, { error: `Mỗi lời mời được gửi thư tối đa ${MAX_MAIL_ATTEMPTS} lần.`, code: 'resend-limit' });
+  if (!reservation.claims.length) return reply(request, 409, { error: 'Các lời mời này đã được xử lý. Bạn có thể chia sẻ liên kết mời.', code: 'already-claimed', skipped: parsed.inviteIds });
+  const signal = AbortSignal.timeout(MAIL_TIMEOUT_MS);
+  const delivery = await deliverMails(reservation.claims, (claims) => sendBatch(claims, caller, signal));
+  await recordResult(caller, delivery.sent, 'sent');
+  const recorded = await recordResult(caller, [...delivery.refused, ...delivery.busy], 'failed');
+  const sent = delivery.sent.map(({ invite }) => invite.id);
+  if (sent.length) return reply(request, 200, { sent, skipped: parsed.inviteIds.filter((id) => !sent.includes(id)) });
+  if (delivery.unknown.length || !recorded) return reply(request, 502, { error: 'Chưa xác nhận được thư đã gửi. Bạn có thể chia sẻ liên kết mời.', code: 'send-failed' });
+  if (delivery.busy.length) return reply(request, 503, { error: 'Dịch vụ gửi thư đang tạm ngưng. Hãy thử lại sau ít phút hoặc chia sẻ liên kết mời.', code: 'mail-unavailable', retryable: true });
+  return reply(request, 502, { error: 'Máy chủ thư đã từ chối địa chỉ này. Hãy kiểm tra lại email hoặc chia sẻ liên kết mời.', code: 'send-failed', retryable: true });
 }

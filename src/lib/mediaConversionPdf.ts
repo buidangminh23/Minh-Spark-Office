@@ -1,4 +1,5 @@
 import fontUrl from 'dejavu-fonts-ttf/ttf/DejaVuSans.ttf?url';
+import { savedPdf } from './pdfLibPages';
 import type { MediaPage } from './mediaConversion';
 
 export async function overlayMediaPdfText(source: ArrayBuffer, pages: MediaPage[], indices: Set<number>): Promise<Blob> {
@@ -31,5 +32,5 @@ export async function overlayMediaPdfText(source: ArrayBuffer, pages: MediaPage[
       page.pushOperators(lib.pushGraphicsState(), lib.beginText(), lib.setFontAndSize(key, size), lib.setTextRenderingMode(lib.TextRenderingMode.Invisible), lib.setCharacterSqueeze(squeeze), lib.setTextMatrix(ia, ib, -ic, -id, ia * x + ic * y, ib * x + id * y), lib.showText(font.encodeText(text)), lib.endText(), lib.popGraphicsState());
     }
   }
-  return new Blob([await pdf.save() as BlobPart], { type: 'application/pdf' });
+  return new Blob([await savedPdf(pdf, false) as BlobPart], { type: 'application/pdf' });
 }

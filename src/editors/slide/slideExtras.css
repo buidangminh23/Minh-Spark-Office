@@ -41,12 +41,12 @@
   border: 1px solid transparent;
   border-radius: 2px;
   background: transparent;
-  color: #94A3B8;
+  color: #64748B;
   cursor: pointer;
 }
 
 .ppx-launcher:hover {
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
   border-color: #CBD5E1;
   background: #FFFFFF;
 }
@@ -185,7 +185,7 @@
 
 .ppx-menu-item.is-active {
   background: var(--ppt-accent-light);
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
 }
 
 .ppx-menu-item:disabled {
@@ -213,7 +213,7 @@
 
 .ppx-menu-hint {
   flex: none;
-  color: #94A3B8;
+  color: #566378;
   font-size: 11px;
 }
 
@@ -317,6 +317,10 @@
 .ppx-scheme {
   display: inline-flex;
   gap: 1px;
+}
+
+.ppx-menu-icon:has(> .ppx-scheme) {
+  width: auto;
 }
 
 .ppx-scheme i {
@@ -523,6 +527,11 @@
   border-radius: 8px;
 }
 
+.ppx-fieldset > .ppx-inline {
+  justify-content: space-between;
+  font-size: 11px;
+}
+
 .ppx-fieldset legend,
 .ppx-legend-2 {
   padding: 0 4px;
@@ -596,7 +605,7 @@
 .ppx-chip.is-active,
 .ppx-chip:hover {
   border-color: var(--ppt-accent);
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
 }
 
 .ppx-list {
@@ -632,7 +641,7 @@
 
 .ppx-list-item.is-active {
   background: var(--ppt-accent-light);
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
 }
 
 .ppx-font-preview {
@@ -706,7 +715,7 @@
 .ppx-icon-cell.is-active {
   border-color: var(--ppt-accent);
   background: var(--ppt-accent-light);
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
 }
 
 .ppx-crop-preview {
@@ -853,7 +862,7 @@
 
 .ppx-pane-tools button:hover {
   border-color: var(--ppt-accent);
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
 }
 
 .ppx-sel-list {
@@ -879,7 +888,7 @@
 }
 
 .ppx-sel-item.is-hidden .ppx-sel-name {
-  color: #94A3B8;
+  color: #64748B;
 }
 
 .ppx-sel-item button {
@@ -1010,7 +1019,7 @@
   border: 0;
   background: transparent;
   font-size: 11px;
-  color: var(--ppt-accent);
+  color: var(--ppt-accent-active);
   cursor: pointer;
 }
 
@@ -1596,8 +1605,18 @@
 }
 
 .ppt-ribbon-body > .ppt-ribbon-group > .ppt-group-content.ppx-col,
+.ppt-ribbon-body > .ppt-ribbon-group > .ppt-group-content[style*='column'],
 .ppt-ribbon-body .ppx-col {
+  align-items: flex-start;
   justify-content: center;
+}
+
+.ppt-ribbon-body .ppt-tool-btn {
+  gap: 4px;
+}
+
+.ppt-ribbon-body :is(input[type='checkbox'], input[type='radio']) {
+  margin: 0;
 }
 
 .ppt-ribbon-body .ppt-tool-btn-large {
@@ -1803,4 +1822,14 @@
 
 .ppt-ribbon-body .combo-ppt {
   height: 24px;
+}
+
+.ppx-inline > .ppt-input:has(+ .ppt-primary-action-btn) {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+}
+
+.ppx-inline > select:empty {
+  min-width: 96px;
 }

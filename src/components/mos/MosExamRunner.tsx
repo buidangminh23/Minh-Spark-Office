@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   BookOpenCheck,
@@ -17,7 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { copyText } from '../../lib/shellActions';
-import { saveActiveDocumentForExit } from '../../lib/documentCloser';
+import { flushOpenDocuments, saveActiveDocumentForExit, useDocumentCloser } from '../../lib/documentCloser';
 import { loadEditor, loadedEditors } from '../../lib/editorModules';
 import {
   domainsForTrack,
@@ -30,7 +30,12 @@ import {
   versionMeta,
 } from '../../lib/mos/grader';
 import { cappedDuration, createExamClock } from '../../lib/mos/examClock';
+import { createDraftGate } from '../../lib/mos/draftGate';
+import { leaveExam } from '../../lib/mos/leaveExam';
+import { moveTabFocus } from '../../lib/tabList';
+import { gradeDetailEn, taskHintEn, taskRibbonPathEn } from '../../lib/mos/englishContent';
 import { solutionForTask } from '../../lib/mos/solutions';
+import { MOS_EXAM_DOC_PREFIX } from '../../lib/mos/types';
 import type {
   MosAttemptRecord,
   MosLang,
@@ -41,8 +46,10 @@ import type {
 } from '../../lib/mos/types';
 import type { DocContent, FileContent, FileMeta, SheetContent, SlideContent } from '../../lib/storage';
 import { useUi } from '../ui';
+import { MosDialog } from './MosDialog';
 import { MosSolutionCard } from './MosSolutionCard';
 
+const DRAFT_SAVE_MS = 20_000;
 const FONT_STEPS = [14, 16, 18] as const;
 
 function formatHms(seconds: number): string {
@@ -53,10 +60,22 @@ function formatHms(seconds: number): string {
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function coverPageBehind(overlay: HTMLElement): () => void {
+  const covered: HTMLElement[] = [];
+  for (let layer = overlay; layer.parentElement && layer.parentElement !== document.body; layer = layer.parentElement) {
+    for (const sibling of layer.parentElement.children) {
+      if (sibling === layer || !(sibling instanceof HTMLElement) || sibling.inert || sibling.matches('.toasts, input')) continue;
+      sibling.inert = true;
+      covered.push(sibling);
+    }
+  }
+  return () => covered.forEach((element) => { element.inert = false; });
+}
+
 function makeTempMeta(project: MosProject): FileMeta {
   const now = Date.now();
   return {
-    id: `mos-live-${project.id}`,
+    id: `${MOS_EXAM_DOC_PREFIX}${project.id}`,
     name: project.fileName,
     kind: project.kind,
     createdAt: now,
@@ -69,6 +88,11 @@ function makeTempMeta(project: MosProject): FileMeta {
   };
 }
 
+function withoutTasks<T>(marks: Record<string, T>, project: MosProject): Record<string, T> {
+  const ids = new Set(project.tasks.map((task) => task.id));
+  return Object.fromEntries(Object.entries(marks).filter(([id]) => !ids.has(id)));
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -77,6 +101,7 @@ function renderInstructionWithCopyTokens(
   text: string,
   tokens: string[] | undefined,
   copiedToken: string | null,
+  copyTitle: string,
   onCopy: (token: string) => void,
 ): { nodes: ReactNode; matchedCount: number } {
   const unique = [...new Set((tokens ?? []).map((t) => t.trim()).filter((t) => t.length >= 2))]
@@ -98,7 +123,7 @@ function renderInstructionWithCopyTokens(
           key={`${idx}-${part}`}
           type="button"
           className={`mos-copy-token ${isCopied ? 'is-copied' : ''}`}
-          title="Bấm để sao chép nhanh (Click-to-Copy)"
+          title={copyTitle}
           onClick={() => onCopy(part)}
         >
           {part}
@@ -112,6 +137,7 @@ function renderInstructionWithCopyTokens(
 
 export function MosExamRunner({
   config,
+  sessionId,
   initialDraft,
   customProjects,
   onSaveDraft,
@@ -121,10 +147,11 @@ export function MosExamRunner({
   onSaveCopyToWorkspace,
 }: {
   config: MosSessionConfig;
+  sessionId: string;
   initialDraft?: MosSavedDraft | null;
   customProjects?: ReadonlyArray<MosProject>;
-  onSaveDraft?: (draft: MosSavedDraft) => Promise<boolean>;
-  onClearDraft?: () => void;
+  onSaveDraft: (draft: MosSavedDraft) => Promise<boolean>;
+  onClearDraft: () => void;
   onCancel: () => void;
   onFinish: (attempt: MosAttemptRecord) => void;
   onSaveCopyToWorkspace: (name: string, content: FileContent) => void;
@@ -142,8 +169,9 @@ export function MosExamRunner({
 
   const [started, setStarted] = useState(Boolean(initialDraft) || config.mode !== 'exam');
   const [lang, setLang] = useState<MosLang>(initialDraft?.config.lang ?? config.lang ?? 'vi');
+  const t = (vi: string, en: string) => (lang === 'en' ? en : vi);
   const [editorReady, setEditorReady] = useState(() => Boolean(loadedEditors[track.editorKind]));
-  const [editorError, setEditorError] = useState('');
+  const [editorError, setEditorError] = useState(false);
   const [projectIndex, setProjectIndex] = useState(() => Math.min(initialDraft?.projectIndex ?? 0, Math.max(0, projects.length - 1)));
   const [activeTab, setActiveTab] = useState<'overview' | number>(initialDraft?.activeTab ?? 0);
   const [taskSlideDir, setTaskSlideDir] = useState<'none' | 'next' | 'prev'>('none');
@@ -151,6 +179,8 @@ export function MosExamRunner({
   const [fontIndex, setFontIndex] = useState(0);
   const [showHint, setShowHint] = useState(false);
   const [solutionDrawerOpen, setSolutionDrawerOpen] = useState(false);
+  const solutionButtonRef = useRef<HTMLButtonElement>(null);
+  const runnerRef = useRef<HTMLDivElement>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [completedTasks, setCompletedTasks] = useState<Record<string, boolean>>(initialDraft?.completedTasks ?? {});
   const [reviewTasks, setReviewTasks] = useState<Record<string, boolean>>(initialDraft?.reviewTasks ?? {});
@@ -165,7 +195,9 @@ export function MosExamRunner({
 
   const docsRef = useRef<Record<string, FileContent>>({});
   const elapsedRef = useRef(initialDraft?.elapsedSec ?? 0);
-  const submittedRef = useRef(false);
+  const [gate] = useState(() => createDraftGate(Boolean(initialDraft)));
+  const editedDocs = useRef(new Set(Object.keys(initialDraft?.docs ?? {})));
+  const saveWarned = useRef(false);
 
   useEffect(() => {
     for (const project of projects) {
@@ -198,7 +230,7 @@ export function MosExamRunner({
     let alive = true;
     loadEditor(track.editorKind).then(
       () => { if (alive) setEditorReady(true); },
-      () => { if (alive) setEditorError('Không tải được trình soạn thảo cho phòng thi.'); },
+      () => { if (alive) setEditorError(true); },
     );
     return () => { alive = false; };
   }, [track.editorKind]);
@@ -225,9 +257,64 @@ export function MosExamRunner({
     return snapshot;
   }, [projects, initialDocs]);
 
+  const saveDraft = () => onSaveDraft({
+    sessionId,
+    config: { ...config, lang },
+    projectIndex,
+    activeTab,
+    elapsedSec: elapsedRef.current,
+    completedTasks,
+    reviewTasks,
+    docs: Object.fromEntries(Object.entries(buildSnapshot()).filter(([id]) => editedDocs.current.has(id))),
+    savedAt: Date.now(),
+  });
+
+  const autosave = async () => {
+    if (!started || !gate.canSave()) return true;
+    const saved = await saveDraft();
+    if (saved) {
+      saveWarned.current = false;
+    } else if (!saveWarned.current) {
+      saveWarned.current = true;
+      ui.toast(t('Không tự lưu được bài thi vì bộ nhớ của trình duyệt đã đầy. Hãy giải phóng dung lượng.', 'The exam could not be saved automatically because browser storage is full. Free up some space.'), true);
+    }
+    return saved;
+  };
+  const latestAutosave = useRef(autosave);
+  useLayoutEffect(() => {
+    latestAutosave.current = autosave;
+  });
+  useDocumentCloser(() => latestAutosave.current());
+
+  useLayoutEffect(() => () => {
+    flushOpenDocuments();
+    void latestAutosave.current();
+  }, []);
+
+  useEffect(() => {
+    void latestAutosave.current();
+  }, [completedTasks, reviewTasks, projectIndex, activeTab]);
+
+  useEffect(() => {
+    const save = () => { void latestAutosave.current(); };
+    const saveWhenHidden = () => { if (document.visibilityState === 'hidden') save(); };
+    const timer = setInterval(save, DRAFT_SAVE_MS);
+    const saveBeforeClosing = () => {
+      flushOpenDocuments();
+      save();
+    };
+    window.addEventListener('pagehide', saveBeforeClosing);
+    document.addEventListener('visibilitychange', saveWhenHidden);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('pagehide', saveBeforeClosing);
+      document.removeEventListener('visibilitychange', saveWhenHidden);
+    };
+  }, []);
+
   const submitExam = useCallback(async (autoByTimeout = false) => {
-    if (submittedRef.current) return;
-    submittedRef.current = true;
+    if (gate.isSubmitted()) return;
+    gate.submit();
     setSubmitting(true);
     try {
       await saveActiveDocumentForExit().catch(() => false);
@@ -238,16 +325,16 @@ export function MosExamRunner({
         durationSec: cappedDuration(elapsedRef.current, config.timeLimitSec),
         customProjects,
       });
-      onClearDraft?.();
-      if (autoByTimeout) ui.toast('Hết thời gian làm bài. Hệ thống đã tự động nộp bài và chấm điểm.');
+      onClearDraft();
+      if (autoByTimeout) ui.toast(lang === 'en' ? 'Time is up. The exam was submitted and graded automatically.' : 'Hết thời gian làm bài. Hệ thống đã tự động nộp bài và chấm điểm.');
       onFinish(attempt);
     } catch {
-      submittedRef.current = false;
-      ui.toast('Chưa nộp được bài. Bài làm vẫn được giữ, hãy bấm nộp lại.', true);
+      gate.reopen();
+      ui.toast(lang === 'en' ? 'The exam could not be submitted. Your work is kept, so submit again.' : 'Chưa nộp được bài. Bài làm vẫn được giữ, hãy bấm nộp lại.', true);
     } finally {
       setSubmitting(false);
     }
-  }, [buildSnapshot, config, customProjects, lang, onClearDraft, onFinish, ui]);
+  }, [buildSnapshot, config, customProjects, gate, lang, onClearDraft, onFinish, ui]);
 
   useEffect(() => {
     if (!started || submitting) return;
@@ -265,19 +352,23 @@ export function MosExamRunner({
   }, [started, submitting, config.timeLimitSec, submitExam]);
 
   const handleEditorSave = useCallback(async (_meta: FileMeta, nextContent: FileContent) => {
-    if (currentProject) {
+    if (currentProject && gate.accepts(currentProject.id, currentResetEpoch)) {
       docsRef.current[currentProject.id] = structuredClone(nextContent);
+      editedDocs.current.add(currentProject.id);
+      gate.touch();
+      setLiveChecks((prev) => (currentProject.tasks.some((task) => prev[task.id]) ? withoutTasks(prev, currentProject) : prev));
+      void latestAutosave.current();
     }
     return true;
-  }, [currentProject]);
+  }, [currentProject, currentResetEpoch, gate]);
 
   const handleCopyToken = useCallback((token: string) => {
     setCopiedToken(token);
-    void copyText(token).then((copied) => ui.toast(copied ? `Đã sao chép: ${token}` : 'Chưa sao chép được văn bản. Hãy chọn chữ và sao chép thủ công.', !copied));
+    void copyText(token).then((copied) => ui.toast(copied ? `${lang === 'en' ? 'Copied' : 'Đã sao chép'}: ${token}` : lang === 'en' ? 'The text could not be copied. Select it and copy it manually.' : 'Chưa sao chép được văn bản. Hãy chọn chữ và sao chép thủ công.', !copied));
     setTimeout(() => {
       setCopiedToken((prev) => (prev === token ? null : prev));
     }, 1600);
-  }, [ui]);
+  }, [lang, ui]);
 
   const selectTabWithDir = useCallback((nextTab: 'overview' | number, animate = true) => {
     if (!animate) {
@@ -306,22 +397,27 @@ export function MosExamRunner({
 
   const handleRestartProject = async () => {
     if (!currentProject) return;
-    const ok = await ui.confirm(
-      'Restart Project — Đặt lại dự án',
-      `Khôi phục tệp “${currentProject.fileName}” về trạng thái ban đầu? Mọi thao tác trong dự án này sẽ bị xoá.`,
-      true,
-    );
-    if (!ok) return;
+    const answer = await ui.ask({
+      title: t('Restart Project — Đặt lại dự án', 'Restart Project'),
+      message: t(
+        `Khôi phục tệp “${currentProject.fileName}” về trạng thái ban đầu? Mọi thao tác và dấu hoàn thành trong dự án này sẽ bị xoá.`,
+        `Restore “${currentProject.fileName}” to its original state? All work and completion marks in this project will be removed.`,
+      ),
+      confirmText: t('Đặt lại', 'Reset'),
+      cancelText: t('Huỷ', 'Cancel'),
+      danger: true,
+    });
+    if (!answer || gate.isSubmitted()) return;
     const fresh = currentProject.createStarter();
+    gate.restart(currentProject.id);
     docsRef.current[currentProject.id] = fresh;
     setInitialDocs((prev) => ({ ...prev, [currentProject.id]: fresh }));
     setResetEpochs((prev) => ({ ...prev, [currentProject.id]: (prev[currentProject.id] ?? 0) + 1 }));
-    setLiveChecks((prev) => {
-      const next = { ...prev };
-      for (const task of currentProject.tasks) delete next[task.id];
-      return next;
-    });
-    ui.toast(`Đã khôi phục “${currentProject.fileName}” về bản gốc`);
+    editedDocs.current.delete(currentProject.id);
+    setLiveChecks((prev) => withoutTasks(prev, currentProject));
+    setCompletedTasks((prev) => withoutTasks(prev, currentProject));
+    setReviewTasks((prev) => withoutTasks(prev, currentProject));
+    ui.toast(t(`Đã khôi phục “${currentProject.fileName}” về bản gốc`, `“${currentProject.fileName}” was restored to the original`));
   };
 
   const handleSaveProject = async () => {
@@ -332,27 +428,14 @@ export function MosExamRunner({
   };
 
   const handlePauseAndSaveDraft = async () => {
-    if (!onSaveDraft) {
-      onCancel();
+    const outcome = await leaveExam({ isSubmitted: gate.isSubmitted, flushEdits: saveActiveDocumentForExit, save: saveDraft });
+    if (outcome === 'unsaved') {
+      ui.toast(t('Không lưu tạm được bài thi vì bộ nhớ của trình duyệt đã đầy. Hãy giải phóng dung lượng rồi thử lại trước khi thoát.', 'The exam could not be saved because browser storage is full. Free up some space and try again before leaving.'), true);
       return;
     }
-    await saveActiveDocumentForExit().catch(() => false);
-    const snapshot = buildSnapshot();
-    const stored = await onSaveDraft({
-      config: { ...config, lang },
-      projectIndex,
-      activeTab,
-      elapsedSec: elapsedRef.current,
-      completedTasks,
-      reviewTasks,
-      docs: snapshot,
-      savedAt: Date.now(),
-    });
-    if (!stored) {
-      ui.toast('Không lưu tạm được bài thi vì bộ nhớ của trình duyệt đã đầy. Hãy giải phóng dung lượng rồi thử lại trước khi thoát.', true);
-      return;
-    }
-    ui.toast('Đã lưu tạm bài thi MOS. Bạn có thể bấm Tiếp tục bất cứ lúc nào.');
+    if (outcome !== 'left') return;
+    ui.toast(t('Đã lưu tạm bài thi MOS. Bạn có thể bấm Tiếp tục bất cứ lúc nào.', 'The exam is paused and saved. You can resume it at any time.'));
+    gate.leave();
     onCancel();
   };
 
@@ -362,13 +445,10 @@ export function MosExamRunner({
     const content = docsRef.current[currentProject.id] ?? initialDocs[currentProject.id] ?? currentProject.createStarter();
     const result = gradeSingleTask(currentProject, currentTask.id, content);
     setLiveChecks((prev) => ({ ...prev, [currentTask.id]: result }));
-    if (result.passed) {
-      setCompletedTasks((prev) => ({ ...prev, [currentTask.id]: true }));
-      ui.toast(`Đạt: ${currentTask.title}`);
-    } else {
-      ui.toast(result.detail, true);
-    }
-  }, [currentProject, currentTask, initialDocs, ui]);
+    if (!result.manual) setCompletedTasks((prev) => ({ ...prev, [currentTask.id]: result.passed }));
+    if (result.passed) ui.toast(lang === 'en' ? `Passed: ${currentTask.titleEn ?? currentTask.title}` : `Đạt: ${currentTask.title}`);
+    else ui.toast(lang === 'en' ? gradeDetailEn(result, currentTask) : result.detail, !result.manual);
+  }, [currentProject, currentTask, initialDocs, lang, ui]);
 
   const handleGradeProject = async () => {
     await saveActiveDocumentForExit().catch(() => false);
@@ -376,11 +456,15 @@ export function MosExamRunner({
       const nextLabel = versionInfo.projectFormat === 'slash'
         ? `${projectIndex + 1} / ${projects.length}`
         : `${projectIndex + 1} of ${projects.length}`;
-      const ok = await ui.confirm(
-        `${versionInfo.submitLabel} · Project ${nextLabel}`,
-        `Lưu bài làm dự án “${currentProject?.title}” và chuyển sang Dự án ${projectIndex + 2}? Bạn vẫn có thể quay lại từ nút Summary.`,
-        false,
-      );
+      const ok = await ui.ask({
+        title: `${versionInfo.submitLabel} · Project ${nextLabel}`,
+        message: t(
+          `Lưu bài làm dự án “${currentProject?.title}” và chuyển sang Dự án ${projectIndex + 2}? Bạn vẫn có thể quay lại từ nút Summary.`,
+          `Save your work on “${currentProject?.titleEn ?? currentProject?.title}” and go to Project ${projectIndex + 2}? You can come back from the Summary button.`,
+        ),
+        confirmText: t('Chuyển dự án', 'Next project'),
+        cancelText: t('Huỷ', 'Cancel'),
+      });
       if (ok) void switchProject(projectIndex + 1, 0);
       return;
     }
@@ -388,13 +472,38 @@ export function MosExamRunner({
   };
 
   const handleExit = async () => {
-    const ok = await ui.confirm(
-      'Thoát phòng thi MOS',
-      'Bài làm chưa lưu tạm sẽ không được chấm điểm. Dùng nút Tạm dừng (Pause) nếu muốn giữ bài làm tiếp sau. Xác nhận thoát?',
-      false,
-    );
-    if (ok) onCancel();
+    const askToLeave = (keeps: boolean) => ui.ask({
+      title: t('Thoát phòng thi MOS', 'Leave the MOS exam'),
+      message: keeps
+        ? t('Bài làm được giữ lại thành bài tạm dừng để làm tiếp sau và chưa được chấm điểm. Thoát phòng thi?', 'Your work is kept as a paused exam that you can resume later. It is not graded yet. Leave the exam?')
+        : t('Chưa có thay đổi nào trong bài làm nên không có gì để lưu. Thoát phòng thi?', 'Nothing has been changed in this exam, so there is nothing to save. Leave the exam?'),
+      confirmText: t('Thoát', 'Leave'),
+      cancelText: t('Ở lại', 'Stay'),
+    });
+    const outcome = await leaveExam({
+      isSubmitted: gate.isSubmitted,
+      flushEdits: saveActiveDocumentForExit,
+      confirm: async () => Boolean(await askToLeave(gate.isWorthKeeping())),
+      save: async () => !gate.isWorthKeeping() || saveDraft(),
+    });
+    if (outcome === 'unsaved') {
+      ui.toast(t('Không lưu được bài làm vì bộ nhớ của trình duyệt đã đầy. Hãy giải phóng dung lượng rồi thử lại.', 'Your work could not be saved because browser storage is full. Free up some space and try again.'), true);
+      return;
+    }
+    if (outcome !== 'left') return;
+    gate.leave();
+    onCancel();
   };
+
+  const toggleCompleted = useCallback((taskId: string) => {
+    gate.touch();
+    setCompletedTasks((prev) => ({ ...prev, [taskId]: !prev[taskId] }));
+  }, [gate]);
+
+  const toggleReview = useCallback((taskId: string) => {
+    gate.touch();
+    setReviewTasks((prev) => ({ ...prev, [taskId]: !prev[taskId] }));
+  }, [gate]);
 
   const isLastTaskInProject = typeof activeTab === 'number' && activeTab >= currentTasks.length - 1;
   const isLastProject = projectIndex >= projects.length - 1;
@@ -428,10 +537,10 @@ export function MosExamRunner({
         goNextTask(false);
       } else if (key === 'm' && currentTask) {
         event.preventDefault();
-        setCompletedTasks((prev) => ({ ...prev, [currentTask.id]: !prev[currentTask.id] }));
+        toggleCompleted(currentTask.id);
       } else if (key === 'r' && currentTask) {
         event.preventDefault();
-        setReviewTasks((prev) => ({ ...prev, [currentTask.id]: !prev[currentTask.id] }));
+        toggleReview(currentTask.id);
       } else if (key === 'h' && config.allowHints) {
         event.preventDefault();
         setShowHint((v) => !v);
@@ -442,7 +551,12 @@ export function MosExamRunner({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [started, summaryOpen, goPrevTask, goNextTask, currentTask, config.allowHints, config.allowLiveCheck, handleCheckCurrentTask]);
+  }, [started, summaryOpen, goPrevTask, goNextTask, currentTask, config.allowHints, config.allowLiveCheck, handleCheckCurrentTask, toggleCompleted, toggleReview]);
+
+  useEffect(() => {
+    if (!started || !runnerRef.current) return;
+    return coverPageBehind(runnerRef.current);
+  }, [started]);
 
   const startResize = (event: React.PointerEvent) => {
     event.preventDefault();
@@ -471,8 +585,8 @@ export function MosExamRunner({
     0,
   );
   const currentSolution = useMemo(
-    () => (currentTask ? solutionForTask(currentTask, currentProject) : null),
-    [currentTask, currentProject],
+    () => (currentTask ? solutionForTask(currentTask, currentProject, lang) : null),
+    [currentTask, currentProject, lang],
   );
 
   const DocEditor = loadedEditors.doc;
@@ -481,52 +595,52 @@ export function MosExamRunner({
 
   if (!started) {
     return (
-      <div className="mos-modal-backdrop" role="presentation">
-        <section className="mos-modal" role="dialog" aria-modal="true" aria-label="Hướng dẫn trước khi bắt đầu bài thi MOS">
-          <header className="mos-modal-head">
-            <h2>Phòng thi mô phỏng {versionInfo.short} · {track.title} ({examCode})</h2>
-            <button type="button" className="mos-modal-close" aria-label="Huỷ" onClick={onCancel}>
-              <X size={18} />
-            </button>
-          </header>
-          <div className="mos-modal-body">
-            <div className="mos-briefing-grid">
-              <div className="mos-briefing-cell">
-                <span>Mã kỳ thi</span>
-                <strong>{examCode} · {versionInfo.short}</strong>
-              </div>
-              <div className="mos-briefing-cell">
-                <span>Thời gian làm bài</span>
-                <strong>{config.timeLimitSec ? `${Math.round(config.timeLimitSec / 60)} phút` : 'Không giới hạn'}</strong>
-              </div>
-              <div className="mos-briefing-cell">
-                <span>Quy mô đề thi</span>
-                <strong>{projects.length} dự án · {totalSessionTasks} nhiệm vụ</strong>
-              </div>
-              <div className="mos-briefing-cell">
-                <span>Điểm chuẩn đạt</span>
-                <strong>{config.passingScore} / 1000</strong>
-              </div>
+      <MosDialog
+        label={t('Hướng dẫn trước khi bắt đầu bài thi MOS', 'Before you start the MOS exam')}
+        title={`${t('Phòng thi mô phỏng', 'Mock exam room')} ${versionInfo.short} · ${track.title} (${examCode})`}
+        closeLabel={t('Huỷ', 'Cancel')}
+        closeOnBackdrop={false}
+        onClose={onCancel}
+      >
+        <div className="mos-modal-body">
+          <div className="mos-briefing-grid">
+            <div className="mos-briefing-cell">
+              <span>{t('Mã kỳ thi', 'Exam code')}</span>
+              <strong>{examCode} · {versionInfo.short}</strong>
             </div>
-
-            <div>
-              <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>Giao diện đúng phiên bản {versionInfo.label}</h3>
-              <ul className="mos-rules-list">
-                <li>Khung soạn thảo <strong>{track.appName}</strong> và thanh câu hỏi phía dưới được cấu hình đúng giao diện <strong>{versionInfo.uiSummary}</strong>.</li>
-                <li>Bấm trực tiếp vào các cụm chữ gạch chân chấm (Click-to-Copy) trong đề bài để sao chép chính xác tên cột, công thức, nhãn chân trang hoặc URL.</li>
-                <li>Phím tắt điều hướng nhanh: <strong>Alt + ←/→</strong> chuyển câu, <strong>Alt + M</strong> đánh dấu hoàn thành, <strong>Alt + R</strong> cắm cờ xem lại.</li>
-                <li>{config.allowHints ? 'Chế độ này bật nút ? (Gợi ý Ribbon), ngăn Đáp án chi tiết từng bước và Kiểm tra câu ngay.' : 'Chế độ thi thử ẩn gợi ý khi làm bài; sau khi nộp bài sẽ mở khoá toàn bộ Đáp án chi tiết từng bước trên Phiếu điểm.'}</li>
-              </ul>
+            <div className="mos-briefing-cell">
+              <span>{t('Thời gian làm bài', 'Time limit')}</span>
+              <strong>{config.timeLimitSec ? `${Math.round(config.timeLimitSec / 60)} ${t('phút', 'minutes')}` : t('Không giới hạn', 'No limit')}</strong>
+            </div>
+            <div className="mos-briefing-cell">
+              <span>{t('Quy mô đề thi', 'Exam size')}</span>
+              <strong>{projects.length} {t('dự án', 'projects')} · {totalSessionTasks} {t('nhiệm vụ', 'tasks')}</strong>
+            </div>
+            <div className="mos-briefing-cell">
+              <span>{t('Điểm chuẩn đạt', 'Passing score')}</span>
+              <strong>{config.passingScore} / 1000</strong>
             </div>
           </div>
-          <footer className="mos-modal-foot">
-            <button type="button" className="mos-btn" onClick={onCancel}>Quay lại</button>
-            <button type="button" className="mos-btn mos-btn-primary" onClick={() => setStarted(true)}>
-              <Play size={15} /> Bắt đầu làm bài
-            </button>
-          </footer>
-        </section>
-      </div>
+
+          <div>
+            <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>{t('Giao diện đúng phiên bản', 'Layout of')} {versionInfo.label}</h3>
+            <ul className="mos-rules-list">
+              <li>{t('Khung soạn thảo và thanh câu hỏi phía dưới theo đúng giao diện', 'The editor and the question bar below follow the layout of')} <strong>{track.appName} · {t(versionInfo.uiSummary, versionInfo.uiSummaryEn)}</strong>.</li>
+              <li>{t('Bấm trực tiếp vào các cụm chữ gạch chân chấm (Click-to-Copy) trong đề bài để sao chép chính xác tên cột, nhãn chân trang hoặc URL.', 'Select a phrase with a dotted underline (Click-to-Copy) in the instructions to copy the exact column name, footer label, or URL.')}</li>
+              <li>{t('Phím tắt:', 'Shortcuts:')} <strong>Alt + ←/→</strong> {t('chuyển câu', 'change task')}, <strong>Alt + M</strong> {t('đánh dấu hoàn thành', 'mark as complete')}, <strong>Alt + R</strong> {t('cắm cờ xem lại', 'mark for review')}.</li>
+              <li>{config.allowHints
+                  ? t('Chế độ này bật nút ? (Gợi ý Ribbon), ngăn Đáp án chi tiết từng bước và Kiểm tra câu ngay.', 'This mode turns on the ? button (ribbon hints), the step-by-step Solution panel, and Check Task.')
+                  : t('Chế độ thi thử ẩn gợi ý khi làm bài; sau khi nộp bài sẽ mở khoá toàn bộ Đáp án chi tiết từng bước trên Phiếu điểm.', 'The mock exam hides hints while you work. After you submit, the score report shows every step-by-step answer.')}</li>
+            </ul>
+          </div>
+        </div>
+        <footer className="mos-modal-foot">
+          <button type="button" className="mos-btn" onClick={onCancel}>{t('Quay lại', 'Back')}</button>
+          <button type="button" className="mos-btn mos-btn-primary" onClick={() => setStarted(true)}>
+            <Play size={15} /> {t('Bắt đầu làm bài', 'Start the exam')}
+          </button>
+        </footer>
+      </MosDialog>
     );
   }
 
@@ -551,12 +665,14 @@ export function MosExamRunner({
   const activeDomain = currentTask ? domainMap.get(currentTask.domainId) : undefined;
   const activeDomainLabel = activeDomain ? (lang === 'en' ? activeDomain.nameEn : activeDomain.name) : '';
 
+  const copyTokens = (currentTask?.copyTokens ?? []).filter((token) => config.allowHints
+    || (!token.startsWith('=') && (currentTask?.instruction.includes(token) || currentTask?.instructionEn?.includes(token))));
   const renderedInstruction = currentTask
-    ? renderInstructionWithCopyTokens(activeTaskInstruction, currentTask.copyTokens, copiedToken, handleCopyToken)
+    ? renderInstructionWithCopyTokens(activeTaskInstruction, copyTokens, copiedToken, t('Bấm để sao chép nhanh (Click-to-Copy)', 'Click to copy'), handleCopyToken)
     : { nodes: '', matchedCount: 0 };
 
   const hasFeedbackOverlay = Boolean((config.allowHints && showHint) || (config.allowLiveCheck && currentCheck));
-  const hasCopyBar = Boolean(currentTask?.copyTokens && currentTask.copyTokens.length > 0);
+  const hasCopyBar = copyTokens.length > 0;
   const minConsoleHeight = hasFeedbackOverlay
     ? (config.version === '365' ? 328 : 294)
     : hasCopyBar
@@ -601,8 +717,7 @@ export function MosExamRunner({
       disabled={!currentTask}
       aria-pressed={isDone}
       onClick={() => {
-        if (!currentTask) return;
-        setCompletedTasks((prev) => ({ ...prev, [currentTask.id]: !prev[currentTask.id] }));
+        if (currentTask) toggleCompleted(currentTask.id);
       }}
     >
       {isDone && <Check size={14} />}
@@ -617,8 +732,7 @@ export function MosExamRunner({
       disabled={!currentTask}
       aria-pressed={isReview}
       onClick={() => {
-        if (!currentTask) return;
-        setReviewTasks((prev) => ({ ...prev, [currentTask.id]: !prev[currentTask.id] }));
+        if (currentTask) toggleReview(currentTask.id);
       }}
     >
       {isReview && <Flag size={13} />}
@@ -628,6 +742,7 @@ export function MosExamRunner({
 
   const solutionButton = config.allowHints && currentTask ? (
     <button
+      ref={solutionButtonRef}
       type="button"
       className={`mos-real-btn is-solution ${solutionDrawerOpen ? 'is-on' : ''}`}
       aria-pressed={solutionDrawerOpen}
@@ -649,17 +764,18 @@ export function MosExamRunner({
 
   return (
     <div
+      ref={runnerRef}
       className="mos-runner"
       data-mos-version={config.version}
       data-mos-app={config.track}
       role="application"
-      aria-label={`Phòng thi ${track.title} ${versionInfo.short}`}
+      aria-label={`${t('Phòng thi', 'Exam room')} ${track.title} ${versionInfo.short}`}
     >
       <div className="mos-runner-stage">
         {editorError ? (
-          <div className="mos-editor-loading">{editorError}</div>
+          <div className="mos-editor-loading">{t('Không tải được trình soạn thảo cho phòng thi.', 'The exam editor could not be loaded.')}</div>
         ) : !editorReady || !currentProject || !currentMeta || !currentInitialContent ? (
-          <div className="mos-editor-loading">Đang khởi tạo {track.appName} cho dự án “{currentProject?.title}”…</div>
+          <div className="mos-editor-loading">{t('Đang khởi tạo', 'Starting')} {track.appName} {t('cho dự án', 'for')} “{activeProjectTitle}”…</div>
         ) : currentProject.kind === 'doc' && DocEditor ? (
           <DocEditor
             key={`${currentProject.id}:${currentResetEpoch}`}
@@ -688,39 +804,42 @@ export function MosExamRunner({
             onBack={() => void handleExit()}
           />
         ) : (
-          <div className="mos-editor-loading">Đang tải trình soạn thảo…</div>
+          <div className="mos-editor-loading">{t('Đang tải trình soạn thảo…', 'Loading the editor…')}</div>
         )}
 
         {config.allowHints && currentSolution && currentTask && (
           <aside
             className={`mos-solution-drawer ${solutionDrawerOpen ? 'is-open' : ''}`}
-            aria-label="Đáp án chi tiết từng bước"
-            aria-hidden={!solutionDrawerOpen}
+            aria-label={t('Đáp án chi tiết từng bước', 'Step-by-step solution')}
+            inert={!solutionDrawerOpen}
           >
             <div className="mos-solution-drawer-head">
               <div>
-                <strong>Đáp án chi tiết · Task {(typeof activeTab === 'number' ? activeTab : 0) + 1}</strong>
+                <strong>{t('Đáp án chi tiết', 'Detailed solution')} · Task {(typeof activeTab === 'number' ? activeTab : 0) + 1}</strong>
                 <span>{activeTaskTitle}</span>
               </div>
               <button
                 type="button"
                 className="mos-modal-close"
-                aria-label="Đóng đáp án chi tiết"
-                onClick={() => setSolutionDrawerOpen(false)}
+                aria-label={t('Đóng đáp án chi tiết', 'Close solution')}
+                onClick={() => {
+                  setSolutionDrawerOpen(false);
+                  solutionButtonRef.current?.focus();
+                }}
               >
                 <X size={16} />
               </button>
             </div>
             <div className="mos-solution-drawer-body">
-              <MosSolutionCard solution={currentSolution} onCopy={handleCopyToken} />
+              <MosSolutionCard solution={currentSolution} lang={lang} onCopy={handleCopyToken} />
             </div>
           </aside>
         )}
       </div>
 
-      <div className="mos-splitter" onPointerDown={startResize} title="Kéo để chỉnh chiều cao khung đề thi" />
+      <div className="mos-splitter" onPointerDown={startResize} title={t('Kéo để chỉnh chiều cao khung đề thi', 'Drag to resize the question pane')} />
 
-      <section className="mos-console" style={{ height: effectiveConsoleHeight }} aria-label={`Khung câu hỏi ${versionInfo.short}`}>
+      <section className="mos-console" style={{ height: effectiveConsoleHeight }} aria-label={`${t('Khung câu hỏi', 'Question pane')} ${versionInfo.short}`}>
         <div className="mos-compass-bar">
           <div className="mos-compass-left">
             {config.version === '365' && <span className="mos-compass-ver">MOS 365</span>}
@@ -728,12 +847,12 @@ export function MosExamRunner({
             <button
               type="button"
               className="mos-compass-icon-btn"
-              aria-label={config.allowHints ? 'Gợi ý thao tác' : 'Hướng dẫn phòng thi'}
+              aria-label={config.allowHints ? t('Gợi ý thao tác', 'Task hint') : t('Hướng dẫn phòng thi', 'Exam room help')}
               aria-pressed={showHint}
-              title={config.allowHints ? 'Bật/tắt gợi ý đường dẫn Ribbon (Alt+H)' : 'Hướng dẫn phòng thi'}
+              title={config.allowHints ? t('Bật/tắt gợi ý đường dẫn Ribbon (Alt+H)', 'Show or hide the ribbon hint (Alt+H)') : t('Hướng dẫn phòng thi', 'Exam room help')}
               onClick={() => {
                 if (config.allowHints) setShowHint((v) => !v);
-                else ui.toast('Đang ở chế độ Thi thử: gợi ý được ẩn giống phòng thi Certiport.');
+                else ui.toast(t('Đang ở chế độ Thi thử: gợi ý được ẩn giống phòng thi Certiport.', 'Mock exam mode: hints are hidden, as in a Certiport exam.'));
               }}
             >
               <HelpCircle size={15} />
@@ -741,8 +860,8 @@ export function MosExamRunner({
             <button
               type="button"
               className="mos-compass-icon-btn"
-              aria-label="Đổi cỡ chữ câu hỏi"
-              title="Thay đổi cỡ chữ đề bài (AA)"
+              aria-label={t('Đổi cỡ chữ câu hỏi', 'Change question text size')}
+              title={t('Thay đổi cỡ chữ đề bài (AA)', 'Change question text size (AA)')}
               onClick={() => setFontIndex((i) => (i + 1) % FONT_STEPS.length)}
             >
               AA
@@ -750,8 +869,8 @@ export function MosExamRunner({
             <button
               type="button"
               className="mos-compass-icon-btn"
-              aria-label="Mở danh sách dự án"
-              title="Mở bảng Summary chuyển nhanh dự án"
+              aria-label={t('Mở danh sách dự án', 'Open project list')}
+              title={t('Mở bảng Summary chuyển nhanh dự án', 'Open Summary to switch projects')}
               onClick={() => setSummaryOpen(true)}
             >
               <PanelBottom size={15} />
@@ -761,7 +880,7 @@ export function MosExamRunner({
             <button
               type="button"
               className="mos-compass-lang"
-              title="Chuyển ngôn ngữ đề bài Tiếng Việt / English"
+              title={t('Chuyển ngôn ngữ đề bài Tiếng Việt / English', 'Switch exam language: Vietnamese / English')}
               onClick={() => setLang((prev) => (prev === 'vi' ? 'en' : 'vi'))}
             >
               {lang === 'vi' ? 'VI' : 'EN'}
@@ -786,23 +905,21 @@ export function MosExamRunner({
             <button type="button" className="mos-compass-link" onClick={() => void handleRestartProject()}>
               Restart Project
             </button>
-            {onSaveDraft && (
-              <button
-                type="button"
-                className="mos-compass-link"
-                title="Tạm dừng và lưu bản nháp để làm tiếp sau"
-                onClick={() => void handlePauseAndSaveDraft()}
-              >
-                <Pause size={13} /> {config.version === '365' ? 'Pause' : 'Tạm dừng'}
-              </button>
-            )}
+            <button
+              type="button"
+              className="mos-compass-link"
+              title={t('Tạm dừng và lưu bản nháp để làm tiếp sau', 'Pause and save to resume later')}
+              onClick={() => void handlePauseAndSaveDraft()}
+            >
+              <Pause size={13} /> {config.version === '365' ? 'Pause' : t('Tạm dừng', 'Pause')}
+            </button>
             <button type="button" className="mos-compass-link" onClick={() => void handleSaveProject()}>
               {config.version === '2019' ? 'Save Project' : 'Save'}
             </button>
             <button type="button" className="mos-compass-link is-grade" disabled={submitting} onClick={() => void handleGradeProject()}>
               {isLastProject ? 'Finish Exam' : versionInfo.submitLabel}
             </button>
-            <button type="button" className="mos-compass-icon-btn" aria-label="Thoát phòng thi" title="Thoát phòng thi" onClick={() => void handleExit()}>
+            <button type="button" className="mos-compass-icon-btn" aria-label={t('Thoát phòng thi', 'Leave exam')} title={t('Thoát phòng thi', 'Leave exam')} onClick={() => void handleExit()}>
               <X size={15} />
             </button>
           </div>
@@ -810,11 +927,12 @@ export function MosExamRunner({
 
         {currentProject && (
           <>
-            <div className="mos-task-tabs-bar" role="tablist" aria-label="Thẻ nhiệm vụ trong dự án">
+            <div className="mos-task-tabs-bar" role="tablist" onKeyDown={moveTabFocus} aria-label={t('Thẻ nhiệm vụ trong dự án', 'Project tasks')}>
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'overview'}
+                tabIndex={activeTab === 'overview' ? 0 : -1}
                 className={`mos-task-tab ${activeTab === 'overview' ? 'is-active' : ''}`}
                 onClick={() => selectTabWithDir('overview', true)}
               >
@@ -835,12 +953,13 @@ export function MosExamRunner({
                     type="button"
                     role="tab"
                     aria-selected={activeTab === idx}
+                    tabIndex={activeTab === idx ? 0 : -1}
                     className={tabCls}
                     onClick={() => selectTabWithDir(idx, true)}
                   >
                     {(check?.passed || done) && <Check size={13} className="mos-tab-status-done" />}
-                    {!done && check && !check.passed && <XCircle size={13} className="mos-tab-status-fail" />}
-                    {!done && !check && flagged && <Flag size={12} className="mos-tab-status-review" />}
+                    {!done && check && !check.passed && !check.manual && <XCircle size={13} className="mos-tab-status-fail" />}
+                    {!done && (!check || check.manual) && flagged && <Flag size={12} className="mos-tab-status-review" />}
                     <span>Task {idx + 1}</span>
                   </button>
                 );
@@ -870,10 +989,10 @@ export function MosExamRunner({
                     </div>
                     <p className="mos-task-instruction">{renderedInstruction.nodes}</p>
 
-                    {currentTask.copyTokens && currentTask.copyTokens.length > 0 && (
+                    {copyTokens.length > 0 && (
                       <div className="mos-copy-bar">
                         <span className="mos-copy-bar-label">{lang === 'en' ? 'Click to copy:' : 'Sao chép nhanh:'}</span>
-                        {currentTask.copyTokens.map((token) => (
+                        {copyTokens.map((token) => (
                           <button
                             key={token}
                             type="button"
@@ -888,15 +1007,15 @@ export function MosExamRunner({
 
                     {config.allowHints && showHint && (
                       <div className="mos-hint-box">
-                        <span className="mos-hint-path">{currentTask.ribbonPath}</span>
-                        <div>{currentTask.hint}</div>
+                        <span className="mos-hint-path">{lang === 'en' ? taskRibbonPathEn(currentTask, currentProject.track) : currentTask.ribbonPath}</span>
+                        <div>{lang === 'en' ? taskHintEn(currentTask, currentProject.track) : currentTask.hint}</div>
                       </div>
                     )}
 
                     {config.allowLiveCheck && currentCheck && (
-                      <div className={`mos-live-feedback ${currentCheck.passed ? 'is-pass' : 'is-fail'}`} role="status">
-                        {currentCheck.passed ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
-                        <span>{currentCheck.detail}</span>
+                      <div className={`mos-live-feedback ${currentCheck.manual ? 'is-manual' : currentCheck.passed ? 'is-pass' : 'is-fail'}`} role="status">
+                        {currentCheck.manual ? <HelpCircle size={16} /> : currentCheck.passed ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}
+                        <span>{lang === 'en' ? gradeDetailEn(currentCheck, currentTask) : currentCheck.detail}</span>
                       </div>
                     )}
                   </>
@@ -934,60 +1053,58 @@ export function MosExamRunner({
       </section>
 
       {summaryOpen && (
-        <div className="mos-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setSummaryOpen(false); }}>
-          <section className="mos-modal mos-modal-lg" role="dialog" aria-modal="true" aria-label="Summary — Tổng quan bài thi">
-            <header className="mos-modal-head">
-              <h2>Summary · {track.title} ({examCode} · {versionInfo.short})</h2>
-              <button type="button" className="mos-modal-close" aria-label="Đóng Summary" onClick={() => setSummaryOpen(false)}>
-                <X size={18} />
-              </button>
-            </header>
-            <div className="mos-modal-body">
-              {projects.map((proj, pIdx) => {
-                const tasks = tasksForProjectInSession(proj, config.focusTaskIds);
-                const doneCount = tasks.filter((t) => completedTasks[t.id] || liveChecks[t.id]?.passed).length;
-                return (
-                  <div key={proj.id} className="mos-summary-proj">
-                    <div className="mos-summary-proj-head">
-                      <span>Project {pIdx + 1}: {lang === 'en' ? (proj.titleEn ?? proj.title) : proj.title} ({proj.fileName})</span>
-                      <span>{doneCount}/{tasks.length} Completed</span>
-                    </div>
-                    <div className="mos-summary-tasks">
-                      {tasks.map((task, tIdx) => {
-                        const done = completedTasks[task.id] || liveChecks[task.id]?.passed;
-                        const flagged = reviewTasks[task.id];
-                        return (
-                          <button
-                            key={task.id}
-                            type="button"
-                            className="mos-summary-task"
-                            onClick={() => {
-                              setSummaryOpen(false);
-                              void switchProject(pIdx, tIdx);
-                            }}
-                          >
-                            {done
-                              ? <CheckCircle2 size={15} className="mos-tab-status-done" style={{ flex: 'none' }} />
-                              : flagged
-                                ? <Flag size={14} className="mos-tab-status-review" style={{ flex: 'none' }} />
-                                : <Circle size={14} color="#94a3b8" style={{ flex: 'none' }} />}
-                            <span>Task {tIdx + 1}: {lang === 'en' ? (task.titleEn ?? task.title) : task.title}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
+        <MosDialog
+          label={t('Summary — Tổng quan bài thi', 'Exam summary')}
+          title={`Summary · ${track.title} (${examCode} · ${versionInfo.short})`}
+          closeLabel={t('Đóng Summary', 'Close Summary')}
+          className="mos-modal-lg"
+          onClose={() => setSummaryOpen(false)}
+        >
+          <div className="mos-modal-body">
+            {projects.map((proj, pIdx) => {
+              const tasks = tasksForProjectInSession(proj, config.focusTaskIds);
+              const doneCount = tasks.filter((t) => completedTasks[t.id] || liveChecks[t.id]?.passed).length;
+              return (
+                <div key={proj.id} className="mos-summary-proj">
+                  <div className="mos-summary-proj-head">
+                    <span>Project {pIdx + 1}: {lang === 'en' ? (proj.titleEn ?? proj.title) : proj.title} ({proj.fileName})</span>
+                    <span>{doneCount}/{tasks.length} Completed</span>
                   </div>
-                );
-              })}
-            </div>
-            <footer className="mos-modal-foot">
-              <button type="button" className="mos-btn" onClick={() => setSummaryOpen(false)}>Quay lại bài thi</button>
-              <button type="button" className="mos-btn mos-btn-primary" disabled={submitting} onClick={() => { setSummaryOpen(false); void submitExam(false); }}>
-                <Send size={14} /> Finish Exam & Chấm điểm
-              </button>
-            </footer>
-          </section>
-        </div>
+                  <div className="mos-summary-tasks">
+                    {tasks.map((task, tIdx) => {
+                      const done = completedTasks[task.id] || liveChecks[task.id]?.passed;
+                      const flagged = reviewTasks[task.id];
+                      return (
+                        <button
+                          key={task.id}
+                          type="button"
+                          className="mos-summary-task"
+                          onClick={() => {
+                            setSummaryOpen(false);
+                            void switchProject(pIdx, tIdx);
+                          }}
+                        >
+                          {done
+                            ? <CheckCircle2 size={15} className="mos-tab-status-done" style={{ flex: 'none' }} />
+                            : flagged
+                              ? <Flag size={14} className="mos-tab-status-review" style={{ flex: 'none' }} />
+                              : <Circle size={14} color="#94a3b8" style={{ flex: 'none' }} />}
+                          <span>Task {tIdx + 1}: {lang === 'en' ? (task.titleEn ?? task.title) : task.title}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <footer className="mos-modal-foot">
+            <button type="button" className="mos-btn" onClick={() => setSummaryOpen(false)}>{t('Quay lại bài thi', 'Back to exam')}</button>
+            <button type="button" className="mos-btn mos-btn-primary" disabled={submitting} onClick={() => { setSummaryOpen(false); void submitExam(false); }}>
+              <Send size={14} /> {t('Finish Exam & Chấm điểm', 'Finish Exam & Grade')}
+            </button>
+          </footer>
+        </MosDialog>
       )}
     </div>
   );

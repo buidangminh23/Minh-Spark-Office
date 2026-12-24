@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { createTranslator, translateMultiline } from '../src/lib/i18n/uiTranslator';
 import dictionary from '../src/lib/i18n/en.json';
@@ -48,6 +49,23 @@ test('the shipped dictionary keeps every placeholder', () => {
     const found = [...english.matchAll(/\{(\d+)\}/g)].map((match) => match[1]).sort().join(',');
     assert.equal(found, wanted, `placeholders differ for "${vietnamese}"`);
   }
+});
+
+test('messages sent by the AI and invitation servers have English versions', () => {
+  const toEnglish = createTranslator(dictionary);
+  const isVietnamese = /[đĐ\u00c0-\u01b0\u1ea0-\u1ef9]/u;
+  const files = ['ai.ts', 'invite-mail.ts', '_shared/addin.ts', '_shared/aiQuota.ts', '_shared/run.ts', '_shared/providerStream.ts'];
+  let checked = 0;
+  for (const file of files) {
+    const source = readFileSync(`api/${file}`, 'utf8');
+    for (const [, plain, template] of source.matchAll(/'([^'\n]*)'|`([^`]*)`/g)) {
+      const message = (plain ?? template).replace(/\$\{[^}]*\}/g, '5').replace(/\\n|_/g, '').trim();
+      if (!isVietnamese.test(message) || message.includes('đã được lược bớt')) continue;
+      checked += 1;
+      assert.ok(toEnglish(message), `${file}: ${message}`);
+    }
+  }
+  assert.ok(checked > 40, `only ${checked} messages were found`);
 });
 
 test('conversion presets, format descriptions and source groups have English labels', () => {

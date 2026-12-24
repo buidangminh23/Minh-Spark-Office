@@ -5,6 +5,7 @@ import {
 import fontkit from '@pdf-lib/fontkit';
 import { loadEditablePdfFont, type PdfOcrFontLoader } from './pdfOcrDocument';
 import { cleanPdfText } from './conversionTypes';
+import { savedPdf } from './pdfLibPages';
 
 export type SearchableLine = { text: string; x: number; y: number; width: number; height: number };
 export type SearchablePage = { pageIndex: number; transform: number[]; lines: SearchableLine[] };
@@ -44,5 +45,5 @@ export async function addSearchableLayer(source: ArrayBuffer | Uint8Array, pages
       );
     }
   }
-  return doc.save();
+  return savedPdf(doc, false);
 }

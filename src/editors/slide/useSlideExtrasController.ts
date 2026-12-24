@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PresentationData, SlideAspect, SlideElement } from '../../lib/slideTypes';
 import { resolveTheme } from '../../lib/slideThemeOps';
 import { changeCase, extractFormat, formatPatchFor, type ElementFormat, type TextCase } from '../../lib/slideTextOps';
-import { applyPatch } from '../../lib/slideArrange';
+import { applyPatch, placeOnTop } from '../../lib/slideArrange';
 import { isEditableKeyTarget, isInsideDialog } from './slideKeyTarget';
 import { imageAspect } from '../../lib/slideImageOps';
 import { slideBaseWidth } from '../../lib/settings/slideOptions';
@@ -57,19 +57,20 @@ function textBox(text: string, presentation: PresentationData): SlideElement {
   return { id: newElementId('paste'), type: 'text', x: 15, y: 30, width: 70, height: 30, text, fontSize: 20, fontFamily: theme.bodyFont, color: theme.textColor, zIndex: 50 };
 }
 
+const imageDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(String(reader.result));
+  reader.onerror = () => reject(reader.error);
+  reader.readAsDataURL(blob);
+});
+
 async function readClipboardImage(): Promise<string | null> {
   if (!navigator.clipboard?.read) return null;
   const items = await navigator.clipboard.read();
   for (const item of items) {
     const type = item.types.find((t) => t.startsWith('image/'));
     if (!type) continue;
-    const blob = await item.getType(type);
-    return await new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result));
-      reader.onerror = () => reject(reader.error);
-      reader.readAsDataURL(blob);
-    });
+    return await imageDataUrl(await item.getType(type));
   }
   return null;
 }
@@ -141,11 +142,25 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
   const addElements = useCallback((els: SlideElement[]) => {
     if (els.length === 0) return;
     const index = depsRef.current.activeSlideIndex;
-    commit((p) => ({ ...p, slides: p.slides.map((s, i) => (i === index ? { ...s, elements: [...s.elements, ...els] } : s)) }));
+    commit((p) => ({ ...p, slides: p.slides.map((s, i) => (i === index ? { ...s, elements: placeOnTop(s.elements, els) } : s)) }));
     depsRef.current.selectElements(els.map((el) => el.id), els[els.length - 1].id);
   }, [commit]);
 
   const addElement = useCallback((el: SlideElement) => addElements([el]), [addElements]);
+
+  const addPastedImage = useCallback(async (image: string) => {
+    const ratio = await imageAspect(image);
+    addElement(imageEl(image, ratio, slideBaseWidth(depsRef.current.getPresentation().aspectRatio) / SLIDE_HEIGHT, 'Ảnh dán'));
+  }, [addElement]);
+
+  const pasteExternal = useCallback(async (image: Blob | null, text: string) => {
+    try {
+      if (image) await addPastedImage(await imageDataUrl(image));
+      else addElement(textBox(text, depsRef.current.getPresentation()));
+    } catch {
+      depsRef.current.toast('Không đọc được ảnh vừa dán. Hãy thử sao chép lại.', true);
+    }
+  }, [addElement, addPastedImage]);
 
   const paste = useCallback(async (mode: PasteMode) => {
     const d = depsRef.current;
@@ -164,9 +179,7 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
     try {
       const image = mode === 'text' ? null : await readClipboardImage();
       if (image) {
-        const ratio = await imageAspect(image);
-        const p = d.getPresentation();
-        addElement(imageEl(image, ratio, slideBaseWidth(p.aspectRatio) / SLIDE_HEIGHT, 'Ảnh dán'));
+        await addPastedImage(image);
         return;
       }
       const text = await navigator.clipboard.readText();
@@ -179,7 +192,7 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
     } catch {
       d.toast('Trình duyệt chưa cho đọc bộ nhớ tạm. Hãy dùng Ctrl+V.', true);
     }
-  }, [addElement, updateSelected]);
+  }, [addElement, addPastedImage, updateSelected]);
 
   const startFormatPainter = useCallback((sticky: boolean) => {
     const el = selectedElements[0];
@@ -391,5 +404,5 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
     focusSplit,
   };
 
-  return { api, dialog, closeDialog: () => setDialog(null), pane, closePane: () => setPane(null), interceptSelect, changeAspect };
+  return { api, dialog, closeDialog: () => setDialog(null), pane, closePane: () => setPane(null), interceptSelect, changeAspect, pasteExternal };
 }

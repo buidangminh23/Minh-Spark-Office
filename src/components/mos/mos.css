@@ -282,7 +282,7 @@
 
 .mos-exam-active-pill {
   background: color-mix(in srgb, var(--mos-accent, #2563eb) 12%, #ffffff);
-  color: var(--mos-accent, #1d4ed8);
+  color: color-mix(in srgb, var(--mos-accent, #2563eb) 80%, #000000);
   border: 1px solid color-mix(in srgb, var(--mos-accent, #2563eb) 28%, transparent);
 }
 
@@ -482,7 +482,7 @@
 .mos-mode-item.is-primary .mos-mode-tag {
   background: color-mix(in srgb, var(--mos-accent, #2563eb) 11%, #ffffff);
   border-color: color-mix(in srgb, var(--mos-accent, #2563eb) 26%, transparent);
-  color: var(--mos-accent, #1d4ed8);
+  color: color-mix(in srgb, var(--mos-accent, #2563eb) 80%, #000000);
 }
 
 .mos-mode-body strong {
@@ -548,6 +548,7 @@
   gap: 12px;
 }
 
+.mos-panel-head h2,
 .mos-panel-head h3 {
   margin: 0;
   font-size: 17px;
@@ -1028,13 +1029,15 @@ body:has(.mos-runner) .toasts { z-index: 400; }
   flex-direction: column;
   background: #f5f6f8;
   color: #1e293b;
+  color-scheme: light;
 }
 
 .mos-runner-stage {
   flex: 1 1 auto;
-  min-height: 240px;
+  min-height: min(240px, 30dvh);
   position: relative;
   overflow: hidden;
+  overflow: clip;
   background: #ffffff;
 }
 
@@ -1080,6 +1083,7 @@ body:has(.mos-runner) .toasts { z-index: 400; }
 
 .mos-console {
   flex: none;
+  max-height: calc(100dvh - min(240px, 30dvh) - 5px);
   display: flex;
   flex-direction: column;
   background: #f5f6f8;
@@ -1089,12 +1093,12 @@ body:has(.mos-runner) .toasts { z-index: 400; }
 
 .mos-compass-bar {
   flex: none;
-  height: 36px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  min-height: 36px;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: 4px 8px;
+  padding: 3px 12px;
   background: linear-gradient(180deg, #3567b0 0%, #275191 100%);
   color: #ffffff;
   font-size: 13px;
@@ -1102,13 +1106,15 @@ body:has(.mos-runner) .toasts { z-index: 400; }
 }
 
 .mos-compass-left {
+  flex: 1 1 0;
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 0;
+  min-width: max-content;
 }
 
 .mos-compass-center {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1116,11 +1122,12 @@ body:has(.mos-runner) .toasts { z-index: 400; }
 }
 
 .mos-compass-right {
+  flex: 1 1 0;
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 2px;
-  min-width: 0;
+  min-width: max-content;
 }
 
 .mos-compass-icon-btn {
@@ -1191,6 +1198,7 @@ body:has(.mos-runner) .toasts { z-index: 400; }
   letter-spacing: 0.04em;
   padding: 2px 8px;
   border-radius: 3px;
+  white-space: nowrap;
 }
 
 .mos-compass-timer.is-warn {
@@ -1207,7 +1215,7 @@ body:has(.mos-runner) .toasts { z-index: 400; }
   flex: none;
   display: flex;
   align-items: flex-start;
-  justify-content: center;
+  justify-content: safe center;
   gap: 3px;
   padding: 3px 16px 0;
   background: #f5f6f8;
@@ -1361,6 +1369,31 @@ body:has(.mos-runner) .toasts { z-index: 400; }
   color: #991b1b;
 }
 
+.mos-live-feedback.is-manual {
+  background: #eff6ff;
+  border: 1px solid #93c5fd;
+  color: #1e3a8a;
+}
+
+.mos-modal:focus {
+  outline: none;
+}
+
+.mos-imported-warnings {
+  font-size: 12.5px;
+  color: var(--ws-muted);
+  overflow-wrap: anywhere;
+}
+
+.mos-imported-warnings summary {
+  cursor: pointer;
+}
+
+.mos-imported-warnings ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
 .mos-console-foot {
   flex: none;
   display: flex;
@@ -1408,16 +1441,17 @@ body:has(.mos-runner) .toasts { z-index: 400; }
 }
 
 .mos-real-btn.is-complete {
-  background: #16a34a;
+  background: #15803d;
 }
 
 .mos-real-btn.is-complete.is-on {
-  background: #15803d;
+  background: #166534;
   box-shadow: inset 0 0 0 2px #bbf7d0;
 }
 
 .mos-real-btn.is-review {
   background: #f59e0b;
+  color: #231500;
 }
 
 .mos-real-btn.is-review.is-on {
@@ -2039,16 +2073,19 @@ body:has(.mos-runner) .toasts { z-index: 400; }
 
 .mos-copy-bar-label {
   font-size: 11.5px;
-  color: #64748b;
+  color: #5b6b82;
   font-weight: 600;
 }
 
 .mos-copy-chip {
-  height: 22px;
+  max-width: 100%;
+  min-height: 22px;
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 0 8px;
+  padding: 1px 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
   border: 1px dashed #94a3b8;
   border-radius: 4px;
   background: #ffffff;
@@ -2056,6 +2093,10 @@ body:has(.mos-runner) .toasts { z-index: 400; }
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
+}
+
+.mos-copy-chip svg {
+  flex: none;
 }
 
 .mos-copy-chip:hover {
@@ -2126,6 +2167,109 @@ body:has(.mos-runner) .toasts { z-index: 400; }
   --mos-office-dark: #8c331c;
 }
 
+:root .mos-runner[data-mos-version][data-mos-app] :is(.editor-shell, .ppt-editor) {
+  --oc-app: var(--mos-office-app);
+  --oc-title-bg: #f5f5f5;
+  --oc-title-fg: #242424;
+  --oc-title-border: transparent;
+  --oc-tabs-bg: #f5f5f5;
+  --oc-tabs-border: transparent;
+  --oc-tab-fg: #3b3a39;
+  --oc-tab-hover-bg: rgb(0 0 0 / 5%);
+  --oc-tab-hover-fg: #111827;
+  --oc-tab-active-bg: transparent;
+  --oc-tab-active-fg: var(--mos-office-app);
+  --oc-tab-active-border: transparent;
+  --oc-tab-radius: 6px;
+  --oc-file-bg: var(--mos-office-app);
+  --oc-file-fg: #ffffff;
+  --oc-file-radius: 6px;
+  --oc-ribbon-bg: #ffffff;
+  --oc-ribbon-fg: #242424;
+  --oc-ribbon-border: #e2e5ea;
+  --oc-group-sep: #e1e4e8;
+  --oc-group-bg: transparent;
+  --oc-group-label: #5f6670;
+  --oc-group-label-bg: transparent;
+  --oc-hover-bg: #ebedf0;
+  --oc-hover-border: transparent;
+  --oc-hover-fg: #1a1a1a;
+  --oc-pressed-bg: #d9dde3;
+  --oc-pressed-border: transparent;
+  --oc-pressed-fg: #1a1a1a;
+  --oc-button-radius: 6px;
+  --oc-icon-filter: none;
+  --oc-icon-filter-on: brightness(0.72);
+  --oc-input-bg: #ffffff;
+  --oc-input-fg: #242424;
+  --oc-input-border: #c6c6c6;
+  --oc-ctl-bg: #ffffff;
+  --oc-ctl-fg: #242424;
+  --oc-ctl-border: #e0e0e0;
+  --oc-ctl-hover: #f0f0f0;
+  --oc-primary-bg: var(--mos-office-app);
+  --oc-primary-fg: #ffffff;
+  --oc-canvas-bg: #f0f2f5;
+  --oc-status-bg: #f5f5f5;
+  --oc-status-fg: #424a53;
+  --oc-status-border: #e5e7eb;
+}
+
+:root .mos-runner:is([data-mos-version='2016'], [data-mos-version='2019'])[data-mos-app] :is(.editor-shell, .ppt-editor) {
+  --oc-title-bg: var(--mos-office-app);
+  --oc-title-fg: #ffffff;
+  --oc-tabs-bg: var(--mos-office-app);
+  --oc-tab-fg: #ffffff;
+  --oc-tab-hover-bg: rgb(255 255 255 / 15%);
+  --oc-tab-hover-fg: #ffffff;
+  --oc-tab-active-bg: #f1f1f1;
+  --oc-tab-radius: 0;
+  --oc-file-bg: var(--mos-office-dark);
+  --oc-file-radius: 0;
+  --oc-ribbon-bg: #f1f1f1;
+  --oc-ribbon-border: #c8c8c8;
+  --oc-group-sep: #d2d0ce;
+  --oc-group-label: #595959;
+  --oc-hover-bg: #dedede;
+  --oc-pressed-bg: #c8c8c8;
+  --oc-button-radius: 0;
+  --oc-ctl-bg: rgb(255 255 255 / 10%);
+  --oc-ctl-fg: #ffffff;
+  --oc-ctl-border: rgb(255 255 255 / 24%);
+  --oc-ctl-hover: rgb(255 255 255 / 18%);
+  --oc-primary-bg: #ffffff;
+  --oc-primary-fg: var(--mos-office-app);
+  --oc-canvas-bg: #e6e6e6;
+}
+
+:root .mos-runner[data-mos-version='2016'][data-mos-app] :is(.editor-shell, .ppt-editor) {
+  --oc-status-bg: var(--mos-office-app);
+  --oc-status-fg: #ffffff;
+  --oc-status-border: var(--mos-office-dark);
+}
+
+:root .mos-runner[data-mos-version][data-mos-app] :is(.ribbon-group-label, .ppt-group-footer) {
+  color: var(--oc-group-label);
+}
+
+:root .mos-runner[data-mos-version='2016'][data-mos-app] :is(.editor-status, .sheet-status-bar, .ppt-statusbar) .sheet-stat-pill {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  border-color: color-mix(in srgb, currentColor 28%, transparent);
+}
+
+:root .mos-runner[data-mos-version='2016'][data-mos-app] :is(.editor-status, .sheet-status-bar, .ppt-statusbar) button:is(:hover:not(:disabled), .on, .active, .is-active) {
+  background: rgb(0 0 0 / 16%);
+  color: inherit;
+}
+
+:root .mos-runner:is([data-mos-version='2016'], [data-mos-version='2019'])[data-mos-app] .ppt-titlebar :is(.ppt-quick-btn, .ppt-save-badge) {
+  color: inherit;
+}
+
+:root .mos-runner:is([data-mos-version='2016'], [data-mos-version='2019'])[data-mos-app] .ppt-titlebar :is(.ppt-quick-btn, .ppt-save-badge) svg {
+  stroke: currentColor;
+}
+
 :root .mos-runner[data-mos-version='2016'][data-mos-app] :is(.editor-top, .ppt-titlebar) {
   background: var(--mos-office-app);
   color: #ffffff;
@@ -2138,7 +2282,7 @@ body:has(.mos-runner) .toasts { z-index: 400; }
 }
 
 :root .mos-runner[data-mos-version='2016'][data-mos-app] .editor-top :is(.btn, .command-search, .save-pill) {
-  background: rgb(255 255 255 / 13%);
+  background: rgb(255 255 255 / 10%);
   color: #ffffff;
   border-color: rgb(255 255 255 / 24%);
   border-radius: 0;
@@ -2217,7 +2361,7 @@ body:has(.mos-runner) .toasts { z-index: 400; }
 }
 
 .mos-runner[data-mos-version='2016'] .mos-compass-bar {
-  height: 38px;
+  min-height: 38px;
   background: linear-gradient(180deg, #f5f7fa 0%, #e4eaf2 100%);
   color: #1e293b;
   border-bottom: 2px solid var(--mos-office-app);
@@ -2379,7 +2523,7 @@ body:has(.mos-runner) .toasts { z-index: 400; }
 }
 
 :root .mos-runner[data-mos-version='2019'][data-mos-app] .editor-top :is(.btn, .command-search, .save-pill) {
-  background: rgb(255 255 255 / 14%);
+  background: rgb(255 255 255 / 10%);
   color: #ffffff;
   border-color: rgb(255 255 255 / 22%);
 }
@@ -2542,11 +2686,11 @@ body:has(.mos-runner) .toasts { z-index: 400; }
 }
 
 .mos-runner[data-mos-version='365'] .mos-compass-bar {
-  height: 40px;
+  min-height: 40px;
   background: linear-gradient(180deg, #ffffff 0%, #f1f5fb 100%);
   color: #0f172a;
   border-bottom: 1px solid #dce4f0;
-  padding: 0 14px;
+  padding: 4px 14px;
 }
 
 .mos-runner[data-mos-version='365'] .mos-compass-ver {
@@ -2871,7 +3015,7 @@ body:has(.mos-runner) .toasts { z-index: 400; }
   border-radius: 999px;
   background: color-mix(in srgb, var(--mos-accent, #2563eb) 12%, #ffffff);
   border: 1px solid color-mix(in srgb, var(--mos-accent, #2563eb) 28%, transparent);
-  color: var(--mos-accent, #1d4ed8);
+  color: color-mix(in srgb, var(--mos-accent, #2563eb) 80%, #000000);
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.03em;
@@ -2939,7 +3083,7 @@ body:has(.mos-runner) .toasts { z-index: 400; }
 .mos-hero-ghost-btn:hover {
   background: #f8fafc;
   border-color: var(--mos-accent, #2563eb);
-  color: var(--mos-accent, #1d4ed8);
+  color: color-mix(in srgb, var(--mos-accent, #2563eb) 80%, #000000);
 }
 
 .mos-hero-ctas {
@@ -2978,7 +3122,7 @@ body:has(.mos-runner) .toasts { z-index: 400; }
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--mos-accent, #2563eb) 30%, #cbd5e1);
   background: #ffffff;
-  color: var(--mos-accent, #1d4ed8);
+  color: color-mix(in srgb, var(--mos-accent, #2563eb) 80%, #000000);
   font-size: 13.5px;
   font-weight: 600;
   transition: background-color 150ms var(--mos-ease-out), border-color 150ms var(--mos-ease-out), transform 130ms var(--mos-ease-out);
@@ -3064,6 +3208,20 @@ body:has(.mos-runner) .toasts { z-index: 400; }
   font-weight: 700;
   color: #0f172a;
   white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .mos-hero-metrics {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .mos-hero-metrics > div {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
 }
 
 .mos-mini-preview {
@@ -4097,5 +4255,92 @@ body:has(.mos-runner) .toasts { z-index: 400; }
   .mos-report-modal .mos-audit-proj-head button,
   .mos-report-modal .mos-audit-sol-btn {
     display: none !important;
+  }
+}
+
+:root[data-theme='dark'] .mos-seg.is-glass button:not(.is-active) {
+  color: #cbd5e1;
+}
+
+:root[data-theme='dark'] .mos-seg.is-glass button:not(.is-active):hover {
+  background: #26334d;
+  color: #f1f5f9;
+}
+
+@media (max-width: 1280px) {
+  .mos-console {
+    min-height: min(280px, 100dvh - 30dvh - 5px);
+  }
+}
+
+@media (max-width: 720px) {
+  .mos-console {
+    min-height: min(440px, 100dvh - 30dvh - 5px);
+  }
+
+  .mos-runner[data-mos-version] .mos-compass-bar {
+    padding: 6px 10px;
+  }
+
+  .mos-compass-left {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .mos-compass-center {
+    flex: 1 0 auto;
+    justify-content: flex-start;
+  }
+
+  .mos-compass-right {
+    display: contents;
+  }
+
+  .mos-compass-right > .mos-compass-icon-btn {
+    order: 1;
+  }
+
+  .mos-runner[data-mos-version] .mos-compass-right > .mos-compass-link {
+    order: 2;
+    flex: 1 1 auto;
+    justify-content: center;
+    margin-left: 0;
+    padding: 0 7px;
+  }
+
+  .mos-runner[data-mos-version] .mos-task-tabs-bar {
+    padding-inline: 8px;
+  }
+
+  .mos-runner[data-mos-version] .mos-task-tab {
+    flex: 1 0 auto;
+    min-width: 0;
+    padding: 0 7px;
+  }
+
+  .mos-runner[data-mos-version] .mos-task-body {
+    padding: 10px 10px 8px;
+  }
+
+  .mos-runner[data-mos-version] .mos-console-foot {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .mos-runner[data-mos-version] .mos-console-foot:not(:has(.is-solution, .is-check)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mos-foot-group {
+    display: contents;
+  }
+
+  .mos-runner[data-mos-version] .mos-real-btn {
+    min-width: 0;
+    padding: 0 4px;
+    font-size: 12px;
   }
 }

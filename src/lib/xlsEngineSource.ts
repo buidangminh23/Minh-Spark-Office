@@ -1,3 +1,4 @@
+import type { CellObject } from 'xlsx';
 import type { RuleLosses } from './ruleLosses';
 import { joinBiffRecords, readBiffRecords, viewOf, type BiffRecord as Entry } from './xlsBiff';
 import { BUILT_IN } from './xlsxSystemFormats';
@@ -14,11 +15,24 @@ const LABEL = 0x204;
 const NUMBER = 0x203;
 const BOOL_ERROR = 0x205;
 const CONTINUE = 0x3c;
+const SHARED = 0x4bc;
+const TABLE = 0x236;
+const BOUND_SHEET = 0x85;
+const RECORD_CHARS = 4110;
+const SHOWN_BOOLEAN = '"TRUE";"TRUE";"FALSE"';
+const MAX_STYLES = 4000;
+const FIRST_CUSTOM_FORMAT = 163;
+const CENTERED = 0x22;
+const NUMBER_FORMAT_USED = 0x04;
+const ALIGNMENT_USED = 0x10;
 const RULE_GROUP = 0x1b0;
 const RULE = 0x1b1;
 const UNWRITTEN_RULE = 0xffff;
 const BIFF8 = 0x600;
 const ARRAY_MEMBER = 0x01;
+const SAVED_RESULTS = /^(?:xl(?:sx|sm|tx|tm|sb|s|t)|f?ods|ots)$/;
+
+export type WorkbookSource = { bytes: Uint8Array; extension: string };
 
 function formatRecord(id: number, pattern: string): Entry {
   const data = new Uint8Array(5 + pattern.length * 2);
@@ -55,6 +69,59 @@ function keepArrayResults(records: Entry[]): Entry[] {
   return kept;
 }
 
+const sheetName = ({ data }: Entry) => new TextDecoder(data[7] & 1 ? 'utf-16le' : 'latin1').decode(data.subarray(8, 8 + data[6] * (data[7] & 1 ? 2 : 1)));
+
+function stringRecords(text: string): Entry[] {
+  return Array.from({ length: Math.ceil(text.length / RECORD_CHARS) }, (_, index) => {
+    const part = text.slice(index * RECORD_CHARS, (index + 1) * RECORD_CHARS);
+    const head = index ? 1 : 3;
+    const data = new Uint8Array(head + part.length * 2);
+    const view = viewOf(data);
+    if (!index) view.setUint16(0, text.length, true);
+    data[head - 1] = 1;
+    for (let at = 0; at < part.length; at++) view.setUint16(head + at * 2, part.charCodeAt(at), true);
+    return { type: index ? CONTINUE : STRING, data, at: -1 };
+  });
+}
+
+function writtenResult(cell: CellObject | undefined): { head: number[]; text?: string } | null {
+  if (cell?.t === 's' && typeof cell.v === 'string') return cell.v ? { head: [0, 0, 0], text: cell.v } : { head: [3, 0, 0] };
+  if (cell?.t === 'b') return { head: [1, 0, Number(cell.v)] };
+  return cell?.t === 'e' && typeof cell.v === 'number' ? { head: [2, 0, cell.v] } : null;
+}
+
+export function keepSavedResults(stream: Uint8Array, saved: (sheet: string, row: number, column: number) => CellObject | undefined): Uint8Array {
+  const records = readBiffRecords(stream);
+  const names = new Map(records.filter(({ type }) => type === BOUND_SHEET).map((record) => [viewOf(record.data).getUint32(0, true), sheetName(record)]));
+  const result: Entry[] = [];
+  let sheet = '';
+  let changed = false;
+  for (let index = 0; index < records.length; index++) {
+    const record = records[index];
+    if (record.type === BOF) sheet = names.get(record.at) ?? sheet;
+    const view = viewOf(record.data);
+    const own = record.type === FORMULA ? saved(sheet, view.getUint16(0, true), view.getUint16(2, true)) : undefined;
+    if (own?.t === 'b' && !own.f && !own.F) {
+      result.push({ type: BOOL_ERROR, data: Uint8Array.from([...record.data.subarray(0, 6), Number(own.v), 0]), at: record.at });
+      changed = true;
+      continue;
+    }
+    const unsaved = record.type === FORMULA && (view.getUint16(12, true) !== 0xffff || record.data[6] === 3);
+    const wanted = unsaved ? writtenResult(own) : null;
+    if (!wanted) {
+      result.push(record);
+      continue;
+    }
+    const data = Uint8Array.from(record.data);
+    data.set([...wanted.head, 0, 0, 0, 0xff, 0xff], 6);
+    result.push({ ...record, data });
+    while ([ARRAY, SHARED, TABLE].includes(records[index + 1]?.type)) result.push(records[++index]);
+    if (wanted.text) result.push(...stringRecords(wanted.text));
+    changed = true;
+  }
+  return changed ? joinBiffRecords(result) : stream;
+}
+
 export function dropUnwrittenRules(stream: Uint8Array): Uint8Array {
   const records = readBiffRecords(stream);
   if (!records.some(({ type }) => type === UNWRITTEN_RULE)) return stream;
@@ -79,6 +146,46 @@ export function dropUnwrittenRules(stream: Uint8Array): Uint8Array {
   return joinBiffRecords(kept);
 }
 
+const isBoolean = ({ type, data }: Entry) => type === BOOL_ERROR ? data[7] === 0 : type === FORMULA && data[12] === 0xff && data[13] === 0xff && data[6] === 1;
+
+function withBooleanFormat(records: Entry[]): Entry[] {
+  const used = new Set(records.filter(isBoolean).map(({ data }) => viewOf(data).getUint16(4, true)));
+  const styles = records.filter(({ type }) => type === EXTENDED_FORMAT);
+  const formats = new Map(records.filter(({ type }) => type === FORMAT).map(({ data }) => [viewOf(data).getUint16(0, true), new TextDecoder(data[4] & 1 ? 'utf-16le' : 'latin1').decode(data.subarray(5))]));
+  if (!used.size || !styles.length || styles.length + used.size > MAX_STYLES) return records;
+  const format = Math.max(FIRST_CUSTOM_FORMAT, ...formats.keys()) + 1;
+  const replaced = new Map<number, number>();
+  const added: Entry[] = [];
+  for (const index of used) {
+    const style = styles[index];
+    const shown = style && viewOf(style.data).getUint16(2, true);
+    if (shown === undefined || !/^general$/i.test(formats.get(shown) ?? (shown ? '' : 'General'))) continue;
+    const data = Uint8Array.from(style.data);
+    viewOf(data).setUint16(2, format, true);
+    data[9] |= NUMBER_FORMAT_USED;
+    if (!(data[9] & ALIGNMENT_USED)) data[6] = CENTERED;
+    else if (!(data[6] & 7)) data[6] |= 2;
+    data[9] |= ALIGNMENT_USED;
+    replaced.set(index, styles.length + added.length);
+    added.push({ type: EXTENDED_FORMAT, data, at: -1 });
+  }
+  if (!added.length) return records;
+  const first = records.indexOf(styles[0]);
+  const last = records.indexOf(styles[styles.length - 1]);
+  const cells = records.slice(last + 1).map((record) => {
+    const style = isBoolean(record) ? replaced.get(viewOf(record.data).getUint16(4, true)) : undefined;
+    if (style === undefined) return record;
+    const data = Uint8Array.from(record.data);
+    viewOf(data).setUint16(4, style, true);
+    if (record.type === FORMULA) return { ...record, data };
+    const number = new Uint8Array(14);
+    number.set(data.subarray(0, 6));
+    viewOf(number).setFloat64(6, data[6], true);
+    return { type: NUMBER, data: number, at: record.at };
+  });
+  return [...records.slice(0, first), formatRecord(format, SHOWN_BOOLEAN), ...records.slice(first, last + 1), ...added, ...cells];
+}
+
 export function localizeWorkbookStream(stream: Uint8Array, display: boolean): Uint8Array {
   const source = readBiffRecords(stream);
   if (source[0]?.type !== BOF || viewOf(source[0].data).getUint16(0, true) !== BIFF8 || source.some(({ type }) => type === FILE_PASS)) return stream;
@@ -88,7 +195,7 @@ export function localizeWorkbookStream(stream: Uint8Array, display: boolean): Ui
   const styles = records.findIndex(({ type }) => type === EXTENDED_FORMAT);
   if (styles < 0) return stream;
   const result = [...records.slice(0, styles), ...added, ...records.slice(styles)];
-  return joinBiffRecords(result);
+  return joinBiffRecords(display ? withBooleanFormat(result) : result);
 }
 
 async function workbookStream(bytes: Uint8Array) {
@@ -98,10 +205,10 @@ async function workbookStream(bytes: Uint8Array) {
   return { file, workbook, source: workbook ? Uint8Array.from(workbook.content as ArrayLike<number>) : null };
 }
 
-async function rewriteWorkbook(bytes: Uint8Array, change: (stream: Uint8Array) => Uint8Array): Promise<Uint8Array> {
+async function rewriteWorkbook(bytes: Uint8Array, change: (stream: Uint8Array) => Uint8Array | Promise<Uint8Array>): Promise<Uint8Array> {
   const { file, workbook, source } = await workbookStream(bytes);
   if (!workbook || !source) return bytes;
-  const stream = change(source);
+  const stream = await change(source);
   if (stream === source) return bytes;
   workbook.content = stream as never;
   workbook.size = stream.length;
@@ -111,7 +218,19 @@ async function rewriteWorkbook(bytes: Uint8Array, change: (stream: Uint8Array) =
 
 export const localizeXls = (bytes: Uint8Array, display: boolean) => rewriteWorkbook(bytes, (stream) => localizeWorkbookStream(stream, display));
 
-export async function repairEngineXls(bytes: Uint8Array, rules?: BookRules, losses?: RuleLosses) {
+async function withSavedResults(stream: Uint8Array, { bytes, extension }: WorkbookSource) {
+  if (!SAVED_RESULTS.test(extension) || !readBiffRecords(stream).some(({ type }) => type === FORMULA)) return stream;
+  try {
+    const [xlsx, { readWithSheetJs }] = await Promise.all([import('xlsx'), import('./sheetJsReader')]);
+    const book = await readWithSheetJs(xlsx, Uint8Array.from(bytes).buffer, extension === 'xlt' ? 'xls' : extension, { cellText: false });
+    return keepSavedResults(stream, (sheet, row, column) => book.Sheets[sheet]?.[xlsx.utils.encode_cell({ r: row, c: column })]);
+  } catch (error) {
+    console.warn('Saved formula results could not be written to the XLS file:', error);
+    return stream;
+  }
+}
+
+export async function repairEngineXls(bytes: Uint8Array, rules?: BookRules, losses?: RuleLosses, original?: WorkbookSource) {
   const { writeXlsRules } = await import('./xlsRules');
   const { ruleLosses } = await import('./ruleLosses');
   const ruled = (stream: Uint8Array, wanted: BookRules) => {
@@ -123,7 +242,10 @@ export async function repairEngineXls(bytes: Uint8Array, rules?: BookRules, loss
       return stream;
     }
   };
-  return Uint8Array.from(await rewriteWorkbook(bytes, (stream) => dropUnwrittenRules(rules ? ruled(stream, rules) : stream)));
+  return Uint8Array.from(await rewriteWorkbook(bytes, async (stream) => {
+    const calculated = original ? await withSavedResults(stream, original) : stream;
+    return dropUnwrittenRules(rules ? ruled(calculated, rules) : calculated);
+  }));
 }
 
 export async function readXlsBookRules(bytes: Uint8Array, losses?: RuleLosses): Promise<BookRules> {

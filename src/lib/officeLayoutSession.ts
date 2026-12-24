@@ -1,19 +1,20 @@
 import { checkConversionAbort, type ConversionOptions } from './conversionTypes';
 
+const RENDER_LIMIT = 240_000;
+const SILENCE_LIMIT = 45_000;
+
 export type OfficeLayoutSession = ReturnType<typeof openOfficeLayoutSession>;
 
-export function openOfficeLayoutSession() {
+function openLayoutWindow() {
   const token = crypto.randomUUID();
   const channel = new BroadcastChannel(`office-layout-${token}`);
   const lifecycle = new AbortController();
-  let acknowledgeReady: (() => void) | undefined;
-  const ready = new Promise<void>((resolve) => { acknowledgeReady = resolve; });
+  const readyWaiters = new Set<() => void>();
+  let page: string | undefined;
+  let retiredPage: string | undefined;
   let lastSeen = Date.now();
-  channel.onmessage = ({ data }) => {
-    lastSeen = Date.now();
-    if (data?.type === 'ready') acknowledgeReady?.();
-    if (data?.type === 'closed') lifecycle.abort(new Error('Cửa sổ giữ bố cục đã đóng.'));
-  };
+  let closed = false;
+  const isReady = () => page !== undefined && page !== retiredPage;
   const popup = window.open(`/office-layout.html#${token}`, '_blank', 'popup,width=540,height=390');
   if (!popup) {
     channel.close();
@@ -21,39 +22,71 @@ export function openOfficeLayoutSession() {
   }
   const heartbeat = window.setInterval(() => {
     channel.postMessage({ type: 'ping' });
-    if (Date.now() - lastSeen > 45_000) lifecycle.abort(new Error('Mất kết nối với cửa sổ giữ bố cục. Hãy chạy lại chuyển đổi.'));
+    if (Date.now() - lastSeen > SILENCE_LIMIT) close(new Error('Mất kết nối với cửa sổ giữ bố cục. Hãy chạy lại chuyển đổi.'));
   }, 5000);
-  let closed = false;
-  function close() {
+  const leave = () => close();
+  function close(reason?: Error) {
     if (closed) return;
     closed = true;
     clearInterval(heartbeat);
-    lifecycle.abort();
+    window.removeEventListener('pagehide', leave);
     channel.postMessage({ type: 'close' });
     channel.close();
-    window.removeEventListener('pagehide', close);
+    lifecycle.abort(reason);
   }
-  window.addEventListener('pagehide', close, { once: true });
+  channel.onmessage = ({ data }) => {
+    lastSeen = Date.now();
+    if (data?.type === 'ready') {
+      page = String(data.page ?? '');
+      if (!isReady()) return;
+      for (const resume of readyWaiters) resume();
+      readyWaiters.clear();
+    }
+    if (data?.type === 'closed') close(new Error('Cửa sổ giữ bố cục đã đóng.'));
+  };
+  window.addEventListener('pagehide', leave, { once: true });
+  return {
+    channel,
+    signal: lifecycle.signal,
+    close,
+    whenReady(resume: () => void) {
+      if (isReady()) { resume(); return () => {}; }
+      readyWaiters.add(resume);
+      return () => { readyWaiters.delete(resume); };
+    },
+    restart() {
+      if (closed) return;
+      retiredPage = page;
+      lastSeen = Date.now();
+      channel.postMessage({ type: 'restart' });
+    },
+  };
+}
+
+export function openOfficeLayoutSession() {
+  let connection = openLayoutWindow();
+  let closed = false;
+  const close = () => { closed = true; connection.close(); };
   return {
     close,
     async render(file: File, options: ConversionOptions, outputFormat = 'pdf'): Promise<Blob> {
       checkConversionAbort(options);
-      const id = crypto.randomUUID();
-      const signal = lifecycle.signal;
+      if (!closed && connection.signal.aborted) connection = openLayoutWindow();
+      const { channel, signal, whenReady, restart } = connection;
       signal.throwIfAborted();
+      const id = crypto.randomUUID();
       options.onProgress?.('Đang mở bộ giữ bố cục…');
       return new Promise((resolve, reject) => {
+        let cancelReady = () => {};
         const finish = () => {
           clearTimeout(timeout);
+          cancelReady();
           channel.removeEventListener('message', message);
-          signal.removeEventListener('abort', abort);
-          options.signal?.removeEventListener('abort', abort);
+          signal.removeEventListener('abort', disconnected);
+          options.signal?.removeEventListener('abort', cancelled);
         };
-        const abort = () => {
-          finish();
-          reject(options.signal?.reason ?? signal.reason ?? new DOMException('Đã dừng chuyển đổi.', 'AbortError'));
-          close();
-        };
+        const disconnected = () => { finish(); reject(signal.reason); };
+        const cancelled = () => { finish(); reject(options.signal!.reason); close(); };
         const message = ({ data }: MessageEvent) => {
           if (data?.id !== id) return;
           if (data.type === 'progress') options.onProgress?.(data.message);
@@ -67,14 +100,14 @@ export function openOfficeLayoutSession() {
           }
         };
         const timeout = window.setTimeout(() => {
-          lifecycle.abort(new Error('Bộ giữ bố cục mất quá nhiều thời gian. Hãy thử với tệp nhỏ hơn.'));
-        }, 240_000);
+          finish();
+          restart();
+          reject(new Error('Bộ giữ bố cục mất quá nhiều thời gian. Hãy thử với tệp nhỏ hơn.'));
+        }, RENDER_LIMIT);
         channel.addEventListener('message', message);
-        signal.addEventListener('abort', abort, { once: true });
-        options.signal?.addEventListener('abort', abort, { once: true });
-        void ready.then(() => {
-          if (!closed) channel.postMessage({ type: 'render', id, file, outputFormat });
-        });
+        signal.addEventListener('abort', disconnected, { once: true });
+        options.signal?.addEventListener('abort', cancelled, { once: true });
+        cancelReady = whenReady(() => channel.postMessage({ type: 'render', id, file, outputFormat }));
       });
     },
   };

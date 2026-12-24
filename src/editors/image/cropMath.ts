@@ -1,6 +1,24 @@
 export type CropPercents = { top: number; right: number; bottom: number; left: number };
 
+export type CropSide = keyof CropPercents;
+export type ViewTransform = { rotation: number; flipX: boolean; flipY: boolean };
+
 const MAX_SIDE_PERCENT = 45;
+const SIDES: CropSide[] = ['top', 'right', 'bottom', 'left'];
+
+export function imageSideForView(side: CropSide, { rotation, flipX, flipY }: ViewTransform): CropSide {
+  const index = (((SIDES.indexOf(side) - Math.round(rotation / 90)) % 4) + 4) % 4;
+  const flipped = index % 2 === 0 ? flipY : flipX;
+  return SIDES[flipped ? (index + 2) % 4 : index];
+}
+
+export function cropPercentsForView(width: number, height: number, ratio: string, view: ViewTransform): CropPercents {
+  const quarter = Math.round(view.rotation / 90) % 2 !== 0;
+  const visible = quarter ? cropPercentsForAspect(height, width, ratio) : cropPercentsForAspect(width, height, ratio);
+  const result = { ...visible };
+  for (const side of SIDES) result[imageSideForView(side, view)] = visible[side];
+  return result;
+}
 
 export function cropPercentsForAspect(width: number, height: number, ratio: string): CropPercents {
   const none = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -15,4 +33,15 @@ export function cropPercentsForAspect(width: number, height: number, ratio: stri
   const horizontal = side(keepWidth);
   const vertical = side(keepHeight);
   return { top: vertical, bottom: vertical, left: horizontal, right: horizontal };
+}
+
+export function cropRect(width: number, height: number, { top, right, bottom, left }: CropPercents) {
+  const x = Math.min(width - 1, Math.round((width * left) / 100));
+  const y = Math.min(height - 1, Math.round((height * top) / 100));
+  return {
+    x,
+    y,
+    width: Math.max(1, Math.round(width * (1 - right / 100)) - x),
+    height: Math.max(1, Math.round(height * (1 - bottom / 100)) - y),
+  };
 }

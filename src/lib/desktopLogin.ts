@@ -12,7 +12,6 @@ import {
 import { focusDesktopWindow, openDesktopSignIn } from './desktop';
 
 const POLL_MS = 2000;
-const CLOCK_SKEW_MS = 60_000;
 
 export type DesktopLoginResult = { idToken: string; email: string };
 
@@ -48,8 +47,6 @@ export async function beginDesktopLogin(auth: Auth, signal: AbortSignal): Promis
       cleanup();
       try {
         await firestore.deleteDoc(reference).catch(() => undefined);
-        const createdAt = (data.createdAt as { toMillis?: () => number } | undefined)?.toMillis?.() ?? 0;
-        if (createdAt < started - CLOCK_SKEW_MS || createdAt > started + DESKTOP_LOGIN_TTL_MS + CLOCK_SKEW_MS) throw new Error('auth/desktop-invalid-payload');
         const idToken = await openFromBrowser(keys, { ephemeralKey: String(data.ephemeralKey), iv: String(data.iv), ciphertext: String(data.ciphertext) });
         const account = googleTokenAccount(idToken);
         if (account.expiresAt && account.expiresAt < Date.now()) throw new Error('auth/desktop-timeout');

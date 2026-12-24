@@ -9,7 +9,7 @@ import { docxToFlatOpc, docxToTemplate } from '../../lib/docWordFormats';
 import { downloadBlob } from '../../lib/download';
 import type { DocCtx } from './DocContext';
 import { slidesHtml } from './actions';
-import { flattenForExport } from './docFlatten';
+import { flattenForExport, type FlattenOptions } from './docFlatten';
 import { buildWebMht, buildWebZip, buildWordDoc, standaloneHtmlFrom } from './docHtml';
 import { collectLinks, collectTextRuns, renderPages, withPageLayout, type PageImage } from './pageRender';
 
@@ -25,10 +25,12 @@ const baseName = (ctx: DocCtx) => titleWithoutExtension(ctx.title) || 'Tai-lieu'
 const textBlob = (text: string, type: string) => new Blob([text], { type: `${type};charset=utf-8` });
 const one = (ctx: DocCtx, extension: string, blob: Blob): ExportResult => [{ name: `${baseName(ctx)}.${extension}`, blob }];
 
-const flat = (ctx: DocCtx, equationAsText = true) => flattenForExport(ctx.editor, { equationAsText });
-const flatResolved = (ctx: DocCtx, equationAsText = true) => resolveImages(flat(ctx, equationAsText));
-const pictured = (ctx: DocCtx, equationAsText = true) => resolveImages(shapesAsPictures(flat(ctx, equationAsText)));
-const docxBlob = async (ctx: DocCtx) => docxKeepingSource(ctx.meta.id, ctx.editor.getJSON(), ctx.page, flat(ctx, false), async () => exportDocx(await flatResolved(ctx, false), ctx.page, ctx.title));
+const LIVE: FlattenOptions = { equationAsText: false, numberedHeadings: false };
+const WORD: FlattenOptions = { ...LIVE, realNotes: true };
+const flat = (ctx: DocCtx, options: FlattenOptions = {}) => flattenForExport(ctx.editor, { equationAsText: true, numberedHeadings: true, ...options });
+const flatResolved = (ctx: DocCtx, options: FlattenOptions = {}) => resolveImages(flat(ctx, options));
+const pictured = (ctx: DocCtx, options: FlattenOptions = {}) => resolveImages(shapesAsPictures(flat(ctx, options)));
+const docxBlob = async (ctx: DocCtx) => docxKeepingSource(ctx.meta.id, ctx.editor.getJSON(), ctx.page, flat(ctx, WORD), async () => exportDocx(await flatResolved(ctx, WORD), ctx.page, ctx.title, ctx.comments));
 
 const zipNamed = (files: ExportFile[]) => zipFiles(files.map((file) => ({ ...file, name: file.name.replace(/[\\/:*?"<>|]+/g, '_') })));
 
@@ -76,8 +78,8 @@ export const EXPORT_GROUPS: ExportGroup[] = [
       { id: 'dotx', title: 'Mẫu Word (.dotx)', desc: 'Mở ra là tạo văn bản mới theo mẫu này', color: '#2b579a', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'dotx', await docxToTemplate(await docxBlob(ctx))) },
       { id: 'doc', title: 'Word 97-2003 (.doc)', desc: 'Cho máy dùng Word đời cũ. Đầu trang, chân trang không đi theo', color: '#2b579a', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'doc', buildWordDoc(ctx.editor, await pictured(ctx), baseName(ctx), ctx.page)) },
       { id: 'xml', title: 'Word XML (.xml)', desc: 'Một tệp XML duy nhất, tiện lưu trong kho mã', color: '#2b579a', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'xml', await docxToFlatOpc(await docxBlob(ctx))) },
-      { id: 'odt', title: 'OpenDocument (.odt)', desc: 'LibreOffice, OpenOffice, Google Docs', color: '#0891b2', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'odt', await exportOdt(await pictured(ctx), ctx.page, ctx.title)) },
-      { id: 'rtf', title: 'Rich Text (.rtf)', desc: 'Trình soạn thảo cũ, WordPad', color: '#586071', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'rtf', exportRtf(await pictured(ctx), ctx.page, ctx.title)) },
+      { id: 'odt', title: 'OpenDocument (.odt)', desc: 'LibreOffice, OpenOffice, Google Docs', color: '#0891b2', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'odt', await exportOdt(await pictured(ctx, { realNotes: true }), ctx.page, ctx.title)) },
+      { id: 'rtf', title: 'Rich Text (.rtf)', desc: 'Trình soạn thảo cũ, WordPad', color: '#586071', icon: 'word', inBundle: true, build: async (ctx) => one(ctx, 'rtf', exportRtf(await pictured(ctx, { realNotes: true }), ctx.page, ctx.title)) },
     ],
   },
   {
@@ -91,9 +93,9 @@ export const EXPORT_GROUPS: ExportGroup[] = [
   {
     label: 'Trang web',
     formats: [
-      { id: 'html', title: 'Trang web (.html)', desc: 'Một tệp độc lập, ảnh nằm ngay trong tệp', color: '#d98e04', icon: 'web', inBundle: true, build: async (ctx) => one(ctx, 'html', textBlob(standaloneHtmlFrom(ctx.editor, flat(ctx, false), baseName(ctx), ctx.page), 'text/html')) },
-      { id: 'mht', title: 'Trang web một tệp (.mht)', desc: 'Định dạng lưu trang của Word và trình duyệt', color: '#d98e04', icon: 'web', inBundle: true, build: async (ctx) => one(ctx, 'mht', buildWebMht(ctx.editor, await flatResolved(ctx, false), baseName(ctx), ctx.page)) },
-      { id: 'web-zip', title: 'Trang web kèm ảnh (.zip)', desc: 'index.html và thư mục ảnh, để đăng lên máy chủ', color: '#d98e04', icon: 'web', inBundle: true, build: async (ctx) => [{ name: `${baseName(ctx)} - web.zip`, blob: await buildWebZip(ctx.editor, flat(ctx, false), baseName(ctx), ctx.page) }] },
+      { id: 'html', title: 'Trang web (.html)', desc: 'Một tệp độc lập, ảnh nằm ngay trong tệp', color: '#d98e04', icon: 'web', inBundle: true, build: async (ctx) => one(ctx, 'html', textBlob(standaloneHtmlFrom(ctx.editor, flat(ctx, LIVE), baseName(ctx), ctx.page), 'text/html')) },
+      { id: 'mht', title: 'Trang web một tệp (.mht)', desc: 'Định dạng lưu trang của Word và trình duyệt', color: '#d98e04', icon: 'web', inBundle: true, build: async (ctx) => one(ctx, 'mht', buildWebMht(ctx.editor, await flatResolved(ctx, LIVE), baseName(ctx), ctx.page)) },
+      { id: 'web-zip', title: 'Trang web kèm ảnh (.zip)', desc: 'index.html và thư mục ảnh, để đăng lên máy chủ', color: '#d98e04', icon: 'web', inBundle: true, build: async (ctx) => [{ name: `${baseName(ctx)} - web.zip`, blob: await buildWebZip(ctx.editor, flat(ctx, LIVE), baseName(ctx), ctx.page) }] },
     ],
   },
   {
@@ -102,7 +104,7 @@ export const EXPORT_GROUPS: ExportGroup[] = [
       { id: 'md', title: 'Markdown (.md)', desc: 'GitHub, Obsidian, Notion', color: '#586071', icon: 'text', inBundle: true, build: async (ctx) => one(ctx, 'md', textBlob(await jsonToMarkdown(flat(ctx)), 'text/markdown')) },
       { id: 'txt', title: 'Văn bản thuần (.txt)', desc: 'Chỉ chữ, chú thích ở cuối tệp', color: '#586071', icon: 'text', inBundle: true, build: async (ctx) => one(ctx, 'txt', textBlob(jsonToText(flat(ctx)), 'text/plain')) },
       { id: 'tex', title: 'LaTeX (.tex)', desc: 'Giữ công thức gốc. Có ảnh thì gói kèm thành .zip', color: '#0f766e', icon: 'text', inBundle: true, build: async (ctx) => {
-        const { blob, extension } = await exportLatex(await pictured(ctx, false), ctx.page, baseName(ctx));
+        const { blob, extension } = await exportLatex(await pictured(ctx, { equationAsText: false }), ctx.page, baseName(ctx));
         return [{ name: extension === 'zip' ? `${baseName(ctx)} - latex.zip` : `${baseName(ctx)}.tex`, blob }];
       } },
     ],

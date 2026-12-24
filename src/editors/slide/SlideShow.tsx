@@ -1596,7 +1596,7 @@ export function SlideShow({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Award size={16} color="#F59E0B" />
+            <Award size={16} color="#b45309" />
             <span style={{ fontWeight: 700, color: '#F8FAFC' }}>AI Speaker Coach</span>
           </div>
           <span style={{ color: '#475569' }}>|</span>

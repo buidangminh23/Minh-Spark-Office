@@ -1,5 +1,6 @@
 import type { JSONContent } from '@tiptap/react';
 import { conversionTableGrid } from './officeConversionTables';
+import { withoutDeletedText } from './docRevisions';
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
 
@@ -34,8 +35,9 @@ const sameMark = (a: Mark, b?: Mark) => Boolean(b) && a.type === b!.type && (a.t
 
 const visibleMarks = (node: JSONContent) => ((node.marks ?? []) as Mark[]).filter((mark) => WRAPS[mark.type] || (mark.type === 'link' && mark.attrs?.href));
 
-export function jsonToMarkdown(root?: JSONContent): string {
-  if (!root) return '';
+export function jsonToMarkdown(source?: JSONContent): string {
+  if (!source) return '';
+  const root = withoutDeletedText(source);
   const notes: string[] = [];
   let cellDepth = 0;
 

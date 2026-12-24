@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import type { SlideData } from '../../lib/slideTypes';
+import type { PresentationData, SlideData } from '../../lib/slideTypes';
 
 export type SlideDraftText = { elementId: string; text: string };
 
@@ -22,17 +22,17 @@ export function clearSlideDraftText(elementId?: string) {
   emit();
 }
 
-function subscribe(listener: () => void) {
+export function subscribeSlideDraftText(listener: () => void) {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 }
 
-const getSnapshot = () => draft;
+export const currentSlideDraftText = () => draft;
 
 export function useSlideDraftText() {
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return useSyncExternalStore(subscribeSlideDraftText, currentSlideDraftText, currentSlideDraftText);
 }
 
 export function withDraftText(slide: SlideData, current: SlideDraftText | null): SlideData {
@@ -40,4 +40,9 @@ export function withDraftText(slide: SlideData, current: SlideDraftText | null):
   const target = slide.elements.find((el) => el.id === current.elementId);
   if (!target || target.text === current.text) return slide;
   return { ...slide, elements: slide.elements.map((el) => (el === target ? { ...el, text: current.text } : el)) };
+}
+
+export function withPendingText(presentation: PresentationData, current: SlideDraftText | null = draft): PresentationData {
+  const slides = presentation.slides.map((slide) => withDraftText(slide, current));
+  return slides.some((slide, index) => slide !== presentation.slides[index]) ? { ...presentation, slides } : presentation;
 }

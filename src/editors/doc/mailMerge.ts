@@ -110,9 +110,14 @@ export function greetingText(source: MergeSource, row: MergeRecord, options: Gre
   return `${options.salutation} ${name}${options.punctuation}`.trim();
 }
 
+const CURRENCY = /^(?:vnđ|vnd|usd|eur|[₫đ$€])|(?:vnđ|vnd|usd|eur|đồng|[₫đ$€%])$/giu;
+
 const asNumber = (value: string) => {
-  const cleaned = value.replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
-  return cleaned && !Number.isNaN(Number(cleaned)) ? Number(cleaned) : null;
+  const cleaned = value.replace(/\s/g, '').replace(CURRENCY, '');
+  const [dots, commas] = [cleaned.split('.').length - 1, cleaned.split(',').length - 1];
+  const decimal = dots && commas ? (cleaned.lastIndexOf('.') > cleaned.lastIndexOf(',') ? '.' : ',') : commas === 1 ? ',' : dots === 1 && !/^[-+]?[1-9]\d{0,2}\.\d{3}$/.test(cleaned) ? '.' : '';
+  const plain = cleaned.replaceAll(decimal === '.' ? ',' : '.', '').replaceAll(',', decimal === ',' ? '.' : '');
+  return plain && !Number.isNaN(Number(plain)) ? Number(plain) : null;
 };
 
 export const asDate = (value: string) => {

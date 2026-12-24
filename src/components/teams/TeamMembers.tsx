@@ -31,9 +31,9 @@ const MATRIX: Array<{ label: string; roles: TeamRole[] }> = [
 
 const MAX_BATCH = 20;
 
-async function deliverInvites(teamId: string, invites: TeamInvite[]) {
+async function deliverInvites(teamId: string, invites: TeamInvite[], resend = false) {
   try {
-    const { sent } = await sendInviteMails(teamId, invites.map((invite) => invite.id));
+    const { sent } = await sendInviteMails(teamId, invites.map((invite) => invite.id), resend);
     return { sent: sent.length, error: '' };
   } catch (failure) {
     return { sent: 0, error: failure instanceof InviteMailError ? failure.message : 'Chưa gửi được thư mời.' };
@@ -54,7 +54,7 @@ function InviteActions({ invite, canSend, compact }: { invite: TeamInvite; canSe
   };
   const resend = async () => {
     setSending(true);
-    const result = await deliverInvites(invite.teamId, [invite]);
+    const result = await deliverInvites(invite.teamId, [invite], true);
     setSending(false);
     if (result.sent) ui.toast(`Đã gửi lại email mời tới ${invite.email}.`);
     else ui.toast(`${result.error} Bạn có thể sao chép liên kết để gửi thủ công.`, true);
@@ -100,7 +100,7 @@ function InvitePanel({ store, team, role, members, invites }: { store: TeamStore
 
   const resendAll = async () => {
     setBusy(true);
-    const result = await deliverInvites(team.id, created);
+    const result = await deliverInvites(team.id, created, true);
     setBusy(false);
     if (result.sent) ui.toast(`Đã gửi lại email mời tới ${result.sent} người.`);
     else ui.toast(result.error, true);

@@ -1,17 +1,20 @@
 import { useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Copy, Keyboard, Navigation } from 'lucide-react';
-import type { MosTaskSolution } from '../../lib/mos/types';
+import type { MosLang, MosTaskSolution } from '../../lib/mos/types';
 
 export function MosSolutionCard({
   solution,
+  lang = 'vi',
   compact = false,
   onCopy,
 }: {
   solution: MosTaskSolution;
+  lang?: MosLang;
   compact?: boolean;
   onCopy?: (value: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const t = (vi: string, en: string) => (lang === 'en' ? en : vi);
 
   const handleCopy = (value: string) => {
     setCopied(true);
@@ -48,7 +51,7 @@ export function MosSolutionCard({
       {solution.formulaOrValue && (
         <div className="mos-sol-value-box">
           <div className="mos-sol-value-text">
-            <span>Đáp án / Công thức chuẩn</span>
+            <span>{t('Đáp án / Công thức chuẩn', 'Answer / Reference formula')}</span>
             <code>{solution.formulaOrValue}</code>
           </div>
           <button
@@ -56,7 +59,7 @@ export function MosSolutionCard({
             className={`mos-sol-copy-btn ${copied ? 'is-copied' : ''}`}
             onClick={() => handleCopy(solution.formulaOrValue!)}
           >
-            {copied ? <><Check size={13} /> Đã chép</> : <><Copy size={13} /> Sao chép</>}
+            {copied ? <><Check size={13} /> {t('Đã chép', 'Copied')}</> : <><Copy size={13} /> {t('Sao chép', 'Copy')}</>}
           </button>
         </div>
       )}
@@ -65,14 +68,14 @@ export function MosSolutionCard({
         <div className="mos-sol-trap">
           <AlertTriangle size={14} style={{ flex: 'none', marginTop: 2 }} />
           <div>
-            <strong>Bẫy phòng thi MOS:</strong> {solution.examTrap}
+            <strong>{t('Bẫy phòng thi MOS:', 'MOS exam trap:')}</strong> {solution.examTrap}
           </div>
         </div>
       )}
 
       <div className="mos-sol-verify">
         <CheckCircle2 size={14} style={{ flex: 'none', marginTop: 2 }} />
-        <span><strong>Tự kiểm tra:</strong> {solution.verifyTip}</span>
+        <span><strong>{t('Tự kiểm tra:', 'Self-check:')}</strong> {solution.verifyTip}</span>
       </div>
     </div>
   );

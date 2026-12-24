@@ -18,7 +18,9 @@ import { SlidePptMasterPanel } from './SlidePptMasterPanel';
 import type { SlideData, SlideElement, SlideBackground, SlideLayout } from '../../lib/slideTypes';
 import { SLIDE_THEMES } from '../../lib/slideThemes';
 import { createSlideFromLayout } from '../../lib/slideTemplates';
+import { placeOnTop } from '../../lib/slideArrange';
 import { parseChatIntent, planDeckSlides, translateElement } from './slideAiOffline';
+import { usePopoverEscape } from '../../lib/popoverEscape';
 
 type AiModalTab = 'ppt-master' | 'topic' | 'text-to-deck' | 'chat-edit' | 'translate';
 
@@ -94,6 +96,7 @@ export function SlideAiModal({
   const [transScope, setTransScope] = useState<'current' | 'all'>('current');
   const [transFeedback, setTransFeedback] = useState<string | null>(null);
 
+  usePopoverEscape(isOpen, closeModal);
   if (!isOpen) return null;
 
   const currentSlide = slides[currentSlideIndex] || slides[0];
@@ -291,7 +294,7 @@ export function SlideAiModal({
           codeLang: 'typescript',
           codeContent: '// Minh Spark Copilot Generated Code\ninterface SlideSuperpower {\n  name: string;\n  ready: boolean;\n}\n\nconst power: SlideSuperpower = { name: "AI Designer", ready: true };\nconsole.log(power);',
         };
-        onUpdateSlideElements?.(currentSlide.id, [...currentSlide.elements, newEl]);
+        onUpdateSlideElements?.(currentSlide.id, placeOnTop(currentSlide.elements, [newEl]));
         actionTaken = 'Đã chèn khối mã nguồn TypeScript với giao diện IDE tối màu';
         break;
       }
@@ -305,7 +308,7 @@ export function SlideAiModal({
           height: 30,
           mathFormula: 'E = mc^2 \\quad \\text{và} \\quad \\oint_{\\partial \\Omega} \\mathbf{B} \\cdot d\\mathbf{l} = \\mu_0 I_{\\text{enc}}',
         };
-        onUpdateSlideElements?.(currentSlide.id, [...currentSlide.elements, newEl]);
+        onUpdateSlideElements?.(currentSlide.id, placeOnTop(currentSlide.elements, [newEl]));
         actionTaken = 'Đã chèn công thức Toán học chuẩn LaTeX';
         break;
       }
@@ -325,7 +328,7 @@ export function SlideAiModal({
           width: 80,
           height: 65,
         };
-        onUpdateSlideElements?.(currentSlide.id, [...currentSlide.elements, newEl]);
+        onUpdateSlideElements?.(currentSlide.id, placeOnTop(currentSlide.elements, [newEl]));
         actionTaken = 'Đã chèn Biểu đồ Cột so sánh Kế hoạch & Thực tế';
         break;
       }
@@ -571,7 +574,7 @@ export function SlideAiModal({
 
               {chatFeedback && (
                 <div style={{ background: '#F0FDF4', border: '1px solid #BBF7D0', padding: '10px 14px', borderRadius: '6px', color: '#166534', fontSize: '13px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px' }}>
-                  <Check size={16} color="#16A34A" />
+                  <Check size={16} color="#15803d" />
                   <span>{chatFeedback}</span>
                 </div>
               )}
@@ -636,7 +639,7 @@ export function SlideAiModal({
 
               {transFeedback && (
                 <div style={{ background: '#F0FDF4', border: '1px solid #BBF7D0', padding: '10px 14px', borderRadius: '6px', color: '#166534', fontSize: '13px', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '8px', margin: '14px 0' }}>
-                  <Check size={16} color="#16A34A" />
+                  <Check size={16} color="#15803d" />
                   <span>{transFeedback}</span>
                 </div>
               )}

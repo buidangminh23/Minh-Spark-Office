@@ -42,6 +42,7 @@ import { columnLetter } from '../../lib/sheetDiff';
 import { DialogBackdrop } from './SheetDialogBackdrop';
 import { effectiveSubtotalColumns, parseClamped } from './sheetDialogHelpers';
 import { parseUserNumber } from './sheetUiHelpers';
+import { moveTabFocus } from '../../lib/tabList';
 
 export function ProDialog({
   title,
@@ -189,9 +190,9 @@ export function FormatCellsModal({
         </>
       }
     >
-      <div className="pro-tabs" role="tablist">
+      <div className="pro-tabs" role="tablist" onKeyDown={moveTabFocus}>
         {tabs.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} className={`filter-tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>
+          <button key={t.id} role="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} className={`filter-tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>
             {t.label}
           </button>
         ))}
@@ -788,7 +789,7 @@ export function AccessibilityCheckerModal({
   onClose: () => void;
 }) {
   const icon = (sev: AccessibilityIssue['severity']) =>
-    sev === 'error' ? <AlertTriangle size={16} color="#dc2626" /> : sev === 'warning' ? <AlertTriangle size={16} color="#d97706" /> : <Info size={16} color="#2563eb" />;
+    sev === 'error' ? <AlertTriangle size={16} color="#dc2626" /> : sev === 'warning' ? <AlertTriangle size={16} color="#b45309" /> : <Info size={16} color="#2563eb" />;
   return (
     <ProDialog
       title="Kiểm tra trợ năng (Accessibility)"

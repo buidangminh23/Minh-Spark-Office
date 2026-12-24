@@ -1,7 +1,7 @@
 import { createStore, get, set, update, promisifyRequest, type UseStore } from 'idb-keyval';
 import { createContext, useContext } from 'react';
 import type { JSONContent } from '@tiptap/react';
-import type { SourcePackage, WorkbookData } from './sheetTypes';
+import type { SheetNamedTable, SourcePackage, WorkbookData } from './sheetTypes';
 import type { VbaProjectData } from './vbaProject';
 import type { FormButtonMap, FormImageMap } from './formButtons';
 import type { PresentationData } from './slideTypes';
@@ -159,6 +159,7 @@ export type SheetProtectionState = {
   sheets?: Record<string, { passwordHash?: string; allowRanges: SheetAllowRange[] }>;
 };
 export type SheetExcelState = {
+  tables?: SheetNamedTable[];
   calcMode?: 'automatic' | 'manual';
   scenarios?: { id: string; name: string; comment: string; cells: { a1: string; value: string }[] }[];
   customViews?: SheetCustomView[];
@@ -305,7 +306,10 @@ function createPersistentStorage(store: UseStore) {
     await update<FileMeta[]>(INDEX_KEY, (current = []) => {
       const files = [...current];
       const index = files.findIndex((file) => file.id === meta.id);
-      if (index >= 0) files[index] = meta;
+      if (index >= 0) {
+        const stored = files[index];
+        files[index] = { ...meta, starred: stored.starred, deletedAt: stored.deletedAt, openedAt: Math.max(stored.openedAt, meta.openedAt) };
+      }
       else files.unshift(meta);
       return files;
     }, store);

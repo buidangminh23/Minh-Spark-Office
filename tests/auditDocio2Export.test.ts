@@ -71,16 +71,12 @@ test('ODT table keeps rowspan and emits covered cells', async () => {
 });
 
 test('table-to-XLSX keeps leading zeros and long identifiers as text', async () => {
-  const { numericCell } = await import('../src/lib/docOtherFormats.ts');
-  assert.equal(numericCell('0912345678'), '0912345678');
-  assert.equal(numericCell('091 234 5678'), '091 234 5678');
-  assert.equal(numericCell('007'), '007');
-  assert.equal(numericCell('9876543210123456789'), '9876543210123456789');
-  assert.equal(numericCell('1 234'), 1234);
-  assert.equal(numericCell('12.5'), 12.5);
-  assert.equal(numericCell('0'), 0);
-  assert.equal(numericCell('0.5'), 0.5);
-  assert.equal(numericCell('-7'), -7);
+  const { tablesToXlsx } = await import('../src/lib/docOtherFormats.ts');
+  const source = ['0912345678', '091 234 5678', '007', '9876543210123456789', '1 234', '1.10', '12.5', '0', '0.5', '-7'];
+  const { default: ExcelJS } = await import('exceljs');
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load(await (await tablesToXlsx([[source]])).arrayBuffer());
+  assert.deepEqual(source.map((_, column) => book.worksheets[0].getCell(1, column + 1).value), [...source.slice(0, 6), 12.5, 0, 0.5, -7]);
 });
 
 test('tablesOf aligns columns for rowspan tables', async () => {

@@ -35,6 +35,32 @@ export function expandSelection(elements: SlideElement[], ids: string[]): string
     .map((element) => element.id);
 }
 
+const stackLevel = (element: SlideElement) => element.zIndex ?? DEFAULT_Z;
+
+export function placeOnTop(elements: SlideElement[], added: SlideElement[]): SlideElement[] {
+  const top = Math.max(DEFAULT_Z, ...elements.map(stackLevel));
+  if (added.every((element) => stackLevel(element) >= top)) return [...elements, ...added];
+  const ranks = new Map([...added].sort((a, b) => stackLevel(a) - stackLevel(b)).map((element, rank) => [element.id, rank]));
+  return [...elements, ...added.map((element) => ({ ...element, zIndex: top + 1 + ranks.get(element.id)! }))];
+}
+
+const MIN_SIZE = 5;
+
+export function resizeBox(start: Box, rotation: number, handle: string, dx: number, dy: number, canvas: { width: number; height: number }): Box {
+  const angle = (rotation * Math.PI) / 180;
+  const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+  const localX = ((dx * cos + dy * sin) / canvas.width) * 100;
+  const localY = ((dy * cos - dx * sin) / canvas.height) * 100;
+  const [sideX, sideY] = [handle.includes('e') ? 1 : handle.includes('w') ? -1 : 0, handle.includes('s') ? 1 : handle.includes('n') ? -1 : 0];
+  const width = sideX ? Math.max(MIN_SIZE, start.width + sideX * localX) : start.width;
+  const height = sideY ? Math.max(MIN_SIZE, start.height + sideY * localY) : start.height;
+  const shiftX = (sideX * (width - start.width) * canvas.width) / 200;
+  const shiftY = (sideY * (height - start.height) * canvas.height) / 200;
+  const centerX = start.x + start.width / 2 + ((shiftX * cos - shiftY * sin) / canvas.width) * 100;
+  const centerY = start.y + start.height / 2 + ((shiftX * sin + shiftY * cos) / canvas.height) * 100;
+  return { x: centerX - width / 2, y: centerY - height / 2, width, height };
+}
+
 interface Unit {
   members: SlideElement[];
   box: Box;
