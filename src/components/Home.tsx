@@ -63,7 +63,7 @@ interface HomeProps {
   onOpenPdf: (file: FileMeta) => void;
   onOpenSlide: (file: FileMeta) => void;
   onOpenImage: (file: FileMeta) => void;
-  onCreateDoc: (templateHtml?: string) => void;
+  onCreateDoc: (templateHtml?: string, templateName?: string) => void;
   onCreateSheet: (templateWorkbook?: WorkbookData) => void;
   onCreatePdf: () => void;
   onCreateSlide: (template?: PresentationData) => void;

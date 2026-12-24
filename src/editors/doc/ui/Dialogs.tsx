@@ -56,13 +56,13 @@ export function WordCountDialog({ onClose }: { onClose: () => void }) {
 
 export function TemplatesDialog({ onClose }: { onClose: () => void }) {
   const ctx = useDoc();
-  const apply = async (html: string, replace: boolean) => {
+  const apply = async (html: string, name: string, replace: boolean) => {
     if (replace) {
       if (!(await ctx.ui.confirm('Thay nội dung hiện tại?', 'Nội dung đang soạn sẽ được thay bằng mẫu. Có thể hoàn tác bằng Ctrl+Z.'))) return;
       ctx.editor.chain().focus().setContent(html).run();
       ctx.markDirty();
     } else {
-      ctx.onNewDocument(html);
+      ctx.onNewDocument(html, name);
     }
     onClose();
   };
@@ -75,8 +75,8 @@ export function TemplatesDialog({ onClose }: { onClose: () => void }) {
             <strong>{t.name}</strong>
             <span>{t.description}</span>
             <div className="template-actions">
-              <button className="btn" onClick={() => void apply(t.html(), false)}>Tạo tệp mới</button>
-              <button className="btn" onClick={() => void apply(t.html(), true)}>Dùng tại đây</button>
+              <button className="btn" onClick={() => void apply(t.html(), t.name, false)}>Tạo tệp mới</button>
+              <button className="btn" onClick={() => void apply(t.html(), t.name, true)}>Dùng tại đây</button>
             </div>
           </div>
         ))}

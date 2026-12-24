@@ -50,7 +50,7 @@ import type { FileKind } from './lib/storage';
 import { loadEditor, loadedEditors, preloadEditor, type EditorKind } from './lib/editorModules';
 import { decodeTextFile, importConversionOf, importReaderName, importTargetOf, isOleContainer } from './lib/importTarget';
 import { getSettings } from './lib/appSettings';
-import { discardUnsaved, hasRealUnsavedChanges, isNewerThanSaved, keepUnsaved, readUnsaved, sameDocument } from './lib/unsavedChanges';
+import { discardUnsaved, hasRealUnsavedChanges, isNewerThanSaved, keepOtherWindowCopy, keepUnsaved, readUnsaved, sameDocument } from './lib/unsavedChanges';
 import { SettingsHost } from './components/settings/SettingsHost';
 import { registerBackupActions } from './components/settings/settingsShared';
 import type { DesktopFileBatch } from './lib/desktopFileQueue';
@@ -398,10 +398,10 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   };
 
   // Create new Word Doc
-  const handleCreateDoc = guarded(async (templateHtml?: string) => {
+  const handleCreateDoc = guarded(async (templateHtml?: string, templateName?: string) => {
     preloadEditor('doc');
     const id = newFileId('doc');
-    const name = templateHtml ? 'Báo cáo mẫu.docx' : 'Tài liệu mới.docx';
+    const name = withExtension(templateName || (templateHtml ? 'Báo cáo mẫu' : 'Tài liệu mới'), '.docx');
     const meta: FileMeta = {
       id,
       name,
@@ -1075,6 +1075,10 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         const shell = frameId ? window.parent : window;
         shell.dispatchEvent(new (shell as Window & typeof globalThis).CustomEvent('office-open-saved', { detail: { uid: account.uid, id } }));
       } else {
+        const known = activeDocument.current;
+        if (known?.id === meta.id && await keepOtherWindowCopy(target, { meta: known, content: activeContent }, content)) {
+          ui.toast('Tài liệu này vừa được lưu ở nơi khác. Bản đó đã được giữ trong Lịch sử phiên bản.');
+        }
         await target.saveFile(meta, content);
       }
       if (!force) await discardUnsaved(scope, meta.id).catch(() => undefined);
@@ -1250,7 +1254,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
           startUnsaved={openedUnsaved}
           onSave={handleSaveActive}
           onRename={(name) => handleSaveActive({ ...activeMeta, name }, activeContent, false, true)}
-          onNewDocument={(html) => void handleCreateDoc(html)}
+          onNewDocument={(html, name) => void handleCreateDoc(html, name)}
           onOpenFile={(file) => void handleImportFile(file)}
           onOpenSaved={(meta, content) => { refreshFilesSoon(); showDocument(meta, content); }}
           onBack={handleCloseEditor}

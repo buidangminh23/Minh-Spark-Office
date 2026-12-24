@@ -158,8 +158,8 @@ impl Library {
     pub fn list(&self, listing: &Listing) -> Vec<&FileMeta> {
         let words: Vec<String> = fold(listing.query).split_whitespace().map(str::to_owned).collect();
         let matches = |file: &&FileMeta| {
-            let name = fold(&file.name);
-            words.iter().all(|word| name.contains(word.as_str()))
+            let text = fold(&format!("{}\n{}", file.name, file.preview));
+            words.iter().all(|word| text.contains(word.as_str()))
         };
         let mut files: Vec<&FileMeta> = self.files.iter().filter(|file| listing.accepts(file)).filter(matches).collect();
         match listing.sort {

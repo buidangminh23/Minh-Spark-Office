@@ -40,6 +40,8 @@ test('names and searches are compared the way people type them', () => {
   assert.equal(textMatches('Báo cáo'.normalize('NFD'), 'BÁO CÁO quý.docx'), true);
   assert.equal(textMatches('báo cáo', 'Báo cáo.docx'.normalize('NFD')), true);
   assert.equal(textMatches('khác', 'Báo cáo.docx', undefined), false);
+  assert.equal(textMatches('gia vat', 'Báo giá vật tư.xlsx'), true);
+  assert.equal(textMatches('dong tien', 'Tệp.docx', 'Hợp đồng và tiền công'), true);
   assert.equal(textMatches('  '), true);
   assert.equal(withExtension('Bài thuyết trình mới', '.pptx'), 'Bài thuyết trình mới.pptx');
   assert.equal(withExtension('A.PPTX', '.pptx'), 'A.PPTX');

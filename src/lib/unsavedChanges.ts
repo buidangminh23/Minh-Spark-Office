@@ -1,5 +1,5 @@
 import { createStore, del, get, set, type UseStore } from 'idb-keyval';
-import type { FileContent, FileMeta } from './storage';
+import type { FileContent, FileMeta, WorkspaceStorage } from './storage';
 
 export type UnsavedCopy = { meta: FileMeta; content: FileContent; at: number };
 
@@ -30,6 +30,8 @@ const isPlainObject = (value: object) => {
   return proto === Object.prototype || proto === null;
 };
 
+const definedKeys = (value: object) => Object.entries(value).filter(([, item]) => item !== undefined).map(([key]) => key);
+
 export function sameContent(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
@@ -44,8 +46,8 @@ export function sameContent(a: unknown, b: unknown): boolean {
     return a.every((item, index) => sameContent(item, b[index]));
   }
   if (!isPlainObject(a) || !isPlainObject(b)) return false;
-  const leftKeys = Object.keys(a);
-  const rightKeys = Object.keys(b);
+  const leftKeys = definedKeys(a);
+  const rightKeys = definedKeys(b);
   if (leftKeys.length !== rightKeys.length) return false;
   return leftKeys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && sameContent((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 }
@@ -65,6 +67,21 @@ export function comparableContent(content: FileContent): Record<string, unknown>
 export function sameDocument(a: FileContent | null | undefined, b: FileContent | null | undefined) {
   if (!a || !b) return a === b;
   return a.kind === b.kind && sameContent(comparableContent(a), comparableContent(b));
+}
+
+export const OTHER_WINDOW_COPY = 'Bản lưu từ nơi khác trước khi ghi đè';
+
+export async function keepOtherWindowCopy(
+  storage: Pick<WorkspaceStorage, 'listFiles' | 'loadContent' | 'saveVersion'>,
+  known: { meta: FileMeta; content: FileContent | null },
+  next: FileContent,
+) {
+  const stored = (await storage.listFiles()).find((file) => file.id === known.meta.id);
+  if (!stored || stored.updatedAt <= known.meta.updatedAt) return false;
+  const other = await storage.loadContent(stored.id);
+  if (!other || sameDocument(other, known.content) || sameDocument(other, next)) return false;
+  await storage.saveVersion(stored.id, other, OTHER_WINDOW_COPY);
+  return true;
 }
 
 export function hasRealUnsavedChanges(copy: UnsavedCopy | null, meta: FileMeta, saved: FileContent) {
