@@ -61,9 +61,11 @@ import { expandChemistry } from './chemLatex';
 import { normalizePresentation } from '../editors/doc/equationStyle';
 import { blockLabel, type BlockKind } from '../editors/doc/mailMerge';
 import { imageToPng } from './imagePng';
+import { linkedPictureBytes, linkedPictureRatio, linkedPictureTarget, linkPictures } from './linkedPictures';
+import { xmlSafeStrings } from './xmlText';
 import { readStamp } from '../editors/doc/breakStamp';
 import { readArea, shapeOf, withHostedShapes, type BlockNode } from './docShapeBlocks';
-import { placedShapeObjects, restartShapeIds, shapeRun } from './docShapeXml';
+import { linkedShapePictures, placedShapeObjects, restartShapeIds, shapeRun } from './docShapeXml';
 import { diagramMembers, writtenShape } from './docShapes';
 import { colorHex } from './docColors';
 import { listFrame, listStart, outlineFormat, type ListFrame } from './listFrames';
@@ -81,7 +83,8 @@ const HEADINGS = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.H
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
 type ListLook = Pick<ListFrame, 'style' | 'from' | 'ordered'>;
-type ListPlan = ListLook & { start: number; bullet?: boolean };
+type LevelPlace = { left: number; first: number };
+type ListPlan = ListLook & { start: number; bullet?: boolean; place?: LevelPlace };
 type ListTree = { reference: string; instance: number; levels: ListPlan[]; counters: Map<number, number>; used: Set<number>; looks: Map<number, ListLook> };
 type ListRestart = { reference: string; instance: number; level: number; start: number; look?: ListLook; parents?: [number, ListLook][] };
 type Context = { listDepth: number; ordered: boolean; listInstance: number; listReference?: string; listFrame: ListFrame | null; listTree?: ListTree; inTable: boolean; quote: boolean; contentWidth: number };
@@ -93,6 +96,8 @@ let footnoteStore: Notes = {};
 let endnoteStore: Notes = {};
 let commentRanges = new Map<string, CommentRange>();
 let bookmarkCounter = 0;
+let linkedPictureCount = 0;
+const MISSING_WIDTH = 240;
 
 let orderedInstanceCounter = 0;
 let equationCounter = 0;
@@ -258,6 +263,8 @@ export function imagePlacement(attrs: Record<string, unknown>, room = 0): IFloat
 
 async function imageRun(node: JSONContent, maxWidth: number): Promise<ImageRun | null> {
   const src = String(node.attrs?.src ?? '');
+  const linkedTarget = linkedPictureTarget(node.attrs);
+  const drawnRatio = linkedTarget ? linkedPictureRatio(src) : 0;
   try {
     const response = await fetch(src);
     const blob = await response.blob();
@@ -267,7 +274,7 @@ async function imageRun(node: JSONContent, maxWidth: number): Promise<ImageRun |
     if (mime.includes('jpeg') || mime.includes('jpg')) type = 'jpg';
     else if (mime.includes('gif')) type = 'gif';
     else if (mime.includes('bmp')) type = 'bmp';
-    else if (!mime.includes('png')) {
+    else if (!mime.includes('png') && !drawnRatio) {
       const png = await imageToPng(src.startsWith('data:') ? src : await blobToDataUrl(blob), pixels(node.attrs?.width), pixels(node.attrs?.height));
       return imageRun({ ...node, attrs: { ...node.attrs, src: png } }, maxWidth);
     }
@@ -275,7 +282,7 @@ async function imageRun(node: JSONContent, maxWidth: number): Promise<ImageRun |
     let width = percent ? 0 : parseFloat(String(node.attrs?.width ?? '')) || 0;
     let height = Number(node.attrs?.height) || 0;
     if (!width || !height) {
-      const bitmap = await createImageBitmap(blob);
+      const bitmap = drawnRatio ? { width: MISSING_WIDTH, height: MISSING_WIDTH * drawnRatio } : await createImageBitmap(blob);
       const ratio = bitmap.height / bitmap.width;
       width = width || bitmap.width;
       height = height || Math.round(width * ratio);
@@ -290,7 +297,8 @@ async function imageRun(node: JSONContent, maxWidth: number): Promise<ImageRun |
     }
     const floating = imagePlacement(node.attrs ?? {}, Math.max(0, maxWidth - width));
     const alt = String(node.attrs?.alt ?? '');
-    return new ImageRun({ type, data: bytes, transformation: { width, height, ...(node.attrs?.rotate ? { rotation: Number(node.attrs.rotate) } : {}), ...(node.attrs?.flipH || node.attrs?.flipV ? { flip: { horizontal: Boolean(node.attrs.flipH), vertical: Boolean(node.attrs.flipV) } } : {}) }, ...(floating ? { floating } : {}), ...(alt ? { altText: { title: alt, description: alt, name: alt } } : {}) });
+    if (linkedTarget) linkedPictureCount += 1;
+    return new ImageRun({ type, data: linkedTarget ? linkedPictureBytes(linkedTarget) : bytes, transformation: { width, height, ...(node.attrs?.rotate ? { rotation: Number(node.attrs.rotate) } : {}), ...(node.attrs?.flipH || node.attrs?.flipV ? { flip: { horizontal: Boolean(node.attrs.flipH), vertical: Boolean(node.attrs.flipV) } } : {}) }, ...(floating ? { floating } : {}), ...(alt ? { altText: { title: alt, description: alt, name: alt } } : {}) });
   } catch {
     return null;
   }
@@ -521,9 +529,10 @@ async function blockNode(node: JSONContent, context: Context): Promise<(Paragrap
       }
       const instance = ordered ? ++orderedInstanceCounter : context.listInstance;
       const start = ordered ? listStart(node) : 1;
-      const restart = start > 1;
-      const formatName = style || (restart ? 'outline-default' : '');
-      const reference = formatName ? listReference(`${ordered ? 'ol' : 'ul'}:${restart ? `${start}:${context.listDepth}` : ':'}:${formatName}`) : '';
+      const restart = start !== 1;
+      const place = levelPlace(node);
+      const formatName = style || (place && !ordered ? DEFAULT_BULLETS[context.listDepth % 3] : restart || place ? 'outline-default' : '');
+      const reference = formatName ? listReference(`${ordered ? 'ol' : 'ul'}:${restart ? `${start}:${context.listDepth}` : ':'}${place ? `~${place.left}~${place.first}` : ''}:${formatName}`) : '';
       const out: (Paragraph | Table)[] = [];
       for (const item of node.content ?? []) {
         out.push(...(await listItem(item, { ...context, listDepth: context.listDepth + 1, ordered, listInstance: instance, listReference: reference, listFrame: frame, listTree: undefined })));
@@ -549,6 +558,13 @@ async function blockNode(node: JSONContent, context: Context): Promise<(Paragrap
   }
 }
 
+const levelPlace = (list: JSONContent): LevelPlace | undefined => {
+  const match = /^(-?\d{1,5}),(-?\d{1,5})$/.exec(String(list.attrs?.levelIndent ?? ''));
+  return match ? { left: Number(match[1]), first: Number(match[2]) } : undefined;
+};
+const placeIndent = ({ left, first }: LevelPlace) => ({ left, ...(first < 0 ? { hanging: -first } : { firstLine: first }) });
+const DEFAULT_BULLETS = ['disc', 'circle', 'square'];
+
 const listReference = (format: string) => {
   const known = [...listFormats.entries()].find(([, value]) => value === format)?.[0];
   if (known) return known;
@@ -573,7 +589,7 @@ function plannedTree(root: JSONContent, depth: number): ListTree | undefined {
   if (!needsPath(root, rootFrame)) return undefined;
   const planned = new Map<number, ListPlan>();
   const visit = (list: JSONContent, level: number, frame: ListFrame, every: boolean) => {
-    const plan = { style: frame.style, from: frame.from, ordered: depth, start: listStart(list) };
+    const plan = { style: frame.style, from: frame.from, ordered: depth, start: listStart(list), place: levelPlace(list) };
     const known = planned.get(level);
     if (known ? printsLegal(known, level) && !printsLegal(plan, level) : every || needsPath(list, frame)) planned.set(level, plan);
     nestedLists(list).forEach((nested) => visit(nested, level + 1, nestedFrame(nested, frame), every));
@@ -853,7 +869,7 @@ const MULTILEVEL_FORMATS: Record<string, (level: number, from: number) => { form
   'multi-legal': (level, from) => ({ format: LevelFormat.DECIMAL, text: `${levelPath(from, level)}.` }),
 };
 
-function levelOptions(kind: string, style: string, level: number, start?: number, { from, ordered } = { from: 0, ordered: 0 }): ILevelsOptions {
+function levelOptions(kind: string, style: string, level: number, start?: number, { from, ordered, place }: Pick<ListPlan, 'from' | 'ordered' | 'place'> = { from: 0, ordered: 0 }): ILevelsOptions {
   if (style.startsWith('heading:')) return { level, format: LevelFormat.NONE, text: style.slice('heading:'.length), suffix: LevelSuffix.SPACE, alignment: AlignmentType.START, style: { paragraph: { indent: { left: 0, firstLine: 0 } } } };
   const label = kind === 'ol' ? listLabel(style) : null;
   const number = NUMBER_FORMATS[style];
@@ -865,7 +881,7 @@ function levelOptions(kind: string, style: string, level: number, start?: number
     ...(start === undefined ? {} : { start }),
     ...(printsLegal({ style, from, ordered }, level) ? { isLegalNumberingStyle: true } : {}),
     alignment: AlignmentType.START,
-    style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
+    style: { paragraph: { indent: place ? placeIndent(place) : { left: 720 * (level + 1), hanging: 360 } } },
   };
 }
 
@@ -906,16 +922,29 @@ const listLevels = () => {
       config.push({ reference, levels: plans.map((plan, level) => plan.bullet ? levelOptions('ul', 'disc', level) : levelOptions('ol', plan.style || 'outline-default', level, plan.start, plan)) });
       continue;
     }
-    const [kind, startValue, startLevel, ...named] = value.split(':');
-    const levels = Array.from({ length: MAX_LEVELS }, (_, level) => levelOptions(kind, named.join(':'), level, startValue && Number(startLevel) === level ? Number(startValue) : undefined));
+    const [kind, startValue, startPlace, ...named] = value.split(':');
+    const [startLevel, left, first] = startPlace.split('~');
+    const place = left === undefined ? undefined : { left: Number(left), first: Number(first) };
+    const levels = Array.from({ length: MAX_LEVELS }, (_, level) => levelOptions(kind, named.join(':'), level, startValue && Number(startLevel) === level ? Number(startValue) : undefined, { from: 0, ordered: 0, place }));
     config.push({ reference, levels });
   }
   return config;
 };
 
-export async function exportDocx(json: JSONContent, page: PageSettings, title: string, comments: CommentItem[] = []): Promise<Blob> {
+async function writeNoBreakHyphens(zip: import('jszip')) {
+  for (const file of zip.file(/^word\/(?:document|header\d*|footer\d*|footnotes|endnotes)\.xml$/)) {
+    const xml = await file.async('string');
+    const next = xml.replace(/<w:t(?:\s[^>]*)?>([^<]*\u2011[^<]*)<\/w:t>/g, (_, text: string) =>
+      text.split('\u2011').map((part) => (part ? `<w:t xml:space="preserve">${part}</w:t>` : '')).join('<w:noBreakHyphen/>'));
+    if (next !== xml) zip.file(file.name, next);
+  }
+}
+
+export async function exportDocx(sourceJson: JSONContent, sourcePage: PageSettings, sourceTitle: string, sourceComments: CommentItem[] = []): Promise<Blob> {
+  const [json, page, title, comments] = xmlSafeStrings([sourceJson, sourcePage, sourceTitle, sourceComments] as const);
   orderedInstanceCounter = 0;
   bookmarkCounter = 0;
+  linkedPictureCount = 0;
   equationCounter = 0;
   revisionCounter = 0;
   restartShapeIds();
@@ -992,15 +1021,19 @@ export async function exportDocx(json: JSONContent, page: PageSettings, title: s
   const blob = await Packer.toBlob(document);
   const watermark = docWatermarkSpec(page);
   const placed = placedShapeObjects();
-  if (!watermark && !placed.length) return blob;
+  const linkedPictures = linkedPictureCount + linkedShapePictures();
+  const hyphens = /\u2011/.test(JSON.stringify([json, page]));
+  if (!watermark && !placed.length && !linkedPictures && !hyphens) return blob;
   const JSZip = (await import('jszip')).default;
   const zip = await JSZip.loadAsync(await blob.arrayBuffer());
   if (placed.length) {
     const { addShapeObjects } = await import('./docxObjects');
     await addShapeObjects(zip, placed);
   }
+  if (linkedPictures) await linkPictures(zip);
+  if (hyphens) await writeNoBreakHyphens(zip);
   const marked = watermark ? await injectDocxWatermark(zip, watermark, contentWidth) : false;
-  if (!marked && !placed.length) return blob;
+  if (!marked && !placed.length && !linkedPictures && !hyphens) return blob;
   return zip.generateAsync({ type: 'blob', mimeType: blob.type || 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE' });
 }
 

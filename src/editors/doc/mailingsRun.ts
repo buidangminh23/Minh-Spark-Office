@@ -70,6 +70,14 @@ export const mergedPage = (page: PageSettings): PageSettings => {
   return next;
 };
 
+const LIST_SERIES = 'series';
+
+export function ownLists(node: JSONContent, copy: number): JSONContent {
+  const content = node.content?.map((child) => ownLists(child, copy));
+  const series = node.type === 'orderedList' ? node.attrs?.[LIST_SERIES] : null;
+  return { ...node, ...(series ? { attrs: { ...node.attrs, [LIST_SERIES]: `${copy}-${series}` } } : {}), ...(content ? { content } : {}) };
+}
+
 export async function finishMerge(ctx: DocCtx, mode: 'single' | 'files' | 'print') {
   const instances = await mergedInstances(ctx);
   if (!instances) return;
@@ -93,7 +101,7 @@ export async function finishMerge(ctx: DocCtx, mode: 'single' | 'files' | 'print
     const separate = mergeTypeOf(ctx) !== 'directory';
     const content: JSONContent[] = [];
     instances.forEach((item, index) => {
-      content.push(...(item.json.content ?? []));
+      content.push(...(ownLists(item.json, index + 1).content ?? []));
       if (separate && index < instances.length - 1) content.push({ type: 'pageBreak' });
     });
     const saved = await saveNewDoc(ctx, `${base} - đã trộn (${instances.length}).docx`, { type: 'doc', content }, mergedPage(ctx.page));

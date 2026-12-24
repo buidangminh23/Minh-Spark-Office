@@ -27,6 +27,7 @@ const RULE = '#ccd2dc';
 const CODE_FILL = '#f3f5f8';
 const HEADER_FILL = '#f3f5f8';
 const LINE_HEIGHT = 1.45;
+const MAX_BREAK_GAP = PAGE_HEIGHT / 4;
 const BASELINE_SHIFT = 0.36;
 const TAB_WIDTH = 48;
 const LIST_INDENT = 28;
@@ -525,12 +526,16 @@ function tallStrip(strip: Strip) {
         moved = false;
         for (const { op, top } of candidates) if (op.kind !== 'rect' && top < cut - 0.01 && opBottom(op) > cut + 0.01) { cut = top; moved = true; }
       }
-      if (cut <= start) cut = limit;
+      const hanging = candidates.filter(({ op, top }) => op.kind !== 'rect' && top < limit - 0.01 && opBottom(op) > limit + 0.01);
+      const deferred = (cut <= start || limit - cut > MAX_BREAK_GAP) && hanging.every(({ op, top }) => op.kind === 'text' && top > start + 0.01 && opBottom(op) - limit <= PAGE_MARGIN / 2);
+      if (cut <= start || deferred) cut = limit;
+      const resume = deferred ? Math.min(cut, ...hanging.map(({ top }) => top)) : cut;
+      const waiting = new Set(deferred ? hanging : []);
       const shown: typeof entries = [];
       open = [];
       for (const entry of candidates) {
         const { op, top } = entry;
-        if (op.kind !== 'rect') (top < cut - 0.01 ? shown : open).push(entry);
+        if (op.kind !== 'rect') (top < cut - 0.01 && !waiting.has(entry) ? shown : open).push(entry);
         else {
           const from = Math.max(op.y, start);
           if (from < cut) shown.push({ ...entry, op: { ...op, y: from, height: Math.min(op.y + op.height, cut) - from } });
@@ -538,7 +543,7 @@ function tallStrip(strip: Strip) {
         }
       }
       const offset = start;
-      start = cut;
+      start = resume;
       return { height: cut - offset, ops: shown.sort((a, b) => a.index - b.index).map(({ op }) => moveOp(op, 0, -offset)) };
     },
   };

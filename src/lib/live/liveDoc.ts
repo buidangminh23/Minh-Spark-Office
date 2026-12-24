@@ -9,6 +9,8 @@ import type { LivePeer, PeerMesh } from './peerMesh';
 import { MAX_CHUNKS } from '../cloudCodec';
 import { withTimeout } from '../desktopClose';
 import { createLiveRecovery, type LiveRecovery } from './liveRecovery';
+import { SHEET_MAP } from './sheetSync';
+import { SLIDE_MAP } from './slideSync';
 
 export const CHANNEL_SYNC = 0;
 export const CHANNEL_AWARENESS = 1;
@@ -20,12 +22,16 @@ const DELETE_BATCH = 400;
 const LOCK_STALE_MS = 60_000;
 const SLOW_SAVE_MS = 5_000;
 const DESTROY_SAVE_MS = 10_000;
+export const EDIT_SETTLE_MS = 250;
 const ORIGIN_REMOTE = 'live-remote';
 const ORIGIN_PERSIST = 'live-persist';
 const ORIGIN_RECOVERY = 'live-recovery';
 
 export type SaveState = 'saved' | 'pending' | 'saving' | 'error' | 'readonly';
 export type OpenResult = 'loaded' | 'seed' | 'wait';
+
+const pause = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms); });
+const holdsContent = (ydoc: Y.Doc) => ydoc.getXmlFragment('default').length > 0 || ydoc.getMap(SHEET_MAP).size > 0 || ydoc.getMap(SLIDE_MAP).size > 0;
 
 export function toBase64(bytes: Uint8Array) {
   let binary = '';
@@ -277,8 +283,9 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
         head = latest;
       }
     }
-    if (options.canWrite && await claimSeed()) return 'seed';
-    return 'wait';
+    if (!options.canWrite || !(await claimSeed())) return 'wait';
+    await restoreRecovery();
+    return holdsContent(ydoc) ? 'loaded' : 'seed';
   };
 
   const sendSyncStep1 = (target?: string) => {
@@ -340,13 +347,27 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
       else if (anyDirty && Date.now() - dirtySince >= 90_000) void save();
     }, 5_000);
     stops.push(() => clearInterval(tick));
-    const flush = () => { if (document.visibilityState === 'hidden' && localDirty) void save(); };
+    const keepAndSave = () => { if (localDirty) void keepRecovery().then(() => save()).then(() => { if (!localDirty) return dropRecovery(); }); };
+    const flush = () => { if (document.visibilityState === 'hidden') keepAndSave(); };
+    const leave = (event: BeforeUnloadEvent) => {
+      if (!localDirty) return;
+      keepAndSave();
+      if (mesh.status() !== 'online') event.preventDefault();
+    };
     document.addEventListener('visibilitychange', flush);
     stops.push(() => document.removeEventListener('visibilitychange', flush));
+    if (typeof window !== 'undefined') {
+      window.addEventListener('beforeunload', leave);
+      window.addEventListener('pagehide', keepAndSave);
+      stops.push(() => { window.removeEventListener('beforeunload', leave); window.removeEventListener('pagehide', keepAndSave); });
+    }
     sendSyncStep1();
   };
 
   const destroy = async (replaced = false) => {
+    if (destroyed) return;
+    awareness.setLocalState(null);
+    await (replaced ? pause(EDIT_SETTLE_MS) : Promise.resolve());
     if (destroyed) return;
     if (replaced) {
       if (!localDirty && !saving) await dropRecovery();
@@ -356,7 +377,6 @@ export function createLiveDocument(db: Firestore, path: { teamId: string; itemId
     if (destroyed) return;
     destroyed = true;
     stops.forEach((stop) => stop());
-    awareness.setLocalState(null);
     awareness.destroy();
     ydoc.destroy();
   };

@@ -1,3 +1,4 @@
+import { splitColumns } from '../../components/splitColumns';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Check, ChevronsDown, ChevronsUp, Download, Languages, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { CHART_KINDS, CHART_PALETTES, type ChartKind } from '../doc/insertCharts';
@@ -49,7 +50,7 @@ function ChartCanvas({ kind, raw, title, palette, mini }: { kind: ChartKind; raw
     renderChart(ref.current, { kind, title: mini ? '' : title, raw, palette, legend: true, labels: false, grid: true }, { mini });
   }, [kind, raw, title, palette, mini]);
   const scale = mini ? 1 : CHART_PIXEL_RATIO;
-  return <canvas ref={ref} width={width * scale} height={height * scale} style={{ width, height, display: 'block', maxWidth: '100%' }} />;
+  return <canvas ref={ref} width={width * scale} height={height * scale} style={{ width, height: 'auto', aspectRatio: `${width} / ${height}`, display: 'block', maxWidth: '100%' }} />;
 }
 
 export function ChartGalleryModal({
@@ -124,8 +125,8 @@ export function ChartGalleryModal({
         </>
       }
     >
-      <div style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: 14, minHeight: 440 }}>
-        <div style={{ overflowY: 'auto', maxHeight: 500, borderRight: '1px solid #e2e8f0', paddingRight: 8 }}>
+      <div className="split-grid" style={{ ...splitColumns('240px minmax(0, 1fr)'), gap: 14, minHeight: 440 }}>
+        <div className="split-list" style={{ overflowY: 'auto', borderRight: '1px solid #e2e8f0', paddingRight: 8 }}>
           {groups.map((group) => (
             <div key={group} style={{ marginBottom: 8 }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: '#475569', textTransform: 'uppercase', margin: '6px 0 4px' }}>{group}</div>
@@ -138,7 +139,7 @@ export function ChartGalleryModal({
           ))}
         </div>
         <div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr 1fr', gap: 8, marginBottom: 10 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(136px, 1fr))', gap: 8, marginBottom: 10 }}>
             <label className="field" style={{ marginBottom: 0 }}>
               <span className="field-label">Vùng dữ liệu</span>
               <input className="text-field" value={rangeText} onChange={(e) => setRangeText(upperRangeText(e.target.value))} />
@@ -155,7 +156,7 @@ export function ChartGalleryModal({
             </label>
           </div>
           {mode === 'pivot' && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, marginBottom: 10 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(136px, 1fr))', gap: 8, marginBottom: 10 }}>
               <label className="field" style={{ marginBottom: 0 }}>
                 <span className="field-label">Nhóm theo (trục)</span>
                 <select className="text-field" value={pivotCategory} onChange={(e) => setPivotCategory(Number(e.target.value))}>
@@ -258,7 +259,7 @@ export function SparklineModal({ initialKind, initialData, initialLocation, onIn
     >
       <div className="field">
         <span className="field-label">Kiểu</span>
-        <div style={{ display: 'flex', gap: 6 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
           {([['line', 'Đường (Line)'], ['column', 'Cột (Column)'], ['winloss', 'Thắng/Thua']] as const).map(([id, label]) => (
             <button key={id} className={`btn ${kind === id ? 'btn-sheet' : ''}`} onClick={() => setKind(id)}>{label}</button>
           ))}
@@ -325,7 +326,7 @@ export function ScenarioManagerModal({
   const current = list.find((item) => item.id === selected) ?? null;
   return (
     <ParityDialog title="Trình quản lý kịch bản (Scenario Manager)" subtitle="Lưu nhiều bộ giá trị đầu vào, bấm Hiện để thay vào ô, hoặc lập bảng tóm tắt so sánh kết quả." width={620} onClose={onClose}>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.3fr', gap: 12 }}>
+      <div className="split-grid" style={{ ...splitColumns('minmax(0, 1fr) minmax(0, 1.3fr)'), gap: 12 }}>
         <div style={{ border: '1px solid #e2e8f0', borderRadius: 8, minHeight: 180, maxHeight: 260, overflowY: 'auto' }}>
           {list.length === 0 && <div style={{ padding: 12, color: '#64748b', fontSize: 12 }}>Chưa có kịch bản nào.</div>}
           {list.map((item) => (

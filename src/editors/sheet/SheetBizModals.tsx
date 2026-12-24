@@ -1,3 +1,4 @@
+import { splitColumns } from '../../components/splitColumns';
 import { useCallback, useState, useMemo } from 'react';
 import {
   QrCode,
@@ -935,7 +936,7 @@ export function VietnamChoroplethModal({
         </>
       }
     >
-      <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 16 }}>
+      <div className="split-grid" style={{ ...splitColumns('260px minmax(0, 1fr)'), gap: 16 }}>
         {/* Bản đồ SVG Việt Nam cách điệu tương tác */}
         <div
           style={{

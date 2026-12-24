@@ -9,7 +9,7 @@ import { asStringList, parseJsonBlock, parseTranslationRows } from '../../lib/sl
 import { applyPatch } from '../../lib/slideArrange';
 import { applyDeckTheme } from '../../lib/slideEditOps';
 import { replaceWholeWord } from '../../lib/slideFindText';
-import { updateTextLinks } from '../../lib/slideTextLinks';
+import { restyled } from '../../lib/slideTextMarks';
 import { SlideNumberInput } from './SlideNumberInput';
 import { applyTranslations, finishShowSettings, showSettingsDraft, usesSavedTimings } from './slidePaneLogic';
 import { clampInt } from './slideDialogMath';
@@ -359,12 +359,12 @@ export function runMacro(p: PresentationData, macro: SlideMacro): PresentationDa
     const mapText = (fn: (el: SlideElement) => SlideElement) => ({ ...acc, slides: acc.slides.map((s) => ({ ...s, elements: s.elements.map((el) => (el.text !== undefined ? fn(el) : el)) })) });
     switch (step.op) {
       case 'theme': return applyDeckTheme(acc, step.themeId) ?? acc;
-      case 'font': return mapText((el) => ({ ...el, fontFamily: step.fontFamily }));
-      case 'font-size': return mapText((el) => ({ ...el, fontSize: Math.max(6, (el.fontSize ?? 18) + step.delta) }));
-      case 'color': return mapText((el) => ({ ...el, color: step.color }));
+      case 'font': return mapText((el) => restyled(el, { fontFamily: step.fontFamily }));
+      case 'font-size': return mapText((el) => restyled(el, { fontSize: Math.max(6, (el.fontSize ?? 18) + step.delta) }));
+      case 'color': return mapText((el) => restyled(el, { color: step.color }));
       case 'replace': return step.find ? mapText((el) => {
         const text = (el.text ?? '').split(step.find).join(step.replace);
-        return text === el.text ? el : { ...el, text, ...(el.textLinks?.length ? { textLinks: updateTextLinks(el.text ?? '', text, el.textLinks) } : {}) };
+        return text === el.text ? el : restyled(el, { text });
       }) : acc;
       case 'transition': return { ...acc, slides: acc.slides.map((s) => ({ ...s, transition: { ...s.transition, type: step.transition } })) };
       case 'background': return { ...acc, slides: acc.slides.map((s) => ({ ...s, background: { type: 'solid' as const, value: step.value } })) };
@@ -373,7 +373,7 @@ export function runMacro(p: PresentationData, macro: SlideMacro): PresentationDa
         headerFooter: { ...(acc.headerFooter ?? {}), showSlideNumber: step.enabled },
         slides: acc.slides.map((s) => (s.headerFooter ? { ...s, headerFooter: { ...s.headerFooter, showSlideNumber: step.enabled } } : s)),
       };
-      default: return mapText((el) => ({ ...el, textAlign: step.textAlign }));
+      default: return mapText((el) => restyled(el, { textAlign: step.textAlign }));
     }
   }, p);
 }

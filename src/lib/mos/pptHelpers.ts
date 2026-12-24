@@ -37,6 +37,10 @@ export function countAnimations(elements: SlideElement[]): number {
   }, 0);
 }
 
+export function countAnimatedObjects(elements: SlideElement[]): number {
+  return elements.filter((el) => countAnimations([el]) > 0).length;
+}
+
 export function slideTitle(slide: SlideData): string {
   const texts = slide.elements.filter((el) => (el.text ?? '').trim());
   return (texts.find((el) => el.isTitle) ?? texts[0])?.text ?? '';
@@ -77,22 +81,25 @@ export function linksToUrl(el: SlideElement, url: string): boolean {
   return Boolean(el.textLinks?.some((link) => link.url && urlKey(link.url) === wanted));
 }
 
-export function linksToSlide(el: SlideElement, slides: SlideData[]): boolean {
-  const exists = (id?: string) => Boolean(id && slides.some((slide) => slide.id === id));
-  if (el.link && ['next', 'prev', 'first', 'last'].includes(el.link.kind)) return true;
-  if (el.link?.kind === 'slide' && exists(el.link.slideId)) return true;
-  return Boolean(el.textLinks?.some((link) => exists(link.slideId)));
+export function linksToSlide(el: SlideElement, slides: SlideData[], from: SlideData): boolean {
+  const opensAnother = (id?: string) => Boolean(id && id !== from.id && slides.some((slide) => slide.id === id));
+  const at = slides.indexOf(from);
+  const { kind, slideId } = el.link ?? {};
+  if (kind === 'next' || kind === 'last') return at < slides.length - 1;
+  if (kind === 'prev' || kind === 'first') return at > 0;
+  if (kind === 'slide' && opensAnother(slideId)) return true;
+  return Boolean(el.textLinks?.some((link) => opensAnother(link.slideId)));
 }
 
-export function hasWorkingLink(el: SlideElement, slides: SlideData[]): boolean {
+export function hasWorkingLink(el: SlideElement, slides: SlideData[], from: SlideData): boolean {
   const usable = (url?: string) => Boolean(url?.trim());
-  return linksToSlide(el, slides)
+  return linksToSlide(el, slides, from)
     || Boolean(el.link && (el.link.kind === 'url' || el.link.kind === 'email') && usable(el.link.url))
     || Boolean(el.textLinks?.some((link) => usable(link.url)));
 }
 
-export function someElement(slides: SlideData[], matches: (el: SlideElement) => boolean): boolean {
-  return slides.some((slide) => slide.elements.some(matches));
+export function someElement(slides: SlideData[], matches: (el: SlideElement, slide: SlideData) => boolean): boolean {
+  return slides.some((slide) => slide.elements.some((el) => matches(el, slide)));
 }
 
 export function footerHiddenOnTitle(presentation: PresentationData, titleSlide: SlideData | undefined): boolean {

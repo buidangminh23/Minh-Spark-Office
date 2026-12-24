@@ -1,7 +1,7 @@
 import type { PresentationData } from '../slideTypes';
 import type { SlideContent } from '../storage';
 import {
-  baseSlide, countAnimations, foldSlide, hasCustomBackground, hasElement, hasWorkingLink, linksToSlide, linksToUrl, someElement, starterSlide, themeName,
+  baseSlide, countAnimatedObjects, countAnimations, foldSlide, hasCustomBackground, hasElement, hasWorkingLink, linksToSlide, linksToUrl, someElement, starterSlide, themeName,
 } from './pptHelpers';
 import type { MosPptProject } from './types';
 
@@ -151,7 +151,7 @@ export const MOS_PPT_EXPERT_PROJECTS: MosPptProject[] = [
         instructionEn: 'Enable Slide Master, set the footer text to include “Triển lãm 2026”, and enable Slide Numbers.',
         copyTokens: ['Triển lãm 2026'],
         ribbonPath: 'Xem (View) → Bố cục gốc (Slide Master)',
-        hint: 'Mở thẻ Xem → bấm Bố cục gốc (Slide Master), bật kích hoạt Bố cục gốc (Slide Master), nhập “Triển lãm 2026” vào chân trang và bật Số trang rồi lưu.',
+        hint: 'Mở thẻ Xem → bấm Bố cục gốc (Slide Master), bật kích hoạt Bố cục gốc (Slide Master), nhập “Triển lãm 2026” vào chân trang và bật Số trang rồi bấm Lưu thiết lập Master.',
         points: 20,
         check: (content) => {
           const sm = content.presentation.slideMaster;
@@ -186,7 +186,7 @@ export const MOS_PPT_EXPERT_PROJECTS: MosPptProject[] = [
         instruction: 'Tạo ít nhất một Bài chiếu tùy biến (Custom Show) chọn lọc tối thiểu 2 trang chiếu trọng tâm cho khách VIP.',
         instructionEn: 'Create at least one Custom Show containing at least 2 selected slides for VIP visitors.',
         ribbonPath: 'Trình chiếu (Slide Show) → Bài chiếu tùy biến',
-        hint: 'Mở thẻ Trình chiếu → bấm Bài chiếu tùy biến → tạo một bộ chiếu mới, chọn ít nhất 2 trang chiếu và lưu.',
+        hint: 'Mở thẻ Trình chiếu → bấm Bài chiếu tùy biến → tạo một bộ chiếu mới, chọn ít nhất 2 trang chiếu rồi bấm Đóng.',
         points: 20,
         check: (content) => {
           const shows = content.presentation.customShows ?? [];
@@ -395,7 +395,7 @@ export const MOS_PPT_EXPERT_PROJECTS: MosPptProject[] = [
         titleEn: 'Chain automatic animation on Slide 2',
         instruction: 'Trên Slide 2 (“Kiến trúc thế hệ mới”), gắn ít nhất một hiệu ứng Hoạt hình có chế độ bắt đầu “Cùng trước đó” (With Previous) hoặc “Sau trước đó” (After Previous).',
         instructionEn: 'On Slide 2 (“Kiến trúc thế hệ mới”), attach an Animation whose start trigger is “With Previous” or “After Previous”.',
-        ribbonPath: 'Chọn đối tượng trên Slide 2 → Hoạt hình → Bắt đầu: Cùng trước đó / Sau trước',
+        ribbonPath: 'Chọn đối tượng trên Slide 2 → Hoạt hình → Bắt đầu: Cùng trước đó / Sau trước đó',
         hint: 'Chọn khung nội dung hoặc thẻ “Hiệu năng 3x” trên Slide 2, gắn hoạt hình và đổi mục Bắt đầu từ Khi bấm chuột sang Cùng trước đó hoặc Sau trước đó.',
         points: 20,
         check: (content) => {
@@ -421,7 +421,7 @@ export const MOS_PPT_EXPERT_PROJECTS: MosPptProject[] = [
         hint: 'Chọn một khối chữ hoặc hình khối, mở thẻ Chèn → Liên kết để gắn URL hoặc trang chiếu đích.',
         points: 20,
         check: (content) =>
-          someElement(content.presentation.slides, (el) => linksToUrl(el, 'https://office.minhspark.com/keynote') || linksToSlide(el, content.presentation.slides))
+          someElement(content.presentation.slides, (el, slide) => linksToUrl(el, 'https://office.minhspark.com/keynote') || linksToSlide(el, content.presentation.slides, slide))
             ? { passed: true, detail: 'Đã gắn siêu liên kết điều hướng trên bài thuyết trình.' }
             : { passed: false, detail: 'Chưa có đối tượng nào liên kết tới “https://office.minhspark.com/keynote” hoặc tới một trang chiếu khác.' },
       },
@@ -434,7 +434,7 @@ export const MOS_PPT_EXPERT_PROJECTS: MosPptProject[] = [
         instructionEn: 'Configure Handout Master (4 or 6 slides per page, or custom header/footer) OR set a header/footer in Notes Master.',
         copyTokens: ['Keynote 2027'],
         ribbonPath: 'Xem (View) → Bản cái phát tay (Handout Master) / Bản cái ghi chú (Notes Master)',
-        hint: 'Mở thẻ Xem → Bản cái phát tay (Handout Master) (hoặc Bản cái ghi chú), chỉnh số slide mỗi trang in hoặc nhập tiêu đề “Keynote 2027” rồi lưu.',
+        hint: 'Mở thẻ Xem → Bản cái phát tay (Handout Master) (hoặc Bản cái ghi chú), chỉnh số slide mỗi trang in hoặc nhập tiêu đề “Keynote 2027” rồi bấm Đóng dạng xem cái.',
         points: 20,
         check: (content) => {
           const hm = content.presentation.handoutMaster;
@@ -495,7 +495,7 @@ export const MOS_PPT_EXPERT_PROJECTS: MosPptProject[] = [
         check: (content) => {
           const slides = content.presentation.slides;
           const hasSmart = slides.some((s) => s.elements.some((el) => el.type === 'smartart'));
-          const hasLinkedShape = slides.some((s) => s.elements.some((el) => el.type === 'shape' && hasWorkingLink(el, slides)));
+          const hasLinkedShape = slides.some((s) => s.elements.some((el) => el.type === 'shape' && hasWorkingLink(el, slides, s)));
           if (hasSmart && hasLinkedShape) return { passed: true, detail: 'Đã chèn đủ SmartArt và Hình dạng có siêu liên kết.' };
           return { passed: false, detail: `Còn thiếu: ${[!hasSmart ? 'SmartArt' : '', !hasLinkedShape ? 'Hình dạng gắn liên kết' : ''].filter(Boolean).join(', ')}.` };
         },
@@ -545,7 +545,7 @@ export const MOS_PPT_EXPERT_PROJECTS: MosPptProject[] = [
         instruction: 'Tạo một Bài chiếu tùy biến (Custom Show) bao gồm tối thiểu 3 trang chiếu cho phiên rút gọn.',
         instructionEn: 'Create a Custom Show that includes at least 3 slides.',
         ribbonPath: 'Trình chiếu → Bài chiếu tùy biến',
-        hint: 'Mở thẻ Trình chiếu → Bài chiếu tùy biến → tạo bộ mới, chọn ít nhất 3 slide rồi lưu.',
+        hint: 'Mở thẻ Trình chiếu → Bài chiếu tùy biến → tạo bộ mới, chọn ít nhất 3 slide rồi bấm Đóng.',
         points: 20,
         check: (content) => {
           const shows = content.presentation.customShows ?? [];
@@ -618,10 +618,10 @@ export const MOS_PPT_EXPERT_PROJECTS: MosPptProject[] = [
         hint: 'Chọn ít nhất 3 đối tượng bất kỳ trên các slide và gắn hiệu ứng xuất hiện hoặc nhấn mạnh.',
         points: 20,
         check: (content) => {
-          const total = content.presentation.slides.reduce((sum, s) => sum + countAnimations(s.elements), 0);
+          const total = content.presentation.slides.reduce((sum, s) => sum + countAnimatedObjects(s.elements), 0);
           return total >= 3
-            ? { passed: true, detail: `Đã gắn tổng cộng ${total} hiệu ứng hoạt hình.` }
-            : { passed: false, detail: `Mới có ${total} hiệu ứng hoạt hình, cần tối thiểu 3.` };
+            ? { passed: true, detail: `Đã gắn hoạt hình cho ${total} đối tượng.` }
+            : { passed: false, detail: `Mới có ${total} đối tượng được gắn hoạt hình, cần tối thiểu 3.` };
         },
       },
       {

@@ -19,6 +19,7 @@ import type { SlideData, SlideElement, SlideBackground, SlideLayout } from '../.
 import { SLIDE_THEMES } from '../../lib/slideThemes';
 import { createSlideFromLayout } from '../../lib/slideTemplates';
 import { placeOnTop } from '../../lib/slideArrange';
+import { restyled } from '../../lib/slideTextMarks';
 import { parseChatIntent, planDeckSlides, translateElement } from './slideAiOffline';
 import { usePopoverEscape } from '../../lib/popoverEscape';
 
@@ -276,11 +277,11 @@ export function SlideAiModal({
         actionTaken = 'Đã đổi nền trang chiếu thành hiệu ứng Gradient Sang Trọng';
         break;
       case 'bold':
-        onUpdateSlideElements?.(currentSlide.id, currentSlide.elements.map((el) => (el.type === 'text' ? { ...el, fontWeight: '700' as const } : el)));
+        onUpdateSlideElements?.(currentSlide.id, currentSlide.elements.map((el) => (el.type === 'text' ? restyled(el, { fontWeight: '700' }) : el)));
         actionTaken = 'Đã bật in đậm (Bold) cho tất cả hộp văn bản trên trang chiếu';
         break;
       case 'center':
-        onUpdateSlideElements?.(currentSlide.id, currentSlide.elements.map((el) => (el.type === 'text' ? { ...el, textAlign: 'center' as const } : el)));
+        onUpdateSlideElements?.(currentSlide.id, currentSlide.elements.map((el) => (el.type === 'text' ? restyled(el, { textAlign: 'center' }) : el)));
         actionTaken = 'Đã căn lề giữa (Center Align) cho toàn bộ văn bản';
         break;
       case 'code': {

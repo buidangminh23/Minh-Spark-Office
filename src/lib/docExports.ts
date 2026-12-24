@@ -474,7 +474,7 @@ export async function exportOdt(source: JSONContent, page: PageSettings, title: 
         const own = ordered ? listFrame(node, depth, frame) : null;
         const style = own ? own.style : String(node.attrs?.listStyle ?? '');
         const name = style ? register(`list:${own ? `ol:${isLegalLabel(style) ? own.ordered : own.from}` : 'ul:0'}:${style}`, 'L') : ordered ? 'ListNumber' : 'ListBullet';
-        return `<text:list text:style-name="${name}">${(node.content ?? []).map((item, index) => `<text:list-item${!index && start > 1 ? ` text:start-value="${start}"` : ''}>${wrapInline(item.content).map((child) => block(child, depth + 1, available, own)).join('') || '<text:p text:style-name="Standard"/>'}</text:list-item>`).join('')}</text:list>`;
+        return `<text:list text:style-name="${name}">${(node.content ?? []).map((item, index) => `<text:list-item${!index && start !== 1 ? ` text:start-value="${start}"` : ''}>${wrapInline(item.content).map((child) => block(child, depth + 1, available, own)).join('') || '<text:p text:style-name="Standard"/>'}</text:list-item>`).join('')}</text:list>`;
       }
       case 'taskList':
         return (node.content ?? []).map((item) => wrapInline(item.content).map((child, index) => {
@@ -623,7 +623,7 @@ export async function exportEpub(source: JSONContent, page: PageSettings, title:
       }
       case 'paragraph': return `<p>${inline(node.content)}</p>`;
       case 'bulletList': return `<ul>${(node.content ?? []).map((item) => `<li>${(item.content ?? []).map(block).join('')}</li>`).join('')}</ul>`;
-      case 'orderedList': return `<ol${Number(node.attrs?.start) > 1 ? ` start="${Math.floor(Number(node.attrs?.start))}"` : ''}>${(node.content ?? []).map((item) => `<li${listMarkerAttributes(item)}>${(item.content ?? []).map(block).join('')}</li>`).join('')}</ol>`;
+      case 'orderedList': return `<ol${listStart(node) !== 1 ? ` start="${listStart(node)}"` : ''}>${(node.content ?? []).map((item) => `<li${listMarkerAttributes(item)}>${(item.content ?? []).map(block).join('')}</li>`).join('')}</ol>`;
       case 'taskList': return `<ul>${(node.content ?? []).map((item) => `<li>${item.attrs?.checked ? '☑' : '☐'} ${inline(item.content?.[0]?.content)}${(item.content ?? []).slice(1).map(block).join('')}</li>`).join('')}</ul>`;
       case 'blockquote': return `<blockquote>${(node.content ?? []).map(block).join('')}</blockquote>`;
       case 'codeBlock': return `<pre>${escapeXml(nodeText(node))}</pre>`;

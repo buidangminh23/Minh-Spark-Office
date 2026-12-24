@@ -221,6 +221,7 @@
 
 .mp-preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: #e8ebf1; }
 .mp-preview-bar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;

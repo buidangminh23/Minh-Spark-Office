@@ -1,5 +1,5 @@
 import { proofreadText } from '../editors/doc/docTools';
-import { updateTextLinks } from './slideTextLinks';
+import { movedTextRanges, restyled } from './slideTextMarks';
 import { SLIDE_THEMES } from './slideThemes';
 import { applyThemeOverrides, remapSlideTheme, resolveTheme } from './slideThemeOps';
 import type { PresentationData, SlideData, SlideElement, SlideTheme } from './slideTypes';
@@ -16,13 +16,13 @@ export function replaceInSlides(slides: SlideData[], find: string, replaceWith: 
     if (!source || matches.length === 0) return element;
     count += matches.length;
     let text = source;
-    let textLinks = element.textLinks;
+    let result = element;
     for (const match of matches.reverse()) {
       const next = text.slice(0, match.index) + replaceWith + text.slice(match.index + match[0].length);
-      if (textLinks?.length) textLinks = updateTextLinks(text, next, textLinks);
+      result = { ...result, ...movedTextRanges(result, text, next) };
       text = next;
     }
-    return textLinks === element.textLinks ? { ...element, text } : { ...element, text, textLinks };
+    return { ...result, text };
   };
   const replaceInCell = (cell: string) => {
     const found = cell ? cell.match(pattern)?.length ?? 0 : 0;
@@ -70,15 +70,14 @@ export function resetSlideElements(elements: SlideElement[], layout: readonly Sl
   return elements.map((element, index) => {
     const ref = matched[index];
     if (!ref) return element;
-    return {
-      ...element,
+    return restyled(element, {
       ...placedAt(ref),
       fontFamily: ref.fontFamily,
       fontSize: ref.fontSize,
       color: ref.color,
       fontWeight: ref.fontWeight,
       textAlign: ref.textAlign,
-    };
+    });
   });
 }
 

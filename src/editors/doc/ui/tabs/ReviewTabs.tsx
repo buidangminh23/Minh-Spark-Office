@@ -81,7 +81,7 @@ export function ReferencesTab() {
           <select className="ribbon-select citation-style" aria-label="Kiểu trích dẫn" title="Kiểu trích dẫn" value={page.citationStyle ?? 'apa'} onChange={(e) => ctx.setPage({ citationStyle: e.target.value as CitationStyle })}>
             {CITATION_STYLES.map((style) => <option key={style} value={style}>{style.toUpperCase()}</option>)}
           </select>
-          <Dropdown title="Thư mục tài liệu" trigger={<><BookMarked size={14} /><span>Thư mục</span></>} width={260}>
+          <Dropdown title="Thư mục tài liệu" trigger={<><BookMarked size={14} /><span data-phrase="Thư mục tham khảo">Thư mục</span></>} width={260}>
             {(close) => (
               <>
                 <MenuItem label="Tài liệu tham khảo" onClick={() => { close(); chain().insertDocList('bibliography', { titleText: 'TÀI LIỆU THAM KHẢO' }).run(); }} />

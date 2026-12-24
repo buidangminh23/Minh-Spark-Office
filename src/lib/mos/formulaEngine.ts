@@ -351,6 +351,9 @@ export function evaluateFormula(root: FormulaNode, context: FormulaContext): For
 
   const span = (node: FormulaNode) => (node.type === 'range' ? `${node.bottom - node.top}x${node.right - node.left}` : null);
 
+  const resized = (node: FormulaNode, like: FormulaNode): FormulaNode =>
+    node.type === 'range' && node.single && like.type === 'range' ? { ...node, bottom: node.top + like.bottom - like.top, right: node.left + like.right - like.left, single: like.single } : node;
+
   const alignedCells = (nodes: FormulaNode[]): Scalar[][] => {
     const lists = nodes.map((node) => cells(evaluate(node)));
     const shape = span(nodes[0]);
@@ -540,7 +543,7 @@ export function evaluateFormula(root: FormulaNode, context: FormulaContext): For
       case 'SUMIF':
       case 'AVERAGEIF': {
         const test = criterion(single(nodes[1]));
-        const target = nodes[2] && nodes[2].type !== 'omitted' ? nodes[2] : nodes[0];
+        const target = nodes[2] && nodes[2].type !== 'omitted' ? resized(nodes[2], nodes[0]) : nodes[0];
         const [tested, values] = alignedCells([nodes[0], target]);
         if (values.length !== tested.length) throw new UnsupportedFormula(name);
         const chosen = tested.map((value, index) => (test(value) ? values[index] : null)).filter((value): value is number => typeof value === 'number');

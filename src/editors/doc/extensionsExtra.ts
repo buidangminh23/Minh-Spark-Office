@@ -403,6 +403,11 @@ export const ListStyles = Extension.create({
     return [{
       types: ['bulletList', 'orderedList'],
       attributes: {
+        levelIndent: {
+          default: null,
+          parseHTML: (element: HTMLElement) => element.getAttribute('data-level-indent'),
+          renderHTML: (attributes: Record<string, unknown>) => (attributes.levelIndent ? { 'data-level-indent': attributes.levelIndent } : {}),
+        },
         listStyle: {
           default: null,
           parseHTML: (element: HTMLElement) => element.getAttribute('data-list-style'),

@@ -261,9 +261,33 @@ const groupsXml = (groups: Group[], id: () => number, interactive: boolean) =>
     })
     .join('');
 
-export function animationTimingXml(targets: AnimationTarget[], idsByToken: Map<string, number[]>, ratio = 16 / 9): string {
+export type MediaTiming = { kind: 'video' | 'audio'; spid: number; autoplay?: boolean; loop?: boolean; hidden?: boolean; acrossSlides?: boolean; volume?: number };
+
+const DEFAULT_MEDIA_VOLUME = 0.8;
+
+export function mediaTiming(element: SlideElement, spid: number): MediaTiming | undefined {
+  const { videoData: video, audioData: audio } = element;
+  const base: MediaTiming | undefined = element.type === 'video' && video
+    ? { kind: 'video', spid, autoplay: video.autoplay, loop: video.loop }
+    : element.type === 'audio' && audio ? { kind: 'audio', spid, autoplay: audio.autoplay, loop: audio.loop, hidden: audio.hideDuringShow, acrossSlides: audio.playAcrossSlides, volume: audio.volume } : undefined;
+  return base && (base.autoplay || base.loop || base.hidden || base.acrossSlides || base.volume !== undefined) ? base : undefined;
+}
+
+function mediaNodeXml(media: MediaTiming, id: () => number): string {
+  const volume = Math.round(Math.max(0, Math.min(1, Number(media.volume ?? DEFAULT_MEDIA_VOLUME) || 0)) * 100000);
+  const stop = media.kind === 'audio' ? '<p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst>' : '';
+  return `<p:${media.kind}><p:cMediaNode vol="${volume}"${media.acrossSlides ? ' numSld="999"' : ''}${media.hidden ? ' showWhenStopped="0"' : ''}><p:cTn id="${id()}"${media.loop ? ' repeatCount="indefinite"' : ''} fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst>${stop}</p:cTn><p:tgtEl><p:spTgt spid="${media.spid}"/></p:tgtEl></p:cMediaNode></p:${media.kind}>`;
+}
+
+function autoplayXml(media: MediaTiming[], id: () => number): string {
+  if (!media.length) return '';
+  const calls = media.map((item, index) => `<p:par><p:cTn id="${id()}" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="${index ? 'withEffect' : 'afterEffect'}"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="${id()}" dur="1" fill="hold"/><p:tgtEl><p:spTgt spid="${item.spid}"/></p:tgtEl></p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>`).join('');
+  return `<p:par><p:cTn id="${id()}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond></p:stCondLst><p:childTnLst><p:par><p:cTn id="${id()}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>${calls}</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>`;
+}
+
+export function animationTimingXml(targets: AnimationTarget[], idsByToken: Map<string, number[]>, ratio = 16 / 9, media: MediaTiming[] = []): string {
   const usable = targets.filter((target) => idsByToken.get(target.token)?.length);
-  if (!usable.length) return '';
+  if (!usable.length && !media.length) return '';
   const builds: TextBuilds = new Map();
   let counter = 2;
   const id = () => ++counter;
@@ -275,15 +299,17 @@ export function animationTimingXml(targets: AnimationTarget[], idsByToken: Map<s
     if (spid !== undefined) triggered.set(spid, [...(triggered.get(spid) ?? []), target]);
   }
   const slideEvent = (tag: string, evt: string) => `<p:${tag}><p:cond evt="${evt}" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:${tag}>`;
-  const mainXml = main.length
-    ? `<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>${groupsXml(groupEffects(main, idsByToken, id, ratio, false, builds), id, false)}</p:childTnLst></p:cTn>${slideEvent('prevCondLst', 'onPrev')}${slideEvent('nextCondLst', 'onNext')}</p:seq>`
+  const autoplay = autoplayXml(media.filter((item) => item.autoplay), id);
+  const mediaXml = media.map((item) => mediaNodeXml(item, id)).join('');
+  const mainXml = main.length || autoplay
+    ? `<p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>${autoplay}${groupsXml(groupEffects(main, idsByToken, id, ratio, false, builds), id, false)}</p:childTnLst></p:cTn>${slideEvent('prevCondLst', 'onPrev')}${slideEvent('nextCondLst', 'onNext')}</p:seq>`
     : '';
   const interactiveXml = [...triggered].map(([spid, items]) => {
     const click = `<p:cond evt="onClick" delay="0"><p:tgtEl><p:spTgt spid="${spid}"/></p:tgtEl></p:cond>`;
     return `<p:seq concurrent="1" nextAc="seek"><p:cTn id="${id()}" restart="whenNotActive" fill="hold" evtFilter="cancelBubble" nodeType="interactiveSeq"><p:stCondLst>${click}</p:stCondLst><p:endSync evt="end" delay="0"><p:rtn val="all"/></p:endSync><p:childTnLst>${groupsXml(groupEffects(items, idsByToken, id, ratio, true, builds), id, true)}</p:childTnLst></p:cTn><p:nextCondLst>${click}</p:nextCondLst></p:seq>`;
   }).join('');
   const buildList = [...builds.values()].flatMap((entry) => entry.xml).join('');
-  return `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>${mainXml}${interactiveXml}</p:childTnLst></p:cTn></p:par></p:tnLst>${buildList ? `<p:bldLst>${buildList}</p:bldLst>` : ''}</p:timing>`;
+  return `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>${mainXml}${interactiveXml}${mediaXml}</p:childTnLst></p:cTn></p:par></p:tnLst>${buildList ? `<p:bldLst>${buildList}</p:bldLst>` : ''}</p:timing>`;
 }
 
 export function animatedText(element: SlideElement, animation: ElementAnimation): AnimatedText | undefined {

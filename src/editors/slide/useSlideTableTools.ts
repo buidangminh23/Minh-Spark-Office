@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   cellAnchor, cellRange, clearTableCells, deleteTableColumns, deleteTableRows, insertTableColumns, insertTableRows, isSingleCell, mergeTableCells,
-  moveTableCell, setTableCell, splitTableCell, tabTableCell, type TableCell, type TableDirection, type TableRange,
+  moveTableCell, pasteTableCells, setTableCell, splitTableCell, tabTableCell, type TableCell, type TableDirection, type TableRange,
 } from '../../lib/slideTableOps';
 import type { SlideElement } from '../../lib/slideTypes';
 
@@ -25,6 +25,7 @@ export interface SlideTableTools {
   move: (direction: TableDirection, extend: boolean) => void;
   tab: (backwards: boolean) => void;
   clearText: () => void;
+  pasteCells: (texts: string[][]) => void;
   merge: () => void;
   openSplit: () => void;
   closeSplit: () => void;
@@ -151,6 +152,14 @@ export function useSlideTableTools({ element, update, beginInteraction, endInter
     },
     clearText: () => {
       if (table && range) commit(clearTableCells(table, range));
+    },
+    pasteCells: (texts) => {
+      if (!table || !range || !texts.length) return;
+      if (!commit(pasteTableCells(table, { row: range.top, col: range.left }, texts))) {
+        notify('Bảng tối đa 75 hàng và 75 cột');
+        return;
+      }
+      place({ row: range.top, col: range.left }, { row: range.top + texts.length - 1, col: range.left + Math.max(...texts.map((line) => line.length)) - 1 });
     },
     merge: () => {
       if (table && range && commit(mergeTableCells(table, range))) place({ row: range.top, col: range.left });

@@ -2,29 +2,13 @@ import { useEffect, useState } from 'react';
 import { FileSpreadsheet, Upload, X } from 'lucide-react';
 import { pickFile } from '../../../lib/download';
 import { type FileMeta } from '../../../lib/storage';
-import type { WorkbookData } from '../../../lib/sheetTypes';
 import { useDoc, type MergeData } from '../DocContext';
 import { parseDelimited } from '../docTools';
 import { guessFieldMap } from '../mailMerge';
+import { recordsFromRows, workbookRows } from '../mergeTable';
 import { decodeDelimitedBytes } from '../../../lib/delimitedTable';
 import { readWithSheetJs } from '../../../lib/sheetJsReader';
 import { useDialogKeys } from './useDialogKeys';
-
-const cellText = (cell?: { v?: unknown; p?: { body?: { dataStream?: string } } }) => {
-  if (!cell) return '';
-  if (cell.v !== undefined && cell.v !== null) return String(cell.v);
-  return (cell.p?.body?.dataStream ?? '').replace(/[\r\n]+$/, '');
-};
-
-const fromWorkbook = (workbook: WorkbookData, source: string): MergeData => {
-  const sheet = workbook.sheets[workbook.sheetOrder[0]];
-  const rowIndexes = Object.keys(sheet.cellData).map(Number).sort((a, b) => a - b);
-  const headerRow = sheet.cellData[rowIndexes[0]] ?? {};
-  const columns = Object.keys(headerRow).map(Number).sort((a, b) => a - b);
-  const headers = columns.map((c, i) => cellText(headerRow[c]).trim() || `Cột ${i + 1}`);
-  const rows = rowIndexes.slice(1).map((r) => Object.fromEntries(columns.map((c, i) => [headers[i], cellText(sheet.cellData[r]?.[c]).trim()]))).filter((row) => Object.values(row).some(Boolean));
-  return { headers, rows, source };
-};
 
 async function readSpreadsheetFile(file: File): Promise<MergeData> {
   if (/\.(csv|txt|tsv)$/i.test(file.name)) {
@@ -33,10 +17,10 @@ async function readSpreadsheetFile(file: File): Promise<MergeData> {
   }
   const XLSX = await import('xlsx');
   const book = await readWithSheetJs(XLSX, await file.arrayBuffer(), file.name.split('.').pop()!.toLowerCase(), { dateNF: 'dd/mm/yyyy' });
-  const rows = XLSX.utils.sheet_to_json<string[]>(book.Sheets[book.SheetNames[0]], { header: 1, raw: false, defval: '' });
-  const [head = [], ...body] = rows;
-  const headers = head.map((h, i) => String(h).trim() || `Cột ${i + 1}`);
-  return { headers, rows: body.map((cells) => Object.fromEntries(headers.map((h, i) => [h, String(cells[i] ?? '').trim()]))).filter((row) => Object.values(row).some(Boolean)), source: file.name };
+  const visible = book.SheetNames.find((_, index) => !book.Workbook?.Sheets?.[index]?.Hidden) ?? book.SheetNames[0];
+  const sheet = book.Sheets[visible];
+  for (const cell of Object.values(sheet)) if (cell?.t === 'n' && Number.isSafeInteger(cell.v) && /E\+/.test(cell.w ?? '')) cell.w = String(cell.v);
+  return { ...recordsFromRows(XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1, raw: false, defval: '' })), source: file.name };
 }
 
 export function MailMergeDialog({ onClose }: { onClose: () => void }) {
@@ -52,7 +36,8 @@ export function MailMergeDialog({ onClose }: { onClose: () => void }) {
   const loadSheet = async (meta: FileMeta) => {
     const content = await ctx.storage.loadContent(meta.id);
     if (content?.kind !== 'sheet') return setError('Không đọc được bảng tính này.');
-    setData(fromWorkbook(content.workbook, meta.name));
+    const { formatCellDisplay } = await import('../../../lib/xlsxConvert');
+    setData({ ...recordsFromRows(workbookRows(content.workbook, formatCellDisplay)), source: meta.name });
     setError('');
   };
 

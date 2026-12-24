@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { CameraOff, FileText, Link2, Music2, Pause, Play } from 'lucide-react';
 import type { SlideElement } from '../../lib/slideTypes';
-import { safeSlideLinkUrl, slideTextSegments } from '../../lib/slideTextLinks';
+import { safeSlideLinkUrl } from '../../lib/slideTextLinks';
+import { boxDecoration, capsStyle, decoratesRuns, hasTextRanges, highlightsRuns, lineFormats, pieceStyler, showsBullet, slideTextPieces, withBullet, type ParagraphFormat } from '../../lib/slideTextMarks';
 import { openExternalLink } from '../../lib/externalLinks';
 import { INDENT_STEP_PX, displayText, listMarker, textDirectionStyle } from '../../lib/slideTextOps';
 import { cropClipPath, imageFilterCss } from '../../lib/slideImageOps';
@@ -9,16 +10,23 @@ import { formatBytes } from '../../lib/download';
 import { slideIcon } from './slideIconLibrary';
 
 export function textDecorationOf(el: SlideElement): CSSProperties['textDecoration'] {
-  const parts: string[] = [];
-  if (el.textDecoration === 'underline') parts.push('underline');
-  if (el.strikethrough || el.textDecoration === 'line-through') parts.push('line-through');
-  return parts.length ? parts.join(' ') : 'none';
+  return decoratesRuns(el) ? 'none' : boxDecoration(el);
+}
+
+export function lineFormatStyle(format: ParagraphFormat | undefined, first: boolean): CSSProperties {
+  return {
+    ...(format?.textAlign ? { textAlign: format.textAlign } : {}),
+    ...(format?.lineHeight ? { lineHeight: format.lineHeight } : {}),
+    ...(format?.spaceBefore && !first ? { marginBlockStart: format.spaceBefore } : {}),
+    ...(format?.spaceAfter ? { marginBlockEnd: format.spaceAfter } : {}),
+  };
 }
 
 export function textEffectStyle(el: SlideElement): CSSProperties {
   const style: CSSProperties = {
     letterSpacing: el.letterSpacing ? `${el.letterSpacing}px` : undefined,
     ...textDirectionStyle(el.textDirection),
+    ...capsStyle(el.textCaps),
   };
   if (el.textColumns && el.textColumns > 1) {
     style.columnCount = el.textColumns;
@@ -40,7 +48,7 @@ function lineInner(el: SlideElement, line: ReactNode): ReactNode {
       <span style={{ backgroundImage: el.textGradient, WebkitBackgroundClip: 'text', backgroundClip: 'text', color: 'transparent' }}>{text}</span>
     );
   }
-  if (el.highlight) {
+  if (el.highlight && !highlightsRuns(el)) {
     return <span style={{ background: el.highlight, boxDecorationBreak: 'clone', WebkitBoxDecorationBreak: 'clone', padding: '0 2px' }}>{text}</span>;
   }
   return text;
@@ -60,13 +68,21 @@ function textLinePositions(text: string) {
 export function RichTextLines({ el, slideIndex, readOnly, onLinkedSlide }: { el: SlideElement; slideIndex: number; readOnly?: boolean; onLinkedSlide?: (id: string) => void }) {
   const fullText = displayText(el, slideIndex);
   const lines = textLinePositions(fullText);
-  const indent = (el.indentLevel ?? 0) * INDENT_STEP_PX;
+  const formats = lineFormats(el);
+  const styleOf = pieceStyler(el);
+  const ranged = hasTextRanges(el);
   return (
     <>
       {lines.map(({ line, start, end, markerIndex }, idx) => {
-        const content = line && el.textLinks?.length ? slideTextSegments(fullText, start, end, el.textLinks).map(({ text, link }, key) => {
-          if (!link) return text;
-          const style = { textDecoration: link.underline === false ? 'none' : 'underline', color: link.color ?? '#0563C1' };
+        const format = formats.get(start);
+        const indent = (format?.indentLevel ?? el.indentLevel ?? 0) * INDENT_STEP_PX;
+        const inset = indent + (el.isBullet ? 26 : 0);
+        const bulletAt = showsBullet(line, format);
+        const content = line && ranged ? slideTextPieces(fullText, start, end, el.textLinks, el.field ? undefined : el.textMarks).map((piece, key) => {
+          const { link } = piece;
+          const text = withBullet(piece, bulletAt < 0 ? -1 : start + bulletAt, format?.bullet);
+          const style = styleOf(piece);
+          if (!link) return style ? <span key={key} style={style}>{text}</span> : text;
           if (!onLinkedSlide) return <span key={key} style={style}>{text}</span>;
           const url = safeSlideLinkUrl(link.url);
           return <a key={key} href={url ?? '#'} target={url ? '_blank' : undefined} rel="noopener noreferrer"
@@ -81,9 +97,9 @@ export function RichTextLines({ el, slideIndex, readOnly, onLinkedSlide }: { el:
             }}>{text}</a>;
         }) : line;
         return (
-          <div key={idx} style={{ paddingLeft: indent + (el.isBullet ? 26 : 0), position: 'relative', breakInside: 'avoid' }}>
+          <div key={idx} dir={format?.rtl ? 'rtl' : undefined} style={{ ...(format?.rtl ? { paddingRight: inset } : { paddingLeft: inset }), position: 'relative', breakInside: 'avoid', ...lineFormatStyle(format, idx === 0) }}>
             {el.isBullet && markerIndex !== undefined && (
-              <span aria-hidden="true" style={{ position: 'absolute', left: indent, width: 22, textAlign: 'right', paddingRight: 6, boxSizing: 'border-box' }}>
+              <span aria-hidden="true" style={{ position: 'absolute', ...(format?.rtl ? { right: indent, textAlign: 'left', paddingLeft: 6 } : { left: indent, textAlign: 'right', paddingRight: 6 }), width: 22, boxSizing: 'border-box' }}>
                 {listMarker(el, markerIndex)}
               </span>
             )}

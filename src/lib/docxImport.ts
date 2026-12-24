@@ -7,6 +7,7 @@ import { drawingShapes, joinFrameText, picturePlacement, vmlShapes, type Drawing
 import { DEFAULT_CLR_MAP, DEFAULT_THEME, parseTheme } from './drawingStyle';
 import { decodeXmlEntities, parseXml as parseDrawingXml } from './miniXml';
 import { missingImageSrc } from '../editors/doc/safeUrl';
+import { linkedPictureSrc } from './linkedPictures';
 import { openOfficeZip } from './openOfficeZip';
 import { exposeDocxText } from './docxConversionText';
 import { ommlToLatex } from './ommlLatex';
@@ -19,11 +20,12 @@ import { writeStamp } from '../editors/doc/breakStamp';
 
 const TWIP_PER_PX = 15;
 const EMU_PER_PX = 9525;
+const LIST_STEP = 48;
 
 type StyleInfo = { name: string; basedOn: string | null; pPr: Element | null; rPr: Element | null };
 type Numbering = Map<string, NumberLevels>;
 type Box = string | { shape: WordShape; texts: string[] };
-type Context = { styles: Map<string, StyleInfo>; defaultStyle: string | null; bookmarks: Set<string>; numbering: Numbering; rels: Map<string, string>; media: Map<string, string>; footnotes: Map<string, string>; endnotes: Map<string, string>; counters: NumberCounters; boxes: Box[]; objectBytes: number; pictured: boolean; drawing: DrawingContext; picture?: DrawingContext };
+type Context = { styles: Map<string, StyleInfo>; defaultStyle: string | null; bookmarks: Set<string>; numbering: Numbering; rels: Map<string, string>; outside: Set<string>; media: Map<string, string>; footnotes: Map<string, string>; endnotes: Map<string, string>; counters: NumberCounters; boxes: Box[]; jumps: string; objectBytes: number; pictured: boolean; drawing: DrawingContext; picture?: DrawingContext };
 const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const PAGE_BREAK = '\u0000';
 const SHAPE_SPOT = '\u0001';
@@ -87,6 +89,7 @@ function runStyles(rPrList: (Element | null)[]) {
   let italic = false;
   let underline = false;
   let strike = false;
+  let doubleStrike = false;
   let vert = '';
   const props: Record<string, string> = {};
   for (const rPr of rPrList) {
@@ -97,10 +100,13 @@ function runStyles(rPrList: (Element | null)[]) {
     if (i !== null) italic = i;
     const s = on(child(rPr, 'strike'));
     if (s !== null) strike = s;
+    const d = on(child(rPr, 'dstrike'));
+    if (d !== null) doubleStrike = d;
     const u = child(rPr, 'u');
     if (u) {
       const value = attr(u, 'val');
       underline = value !== 'none';
+      delete props.underlineStyle;
       if (value && value !== 'single' && value !== 'none') {
         const map: Record<string, string> = { double: 'double', dotted: 'dotted', dash: 'dashed', dashed: 'dashed', wave: 'wavy', wavy: 'wavy' };
         if (map[value]) { props.underlineStyle = map[value]; underline = false; }
@@ -108,6 +114,7 @@ function runStyles(rPrList: (Element | null)[]) {
     }
     const color = attr(child(rPr, 'color'), 'val');
     if (isHex(color)) props.color = `#${color.toLowerCase()}`;
+    else if (color === 'auto') delete props.color;
     const size = attr(child(rPr, 'sz'), 'val');
     if (size) props.size = `${Number(size) / 2}pt`;
     const fonts = child(rPr, 'rFonts');
@@ -115,14 +122,19 @@ function runStyles(rPrList: (Element | null)[]) {
     if (font) props.font = font;
     const highlight = attr(child(rPr, 'highlight'), 'val');
     if (highlight && HIGHLIGHT[highlight]) props.highlight = HIGHLIGHT[highlight];
+    else if (highlight === 'none') delete props.highlight;
     const shd = attr(child(rPr, 'shd'), 'fill');
     if (isHex(shd)) props.background = `#${shd.toLowerCase()}`;
+    else if (shd === 'auto') delete props.background;
     const vertAlign = attr(child(rPr, 'vertAlign'), 'val');
     if (vertAlign) vert = vertAlign;
     const spacing = attr(child(rPr, 'spacing'), 'val');
     if (spacing) props.spacing = `${Number(spacing) / TWIP_PER_PX}px`;
-    if (on(child(rPr, 'caps'))) props.caps = 'uppercase';
-    if (on(child(rPr, 'smallCaps'))) props.smallCaps = 'small-caps';
+    for (const [name, key, value] of [['caps', 'caps', 'uppercase'], ['smallCaps', 'smallCaps', 'small-caps']]) {
+      const shown = on(child(rPr, name));
+      if (shown) props[key] = value;
+      else if (shown === false) delete props[key];
+    }
   }
   if (props.color) css.push(`color: ${props.color}`);
   if (props.size) css.push(`font-size: ${props.size}`);
@@ -131,7 +143,7 @@ function runStyles(rPrList: (Element | null)[]) {
   if (props.spacing) css.push(`letter-spacing: ${props.spacing}`);
   if (props.caps) css.push(`text-transform: ${props.caps}`);
   if (props.smallCaps) css.push(`font-variant: ${props.smallCaps}`);
-  return { css: css.join('; '), bold, italic, underline, strike, vert, highlight: props.highlight, underlineStyle: props.underlineStyle };
+  return { css: css.join('; '), bold, italic, underline, strike: strike || doubleStrike, vert, highlight: props.highlight, underlineStyle: props.underlineStyle };
 }
 
 function wrapRun(html: string, style: ReturnType<typeof runStyles>) {
@@ -155,8 +167,8 @@ const insideTextBox = (el: Element, root: Element) => {
 function imageHtml(drawing: Element, ctx: Context) {
   const blip = NS_LOCAL(drawing, 'blip').find((item) => !insideTextBox(item, drawing));
   const vml = blip ? undefined : NS_LOCAL(drawing, 'imagedata').find((item) => !insideTextBox(item, drawing));
-  const embed = blip ? (blip.getAttributeNS(REL_NS, 'embed') ?? blip.getAttribute('r:embed')) : vml ? (vml.getAttributeNS(REL_NS, 'id') ?? vml.getAttribute('r:id')) : null;
-  const target = embed ? ctx.rels.get(embed) : null;
+  const reference = (node: Element | undefined, name: string) => (node ? node.getAttributeNS(REL_NS, name) ?? node.getAttribute(`r:${name}`) : null);
+  const target = [reference(blip, 'embed'), reference(blip, 'link'), reference(vml, 'id'), reference(vml, 'href')].map((id) => id && ctx.rels.get(id)).find(Boolean);
   if (!target) return '';
   const extent = NS_LOCAL(drawing, 'extent')[0];
   const vmlWidth = /width:\s*([\d.]+)pt/.exec(NS_LOCAL(drawing, 'shape')[0]?.getAttribute('style') ?? '')?.[1];
@@ -164,7 +176,7 @@ function imageHtml(drawing: Element, ctx: Context) {
   const doc = NS_LOCAL(drawing, 'docPr')[0];
   const alt = doc?.getAttribute('descr') ?? doc?.getAttribute('title') ?? '';
   const height = extent ? Math.round(Number(extent.getAttribute('cy')) / EMU_PER_PX) : 0;
-  const src = ctx.media.get(target) ?? missingImageSrc(target, alt, width, height);
+  const src = ctx.media.get(target) ?? (ctx.outside.has(target) ? linkedPictureSrc(target, alt, width, height) : missingImageSrc(target, alt, width, height));
   return `<img src="${src}" alt="${escapeHtml(alt)}"${width ? ` style="width: ${width}px"` : ''}${picturePlacement(drawing, ctx.drawing)}>`;
 }
 
@@ -242,7 +254,7 @@ function runHtml(run: Element, paragraphRuns: (Element | null)[], ctx: Context):
       case 't':
       case 'delText': append(escapeHtml((node.textContent ?? '').replace(/[\t\r\n]+/g, ' '))); break;
       case 'tab': append('    '); break;
-      case 'noBreakHyphen': append('-'); break;
+      case 'noBreakHyphen': append('\u2011'); break;
       case 'cr': append('<br>'); break;
       case 'sym': append(escapeHtml(symbolText(attr(node, 'font'), attr(node, 'char')))); break;
       case 'br':
@@ -257,6 +269,7 @@ function runHtml(run: Element, paragraphRuns: (Element | null)[], ctx: Context):
         if (branch) childrenOf(branch).forEach(visit);
         break;
       }
+      case 'ruby': childrenByName(child(node, 'rubyBase'), 'r').forEach((base) => append(runHtml(base, paragraphRuns, ctx).replaceAll(PAGE_BREAK, ''))); break;
       case 'footnoteReference':
         append(`<sup data-footnote="${escapeHtml(ctx.footnotes.get(attr(node, 'id') ?? '') ?? '')}" data-kind="foot"></sup>`);
         break;
@@ -288,7 +301,7 @@ const linked = (href: string, inner: string) => (href && inner && !inner.include
 
 function inlineHtml(nodes: Element[], baseRuns: (Element | null)[], ctx: Context): string {
   let html = '';
-  const fields: { instruction: string; from: number }[] = [];
+  const fields: { instruction: string; begin: number; from: number }[] = [];
   for (const node of nodes) {
     if (node.localName === 'r') {
       let closed = 0;
@@ -297,8 +310,11 @@ function inlineHtml(nodes: Element[], baseRuns: (Element | null)[], ctx: Context
         if (part.localName === 'instrText' && field && field.from < 0) field.instruction += part.textContent ?? '';
         if (part.localName !== 'fldChar') continue;
         const type = attr(part, 'fldCharType');
-        if (type === 'begin') fields.push({ instruction: '', from: -1 });
-        else if (type === 'separate' && field) field.from = html.length;
+        if (type === 'begin') fields.push({ instruction: '', begin: html.length, from: -1 });
+        else if (type === 'separate' && field) {
+          if (!html.slice(field.begin).includes(SHAPE_SPOT) && !html.includes('<img', field.begin)) html = html.slice(0, field.begin);
+          field.from = html.length;
+        }
         else if (type === 'end') closed += 1;
       }
       html += runHtml(node, baseRuns, ctx);
@@ -325,6 +341,8 @@ function inlineHtml(nodes: Element[], baseRuns: (Element | null)[], ctx: Context
       const { author, date } = revisionStamp(node);
       const open = `<${node.localName} data-author="${escapeHtml(author)}" data-date="${date}">`;
       html += inlineHtml(childrenOf(node), baseRuns, ctx).split(PAGE_BREAK).map((segment) => (segment.replaceAll(SHAPE_SPOT, '') ? `${open}${segment}</${node.localName}>` : segment)).join(PAGE_BREAK);
+    } else if (node.localName === 'AlternateContent') {
+      html += inlineHtml(childrenByName(node, child(node, 'Choice') ? 'Choice' : 'Fallback').slice(0, 1).flatMap(childrenOf), baseRuns, ctx);
     } else if (INLINE_CONTAINERS.has(node.localName)) {
       html += inlineHtml(childrenOf(node), baseRuns, ctx);
     }
@@ -334,7 +352,9 @@ function inlineHtml(nodes: Element[], baseRuns: (Element | null)[], ctx: Context
 
 const ALIGNMENTS: Record<string, string> = { both: 'justify', distribute: 'justify', start: 'left', end: 'right', left: 'left', center: 'center', right: 'right', justify: 'justify' };
 
-function paragraphAttrs(pPrList: (Element | null)[]) {
+const PARAGRAPH_SIDES = ['top', 'left', 'bottom', 'right'];
+
+function paragraphAttrs(pPrList: (Element | null)[], level?: NumberLevel['indent']) {
   const css: string[] = [];
   const data: string[] = [];
   let align = '';
@@ -347,8 +367,8 @@ function paragraphAttrs(pPrList: (Element | null)[]) {
   let keepNext = false;
   let breakBefore = false;
   let shading = '';
-  let border: { sides: string[]; style: string; color: string; width: number } | null = null;
-  for (const pPr of pPrList) {
+  const borders = new Map<string, Element>();
+  for (const [index, pPr] of pPrList.entries()) {
     if (!pPr) continue;
     const jc = attr(child(pPr, 'jc'), 'val');
     if (jc) align = ALIGNMENTS[jc] ?? align;
@@ -362,7 +382,7 @@ function paragraphAttrs(pPrList: (Element | null)[]) {
       if (l !== null && (attr(spacing, 'lineRule') ?? 'auto') === 'auto') line = Number(l) / 240;
     }
     const ind = child(pPr, 'ind');
-    if (ind) {
+    if (ind && (!level || index === pPrList.length - 1)) {
       const l = attr(ind, 'left') ?? attr(ind, 'start');
       const r = attr(ind, 'right') ?? attr(ind, 'end');
       const f = attr(ind, 'firstLine');
@@ -372,25 +392,17 @@ function paragraphAttrs(pPrList: (Element | null)[]) {
       if (f !== null) first = Number(f) / TWIP_PER_PX;
       if (h !== null) first = -Number(h) / TWIP_PER_PX;
     }
-    if (on(child(pPr, 'keepNext'))) keepNext = true;
-    if (on(child(pPr, 'pageBreakBefore'))) breakBefore = true;
+    keepNext = on(child(pPr, 'keepNext')) ?? keepNext;
+    breakBefore = on(child(pPr, 'pageBreakBefore')) ?? breakBefore;
     const fill = attr(child(pPr, 'shd'), 'fill');
     if (isHex(fill)) shading = `#${fill.toLowerCase()}`;
-    const pBdr = child(pPr, 'pBdr');
-    if (pBdr) {
-      const sides = childrenOf(pBdr).filter((c) => attr(c, 'val') !== 'none' && attr(c, 'val') !== 'nil');
-      if (sides.length) {
-        const sample = sides[0];
-        const color = attr(sample, 'color');
-        border = {
-          sides: sides.map((s) => s.localName),
-          style: attr(sample, 'val') === 'double' ? 'double' : attr(sample, 'val') === 'dashed' ? 'dashed' : attr(sample, 'val') === 'dotted' ? 'dotted' : 'solid',
-          color: isHex(color) ? `#${color.toLowerCase()}` : '#334155',
-          width: Math.max(1, Math.round(Number(attr(sample, 'sz') ?? 8) / 6)),
-        };
-      }
+    else if (fill === 'auto') shading = '';
+    for (const side of PARAGRAPH_SIDES.flatMap((name) => childrenByName(child(pPr, 'pBdr'), name))) {
+      if (['none', 'nil'].includes(attr(side, 'val') ?? '')) borders.delete(side.localName);
+      else borders.set(side.localName, side);
     }
   }
+  if (level?.standard && left === level.left && (first ?? level.first) === level.first) { left = null; first = null; }
   if (align) css.push(`text-align: ${align}`);
   if (before !== null) css.push(`margin-top: ${before / 0.75}px`);
   if (after !== null) css.push(`margin-bottom: ${after / 0.75}px`);
@@ -401,10 +413,10 @@ function paragraphAttrs(pPrList: (Element | null)[]) {
   if (keepNext) data.push('data-keep-next="true"');
   if (breakBefore) data.push('data-break-before="true"');
   if (shading) data.push(`data-shading="${shading}"`);
-  if (border) {
-    const b = border as { sides: string[]; style: string; color: string; width: number };
-    const sides = b.sides.length === 4 ? 'box' : b.sides.join(',');
-    data.push(`data-border-sides="${sides}" data-border-style="${b.style}" data-border-color="${b.color}" data-border-width="${b.width}"`);
+  if (borders.size) {
+    const [sample] = borders.values();
+    const [value, color] = [attr(sample, 'val') ?? '', attr(sample, 'color')];
+    data.push(`data-border-sides="${borders.size === 4 ? 'box' : [...borders.keys()].join(',')}" data-border-style="${['double', 'dashed', 'dotted'].includes(value) ? value : 'solid'}" data-border-color="${isHex(color) ? `#${color.toLowerCase()}` : '#334155'}" data-border-width="${Math.max(1, Math.round(Number(attr(sample, 'sz') ?? 8) / 6))}"`);
   }
   return { attrs: `${data.length ? ` ${data.join(' ')}` : ''}${css.length ? ` style="${css.join('; ')}"` : ''}` };
 }
@@ -445,7 +457,9 @@ function paragraphBlock(paragraph: Element, ctx: Context): Block[] {
   const name = chain[chain.length - 1]?.name.toLowerCase() ?? '';
   const outerBoxes = ctx.boxes;
   ctx.boxes = [];
-  const written = inlineHtml(childrenOf(paragraph), chain.map((s) => s.rPr), ctx);
+  const jumps = ctx.jumps;
+  ctx.jumps = '';
+  const written = jumps + inlineHtml(childrenOf(paragraph), chain.map((s) => s.rPr), ctx);
   const spots = written.includes(PAGE_BREAK) ? [] : spotsIn(written);
   const parts = written.replaceAll(SHAPE_SPOT, '').split(PAGE_BREAK);
   const lastPart = parts.length - 1;
@@ -459,22 +473,26 @@ function paragraphBlock(paragraph: Element, ctx: Context): Block[] {
   ctx.boxes = outerBoxes;
   const [anchored, inline] = [shapes.filter((box) => box.shape.place.attach === 'next'), shapes.filter((box) => box.shape.place.attach !== 'next')];
   const before: Block[] = anchored.map((box) => ({ kind: 'html', html: shapeHtml(box, 'next') }));
-  const plain = paragraphAttrs([...chain.map((s) => s.pPr), pPr]).attrs;
-  const attrs = parts.length === 1 ? `${markAttrs}${plain}` : plain;
+  const ownNumber = child(pPr, 'numPr');
+  const numberings = [ownNumber, ...chain.map((s) => child(s.pPr, 'numPr')).reverse()];
+  const numbered = (name: string) => numberings.map((item) => attr(child(item, name), 'val')).find((value) => value !== null) ?? null;
+  const numId = numbered('numId');
+  const listLevel = Number(numbered('ilvl') ?? 0);
   const headingMatch = /^heading (\d)/.exec(name);
   const outline = attr(child(pPr, 'outlineLvl'), 'val');
   const heading = headingMatch ? Number(headingMatch[1]) : outline !== null && Number(outline) < 6 ? Number(outline) + 1 : 0;
-  const numPr = child(pPr, 'numPr') ?? chain.map((s) => child(s.pPr, 'numPr')).reverse().find(Boolean) ?? null;
-  const numId = attr(child(numPr, 'numId'), 'val');
+  const listed = Boolean(numId && numId !== '0' && !heading);
+  const levelIndent = listed && attr(child(ownNumber, 'numId'), 'val') ? ctx.numbering.get(numId!)?.get(listLevel)?.indent : undefined;
+  const plain = paragraphAttrs([...chain.map((s) => s.pPr), pPr], levelIndent).attrs;
+  const attrs = parts.length === 1 ? `${markAttrs}${plain}` : plain;
   const pageBreak: Block = { kind: 'html', html: '<div data-page-break="true"></div>' };
   if (parts.length > 1 && !parts.some(hasVisibleContent)) return [...parts.slice(1).map(() => pageBreak), ...before, ...inline.map((box): Block => ({ kind: 'html', html: shapeHtml(box, 'own') })), ...boxes];
   const lead = (html: string): Block => {
     if (numId && numId !== '0' && !heading) {
-      const level = Number(attr(child(numPr, 'ilvl'), 'val') ?? 0);
-      return { kind: 'item', numId, level, numbers: listNumber(ctx, numId, level), html: `<p${attrs}>${html}</p>` };
+      return { kind: 'item', numId, level: listLevel, numbers: listNumber(ctx, numId, listLevel), html: `<p${attrs}>${html}</p>` };
     }
     if (heading) {
-      const label = numId && numId !== '0' ? headingLabel(ctx, numId, Number(attr(child(numPr, 'ilvl'), 'val') ?? 0)) : '';
+      const label = numId && numId !== '0' ? headingLabel(ctx, numId, listLevel) : '';
       return { kind: 'html', html: `<h${Math.min(heading, 6)}${label ? ` data-number-label="${escapeHtml(label)}"` : ''}${attrs}>${html}</h${Math.min(heading, 6)}>` };
     }
     if (name === 'title') return { kind: 'html', html: `<p data-style="title"${attrs}>${html}</p>` };
@@ -482,7 +500,6 @@ function paragraphBlock(paragraph: Element, ctx: Context): Block[] {
     if (name === 'quote' || name === 'intense quote') return { kind: 'html', html: `<blockquote><p${attrs}>${html}</p></blockquote>` };
     return { kind: 'html', html: `<p${attrs}>${html}</p>` };
   };
-  const listed = Boolean(numId && numId !== '0' && !heading);
   if (inline.length && parts.length === 1 && !markAttrs && !listed && !heading && !/^(title|subtitle|quote|intense quote)$/.test(name) && !hasVisibleContent(parts[0])) {
     const align = /text-align:\s*(center|right)/.exec(plain)?.[1];
     return [...before, ...inline.map((box, index): Block => ({ kind: 'html', html: shapeHtml(box, index ? 'prev' : 'own', align, inline.length > 1) })), ...boxes];
@@ -507,7 +524,10 @@ function renderList(items: ListEntry[], ctx: Context) {
     const def = ctx.numbering.get(numId)?.get(level);
     const bullet = !def || def.format === 'bullet';
     const style = bullet ? bulletStyle(def) : orderedStyle(ctx.numbering.get(numId)!, level);
-    const styled = style ? ` data-list-style="${escapeHtml(style)}"` : '';
+    const { indent } = def ?? {};
+    const follows = (item: ListEntry) => item.level === level && item.numId === numId && !/^<p\b[^>]* data-indent=/.test(item.html);
+    const place = indent?.given && !indent.standard && items.some(follows) ? ` data-level-indent="${Math.round(indent.left * TWIP_PER_PX)},${Math.round(indent.first * TWIP_PER_PX)}"` : '';
+    const styled = `${style ? ` data-list-style="${escapeHtml(style)}"` : ''}${place}`;
     if (bullet) return { tag: 'ul', attrs: styled };
     const first = values[level];
     return { tag: 'ol', attrs: `${styled}${first !== 1 ? ` start="${first}"` : ''}` };
@@ -590,13 +610,15 @@ function tableHtml(table: Element, ctx: Context) {
       const mergeValue = merge ? attr(merge, 'val') ?? 'continue' : null;
       if (mergeValue === 'continue') {
         const origin = vMerge.get(column);
-        if (origin) matrix[origin.row][origin.cell].rowspan += 1;
-        continue;
+        if (origin) {
+          matrix[origin.row][origin.cell].rowspan += 1;
+          continue;
+        }
       }
       const fill = attr(child(tcPr, 'shd'), 'fill');
       const vAlign = attr(child(tcPr, 'vAlign'), 'val');
       const css = [isHex(fill) ? `background-color: #${fill.toLowerCase()}` : '', vAlign === 'center' || vAlign === 'top' || vAlign === 'bottom' ? `vertical-align: ${vAlign === 'center' ? 'middle' : vAlign}` : ''].filter(Boolean).join('; ');
-      if (mergeValue === 'restart') vMerge.set(column, { row: rowIndex, cell: cells.length });
+      if (mergeValue !== null) vMerge.set(column, { row: rowIndex, cell: cells.length });
       else vMerge.delete(column);
       cells.push({ html: bodyHtml(childrenOf(cell).filter((c) => c.localName !== 'tcPr'), ctx) || '<p></p>', colspan: span, rowspan: 1, header, style: css, widths: grid.slice(column, column + span) });
     }
@@ -615,7 +637,10 @@ function bodyHtml(nodes: Element[], ctx: Context): string {
   const pushBlocks = (node: Element) => {
     if (node.localName === 'p') blocks.push(...paragraphBlock(node, ctx));
     else if (node.localName === 'tbl') blocks.push({ kind: 'html', html: tableHtml(node, ctx) });
-    else if (BLOCK_CONTAINERS.has(node.localName)) childrenOf(node).forEach(pushBlocks);
+    else if (node.localName === 'bookmarkStart') {
+      const name = attr(node, 'name') ?? '';
+      if (ctx.bookmarks.has(name)) ctx.jumps += `<span data-bookmark="${escapeHtml(name)}"></span>`;
+    } else if (BLOCK_CONTAINERS.has(node.localName)) childrenOf(node).forEach(pushBlocks);
   };
   nodes.forEach(pushBlocks);
   let html = '';
@@ -641,6 +666,25 @@ function bodyHtml(nodes: Element[], ctx: Context): string {
   return html;
 }
 
+function levelIndentOf(level: Element) {
+  const ind = child(child(level, 'pPr'), 'ind');
+  const px = (...names: string[]) => Number(names.map((name) => attr(ind, name)).find((value) => value !== null) ?? 0) / TWIP_PER_PX;
+  const [left, first] = [px('left', 'start'), px('firstLine') || -px('hanging')];
+  return { left, first, standard: left === LIST_STEP * (Number(attr(level, 'ilvl')) + 1) && first === -LIST_STEP / 2, given: !!ind };
+}
+
+const noteText = (paragraph: Element) => NS_LOCAL(paragraph, 'r').filter((run) => !hiddenRun(run, paragraph)).flatMap(childrenOf).map((node) => {
+  switch (node.localName) {
+    case 't': return node.textContent ?? '';
+    case 'noBreakHyphen': return '-';
+    case 'sym': return symbolText(attr(node, 'font'), attr(node, 'char'));
+    case 'tab':
+    case 'br':
+    case 'cr': return ' ';
+    default: return '';
+  }
+}).join('').trim();
+
 async function readText(zip: JSZip, path: string) {
   const file = zip.file(path);
   return file ? file.async('string') : null;
@@ -663,14 +707,14 @@ export function regionLineFromRuns(runs: RegionRunToken[], withFieldTokens = fal
       if (top) top.result = true;
     } else if (run.fldChar === 'end') {
       const closed = stack.pop();
-      if (withFieldTokens && closed) line += fieldTokenOf(closed.instr);
+      if (withFieldTokens && closed && stack.every((field) => field.result)) line += fieldTokenOf(closed.instr);
     }
     if (withFieldTokens && run.fieldToken) line += run.fieldToken;
     if (run.instr !== undefined) {
       const top = stack[stack.length - 1];
       if (top && !top.result) top.instr += run.instr;
     }
-    const inInstruction = stack.length > 0 && !stack[stack.length - 1].result;
+    const inInstruction = stack.some((field) => !field.result);
     if (run.text !== undefined && !inInstruction && !hiddenByField() && !run.inPageField) line += run.text;
     if (run.tab && !inInstruction) line += '\t';
   }
@@ -686,7 +730,13 @@ const pageSimpleField = (run: Element) => {
   return null;
 };
 
-const runTokens = (run: Element, seenFields: Set<Element>): RegionRunToken[] => {
+const hiddenRun = (run: Element, root: Element) => {
+  if (on(child(child(run, 'rPr'), 'vanish'))) return true;
+  for (let node = run.parentNode as Element | null; node && node !== root; node = node.parentNode as Element | null) if (node.localName === 'moveFrom') return true;
+  return false;
+};
+
+const runTokens = (run: Element, seenFields: Set<Element>, hidden = false): RegionRunToken[] => {
   const simple = pageSimpleField(run);
   const lead: RegionRunToken[] = [];
   if (simple && !seenFields.has(simple)) {
@@ -695,6 +745,7 @@ const runTokens = (run: Element, seenFields: Set<Element>): RegionRunToken[] => 
     if (fieldToken) lead.push({ fieldToken });
   }
   return [...lead, ...childrenOf(run).flatMap((node): RegionRunToken[] => {
+    if (hidden && node.localName !== 'fldChar' && node.localName !== 'instrText') return [];
     const inPageField = simple ? { inPageField: true } : {};
     switch (node.localName) {
       case 'fldChar': {
@@ -703,7 +754,7 @@ const runTokens = (run: Element, seenFields: Set<Element>): RegionRunToken[] => 
       }
       case 'instrText': return [{ instr: node.textContent ?? '' }];
       case 't': return [{ text: node.textContent ?? '', ...inPageField }];
-      case 'noBreakHyphen': return [{ text: '-', ...inPageField }];
+      case 'noBreakHyphen': return [{ text: '\u2011', ...inPageField }];
       case 'br':
       case 'cr': return [{ text: ' ', ...inPageField }];
       case 'tab':
@@ -766,8 +817,9 @@ function regionText(xml: string | null, ctx: Context, keepNumber = false) {
   const slots = ['', '', ''];
   let number: RegionNumber | null = null;
   const seenFields = new Set<Element>();
-  for (const paragraph of NS_LOCAL(doc, 'p')) {
-    const line = regionLineFromRuns(NS_LOCAL(paragraph, 'r').flatMap((run) => runTokens(run, seenFields)), true);
+  const spare = new Set(NS_LOCAL(doc, 'Fallback').filter((node) => child(node.parentNode as Element, 'Choice')).flatMap((node) => NS_LOCAL(node, 'p')));
+  for (const paragraph of NS_LOCAL(doc, 'p').filter((node) => !spare.has(node))) {
+    const line = regionLineFromRuns(NS_LOCAL(paragraph, 'r').filter((run) => ancestor(run, ['p']) === paragraph).flatMap((run) => runTokens(run, seenFields, hiddenRun(run, paragraph))), true);
     if (!line.trim()) continue;
     regionSlots(line, paragraphChain(paragraph, ctx)).forEach((text, slot) => {
       const format = keepNumber ? null : numberOf(text);
@@ -945,7 +997,7 @@ export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: strin
   if (!documentXml) throw new Error('Tệp không phải tài liệu Word hợp lệ.');
   const doc = parseXml(documentXml);
   joinFrameText(doc);
-  const ctx: Context = { styles: new Map(), defaultStyle: null, bookmarks: new Set(), numbering: new Map(), rels: new Map(), media: new Map(), footnotes: new Map(), endnotes: new Map(), counters: new NumberCounters((numId) => ({ abstractId: `num-${numId}`, levels: new Map(), starts: new Map() })), boxes: [], objectBytes: 0, pictured: false, drawing: { color: { theme: DEFAULT_THEME, clrMap: DEFAULT_CLR_MAP }, media: () => undefined, diagram: () => undefined, contentWidth: 600, marginLeft: 0 } };
+  const ctx: Context = { styles: new Map(), defaultStyle: null, bookmarks: new Set(), numbering: new Map(), rels: new Map(), outside: new Set(), media: new Map(), footnotes: new Map(), endnotes: new Map(), counters: new NumberCounters((numId) => ({ abstractId: `num-${numId}`, levels: new Map(), starts: new Map() })), boxes: [], jumps: '', objectBytes: 0, pictured: false, drawing: { color: { theme: DEFAULT_THEME, clrMap: DEFAULT_CLR_MAP }, media: () => undefined, diagram: () => undefined, contentWidth: 600, marginLeft: 0 } };
   const page = basePage();
 
   const relsXml = await readText(zip, documentPath.replace(/([^/]+)$/, '_rels/$1.rels'));
@@ -955,6 +1007,7 @@ export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: strin
       const id = rel.getAttribute('Id') ?? '';
       ctx.rels.set(id, rel.getAttribute('Target') ?? '');
       relTypes.set(id, rel.getAttribute('Type') ?? '');
+      if (rel.getAttribute('TargetMode') === 'External') ctx.outside.add(rel.getAttribute('Target') ?? '');
     });
   }
   const located = (target: string) => (target.startsWith('/') ? target.slice(1) : `word/${target}`);
@@ -1004,7 +1057,7 @@ export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: strin
   const numberingXml = await readPart('numbering');
   if (numberingXml) {
     const numbering = parseXml(numberingXml);
-    const readLevel = (lvl: Element): NumberLevel => ({ format: attr(child(lvl, 'numFmt'), 'val') ?? 'decimal', text: attr(child(lvl, 'lvlText'), 'val') ?? '', start: Number(attr(child(lvl, 'start'), 'val') ?? 1), font: attr(child(child(lvl, 'rPr'), 'rFonts'), 'ascii'), legal: on(child(lvl, 'isLgl')) === true, ...(child(lvl, 'lvlRestart') && { restart: Number(attr(child(lvl, 'lvlRestart'), 'val')) }) });
+    const readLevel = (lvl: Element): NumberLevel => ({ format: attr(child(lvl, 'numFmt'), 'val') ?? 'decimal', text: attr(child(lvl, 'lvlText'), 'val') ?? '', start: Number(attr(child(lvl, 'start'), 'val') ?? 1), font: attr(child(child(lvl, 'rPr'), 'rFonts'), 'ascii'), legal: on(child(lvl, 'isLgl')) === true, indent: levelIndentOf(lvl), ...(child(lvl, 'lvlRestart') && { restart: Number(attr(child(lvl, 'lvlRestart'), 'val')) }) });
     const abstracts = new Map<string, NumberLevels>();
     const links = new Map<string, { style?: string; target?: string }>();
     const instances = new Map<string, NumberInstance>();
@@ -1062,7 +1115,10 @@ export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: strin
   const objects = found && { ...found, colors: color.theme.colors };
   ctx.drawing = {
     color,
-    media: (id) => ctx.media.get(ctx.rels.get(id) ?? ''),
+    media: (id) => {
+      const target = ctx.rels.get(id) ?? '';
+      return ctx.media.get(target) ?? (ctx.outside.has(target) ? linkedPictureSrc(target, '', 0, 0) : undefined);
+    },
     diagram: (data) => {
       const ids = child(data, 'relIds');
       const target = ctx.rels.get(ids?.getAttributeNS(REL_NS, 'dm') ?? ids?.getAttribute('r:dm') ?? '');
@@ -1082,7 +1138,7 @@ export async function importDocxFull(buffer: ArrayBuffer): Promise<{ html: strin
       const id = attr(el, 'id') ?? '';
       const type = attr(el, 'type');
       if (id === '-1' || (type && type !== 'normal')) return;
-      notes.set(id, NS_LOCAL(el, 'p').map((p) => NS_LOCAL(p, 't').map((t) => t.textContent ?? '').join('').trim()).filter(Boolean).join(' '));
+      notes.set(id, NS_LOCAL(el, 'p').map(noteText).filter(Boolean).join(' '));
     });
   }
 

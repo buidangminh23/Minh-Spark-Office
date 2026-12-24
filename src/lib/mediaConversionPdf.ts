@@ -1,5 +1,5 @@
 import fontUrl from 'dejavu-fonts-ttf/ttf/DejaVuSans.ttf?url';
-import { savedPdf } from './pdfLibPages';
+import { isolatePageContent, savedPdf } from './pdfLibPages';
 import type { MediaPage } from './mediaConversion';
 
 export async function overlayMediaPdfText(source: ArrayBuffer, pages: MediaPage[], indices: Set<number>): Promise<Blob> {
@@ -13,6 +13,7 @@ export async function overlayMediaPdfText(source: ArrayBuffer, pages: MediaPage[
   for (const index of indices) {
     const input = pages[index];
     const page = pdf.getPage(index);
+    isolatePageContent(lib, page);
     const key = page.node.newFontDictionary(font.name, font.ref);
     const [a, b, c, d, e, f] = input.transform ?? [1, 0, 0, -1, 0, input.height];
     const determinant = a * d - b * c;

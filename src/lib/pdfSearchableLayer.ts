@@ -1,11 +1,12 @@
+import * as lib from 'pdf-lib';
 import {
-  PDFDocument, TextRenderingMode, beginText, endText, popGraphicsState, pushGraphicsState,
+  TextRenderingMode, beginText, endText, popGraphicsState, pushGraphicsState,
   setCharacterSqueeze, setFontAndSize, setTextMatrix, setTextRenderingMode, showText,
 } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import { loadEditablePdfFont, type PdfOcrFontLoader } from './pdfOcrDocument';
 import { cleanPdfText } from './conversionTypes';
-import { savedPdf } from './pdfLibPages';
+import { isolatePageContent, openPdfForEditing, savedPdf } from './pdfLibPages';
 
 export type SearchableLine = { text: string; x: number; y: number; width: number; height: number };
 export type SearchablePage = { pageIndex: number; transform: number[]; lines: SearchableLine[] };
@@ -17,7 +18,7 @@ const SQUEEZE_MAX = 300;
 const IDENTITY = [1, 0, 0, -1, 0, 0];
 
 export async function addSearchableLayer(source: ArrayBuffer | Uint8Array, pages: SearchablePage[], fontLoader: PdfOcrFontLoader = loadEditablePdfFont): Promise<Uint8Array> {
-  const doc = await PDFDocument.load(source, { updateMetadata: false });
+  const doc = await openPdfForEditing(source);
   doc.registerFontkit(fontkit);
   const font = await doc.embedFont(await fontLoader('sans', false), { subset: true });
   const glyphs = new Set(font.getCharacterSet());
@@ -28,6 +29,7 @@ export async function addSearchableLayer(source: ArrayBuffer | Uint8Array, pages
     const det = a * d - b * c;
     if (!Number.isFinite(det) || Math.abs(det) < 1e-9) continue;
     const zoom = Math.sqrt(Math.abs(det));
+    isolatePageContent(lib, page);
     page.node.normalize();
     const key = page.node.newFontDictionary(font.name, font.ref);
     for (const line of entry.lines) {

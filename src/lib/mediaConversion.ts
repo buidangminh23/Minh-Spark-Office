@@ -288,6 +288,8 @@ export function shouldOcrPdfPage(page: MediaPage): boolean {
   return !page.lines.length || !!page.scanned;
 }
 
+const paintsImage = (OPS: Record<string, number>, op: number) => [OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintImageMaskXObject, OPS.paintImageMaskXObjectGroup, OPS.paintImageMaskXObjectRepeat].includes(op);
+
 async function hasScanImage(page: Awaited<ReturnType<PDFDocumentProxy['getPage']>>) {
   const [ops, { OPS }] = await Promise.all([page.getOperatorList(), import('pdfjs-dist/legacy/build/pdf.mjs')]);
   const [x0, y0, x1, y1] = page.view;
@@ -303,8 +305,10 @@ async function hasScanImage(page: Awaited<ReturnType<PDFDocumentProxy['getPage']
       if (op === OPS.paintFormXObjectBegin && args?.[0]) scale *= determinant(args[0]);
     } else if (op === OPS.restore || op === OPS.paintFormXObjectEnd) scale = stack.pop() ?? 1;
     else if (op === OPS.transform) scale *= determinant(args);
-    else if (op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject) {
-      coverage += scale;
+    else if (paintsImage(OPS, op)) {
+      if (op === OPS.paintImageMaskXObjectGroup) for (const { transform } of args[0]) coverage += scale * determinant(transform);
+      else if (op === OPS.paintImageMaskXObjectRepeat) coverage += scale * determinant([args[1], args[2], args[3], args[4]]) * args[5].length / 2;
+      else coverage += scale;
       if (coverage >= area * 0.3) return true;
     }
   }
@@ -316,7 +320,7 @@ export async function hasHiddenTextLayer(doc: PDFDocumentProxy, number: number):
   try {
     if (!await hasScanImage(page)) return false;
     const [ops, { OPS }] = await Promise.all([page.getOperatorList(), import('pdfjs-dist/legacy/build/pdf.mjs')]);
-    const lastImage = Math.max(ops.fnArray.lastIndexOf(OPS.paintImageXObject), ops.fnArray.lastIndexOf(OPS.paintInlineImageXObject));
+    const lastImage = ops.fnArray.findLastIndex((op) => paintsImage(OPS, op));
     const stack: number[] = [];
     let mode = 0, hidden = 0, visible = 0;
     for (const [index, op] of ops.fnArray.entries()) {
@@ -377,7 +381,7 @@ export async function buildMediaLayoutResult(pages: MediaPage[], target: string,
     const deck = new PptxGenJS();
     const first = pages[0];
     const width = 10;
-    const height = Math.min(56, width * first.height / first.width);
+    const height = Math.min(56, Math.max(1, width * first.height / first.width));
     deck.defineLayout({ name: 'CONVERSION', width, height });
     deck.layout = 'CONVERSION';
     deck.title = title;

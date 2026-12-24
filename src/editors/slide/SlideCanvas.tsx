@@ -15,11 +15,11 @@ import { SlidePlot } from './SlidePlot';
 import { ToneDot } from './slideIcons';
 import { isDialogOpen, isEditableKeyTarget, isInsideDialog } from './slideKeyTarget';
 import { chartNeedsPlot } from './slidePaneLogic';
-import { mergeStrings } from '../../lib/live/textMerge';
-import { clearSlideDraftText, setSlideDraftText } from './slideDraftText';
+import { clearSlideDraftText, createTextCommit, setSlideDraftText } from './slideDraftText';
 import { getSettings } from '../../lib/appSettings';
 import { gridStepPercent, slideBaseWidth, snapPosition, snapResize } from '../../lib/settings/slideOptions';
-import { AudioElementView, CameoElementView, IconElementView, LinkBadge, ObjectElementView, RichTextLines, imageEffectStyle, textDecorationOf, textEffectStyle } from './SlideElementExtras';
+import { AudioElementView, CameoElementView, IconElementView, LinkBadge, ObjectElementView, RichTextLines, imageEffectStyle, lineFormatStyle, textDecorationOf, textEffectStyle } from './SlideElementExtras';
+import { hasTextRanges, lineFormats, movedTextRanges, pieceStyler, slideTextPieces, type TextRanges } from '../../lib/slideTextMarks';
 import { slideWatermarkSpec, watermarkCss, type SlideWatermark } from '../../lib/watermark';
 
 interface SlideCanvasProps {
@@ -93,8 +93,65 @@ function focusEditableAtEnd(node: HTMLDivElement | null) {
   selection.addRange(range);
 }
 
-function EditableText({ elementId, text, style, onCommit, onLeave }: { elementId: string; text: string; style: React.CSSProperties; onCommit: (text: string) => void; onLeave: () => void }) {
-  const [initial] = useState(text);
+const rangesOf = ({ textLinks, textMarks, textParagraphs }: SlideElement): TextRanges => ({
+  ...(textLinks?.length ? { textLinks } : {}),
+  ...(textMarks?.length ? { textMarks } : {}),
+  ...(textParagraphs?.length ? { textParagraphs } : {}),
+});
+
+const sameRanges = (a: TextRanges, b: TextRanges) =>
+  JSON.stringify([a.textLinks ?? [], a.textMarks ?? [], a.textParagraphs ?? []]) === JSON.stringify([b.textLinks ?? [], b.textMarks ?? [], b.textParagraphs ?? []]);
+
+function editableLines(el: SlideElement): ReactNode {
+  const text = el.text ?? '';
+  if (!hasTextRanges(el)) return text;
+  const formats = lineFormats(el);
+  const styleOf = pieceStyler(el);
+  let offset = 0;
+  return text.split('\n').map((line, index) => {
+    const start = offset;
+    offset += line.length + 1;
+    const format = formats.get(start);
+    const pieces = line ? slideTextPieces(text, start, start + line.length, el.textLinks, el.field ? undefined : el.textMarks) : [];
+    return (
+      <div key={index} dir={format?.rtl ? 'rtl' : undefined} style={lineFormatStyle(format, index === 0)}>
+        {line ? pieces.map((piece, key) => {
+          const style = styleOf(piece);
+          return style ? <span key={key} style={style}>{piece.text}</span> : piece.text;
+        }) : <br />}
+      </div>
+    );
+  });
+}
+
+function createRangeTracker(el: SlideElement) {
+  let opened = rangesOf(el);
+  let current = { text: el.text ?? '', ranges: opened };
+  const seen = new Map([[current.text, opened]]);
+  return {
+    type(text: string, fromHistory: boolean): TextRanges | undefined {
+      if (text !== current.text) {
+        const ranges = (fromHistory ? seen.get(text) : undefined) ?? { ...current.ranges, ...movedTextRanges({ ...el, ...current.ranges }, current.text, text) };
+        current = { text, ranges };
+        seen.set(text, ranges);
+      }
+      return Object.keys(current.ranges).length ? current.ranges : undefined;
+    },
+    commit(stored: SlideElement): TextRanges | undefined {
+      if (!sameRanges(opened, rangesOf(stored))) return undefined;
+      opened = current.ranges;
+      return current.ranges;
+    },
+  };
+}
+
+function EditableText({ el, style, onCommit, onLeave }: { el: SlideElement; style: React.CSSProperties; onCommit: (text: string, ranges?: TextRanges) => void; onLeave: () => void }) {
+  const elementId = el.id;
+  const text = el.text ?? '';
+  const [initial] = useState(() => editableLines(el));
+  const [tracker] = useState(() => createRangeTracker(el));
+  const [commitTyped] = useState(() => createTextCommit(text));
+  useEffect(() => () => clearSlideDraftText(elementId), [elementId]);
   return (
     <div
       contentEditable
@@ -103,9 +160,16 @@ function EditableText({ elementId, text, style, onCommit, onLeave }: { elementId
       className="ppt-text-box is-editing"
       style={style}
       ref={focusEditableAtEnd}
-      onInput={(e) => setSlideDraftText(elementId, e.currentTarget.innerText)}
+      onInput={(e) => {
+        const typed = e.currentTarget.innerText;
+        const kind = (e.nativeEvent as InputEvent).inputType ?? '';
+        setSlideDraftText(elementId, typed, tracker.type(typed, kind.startsWith('history')));
+      }}
       onBlur={(e) => {
-        onCommit(text === initial ? e.currentTarget.innerText : mergeStrings(initial, e.currentTarget.innerText, text));
+        const typed = e.currentTarget.innerText;
+        const committed = commitTyped(typed, text);
+        tracker.type(typed, false);
+        onCommit(committed, committed === typed ? tracker.commit(el) : undefined);
         clearSlideDraftText(elementId);
         if (e.currentTarget.ownerDocument.activeElement !== e.currentTarget) onLeave();
       }}
@@ -923,7 +987,7 @@ export function SlideCanvas({
               </div>
             )}
             {!readOnly && <LinkBadge el={el} />}
-            {renderElementContent(el, isEditing, (newText) => { if (newText !== (el.text ?? '')) onUpdateElement(el.id, { text: newText, field: undefined }); }, (updates) => onUpdateElement(el.id, updates), { slideIndex, presenting, readOnly, thumbnail, showMediaControls, canRotateModel: showHandles && drawMode === 'select' && !el.locked, aspectRatio, onLinkedSlide: drawMode === 'select' ? onLinkedSlide : undefined, onInteractionStart, onInteractionEnd, onTextLeave: () => setEditingTextId((current) => (current === el.id ? null : current)), tableTools: !readOnly && tableTools?.elementId === el.id ? tableTools : undefined })}
+            {renderElementContent(el, isEditing, (newText, ranges) => { if (newText !== (el.text ?? '')) onUpdateElement(el.id, { ...ranges, text: newText, field: undefined }); }, (updates) => onUpdateElement(el.id, updates), { slideIndex, presenting, readOnly, thumbnail, showMediaControls, canRotateModel: showHandles && drawMode === 'select' && !el.locked, aspectRatio, onLinkedSlide: drawMode === 'select' ? onLinkedSlide : undefined, onInteractionStart, onInteractionEnd, onTextLeave: () => setEditingTextId((current) => (current === el.id ? null : current)), tableTools: !readOnly && tableTools?.elementId === el.id ? tableTools : undefined })}
             {showHandles && drawMode === 'select' && tableTools?.elementId === el.id && ['top', 'right', 'bottom', 'left'].map((side) => <div key={side} className={`ppt-table-move is-${side}`} title="Kéo để di chuyển bảng" />)}
 
             {showHandles && drawMode === 'select' && !el.locked && (
@@ -1016,7 +1080,7 @@ export function SlideCanvas({
 function renderElementContent(
   el: SlideElement,
   isEditing: boolean,
-  onTextChange: (val: string) => void,
+  onTextChange: (val: string, ranges?: TextRanges) => void,
   onUpdateElementProps?: (updates: Partial<SlideElement>) => void,
   ctx: { slideIndex: number; presenting: boolean; readOnly: boolean; thumbnail?: boolean; showMediaControls?: boolean; canRotateModel?: boolean; aspectRatio?: SlideAspect; onLinkedSlide?: (id: string) => void; onInteractionStart?: () => void; onInteractionEnd?: () => void; tableTools?: SlideTableTools; onTextLeave?: () => void } = { slideIndex: 0, presenting: false, readOnly: false }
 ): ReactNode {
@@ -1047,7 +1111,7 @@ function renderElementContent(
 
     if (isEditing) {
       return (
-        <EditableText elementId={el.id} text={el.text ?? ''} style={textStyle} onCommit={onTextChange} onLeave={ctx.onTextLeave ?? (() => undefined)} />
+        <EditableText el={el} style={textStyle} onCommit={onTextChange} onLeave={ctx.onTextLeave ?? (() => undefined)} />
       );
     }
 
@@ -1090,7 +1154,7 @@ function renderElementContent(
                 el.verticalAlign === 'top' ? 'flex-start' : el.verticalAlign === 'bottom' ? 'flex-end' : undefined,
             }}
           >
-            {el.field || el.highlight || el.textGradient || el.isBullet || el.textLinks?.length ? <RichTextLines el={el} {...ctx} /> : el.text}
+            {el.field || el.highlight || el.textGradient || el.isBullet || hasTextRanges(el) ? <div style={{ inlineSize: '100%', minWidth: 0 }}><RichTextLines el={el} {...ctx} /></div> : el.text}
           </div>
         )}
       </div>

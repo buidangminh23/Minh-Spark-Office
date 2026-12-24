@@ -6,6 +6,7 @@ import { conversionNodeText, listMarker } from './officeConversionDocument';
 import { withListMarkers } from './listFrames';
 import { conversionTableGrid } from './officeConversionTables';
 import { ambiguousColumnsNotice, inferDelimitedRows, type DelimitedCell } from './delimitedTable';
+import { escapeCellText } from './xlsxShared';
 
 type Picture = { node: JSONContent; row: number; column: number };
 type Section = { rows: string[][]; merges: Range[]; pictures: Picture[]; headings: number[]; tables: { start: number; rows: number }[]; widths: number[] };
@@ -192,7 +193,7 @@ export async function exportDocumentSpreadsheet(json: JSONContent, base: string,
     for (const [r, values] of section.rows.entries()) {
       if (values.some((value) => value.length > 32767)) throw new Error('Nội dung một ô vượt giới hạn 32.767 ký tự của Excel. Hãy chọn định dạng khác hoặc chia nhỏ đoạn văn.');
       const cells = typed.get(r);
-      const row = sheet.addRow(values.map((text, column) => cells?.[column] && cells[column].kind !== 'text' ? cells[column].value : text));
+      const row = sheet.addRow(values.map((text, column) => cells?.[column] && cells[column].kind !== 'text' ? cells[column].value : escapeCellText(text)));
       row.eachCell((cell, column) => {
         const source = cells?.[column - 1];
         if ((source?.kind === 'number' || source?.kind === 'date') && source.format) cell.numFmt = source.format;

@@ -182,6 +182,8 @@ function pairedEdit(transactions: readonly Transaction[], old: OldHeading[], aft
   return pairs;
 }
 
+const onlyMoved = (before: HeadingAt[], after: HeadingAt[]) => after.every(({ label, level }) => !label || before.some((heading) => heading.label === label && heading.level === level));
+
 class LiveNumbering {
   private series: HeadingSeries = [];
   private packed = '';
@@ -356,7 +358,7 @@ export const HeadingNumbers = Extension.create<HeadingOptions>({
       const { slots, series } = readHeadings(before, known);
       const old = before.map((heading, index): OldHeading => ({ ...heading, slot: slots[index] }));
       const pairs = pairedEdit(transactions, old, after, newState.doc);
-      known = pairs.size || !after.length ? series : [];
+      known = pairs.size || !after.length || onlyMoved(before, after) ? series : [];
       if (!series.length || !after.length || (!pairs.size && after.some(({ label }) => label))) return null;
       const decided = decideSlots(after, pairs, series);
       const labels = writeLabels(after.map(({ level, label }, index) => ({ level, label, slot: decided[index] })), series);

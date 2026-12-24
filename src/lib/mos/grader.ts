@@ -105,6 +105,10 @@ export function sessionLabel(
   return item.examNumber ? `${name} · ${lang === 'en' ? 'Exam' : 'Đề'} ${item.examNumber}` : name;
 }
 
+export function sessionInLanguage(config: MosSessionConfig, lang: MosLang): MosSessionConfig {
+  return { ...config, label: sessionLabel(config, config.lang, lang), lang };
+}
+
 const EXAM_CODES: Record<MosVersion, Record<MosTrackId, Record<MosLevel, string>>> = {
   '365': {
     word: { associate: 'MO-110', expert: 'MO-111' },

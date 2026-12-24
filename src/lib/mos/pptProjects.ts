@@ -208,8 +208,8 @@ export const MOS_PPT_ASSOCIATE_PROJECTS: MosPptProject[] = [
         instruction: 'Bật hiển thị Số trang chiếu (Slide Number) và đặt nội dung Chân trang (Footer) chứa “Office 23 MOS”.',
         instructionEn: 'Display Slide Numbers and set the Footer text to include “Office 23 MOS”.',
         copyTokens: ['Office 23 MOS'],
-        ribbonPath: 'Chèn → Đầu trang & Chân trang (hoặc Xem → Slide Master)',
-        hint: 'Mở hộp thoại Đầu trang & Chân trang (thẻ Chèn) hoặc Bố cục gốc (Slide Master) (thẻ Xem), bật Số trang chiếu và nhập “Office 23 MOS” vào ô Chân trang.',
+        ribbonPath: 'Chèn → Đầu & chân trang (hoặc Xem → Slide Master)',
+        hint: 'Mở hộp thoại Đầu & chân trang (thẻ Chèn) hoặc Bố cục gốc (Slide Master) (thẻ Xem), bật Số trang chiếu và nhập “Office 23 MOS” vào ô Chân trang.',
         points: 20,
         check: (content) => {
           const { footerText, footerOk, numberOk: numOk } = bestFooterMatch(content.presentation, 'Office 23 MOS');
@@ -385,10 +385,10 @@ export const MOS_PPT_ASSOCIATE_PROJECTS: MosPptProject[] = [
         instructionEn: 'Add a Hyperlink to “https://office.minhspark.com” or to another slide on any object.',
         copyTokens: ['https://office.minhspark.com'],
         ribbonPath: 'Chọn đối tượng → Chèn → Liên kết',
-        hint: 'Bấm chọn một khung chữ hoặc hình khối, mở thẻ Chèn (Insert) → bấm Liên kết → nhập URL hoặc chọn trang chiếu đích rồi lưu.',
+        hint: 'Bấm chọn một khung chữ hoặc hình khối, mở thẻ Chèn (Insert) → bấm Liên kết → nhập URL hoặc chọn trang chiếu đích rồi bấm OK.',
         points: 20,
         check: (content) =>
-          someElement(content.presentation.slides, (el) => linksToUrl(el, 'https://office.minhspark.com') || linksToSlide(el, content.presentation.slides))
+          someElement(content.presentation.slides, (el, slide) => linksToUrl(el, 'https://office.minhspark.com') || linksToSlide(el, content.presentation.slides, slide))
             ? { passed: true, detail: 'Đã gắn siêu liên kết trên bài thuyết trình.' }
             : { passed: false, detail: 'Chưa có đối tượng nào liên kết tới “https://office.minhspark.com” hoặc tới một trang chiếu khác.' },
       },
@@ -400,7 +400,7 @@ export const MOS_PPT_ASSOCIATE_PROJECTS: MosPptProject[] = [
         instruction: 'Thiết lập chế độ trình chiếu lặp liên tục cho đến khi nhấn Esc (Loop continuously until Esc).',
         instructionEn: 'Configure the slide show to loop continuously until Esc is pressed.',
         ribbonPath: 'Trình chiếu → Thiết lập trình chiếu → Lặp liên tục đến khi bấm Esc',
-        hint: 'Mở thẻ Trình chiếu (Slide Show) → bấm Thiết lập trình chiếu → đánh dấu chọn Lặp liên tục đến khi bấm Esc rồi bấm Lưu.',
+        hint: 'Mở thẻ Trình chiếu (Slide Show) → bấm Thiết lập trình chiếu → đánh dấu chọn Lặp liên tục đến khi bấm Esc rồi bấm OK.',
         points: 20,
         check: (content) =>
           content.presentation.showSettings?.loop
@@ -518,17 +518,17 @@ export const MOS_PPT_ASSOCIATE_PROJECTS: MosPptProject[] = [
         domainId: 'ppt-deliver',
         title: 'Hiển thị ngày và ẩn trên trang tiêu đề',
         titleEn: 'Show date and hide on title slide',
-        instruction: 'Trong Đầu trang & Chân trang, bật hiển thị Ngày giờ (Date and Time) và tích chọn Không hiện trên trang tiêu đề (Hide on title slide).',
+        instruction: 'Trong Đầu & chân trang, bật hiển thị Ngày và giờ (Date and Time) và tích chọn Không hiện trên trang tiêu đề (Hide on title slide).',
         instructionEn: 'In Header & Footer, enable Date and Time and check Don’t show on title slide.',
-        ribbonPath: 'Chèn → Đầu trang & Chân trang',
-        hint: 'Mở hộp thoại Đầu trang & Chân trang (thẻ Chèn), bật Ngày giờ và bật tuỳ chọn Không hiện trên trang tiêu đề rồi lưu.',
+        ribbonPath: 'Chèn → Đầu & chân trang',
+        hint: 'Mở hộp thoại Đầu & chân trang (thẻ Chèn), bật Ngày và giờ và bật tuỳ chọn Không hiện trên trang tiêu đề rồi bấm Áp dụng cho tất cả.',
         points: 20,
         check: (content) => {
           const scopes = headerFooterScopes(content.presentation);
           const hf = scopes.find((item) => item.showDate && item.hideOnTitle) ?? scopes.find((item) => item.showDate || item.hideOnTitle);
           if (hf?.showDate && hf?.hideOnTitle) return { passed: true, detail: 'Đã bật ngày giờ và ẩn đầu/chân trang trên trang tiêu đề.' };
           const issues: string[] = [];
-          if (!hf?.showDate) issues.push('chưa bật Ngày giờ');
+          if (!hf?.showDate) issues.push('chưa bật Ngày và giờ');
           if (!hf?.hideOnTitle) issues.push('chưa bật Không hiện trên trang tiêu đề');
           return { passed: false, detail: `Chưa đạt: ${issues.join('; ')}.` };
         },
@@ -733,11 +733,11 @@ export const MOS_PPT_ASSOCIATE_PROJECTS: MosPptProject[] = [
         domainId: 'ppt-deliver',
         title: 'Đặt chân trang “Khóa 2026”',
         titleEn: 'Set cohort footer text',
-        instruction: 'Đặt nội dung Chân trang (Footer) chứa cụm từ “Khóa 2026” qua hộp thoại Đầu trang & Chân trang hoặc Bố cục gốc (Slide Master).',
+        instruction: 'Đặt nội dung Chân trang (Footer) chứa cụm từ “Khóa 2026” qua hộp thoại Đầu & chân trang hoặc Bố cục gốc (Slide Master).',
         instructionEn: 'Set the presentation Footer text to contain “Khóa 2026” via Header & Footer or Slide Master.',
         copyTokens: ['Khóa 2026'],
-        ribbonPath: 'Chèn → Đầu trang & Chân trang (hoặc Xem → Slide Master)',
-        hint: 'Mở Đầu trang & Chân trang, bật Chân trang và nhập “Khóa 2026” rồi bấm Áp dụng cho tất cả.',
+        ribbonPath: 'Chèn → Đầu & chân trang (hoặc Xem → Slide Master)',
+        hint: 'Mở Đầu & chân trang, bật Chân trang và nhập “Khóa 2026” rồi bấm Áp dụng cho tất cả.',
         points: 20,
         check: (content) => {
           const { footerText: text, footerOk } = bestFooterMatch(content.presentation, 'Khóa 2026', false);

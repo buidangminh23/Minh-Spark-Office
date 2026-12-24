@@ -1,3 +1,4 @@
+import { splitColumns } from '../../components/splitColumns';
 import { useMemo, useState } from 'react';
 import { Circle, Code2, Play, Trash2, MousePointerClick, Save, Wand2 } from 'lucide-react';
 import { ProDialog } from './SheetProModals';
@@ -213,8 +214,8 @@ export function MacroManagerModal({
       onClose={onClose}
       actions={<button className="btn" onClick={onClose}>Đóng</button>}
     >
-      <div style={{ display: 'grid', gridTemplateColumns: '240px minmax(0, 1fr)', gap: 14, minHeight: 320 }}>
-        <div style={{ display: 'grid', gap: 10, alignContent: 'start', maxHeight: 420, overflow: 'auto' }}>
+      <div className="split-grid" style={{ ...splitColumns('240px minmax(0, 1fr)'), gap: 14, minHeight: 320 }}>
+        <div className="split-list" style={{ display: 'grid', gap: 10, alignContent: 'start', overflow: 'auto' }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>Macro đã ghi ({macros.length})</div>
           {macros.length === 0 && <div style={{ fontSize: 12.5, color: '#64748b' }}>Chưa có macro nào. Vào tab Automate → Ghi macro để tạo.</div>}
           {macros.map((macro) => (
@@ -305,7 +306,7 @@ export function MacroManagerModal({
             </ol>
           </div>
         ) : (
-          <div className="pro-result">Chọn một macro ở cột bên trái để xem các bước, đổi tên, gán phím tắt hoặc chạy.</div>
+          <div className="pro-result">Chọn một macro trong danh sách để xem các bước, đổi tên, gán phím tắt hoặc chạy.</div>
         )}
       </div>
     </ProDialog>

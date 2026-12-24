@@ -53,7 +53,7 @@ import { createEditTracker } from '../../lib/editTracker';
 import { getSettings } from '../../lib/appSettings';
 import { useUi } from '../../components/ui';
 import { ImagePrintDialog } from './ImagePrintDialog';
-import { cropPercentsForView, cropRect, imageSideForView } from './cropMath';
+import { cropPercentsForView, cropRect, flipForView, imageSideForView } from './cropMath';
 import { dataUrlBytes, dataUrlMime, imageBaseName, imageNameForType, imageTypeLabel } from './imageName';
 import { fitImageZoom, lowestZoom, startsInStageControl } from './viewMath';
 import { createEditHistory } from '../../lib/editHistory';
@@ -291,6 +291,9 @@ export default function ImageEditor({
   }, [currentDataUrl]);
 
   const activeCssFilter = buildImageFilter(filterSettings);
+  const turned = { flipX, flipY };
+  const horizontalFlip = flipForView('horizontal', rotation);
+  const verticalFlip = flipForView('vertical', rotation);
   const pictureSize = markup.length > 0 && flattened.base === currentDataUrl ? flattened.size : dataUrlBytes(currentDataUrl, meta.size);
   const pictureMime = markup.length > 0 ? flattenEncoding(mimeType).mime : mimeType;
 
@@ -413,9 +416,12 @@ export default function ImageEditor({
   };
 
   const handleOpenHistory = async () => {
-    const list = await listVersions(meta.id);
-    setVersions(list);
-    setShowHistoryModal(true);
+    try {
+      setVersions(await listVersions(meta.id));
+      setShowHistoryModal(true);
+    } catch {
+      ui.toast('Chưa tải được lịch sử phiên bản.', true);
+    }
   };
 
   const handleCreateSnapshot = () => trackWorkspaceOperation(async () => {
@@ -460,7 +466,12 @@ export default function ImageEditor({
   });
 
   const handleDeleteVersion = (versionId: string) => trackWorkspaceOperation(async () => {
-    await deleteVersion(meta.id, versionId);
+    try {
+      await deleteVersion(meta.id, versionId);
+    } catch {
+      ui.toast('Chưa xoá được phiên bản.', true);
+      return;
+    }
     setVersions((prev) => prev.filter((v) => v.id !== versionId));
     ui.toast('Đã xoá phiên bản lưu');
   });
@@ -499,19 +510,29 @@ export default function ImageEditor({
     return () => observer.disconnect();
   }, [autoFit, fitToStage]);
 
-  const handleWheel = (e: React.WheelEvent) => {
+  const handleWheel = (e: WheelEvent) => {
     if (startsInStageControl(e.target)) return;
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       const delta = e.deltaY < 0 ? 15 : -15;
       zoomBy(delta);
     } else if (zoom > 100) {
+      e.preventDefault();
       setPan((p) => ({
         x: p.x - e.deltaX * 0.8,
         y: p.y - e.deltaY * 0.8,
       }));
     }
   };
+  const wheelRef = useRef(handleWheel);
+  useLayoutEffect(() => { wheelRef.current = handleWheel; });
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const onWheel = (event: WheelEvent) => wheelRef.current(event);
+    stage.addEventListener('wheel', onWheel, { passive: false });
+    return () => stage.removeEventListener('wheel', onWheel);
+  }, []);
 
   const markupPoint = (e: React.MouseEvent, canvas: HTMLCanvasElement) => {
     const rect = canvas.getBoundingClientRect();
@@ -523,7 +544,7 @@ export default function ImageEditor({
   };
 
   const handleMouseDown = (e: React.PointerEvent) => {
-    if (startsInStageControl(e.target)) return;
+    if (e.isPrimary === false || startsInStageControl(e.target)) return;
     if (markupTool === 'none' || e.button !== 0) {
       setIsPanning(true);
       panStartRef.current = { x: e.clientX - pan.x, y: e.clientY - pan.y };
@@ -549,6 +570,7 @@ export default function ImageEditor({
   };
 
   const handleMouseMove = (e: React.PointerEvent) => {
+    if (e.isPrimary === false) return;
     const shape = draftShape.current;
     if ((isPanning || shape) && e.buttons === 0) {
       handleMouseUp(e);
@@ -568,6 +590,7 @@ export default function ImageEditor({
   };
 
   const handleMouseUp = (e: React.PointerEvent) => {
+    if (e.isPrimary === false) return;
     if (isPanning) {
       setIsPanning(false);
       return;
@@ -580,7 +603,8 @@ export default function ImageEditor({
     addShape(shape);
   };
 
-  const handlePointerCancel = () => {
+  const handlePointerCancel = (e: React.PointerEvent) => {
+    if (e.isPrimary === false) return;
     setIsPanning(false);
     if (!draftShape.current) return;
     draftShape.current = null;
@@ -647,7 +671,9 @@ export default function ImageEditor({
     );
     ctx.restore();
 
-    return canvas.toDataURL('image/png');
+    const url = canvas.toDataURL('image/png');
+    if (!url.startsWith('data:image/')) throw new Error('Canvas too large');
+    return url;
   };
 
   const bakeOrReport = async () => {
@@ -1018,16 +1044,16 @@ export default function ImageEditor({
                   <span>Xoay phải</span>
                 </button>
                 <button
-                  className={`image-tool-btn ${flipX ? 'active' : ''}`}
-                  onClick={() => applyEdit({ flipX: !flipX })}
+                  className={`image-tool-btn ${turned[horizontalFlip] ? 'active' : ''}`}
+                  onClick={() => applyEdit({ [horizontalFlip]: !turned[horizontalFlip] })}
                   title="Lật ngang"
                 >
                   <FlipHorizontal size={14} />
                   <span>Lật ngang</span>
                 </button>
                 <button
-                  className={`image-tool-btn ${flipY ? 'active' : ''}`}
-                  onClick={() => applyEdit({ flipY: !flipY })}
+                  className={`image-tool-btn ${turned[verticalFlip] ? 'active' : ''}`}
+                  onClick={() => applyEdit({ [verticalFlip]: !turned[verticalFlip] })}
                   title="Lật dọc"
                 >
                   <FlipVertical size={14} />
@@ -1444,7 +1470,6 @@ export default function ImageEditor({
               : 'panning'
             : ''
         }`}
-        onWheel={handleWheel}
         onPointerDown={handleMouseDown}
         onPointerMove={handleMouseMove}
         onPointerUp={handleMouseUp}
@@ -1487,10 +1512,7 @@ export default function ImageEditor({
               display: 'block',
               pointerEvents: 'none',
               clipPath:
-                cropPercents.top > 0 ||
-                cropPercents.right > 0 ||
-                cropPercents.bottom > 0 ||
-                cropPercents.left > 0
+                activeTab === 'crop' && Object.values(cropPercents).some((percent) => percent > 0)
                   ? `inset(${cropPercents.top}% ${cropPercents.right}% ${cropPercents.bottom}% ${cropPercents.left}%)`
                   : undefined,
             }}

@@ -3,6 +3,7 @@ import { ArrowRight, CheckCircle2, Clock, RotateCcw, XCircle } from 'lucide-reac
 import { drillsForTrack } from '../../lib/mos/drills';
 import { moveTabFocus } from '../../lib/tabList';
 import { drillInEnglish } from '../../lib/mos/drillsEnglish';
+import { createExamClock } from '../../lib/mos/examClock';
 import { trackMeta, versionMeta } from '../../lib/mos/grader';
 import type { MosDrillMode, MosDrillSummary, MosLang, MosLevel, MosTrackId, MosVersion } from '../../lib/mos/types';
 import { MosDialog } from './MosDialog';
@@ -37,6 +38,7 @@ export function MosDrillModal({
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [finished, setFinished] = useState(false);
   const [remaining, setRemaining] = useState(TIMED_DRILL_SEC);
+  const [round, setRound] = useState(0);
   const reported = useRef(false);
 
   const current = questions[index];
@@ -45,18 +47,16 @@ export function MosDrillModal({
 
   useEffect(() => {
     if (mode !== 'timed' || finished) return;
+    const clock = createExamClock(0);
     const timer = setInterval(() => {
-      setRemaining((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          setFinished(true);
-          return 0;
-        }
-        return prev - 1;
-      });
+      const left = Math.max(0, TIMED_DRILL_SEC - clock.elapsed());
+      setRemaining(left);
+      if (left > 0) return;
+      clearInterval(timer);
+      setFinished(true);
     }, 1000);
     return () => clearInterval(timer);
-  }, [mode, finished]);
+  }, [mode, finished, round]);
 
   useEffect(() => {
     if (mode !== 'timed' || remaining > 0 || !finished || reported.current) return;
@@ -90,6 +90,7 @@ export function MosDrillModal({
     setAnswers({});
     setFinished(false);
     setRemaining(TIMED_DRILL_SEC);
+    setRound((prev) => prev + 1);
     reported.current = false;
   };
 

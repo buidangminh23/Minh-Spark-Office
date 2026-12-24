@@ -4,6 +4,7 @@ import { SheetPrintDialog } from './SheetPrintDialog';
 import { saveAccountSnapshot } from '../../lib/accountSnapshots';
 import { useAccount } from '../../components/Authentication';
 import { useWorkspace } from '../../lib/storage';
+import { clearColumnFormats } from './columnFormats';
 import { coerceImportedCell } from './excelParity';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { TipsPanel, TipsRibbonButton } from '../../components/tips/TipsPane';
@@ -87,11 +88,9 @@ import {
   removeGroup,
   setCollapsed,
   shiftBreaks,
-  shiftGroups,
   toggleBreak,
   visibilityChanges,
   type OutlineAxis,
-  type OutlineGroup,
   type SheetOutline,
   structureShift,
 } from './sheetOutline';
@@ -365,7 +364,6 @@ import {
   todayCell,
   extractFormulaRefs,
   usesVietnameseNumbers,
-  replacedDecimalText,
   withFilteredRowsHidden,
   withLocalizedFilters,
   withoutFilteredRowFlags,
@@ -376,7 +374,6 @@ import {
   importedCell,
   keepGridFocus,
   literalCell,
-  openTextFinder,
   type CellInput,
   findAutoSumRange,
   formatCellsHAlign,
@@ -389,6 +386,7 @@ import {
   closeFormula,
   pointReference,
   type PointedReference,
+  settleTypedCell,
   withTypedCell,
   type TypedCell,
   isSheetNameTaken,
@@ -411,7 +409,8 @@ import {
   uniqueSheetNameFrom,
 } from './sheetUiHelpers';
 import { colorIdForBackground } from './sheetDialogHelpers';
-import { copyCellContent, fillFromEdge } from './fillCells';
+import { copyCellContent, fillFromEdge, freezeSplitAt, mergesBlockSort, nextVisibleIndex, numberSeries, registerVietnameseSeries, selectionHasHeader, sortExpansion } from './fillCells';
+import { findCells, replacedCell, type FindOptions, type FindTarget, type FoundCell } from './sheetFind';
 import { currentSheetCopy, pasteSheetCopy, transposedCopy, transposedText, type PasteMode } from './sheetClipboard';
 import {
   FormulaLibraryModal,
@@ -474,8 +473,12 @@ import {
   type SpecialCellKind,
   type SubtotalFn,
 } from './sheetPro';
-import { restoreTables, shiftTables, tableAfterFormat, type RemovedTables } from '../../lib/sheetTables';
-import { commitTables, trackTables } from './tableTracking';
+import { tableAfterFormat, trackTableShift, type TableRemoval } from '../../lib/sheetTables';
+import { commitTables, renameTable, trackTables } from './tableTracking';
+import { installRuleReferences } from './ruleReferences';
+import { leaveSheetBeforeRemoval } from './sheetRemoval';
+import { commitOutline, registerOutlineOperation, trackOutlineShift, type OutlineRemoval } from './outlineTracking';
+import { adoptPrintAreas, copyPrintArea, openingSheetId, printAreaOf, trackPrintAreaShift, withPrintArea, type PrintAreaRemoval } from './printAreas';
 import { useDocumentCloser } from '../../lib/documentCloser';
 import { createEditTracker } from '../../lib/editTracker';
 import { useSheetParity } from './useSheetParity';
@@ -766,6 +769,16 @@ const resolveTypedCell = (
   return interceptors.onWriteCell(workbook.getWorkbook(), worksheet.getSheet(), row, column, { ...literal, t: undefined }) ?? literal;
 };
 
+const settledDraftCell = (univer: ReturnType<typeof createUniver>['univer'] | null, workbook: Workbook | undefined, typed: TypedCell | null) => {
+  if (!univer || !workbook || !typed) return null;
+  try {
+    return settleTypedCell(univer.__getInjector().get(SheetInterceptorService), workbook, typed);
+  } catch (error) {
+    console.warn('Typed cell could not be read as a value for the draft:', error);
+    return null;
+  }
+};
+
 const widenColumnToFitCell = (worksheet: ActiveWorksheet, row: number, column: number): boolean => {
   const cell = worksheet.getRange(row, column, 1, 1);
   if (cell.isMerged() || cell.getWrap()) return false;
@@ -1034,7 +1047,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
 
   const [watermarkOpen, setWatermarkOpen] = useState(false);
   const [printSettings, setPrintSettings] = useState<SheetPrintSettings>(
-    () => content.printSettings ?? DEFAULT_PRINT_SETTINGS
+    () => adoptPrintAreas(content.printSettings ?? DEFAULT_PRINT_SETTINGS, openingSheetId(content.workbook))
   );
 
   const [popover, setPopover] = useState<PopoverState | null>(null);
@@ -1522,7 +1535,8 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     }
     try {
       const typed = typedCellRef.current ?? barCell(pendingFormulaEdit.current);
-      const snapshot = withTypedCell(captureHydratedWorkbook(), typed);
+      const settled = settledDraftCell(univerRef.current, univerAPIRef.current.getActiveWorkbook()?.getWorkbook(), typed);
+      const snapshot = withTypedCell(captureHydratedWorkbook(), typed, settled);
       if (typed) typedCellKept.current = true;
       const updatedMeta: FileMeta = {
         ...meta,
@@ -1776,6 +1790,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
 
     try {
       const startup = getSettings();
+      installRuleReferences();
       const { univer, univerAPI } = createUniver({
         locale: getLanguage() === 'en' ? LocaleType.EN_US : LocaleType.VI_VN,
         locales: {
@@ -1859,6 +1874,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
       registerWrappedCellSpacing(univer);
       registerBackspaceClearsSelection(univer);
       registerVietnameseNumbers(univer);
+      registerVietnameseSeries(univer);
       reserveAppShortcuts(univer);
       univer.__getInjector().get(SheetsSortService).registerCompareFn((type, a, b) => compareSortCells(type === 'desc' ? -1 : 1, a, b));
       recalculateAndBindWorkbook(univerAPI);
@@ -2556,7 +2572,14 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
       ui.toast(`Đã thêm ${newName}`);
     } else if (action === 'duplicateSheet') {
       const copyName = copySheetName(fWorkbook.getSheets().map((sheet) => sheet.getSheetName()), fWorksheet.getSheetName());
-      fWorkbook.duplicateSheet(fWorksheet)?.setName(copyName);
+      const copy = fWorkbook.duplicateSheet(fWorksheet);
+      copy?.setName(copyName);
+      if (copy) {
+        printSettingsRef.current = copyPrintArea(printSettingsRef.current, fWorksheet.getSheetId(), copy.getSheetId());
+        const outline = outlinesRef.current[fWorksheet.getSheetId()];
+        if (outline) writeOutline(copy.getSheetId(), outline);
+        setPrintSettings(printSettingsRef.current);
+      }
       ui.toast(`Đã nhân bản "${fWorksheet.getSheetName()}"`);
     } else if (action === 'deleteSheet') {
       if (fWorkbook.getSheets().length <= 1) {
@@ -2675,7 +2698,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
         const res = await ui.ask({
           title: 'Đánh số chuỗi cấp số cộng (Fill Series)',
           fields: [
-            { name: 'start', label: 'Giá trị bắt đầu', type: 'number', value: 1 },
+            { name: 'start', label: 'Giá trị bắt đầu', type: 'number', value: coerceNumeric(fWorksheet.getRange(r.startRow, r.startColumn, 1, 1).getRawValue()) ?? 1 },
             { name: 'step', label: 'Bước nhảy', type: 'number', value: 1 },
             { name: 'count', label: 'Số lượng phần tử (nếu đang chọn 1 ô)', type: 'number', value: Math.max(10, r.endRow - r.startRow + 1) },
           ],
@@ -2683,10 +2706,10 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
         if (!res) return;
         const start = parseUserNumber(res.start, 1);
         const step = parseUserNumber(res.step, 1);
-        const total = r.endRow > r.startRow ? r.endRow - r.startRow + 1 : Math.max(1, Math.min(500, Number(res.count) || 10));
-        const colVals = Array.from({ length: total }, (_, idx) => [Number((start + idx * step).toPrecision(15))]);
-        fWorksheet.getRange(r.startRow, r.startColumn, total, 1).setValues(colVals);
-        ui.toast(`Đã điền chuỗi ${total} số từ ${start}`);
+        const room = fWorksheet.getMaxRows() - r.startRow;
+        const series = numberSeries(r, start, step, Math.max(1, Math.min(500, room, Number(res.count) || 10)));
+        fWorksheet.getRange(r.startRow, r.startColumn, series.length, series[0].length).setValues(series);
+        ui.toast(`Đã điền chuỗi ${series.length * series[0].length} số từ ${start}`);
       }
       setSavedStatus('saving');
     },
@@ -3029,11 +3052,31 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     ui.toast('Đã xoá toàn bộ danh sách giám sát');
   }, [meta.id, ui]);
 
-  const handleSortSheet = (ascending: boolean) => {
+  const refuseMergedSort = (worksheet: NonNullable<ReturnType<typeof getEditableContext>>['fWorksheet'], box: Parameters<typeof mergesBlockSort>[0]): boolean => {
+    if (!mergesBlockSort(box, worksheet.getSheet().getMergeData())) return false;
+    ui.toast('Không sắp xếp được vùng có ô gộp. Hãy tách ô gộp trước.', true);
+    return true;
+  };
+
+  const handleSortSheet = async (ascending: boolean) => {
+    const opened = getEditableContext();
+    if (!opened) return;
+    const data = (opened.fWorkbook.save() as unknown as WorkbookData).sheets[opened.fWorksheet.getSheetId()];
+    let expanded = sortExpansion(opened.fRange.getRange(), data?.cellData ?? {}, data?.mergeData ?? []);
+    if (expanded) {
+      const answer = await ui.ask({
+        title: 'Cảnh báo sắp xếp',
+        message: 'Có dữ liệu ở cột bên cạnh vùng đang chọn. Nếu chỉ sắp xếp một cột, các dòng sẽ không còn khớp nhau.',
+        fields: [{ name: 'scope', label: 'Phạm vi sắp xếp', type: 'select', value: 'expand', options: [{ value: 'expand', label: 'Mở rộng vùng chọn' }, { value: 'selection', label: 'Chỉ sắp xếp vùng đang chọn' }] }],
+        confirmText: 'Sắp xếp',
+      });
+      if (!answer) return;
+      if (answer.scope === 'selection') expanded = null;
+    }
     const ctx = getEditableContext();
     if (!ctx) return;
     const raw = ctx.fRange.getRange();
-    if (raw.endRow > raw.startRow) {
+    if (raw.endRow > raw.startRow && !expanded) {
       let activeCol = raw.startColumn;
       try {
         activeCol = ctx.fWorksheet.getActiveCell()?.getColumn() ?? raw.startColumn;
@@ -3041,17 +3084,20 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
         activeCol = raw.startColumn;
       }
       const relCol = Math.max(0, Math.min(raw.endColumn - raw.startColumn, activeCol - raw.startColumn));
-      ctx.fRange.sort({ column: relCol, ascending });
+      const top = raw.startRow + (selectionHasHeader(ctx.fRange.getRawValues()) ? 1 : 0);
+      if (refuseMergedSort(ctx.fWorksheet, { ...raw, startRow: top })) return;
+      ctx.fWorksheet.getRange(top, raw.startColumn, raw.endRow - top + 1, raw.endColumn - raw.startColumn + 1).sort({ column: relCol, ascending });
       setSavedStatus('saving');
       ui.toast(`Đã sắp xếp vùng chọn theo cột ${colIndexToLetter(raw.startColumn + relCol)} ${ascending ? 'tăng dần (A → Z)' : 'giảm dần (Z → A)'}`);
       return;
     }
-    const smart = parseA1Range(getSmartDataRangeA1());
+    const smart = expanded ?? parseA1Range(getSmartDataRangeA1());
     if (!smart || smart.endRow <= smart.startRow + 1) {
       ui.toast('Không tìm thấy bảng dữ liệu để sắp xếp. Hãy chọn vùng cần sắp xếp (từ 2 dòng trở lên).', true);
       return;
     }
-    const bodyStartRow = smart.startRow + 1;
+    const isBodyOnly = expanded && raw.startRow <= expanded.startRow && !selectionHasHeader(ctx.fWorksheet.getRange(expanded.startRow, expanded.startColumn, expanded.endRow - expanded.startRow + 1, expanded.endColumn - expanded.startColumn + 1).getRawValues());
+    const bodyStartRow = smart.startRow + (isBodyOnly ? 0 : 1);
     let bodyEndRow = smart.endRow;
     const body = ctx.fWorksheet.getRange(bodyStartRow, smart.startColumn, bodyEndRow - bodyStartRow + 1, smart.endColumn - smart.startColumn + 1);
     const rowFormulas = { cells: body.getFormulas(), sheetRows: Array.from({ length: bodyEndRow - bodyStartRow + 1 }, (_, index) => bodyStartRow + index + 1), startColumn: smart.startColumn };
@@ -3067,6 +3113,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
       bodyEndRow - bodyStartRow + 1,
       smart.endColumn - smart.startColumn + 1
     );
+    if (refuseMergedSort(ctx.fWorksheet, sortRange.getRange())) return;
     sortRange.sort({ column: relCol, ascending });
     setSavedStatus('saving');
     ui.toast(`Đã sắp xếp bảng theo cột ${formatA1Cell(0, smart.startColumn + relCol).replace(/\d+/g, '')} (${ascending ? 'A → Z' : 'Z → A'})`);
@@ -3108,6 +3155,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     else if (kind === 'formats') ctx.fRange.clearFormat();
     else if (kind === 'notes') ctx.fRange.deleteNote();
     else if (kind === 'links') ctx.fRange.cancelHyperLink();
+    if (kind === 'all' || kind === 'formats') clearColumnFormats(ctx.fWorksheet, ctx.fRange);
     setSavedStatus('saving');
     syncUiFromSelection();
     ui.toast('Đã xoá theo tuỳ chọn trên vùng chọn');
@@ -3345,82 +3393,50 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     }
   };
 
+  const findScopeRef = useRef<FindTarget['scope']>([]);
+  const isFinding = modal === 'find' || modal === 'goto';
+  useEffect(() => {
+    if (!isFinding) return;
+    const ranges = getActiveContext()?.fWorksheet.getSelection()?.getActiveRangeList().map((range) => range.getRange()) ?? [];
+    findScopeRef.current = ranges.length > 1 || ranges.some((box) => box.endRow > box.startRow || box.endColumn > box.startColumn) ? ranges : [];
+  }, [isFinding, getActiveContext]);
+
+  const findTarget = (ctx: NonNullable<ReturnType<typeof getActiveContext>>): FindTarget => ({
+    worksheet: ctx.fWorksheet.getSheet(),
+    formulaAt: (row, column) => ctx.fWorksheet.getRange(row, column, 1, 1).getFormula(),
+    isVietnamese: gridUsesVietnameseNumbers(ctx.fWorkbook.getWorkbook()),
+    scope: findScopeRef.current,
+  });
+
   const handleFindAll = async (query: string, matchCase: boolean, wholeCell: boolean): Promise<FindMatchItem[]> => {
     const ctx = getActiveContext();
     if (!ctx) return [];
-    const finder = await openTextFinder(ctx.api, query, { matchCase, wholeCell });
-    if (!finder) return [];
-    const found = finder.findAll();
-    return found.map((fr) => {
-      const rg = fr.getRange();
-      return {
-        a1: formatA1Cell(rg.startRow, rg.startColumn),
-        row: rg.startRow,
-        col: rg.startColumn,
-        preview: String(fr.getValue() ?? ''),
-      };
-    });
+    return findCells(findTarget(ctx), query, { matchCase, wholeCell }).map(({ row, column, preview }) => ({ a1: formatA1Cell(row, column), row, col: column, preview }));
   };
 
-  type LocalizedWrite = { row: number; column: number; text: string };
-
-  const localizedReplacements = (
-    ctx: NonNullable<ReturnType<typeof getActiveContext>>,
-    ranges: { startRow: number; startColumn: number }[],
-    query: string,
-    replacement: string,
-    wholeCell: boolean
-  ): LocalizedWrite[] => {
-    const vietnamese = gridUsesVietnameseNumbers(ctx.fWorkbook.getWorkbook());
-    if (!vietnamese || !query.includes(',')) return [];
-    const worksheet = ctx.fWorksheet.getSheet();
-    return ranges.flatMap(({ startRow: row, startColumn: column }) => {
-      const text = replacedDecimalText(worksheet.getCellRaw(row, column), query, replacement, vietnamese, wholeCell);
-      return text === null ? [] : [{ row, column, text }];
-    });
-  };
-
-  const writeLocalizedReplacements = (ctx: NonNullable<ReturnType<typeof getActiveContext>>, writes: LocalizedWrite[]) => {
-    if (!writes.length || !getEditableContext()) return;
-    writes.forEach(({ row, column, text }) =>
-      ctx.fWorksheet.getRange(row, column, 1, 1).setValue(resolveTypedCell(univerRef.current, ctx.fWorkbook, ctx.fWorksheet, row, column, text))
-    );
-  };
-
-  const handleReplaceOne = async (query: string, replacement: string, matchCase: boolean, wholeCell: boolean, target: { row: number; col: number } | null) => {
+  const replaceFound = async (query: string, replacement: string, options: FindOptions, pick: (found: FoundCell[]) => FoundCell[]) => {
     const ctx = getEditableContext();
     if (!ctx) return 0;
-    const finder = await openTextFinder(ctx.api, query, { matchCase, wholeCell });
-    if (!finder) return 0;
-    const isTarget = (match: { getRange: () => { startRow: number; startColumn: number } } | null | undefined | void) => {
-      const box = match ? match.getRange() : null;
-      return Boolean(box) && (!target || (box?.startRow === target.row && box?.startColumn === target.col));
-    };
-    const matches = finder.findAll();
-    let found = matches.length > 0 && isTarget(finder.getCurrentMatch());
-    for (let i = matches.length; i > 0 && !found; i--) {
-      found = isTarget(finder.findNext());
+    const target = findTarget(ctx);
+    const value: Record<number, Record<number, ICellData>> = {};
+    let count = 0;
+    for (const match of pick(findCells(target, query, options))) {
+      const cell = replacedCell(target, match, query, replacement, options, (row, column, text) => resolveTypedCell(univerRef.current, ctx.fWorkbook, ctx.fWorksheet, row, column, text));
+      if (!cell) continue;
+      (value[match.row] ??= {})[match.column] = cell;
+      count += 1;
     }
-    if (!found) return 0;
-    const current = finder.getCurrentMatch();
-    const writes = current ? localizedReplacements(ctx, [current.getRange()], query, replacement, wholeCell) : [];
-    const ok = await finder.replaceWithAsync(replacement);
-    writeLocalizedReplacements(ctx, writes);
-    setSavedStatus('saving');
-    return ok ? 1 : 0;
-  };
-
-  const handleReplaceAll = async (query: string, replacement: string, matchCase: boolean, wholeCell: boolean) => {
-    const ctx = getEditableContext();
-    if (!ctx) return 0;
-    const finder = await openTextFinder(ctx.api, query, { matchCase, wholeCell });
-    if (!finder) return 0;
-    const writes = localizedReplacements(ctx, finder.findAll().map((match) => match.getRange()), query, replacement, wholeCell);
-    const count = await finder.replaceAllWithAsync(replacement);
-    writeLocalizedReplacements(ctx, writes);
+    if (!count) return 0;
+    const isWritten = await ctx.api.executeCommand('sheet.command.set-range-values', { unitId: ctx.fWorkbook.getId(), subUnitId: ctx.fWorksheet.getSheetId(), value });
+    if (!isWritten) return 0;
     setSavedStatus('saving');
     return count;
   };
+
+  const handleReplaceOne = (query: string, replacement: string, matchCase: boolean, wholeCell: boolean, target: { row: number; col: number } | null) =>
+    replaceFound(query, replacement, { matchCase, wholeCell }, (found) => (target ? found.filter(({ row, column }) => row === target.row && column === target.col) : found.slice(0, 1)));
+
+  const handleReplaceAll = (query: string, replacement: string, matchCase: boolean, wholeCell: boolean) => replaceFound(query, replacement, { matchCase, wholeCell }, (found) => found);
 
   const handleGoToRef = useCallback(
     (refText: string): boolean => {
@@ -3782,7 +3798,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     if (!ctx || !proTable) return;
     const p = proTable.parsed;
     const top = hasHeader ? p.startRow + 1 : p.startRow;
-    if (p.endRow < top) return;
+    if (p.endRow < top || refuseMergedSort(ctx.fWorksheet, { ...p, startRow: top })) return;
     ctx.fWorksheet
       .getRange(top, p.startColumn, p.endRow - top + 1, p.endColumn - p.startColumn + 1)
       .sort(levels.map((l) => ({ column: l.column, ascending: l.ascending })));
@@ -4129,8 +4145,8 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
       ui.toast(`Đã hiện lại ${hidden.length} Sheet: ${hidden.map((s) => s.getSheetName()).join(', ')}`);
     } else {
       const idx = sheets.findIndex((s) => s.getSheetId() === fWorksheet.getSheetId());
-      const target = op === 'moveLeft' ? idx - 1 : idx + 1;
-      if (target < 0 || target >= sheets.length) {
+      const target = nextVisibleIndex(sheets.map((s) => s.isSheetHidden()), idx, op === 'moveLeft' ? -1 : 1);
+      if (target < 0) {
         ui.toast(op === 'moveLeft' ? 'Sheet đã ở đầu' : 'Sheet đã ở cuối');
         return;
       }
@@ -4286,7 +4302,9 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     if (sourcePackage) wb.sourcePackage = sourcePackage;
     wb.tables = excelStateRef.current?.tables;
     wb.outlines = outlinesRef.current;
-    wb.pageSetup = { settings: printSettingsRef.current, defaults: DEFAULT_PRINT_SETTINGS, activeSheetId: getActiveContext()?.fWorksheet.getSheetId() };
+    const activeSheetId = getActiveContext()?.fWorksheet.getSheetId();
+    const settings = { ...printSettingsRef.current, printArea: activeSheetId ? printAreaOf(printSettingsRef.current, activeSheetId) : '' };
+    wb.pageSetup = { settings, defaults: DEFAULT_PRINT_SETTINGS, activeSheetId };
     return wb;
   };
 
@@ -4660,20 +4678,29 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     ui,
   ]);
 
-  const applyOutline = (sheet: NonNullable<ReturnType<typeof getActiveContext>>['fWorksheet'], axis: OutlineAxis, nextGroups: OutlineGroup[]) => {
+  const writeOutline = (sheetId: string, outline: SheetOutline) => {
+    outlinesRef.current = { ...outlinesRef.current, [sheetId]: outline };
+    setOutlines(outlinesRef.current);
+  };
+
+  const applyOutline = ({ fWorkbook, fWorksheet: sheet }: NonNullable<ReturnType<typeof getActiveContext>>, next: Partial<SheetOutline>) => {
+    const univer = univerRef.current;
+    if (!univer) return;
     const sheetId = sheet.getSheetId();
     const current = outlinesRef.current[sheetId] ?? EMPTY_OUTLINE;
-    const changes = visibilityChanges(current[axis], nextGroups);
-    for (const run of changes.show) {
-      if (axis === 'rows') sheet.showRows(run.start, run.count);
-      else sheet.showColumns(run.start, run.count);
+    const outline = { ...current, ...next };
+    for (const axis of ['rows', 'cols'] as const) {
+      const changes = visibilityChanges(current[axis], outline[axis]);
+      for (const run of changes.show) {
+        if (axis === 'rows') sheet.showRows(run.start, run.count);
+        else sheet.showColumns(run.start, run.count);
+      }
+      for (const run of changes.hide) {
+        if (axis === 'rows') sheet.hideRows(run.start, run.count);
+        else sheet.hideColumns(run.start, run.count);
+      }
     }
-    for (const run of changes.hide) {
-      if (axis === 'rows') sheet.hideRows(run.start, run.count);
-      else sheet.hideColumns(run.start, run.count);
-    }
-    outlinesRef.current = { ...outlinesRef.current, [sheetId]: { ...current, [axis]: nextGroups } };
-    setOutlines((previous) => ({ ...previous, [sheetId]: { ...(previous[sheetId] ?? EMPTY_OUTLINE), [axis]: nextGroups } }));
+    commitOutline(univer, fWorkbook.getId(), sheetId, current, outline);
     setSavedStatus('saving');
   };
 
@@ -4720,8 +4747,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
         ui.toast('Trang tính này chưa có nhóm nào', true);
         return;
       }
-      applyOutline(fWorksheet, 'rows', []);
-      applyOutline(fWorksheet, 'cols', []);
+      applyOutline(ctx, EMPTY_OUTLINE);
       ui.toast('Đã xoá toàn bộ nhóm (Clear Outline) của trang tính');
       return;
     }
@@ -4731,7 +4757,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
         ui.toast(`Không nhóm được: vùng này đã là một nhóm, cắt ngang nhóm khác hoặc vượt quá ${MAX_OUTLINE_LEVEL} mức`, true);
         return;
       }
-      applyOutline(fWorksheet, axis, next);
+      applyOutline(ctx, { [axis]: next });
       ui.toast(`Đã nhóm ${describeGroup(axis, { start, end, collapsed: false })} (mức ${levelAt(next, start)})`);
       return;
     }
@@ -4742,7 +4768,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
         return;
       }
       const outermost = nearby.reduce((best, group) => (group.end - group.start > best.end - best.start ? group : best));
-      applyOutline(fWorksheet, axis, setCollapsed(groups, outermost, false));
+      applyOutline(ctx, { [axis]: setCollapsed(groups, outermost, false) });
       ui.toast(`Đã mở rộng nhóm ${describeGroup(axis, outermost)}`);
       return;
     }
@@ -4751,11 +4777,11 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
       return;
     }
     if (action === 'ungroup') {
-      applyOutline(fWorksheet, axis, removeGroup(groups, start, end) ?? groups);
+      applyOutline(ctx, { [axis]: removeGroup(groups, start, end) ?? groups });
       ui.toast(`Đã bỏ nhóm ${describeGroup(axis, target)}`);
       return;
     }
-    applyOutline(fWorksheet, axis, setCollapsed(groups, target, true));
+    applyOutline(ctx, { [axis]: setCollapsed(groups, target, true) });
     ui.toast(`Đã thu gọn nhóm ${describeGroup(axis, target)}`);
   };
 
@@ -4774,37 +4800,25 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
       ui.toast('Trang tính này chưa có nhóm nào', true);
       return;
     }
-    const nextRows = collapseToLevel(outline.rows, level);
-    const nextCols = collapseToLevel(outline.cols, level);
-    for (const [axis, before, after] of [['rows', outline.rows, nextRows], ['cols', outline.cols, nextCols]] as const) {
-      const changes = visibilityChanges(before, after);
-      for (const run of changes.show) {
-        if (axis === 'rows') ctx.fWorksheet.showRows(run.start, run.count);
-        else ctx.fWorksheet.showColumns(run.start, run.count);
-      }
-      for (const run of changes.hide) {
-        if (axis === 'rows') ctx.fWorksheet.hideRows(run.start, run.count);
-        else ctx.fWorksheet.hideColumns(run.start, run.count);
-      }
-    }
-    outlinesRef.current = { ...outlinesRef.current, [sheetId]: { rows: nextRows, cols: nextCols } };
-    setOutlines((previous) => ({ ...previous, [sheetId]: { rows: nextRows, cols: nextCols } }));
-    setSavedStatus('saving');
+    applyOutline(ctx, { rows: collapseToLevel(outline.rows, level), cols: collapseToLevel(outline.cols, level) });
     const deepest = Math.max(maxLevel(outline.rows), maxLevel(outline.cols));
     ui.toast(level > deepest ? 'Đã mở rộng toàn bộ nhóm' : `Đang hiện tới mức ${level} của dàn ý`);
   };
 
   const applyPrintPatch = (patch: Partial<SheetPrintSettings>) => {
-    const next = { ...printSettingsRef.current, ...patch };
+    const merged = { ...printSettingsRef.current, ...patch };
+    const sheetId = patch.printArea === undefined ? undefined : getActiveContext()?.fWorksheet.getSheetId();
+    const next = sheetId ? withPrintArea(merged, sheetId, patch.printArea ?? '') : merged;
     printSettingsRef.current = next;
     setPrintSettings(next);
     setSavedStatus('saving');
   };
 
   const sheetWatermark = normalizeWatermark(printSettings.watermark);
+  const dialogPrintSettings = useMemo(() => ({ ...printSettings, printArea: printAreaOf(printSettings, modalActiveSheetId) }), [printSettings, modalActiveSheetId]);
 
   const updatePrintSettings = (patch: Partial<SheetPrintSettings>) => {
-    const { pageBreaks: _pageBreaks, signedBy: _signedBy, signedRole: _signedRole, signedAt: _signedAt, ...recorded } = patch;
+    const { pageBreaks: _pageBreaks, printAreas: _printAreas, signedBy: _signedBy, signedRole: _signedRole, signedAt: _signedAt, ...recorded } = patch;
     if (Object.keys(recorded).length) recordAppStep('printSetting', recorded);
     applyPrintPatch(patch);
   };
@@ -4839,7 +4853,9 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     ui.toast(next.length > current.length ? `Đã chèn ngắt trang phía trên hàng ${row + 1} (xem ở In / Xem trước)` : `Đã bỏ ngắt trang phía trên hàng ${row + 1}`);
   };
 
-  const removedTablesRef = useRef<({ key: string } & RemovedTables)[]>([]);
+  const removedTablesRef = useRef<readonly TableRemoval[]>([]);
+  const removedPrintAreasRef = useRef<readonly PrintAreaRemoval[]>([]);
+  const removedGroupsRef = useRef<readonly OutlineRemoval[]>([]);
   const undoingRef = useRef(false);
   useEffect(() => {
     const api = univerAPIRef.current;
@@ -4850,10 +4866,14 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
       before.dispose();
       after.dispose();
       removedTablesRef.current = [];
+      removedPrintAreasRef.current = [];
+      removedGroupsRef.current = [];
       undoingRef.current = false;
     };
   }, [univerEpoch]);
 
+  const writeOutlineRef = useRef(writeOutline);
+  writeOutlineRef.current = writeOutline;
   const changeTablesRef = useRef(changeTables);
   changeTablesRef.current = changeTables;
   useEffect(() => {
@@ -4864,31 +4884,35 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
       const sheet = workbook?.getActiveSheet();
       return workbook && sheet ? { unitId: workbook.getId(), sheetId: sheet.getSheetId() } : null;
     }, () => (univerAPIRef.current?.getActiveWorkbook()?.getDefinedNames() ?? []).map((item) => item.getName()));
-    return () => tracking.dispose();
+    const removal = leaveSheetBeforeRemoval(univer);
+    const outlining = registerOutlineOperation(univer, (sheetId, outline) => writeOutlineRef.current(sheetId, outline));
+    return () => {
+      tracking.dispose();
+      removal.dispose();
+      outlining.dispose();
+    };
   }, [univerEpoch]);
 
   const shiftSheetStructure = (sheetId: string, axis: OutlineAxis, at: number, delta: number) => {
     const tables = excelStateRef.current?.tables;
     if (tables?.length || removedTablesRef.current.length) {
-      const key = `${sheetId}|${axis}|${at}|${Math.abs(delta)}`;
-      const last = removedTablesRef.current.at(-1);
-      const undone = undoingRef.current && delta > 0 && last?.key === key;
-      const next = undone ? restoreTables(shiftTables(tables ?? [], sheetId, axis, at, delta), tables ?? [], last) : shiftTables(tables ?? [], sheetId, axis, at, delta);
-      if (undone) removedTablesRef.current.pop();
-      else if (delta < 0) removedTablesRef.current = [...removedTablesRef.current.slice(-49), { key, before: tables ?? [], after: next }];
+      const { tables: next, removals } = trackTableShift(removedTablesRef.current, tables ?? [], { sheetId, axis, at, delta }, undoingRef.current);
+      removedTablesRef.current = removals;
       if (next.some((table, index) => table !== tables?.[index]) || next.length !== tables?.length) changeTables(next);
     }
-    setOutlines((previous) => {
-      const outline = previous[sheetId];
-      if (!outline || !outline[axis].length) return previous;
-      return { ...previous, [sheetId]: { ...outline, [axis]: shiftGroups(outline[axis], at, delta) } };
-    });
-    if (axis !== 'rows') return;
-    setPrintSettings((previous) => {
-      const breaks = previous.pageBreaks?.[sheetId];
-      if (!breaks?.length) return previous;
-      return { ...previous, pageBreaks: { ...previous.pageBreaks, [sheetId]: shiftBreaks(breaks, at, delta) } };
-    });
+    const outline = outlinesRef.current[sheetId];
+    if (outline) {
+      const shifted = trackOutlineShift(outline, removedGroupsRef.current, { sheetId, axis, at, delta }, undoingRef.current);
+      removedGroupsRef.current = shifted.removals;
+      if (shifted.outline !== outline) writeOutline(sheetId, shifted.outline);
+    }
+    const tracked = trackPrintAreaShift(printSettingsRef.current, removedPrintAreasRef.current, { sheetId, axis, at, delta }, undoingRef.current);
+    removedPrintAreasRef.current = tracked.removals;
+    const breaks = tracked.settings.pageBreaks?.[sheetId];
+    const next = axis === 'rows' && breaks?.length ? { ...tracked.settings, pageBreaks: { ...tracked.settings.pageBreaks, [sheetId]: shiftBreaks(breaks, at, delta) } } : tracked.settings;
+    if (next === printSettingsRef.current) return;
+    printSettingsRef.current = next;
+    setPrintSettings(next);
   };
 
   shiftSheetStructureRef.current = shiftSheetStructure;
@@ -5578,11 +5602,10 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
       ui.toast('Đã cố định cột đầu tiên');
     } else {
       const r = fRange.getRange();
-      const y = Math.max(1, r.startRow);
-      const x = Math.max(0, r.startColumn);
+      const { rows: y, columns: x } = freezeSplitAt(r.startRow, r.startColumn);
       fWorksheet.setFreeze({ startRow: y, startColumn: x, ySplit: y, xSplit: x });
       setIsFrozen(true);
-      ui.toast(`Đã cố định phía trên dòng ${y + 1} và bên trái cột ${x + 1}`);
+      ui.toast(y ? `Đã cố định phía trên dòng ${y + 1} và bên trái cột ${x + 1}` : `Đã cố định bên trái cột ${x + 1}`);
     }
     setSavedStatus('saving');
   };
@@ -5659,7 +5682,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
 
   const adoptSharedExtras = (cont: Partial<SheetContent>) => {
     setComments(cont.comments ?? []);
-    setPrintSettings(cont.printSettings ?? DEFAULT_PRINT_SETTINGS);
+    setPrintSettings(adoptPrintAreas(cont.printSettings ?? DEFAULT_PRINT_SETTINGS, getActiveContext()?.fWorksheet.getSheetId() ?? openingSheetId(cont.workbook)));
     setOutlines(cont.outlines ?? {});
     setMacros(sanitizeMacros(cont.macros));
     setVbaProject(cont.vba ?? null);
@@ -5863,8 +5886,8 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
     redo: () => void getActiveContext()?.fWorkbook.redo(),
     print: () => setModal('pageSetup'),
     find: () => setModal('find'),
-    sortAsc: () => handleSortSheet(true),
-    sortDesc: () => handleSortSheet(false),
+    sortAsc: () => void handleSortSheet(true),
+    sortDesc: () => void handleSortSheet(false),
     filter: () => handleToggleFilter(),
     freeze: (anchor) => openPopoverAt(anchor, 'freezeMenu'),
     formatPainter: () => handleFormatPainter(),
@@ -6476,7 +6499,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
                         <button className="ribbon-btn-compact" onClick={(e) => openPopover(e, 'fillSeries')}>
                           <span>Điền ▾</span>
                         </button>
-                        <button className="ribbon-btn-compact" onClick={() => handleSortSheet(true)} title="Sắp xếp tăng dần">
+                        <button className="ribbon-btn-compact" onClick={() => void handleSortSheet(true)} title="Sắp xếp tăng dần">
                           <ArrowUpDown size={12} />
                           <span>Sắp xếp</span>
                         </button>
@@ -6840,11 +6863,11 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
 
                 <div className="ribbon-section">
                   <div className="ribbon-controls">
-                    <button className="ribbon-btn-large" onClick={() => handleSortSheet(true)}>
+                    <button className="ribbon-btn-large" onClick={() => void handleSortSheet(true)}>
                       <ArrowUpDown size={20} color="#107c41" />
                       <span>Tăng A→Z</span>
                     </button>
-                    <button className="ribbon-btn-large" onClick={() => handleSortSheet(false)}>
+                    <button className="ribbon-btn-large" onClick={() => void handleSortSheet(false)}>
                       <ArrowUpDown size={20} color="#0284c7" />
                       <span>Giảm Z→A</span>
                     </button>
@@ -8290,7 +8313,7 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
           activeSheetId={modalActiveSheetId}
           title={stripSpreadsheetExt(title)}
           activeRangeA1={activeRangeA1}
-          settings={printSettings}
+          settings={dialogPrintSettings}
           onSaveSettings={(next) => updatePrintSettings(next)}
           onDownloadHtml={handleDownloadPrintHtml}
           onClose={() => setModal(null)}
@@ -8320,7 +8343,10 @@ export default function SheetEditor({ meta, content, onSave, onBack, live, start
           tables={parity.excel.tables ?? []}
           onRenameTable={(index, name) => {
             if (!getEditableContext()) return;
-            parity.patchExcel({ tables: (parity.excel.tables ?? []).map((table, at) => (at === index ? { ...table, name } : table)) });
+            const ctx = getActiveContext();
+            const table = excelStateRef.current?.tables?.[index];
+            if (univerRef.current && ctx && table) renameTable(univerRef.current, ctx.fWorkbook.getId(), excelStateRef.current?.tables ?? [], table, name);
+            syncDefinedNames();
             ui.toast(`Đã đổi tên bảng thành “${name}”`);
           }}
           onAddName={(name, ref) => {

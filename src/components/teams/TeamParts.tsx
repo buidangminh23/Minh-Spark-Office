@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { colorForUid, initials, ROLE_LABEL, type TeamRole } from '../../lib/teams';
+import { useDialogKeys } from '../useDialogKeys';
 
 export function TeamAvatar({ name, color, size = 48 }: { name: string; color: string; size?: number }) {
   return (
@@ -32,9 +33,10 @@ export function TmButton({ variant = 'default', icon, children, ...props }: { va
 }
 
 export function TmModal({ title, subtitle, onClose, children, footer, wide, labelledBy = 'tm-modal-title' }: { title: string; subtitle?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; wide?: boolean; labelledBy?: string }) {
+  const keys = useDialogKeys(onClose);
   return (
     <div className="dialog-backdrop tm-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className={`tm-modal ${wide ? 'tm-modal-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={labelledBy} onKeyDown={(event) => { if (event.key === 'Escape') onClose(); }}>
+      <section {...keys} className={`tm-modal ${wide ? 'tm-modal-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={labelledBy}>
         <header className="tm-modal-head">
           <div>
             <h2 id={labelledBy}>{title}</h2>

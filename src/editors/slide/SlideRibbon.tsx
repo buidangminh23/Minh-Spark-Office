@@ -827,7 +827,7 @@ export function SlideRibbon(props: SlideRibbonProps) {
                     <button onClick={() => onAddSlide('title-content')}>Tiêu đề & Nội dung</button>
                     <button onClick={() => onAddSlide('section')}>Tiêu đề mục</button>
                     <button onClick={() => onAddSlide('two-content')}>Hai nội dung</button>
-                    <button onClick={() => onAddSlide('comparison')}>So sánh</button>
+                    <button data-phrase="Bố cục So sánh" onClick={() => onAddSlide('comparison')}>So sánh</button>
                     <button onClick={() => onAddSlide('title-only')}>Chỉ có tiêu đề</button>
                     <button onClick={() => onAddSlide('blank')}>Trống</button>
                     <button onClick={() => onAddSlide('content-caption')}>Nội dung có chú thích</button>

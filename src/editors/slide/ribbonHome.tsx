@@ -160,7 +160,7 @@ export function FontExtrasRow() {
       <DropButton icon={<Highlighter size={15} color={el?.highlight ?? '#CA8A04'} />} title="Màu tô sáng văn bản" disabled={!textual} menuWidth={150}>
         {(close) => <SwatchGrid colors={HIGHLIGHT_COLORS} columns={5} none="Không tô màu" onPick={(color) => { close(); x.updateSelected({ highlight: color }); }} />}
       </DropButton>
-      <button type="button" className="ppt-tool-btn" disabled={!textual} onClick={() => x.updateSelected(clearTextFormatting())} title="Xóa toàn bộ định dạng chữ">
+      <button type="button" className="ppt-tool-btn" disabled={!textual} onClick={() => x.updateSelected(clearTextFormatting)} title="Xóa toàn bộ định dạng chữ">
         <Eraser size={15} />
       </button>
     </div>
@@ -332,7 +332,7 @@ export function HomeToolsGroup({ onOpenAi, onExportPdf, onAddSlide }: { onOpenAi
             <>
               <MenuTitle>Trang chiếu theo mẫu</MenuTitle>
               {(['title', 'title-content', 'section', 'two-content', 'comparison', 'content-caption', 'picture-caption'] as SlideLayout[]).map((layout) => (
-                <MenuItem key={layout} label={LAYOUT_NAMES[layout]} onClick={() => { close(); onAddSlide(layout); }} />
+                <MenuItem key={layout} label={layout === 'comparison' ? <span data-phrase="Bố cục So sánh">{LAYOUT_NAMES[layout]}</span> : LAYOUT_NAMES[layout]} onClick={() => { close(); onAddSlide(layout); }} />
               ))}
             </>
           )}

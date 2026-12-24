@@ -280,14 +280,14 @@ export const toggleProtection = async (ctx: DocCtx) => {
   if (ctx.page.protectHash) {
     const res = await ctx.ui.ask({ title: 'Bỏ hạn chế chỉnh sửa', fields: [{ name: 'password', label: 'Mật khẩu', type: 'password' }], confirmText: 'Mở khoá', validate: async (v) => ((await sha256(String(v.password))) === ctx.page.protectHash ? null : 'Mật khẩu không đúng') });
     if (!res) return;
-    ctx.setPage({ protectHash: undefined });
+    ctx.setPage({ protectHash: undefined, protectMode: undefined });
     ctx.setView({ editMode: 'editing' });
     ctx.ui.toast('Đã bỏ hạn chế chỉnh sửa');
     return;
   }
   const res = await ctx.ui.ask({ title: 'Hạn chế chỉnh sửa', message: 'Tài liệu chuyển sang chỉ xem cho tới khi nhập đúng mật khẩu.', fields: [{ name: 'password', label: 'Mật khẩu', type: 'password' }, { name: 'confirm', label: 'Nhập lại mật khẩu', type: 'password' }], confirmText: 'Bảo vệ', validate: (v) => (!String(v.password) ? 'Hãy nhập mật khẩu' : v.password !== v.confirm ? 'Hai mật khẩu không khớp' : null) });
   if (!res) return;
-  ctx.setPage({ protectHash: await sha256(String(res.password)) });
+  ctx.setPage({ protectHash: await sha256(String(res.password)), protectMode: 'readonly' });
   ctx.setView({ editMode: 'viewing' });
   ctx.ui.toast('Tài liệu đã được bảo vệ, chỉ xem');
 };

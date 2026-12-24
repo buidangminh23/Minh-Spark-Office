@@ -1,5 +1,7 @@
 import type { Mark, Node as PMNode } from '@tiptap/pm/model';
 import type { JSONContent } from '@tiptap/react';
+import { detectDelimiter, parseDelimited as splitDelimited } from '../../lib/delimitedTable';
+import { recordsFromRows } from './mergeTable';
 
 export type ProofIssue = { id: string; from: number; to: number; text: string; message: string; suggestion: string | null; kind: 'spelling' | 'grammar' | 'style' };
 
@@ -278,37 +280,10 @@ export function splitByHeading(doc: JSONContent, level = 1) {
   return sections.filter((section) => section.content.some((block) => jsonText(block).trim() || block.type === 'image' || block.type === 'table'));
 }
 
-export function parseDelimited(text: string): { headers: string[]; rows: Record<string, string>[] } {
-  const lines: string[][] = [];
-  let row: string[] = [];
-  let cell = '';
-  let quoted = false;
-  const delimiter = (text.split('\n')[0].match(/;/g)?.length ?? 0) > (text.split('\n')[0].match(/,/g)?.length ?? 0) ? ';' : text.includes('\t') ? '\t' : ',';
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
-      else if (ch === '"') quoted = false;
-      else cell += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === delimiter) { row.push(cell); cell = ''; }
-    else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && text[i + 1] === '\n') i++;
-      row.push(cell); cell = '';
-      if (row.some((c) => c.trim())) lines.push(row);
-      row = [];
-    } else cell += ch;
-  }
-  row.push(cell);
-  if (row.some((c) => c.trim())) lines.push(row);
-  const [head = [], ...body] = lines;
-  const headers = head.reduce<string[]>((names, title, index) => {
-    const name = title.trim() || `Cột ${index + 1}`;
-    let unique = name;
-    for (let copy = 2; names.includes(unique); copy += 1) unique = `${name} (${copy})`;
-    return [...names, unique];
-  }, []);
-  return { headers, rows: body.map((cells) => Object.fromEntries(headers.map((h, i) => [h, (cells[i] ?? '').trim()]))) };
+export function parseDelimited(source: string): { headers: string[]; rows: Record<string, string>[] } {
+  const directive = /^sep=(.)\r?\n/i.exec(source);
+  const text = directive ? source.slice(directive[0].length) : source;
+  return recordsFromRows(splitDelimited(text, directive?.[1] ?? detectDelimiter(text, 'csv')));
 }
 
 export async function sha256(text: string) {

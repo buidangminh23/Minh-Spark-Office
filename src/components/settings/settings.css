@@ -624,6 +624,7 @@
   .st-themes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .st-qat, .st-ac-add { grid-template-columns: minmax(0, 1fr); }
   .st-row { flex-wrap: wrap; }
+  .st-row:has(> .st-row-control > .st-switch) { flex-wrap: nowrap; }
 }
 
 .st-spin { animation: st-spin 1s linear infinite; }

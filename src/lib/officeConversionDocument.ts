@@ -3,6 +3,7 @@ import { cleanPdfText } from './conversionTypes';
 import { safeCssColor } from './xlsxShared';
 import { withListMarkers } from './listFrames';
 
+const HTML_LIST_TYPES: Record<string, string> = { a: 'lower-alpha', A: 'upper-alpha', i: 'lower-roman', I: 'upper-roman' };
 const BLOCK_TAGS = new Set(['div', 'section', 'article', 'header', 'footer', 'main', 'aside', 'nav', 'dl', 'dt', 'dd', 'figure', 'figcaption', 'center', 'address', 'fieldset', 'legend', 'form', 'details', 'summary', 'caption']);
 
 export function escapeConversionHtml(value: string): string {
@@ -95,6 +96,7 @@ export function conversionHtmlFragment(parsed: DocumentFragment): { json: JSONCo
       const href = element.getAttribute('href') ?? '';
       if (/^(https?:|mailto:|#)/i.test(href)) nextMarks.push({ type: 'link', attrs: { href } });
     }
+    if (/^none$/i.test(inlineStyle(element, 'display') ?? '')) return [];
     if (tag === 'img') {
       const src = element.getAttribute('src') ?? '';
       if (!/^data:image\/(png|jpe?g|gif|webp);base64,[a-z0-9+/=\s]+$/i.test(src)) {
@@ -123,11 +125,10 @@ export function conversionHtmlFragment(parsed: DocumentFragment): { json: JSONCo
       if (!items.length) return [];
       const start = parseInt(element.getAttribute('start') ?? '', 10);
       if (tag === 'ul' && items.every((item) => item.type === 'taskItem')) return [{ type: 'taskList', content: items }];
-      const listStyle = tag === 'ol' ? element.getAttribute('data-list-style') : null;
-      const attrs = { ...(tag === 'ol' && start >= 0 && start !== 1 ? { start } : {}), ...(listStyle ? { listStyle } : {}) };
-      return [{ type: tag === 'ul' ? 'bulletList' : 'orderedList', ...(Object.keys(attrs).length ? { attrs } : {}), content: items.map((item) => (item.type === 'taskItem' ? { type: 'listItem', content: item.content } : item)) }];
+      const plain = items.map((item) => (item.type === 'taskItem' ? { type: 'listItem', content: item.content } : item));
+      return tag === 'ul' ? [{ type: 'bulletList', content: plain }] : numberedLists(plain, start >= 0 ? start : 1, orderedListStyle(element));
     }
-    if (tag === 'li') return [{ ...(element.getAttribute('data-type') === 'taskItem' ? { type: 'taskItem', attrs: { checked: element.getAttribute('data-checked') === 'true' } } : { type: 'listItem', ...(element.hasAttribute('data-marker') ? { attrs: { marker: element.getAttribute('data-marker')! } } : {}) }), content: blockify(content) }];
+    if (tag === 'li') return [{ ...(element.getAttribute('data-type') === 'taskItem' ? { type: 'taskItem', attrs: { checked: element.getAttribute('data-checked') === 'true' } } : { type: 'listItem', ...listItemAttributes(element) }), content: blockify(content) }];
     if (tag === 'table') return [...blockify(content.filter((item) => item.type !== 'tableRow')), { type: 'table', content: content.filter((item) => item.type === 'tableRow') }];
     if (tag === 'tr') return [{ type: 'tableRow', content: content.filter((item) => item.type === 'tableCell' || item.type === 'tableHeader') }];
     if (tag === 'td' || tag === 'th') return [{ type: tag === 'td' ? 'tableCell' : 'tableHeader', attrs: { colspan: Math.min(100, Math.max(1, Number(element.getAttribute('colspan')) || 1)), rowspan: Math.min(1000, Math.max(1, Number(element.getAttribute('rowspan')) || 1)), ...cellLook(element) }, content: blockify(content) }];
@@ -146,6 +147,33 @@ function cellLook(element: HTMLElement) {
 function preformattedText(node: Node): string {
   if (node.nodeType === 1 && (node as Element).tagName.toLowerCase() === 'br') return '\n';
   return node.nodeType === 3 ? node.textContent ?? '' : Array.from(node.childNodes).map(preformattedText).join('');
+}
+
+function orderedListStyle(element: HTMLElement): string | null {
+  const type = element.getAttribute('type') ?? '';
+  const declared = /(?:^|\s)(decimal-leading-zero|(?:lower|upper)-(?:alpha|latin|roman))(?:\s|$)/i.exec(inlineStyle(element, 'list-style(?:-type)?') ?? '')?.[1].toLowerCase().replace('latin', 'alpha');
+  return element.getAttribute('data-list-style') ?? declared ?? HTML_LIST_TYPES[type] ?? null;
+}
+
+function listItemAttributes(element: HTMLElement): Pick<JSONContent, 'attrs'> {
+  const marker = element.getAttribute('data-marker');
+  const value = /^\s*\d+/.exec(element.getAttribute('value') ?? '');
+  return marker === null && !value ? {} : { attrs: { ...(marker === null ? {} : { marker }), ...(value ? { value: Number(value[0]) } : {}) } };
+}
+
+function numberedLists(items: JSONContent[], first: number, listStyle: string | null): JSONContent[] {
+  const lists: JSONContent[] = [];
+  let next = first;
+  for (const { attrs, ...item } of items) {
+    const { value = next, ...kept } = attrs ?? {};
+    if (!lists.length || value !== next) {
+      const own = { ...(value === 1 ? {} : { start: value }), ...(listStyle ? { listStyle } : {}) };
+      lists.push({ type: 'orderedList', ...(Object.keys(own).length ? { attrs: own } : {}), content: [] });
+    }
+    lists[lists.length - 1].content!.push({ ...item, ...(Object.keys(kept).length ? { attrs: kept } : {}) });
+    next = value + 1;
+  }
+  return lists;
 }
 
 function listItems(content: JSONContent[]): JSONContent[] {

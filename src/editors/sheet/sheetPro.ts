@@ -1,3 +1,4 @@
+import { numfmt } from '@univerjs/core';
 import { dateTextSerial } from '../../lib/delimitedTable';
 import { formatSerialDateTime, isDateTimePattern } from '../../lib/xlsxConvert';
 import { coerceNumeric, colIndexToLetter, dateLabel, formatA1Cell } from './sheetUtils';
@@ -119,27 +120,33 @@ const toFixedDecimal = (abs: number, decimals: number): string => {
   return Number.isSafeInteger(scaled) ? (scaled / 10 ** decimals).toFixed(decimals) : abs.toFixed(decimals);
 };
 
+const SECTION_CONDITION = /\[(?:<=|>=|<>|[<>=])\s*-?\d+(?:\.\d+)?\]/;
+const SECTION_COLOR = /\[(?:black|blue|cyan|green|magenta|red|white|yellow|color ?\d+)\]/gi;
+
+const chosenSection = (value: number, sections: string[]): { section: string; signed: number } | { text: string } => {
+  const marked = sections.slice(0, 3).map((section, index) => `${SECTION_CONDITION.exec(section)?.[0] ?? ''}"s${index}"`).join(';');
+  const shown = numfmt.format(marked, value, { locale: 'vi' });
+  const [, minus, index] = /^(-?)s(\d)$/.exec(shown) ?? [];
+  return index === undefined ? { text: shown } : { section: sections[Number(index)], signed: minus ? -Math.abs(value) : Math.abs(value) };
+};
+
 export const formatNumberPreview = (value: unknown, pattern: string): string => {
   if (value === null || value === undefined || value === '') return '';
   const num = coerceNumeric(value);
   if (!pattern || pattern === 'General') return num === null ? String(value) : String(num).replace('.', ',');
   if (pattern === '@' || num === null) return String(value);
 
-  if (isDateTimePattern(pattern)) return formatSerialDateTime(num, pattern);
+  const chosen = chosenSection(num, pattern.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/));
+  if ('text' in chosen) return chosen.text;
+  const dated = chosen.section.replace(SECTION_CONDITION, '').replace(SECTION_COLOR, '');
+  if (isDateTimePattern(dated)) return formatSerialDateTime(num, dated);
 
-  const sections = pattern.split(';');
-  let section = sections[0];
-  let value2 = num;
-  if (num < 0 && sections[1] !== undefined) {
-    section = sections[1];
-    value2 = Math.abs(num);
-  } else if (num === 0 && sections[2] !== undefined) {
-    section = sections[2];
-  }
-  section = section.replace(/_./g, '').replace(/\*./g, '');
+  let value2 = chosen.signed;
+  const section = chosen.section.replace(/"[^"]*"|\[(?:\$([^\]-]*))?[^\]]*\]/g, (part, currency?: string) => (part.startsWith('"') ? part : currency ? `"${currency}"` : '')).replace(/_./g, '').replace(/\*./g, '');
   const { prefix, suffix } = quotedLiterals(section);
   const masked = section.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, '');
   if (!/[0#?]|General/i.test(masked)) return `${value2 < 0 ? '-' : ''}${prefix}`;
+  if (/General/i.test(masked)) return `${value2 < 0 ? '-' : ''}${section.replace(/General/i, String(Math.abs(value2)).replace('.', ',')).replaceAll('"', '')}`;
   const scaling = /([0#?]),+(?=\.|[^0#?,.]*$)/;
   value2 /= 1000 ** ((scaling.exec(masked)?.[0].length ?? 1) - 1);
   const core = section.replace(/"[^"]*"/g, '').replace(scaling, '$1');
@@ -169,7 +176,7 @@ export const formatNumberPreview = (value: unknown, pattern: string): string => 
   const isPercent = core.includes('%');
   const scaled = isPercent ? value2 * 100 : value2;
   const decimals = countDecimals(core);
-  const negative = scaled < 0 && sections.length < 2;
+  const negative = scaled < 0;
   const abs = Math.abs(scaled);
   const fixed = toFixedDecimal(abs, decimals);
   const [intRaw, decRaw] = fixed.split('.');
@@ -417,6 +424,7 @@ export const matchesCriterion = (cell: unknown, criterion: FilterCriterion): boo
   const numCell = date?.dayOnly ? Math.floor(cell as number) : coerceNumeric(cell);
   const numTarget = date ? date.serial : coerceNumeric(criterion.value);
   const bothNumeric = numCell !== null && numTarget !== null;
+  if (/^[gl]te?$/.test(criterion.operator) && !bothNumeric && (numTarget !== null || text === '')) return false;
   switch (criterion.operator) {
     case 'blank':
       return text === '';

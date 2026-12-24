@@ -5,6 +5,7 @@ export type EditableSlide = { width: number; height: number; scale: number; back
 
 export const EDITABLE_SLIDE_WIDTH = 40 / 3;
 const MAX_SLIDE_HEIGHT = 56;
+const MIN_SLIDE_HEIGHT = 1;
 const POINTS_PER_INCH = 72;
 const FONT_FACE = 'Arial';
 const WIDTH_ALLOWANCE = 1.15;
@@ -29,7 +30,7 @@ export function textBoxFor(line: PaintedLine, pixelsPerUnit: number, frame: Retu
 export function fillEditableDeck(deck: PptxGenJS, slides: EditableSlide[], title: string) {
   const first = slides[0];
   const deckWidth = EDITABLE_SLIDE_WIDTH;
-  const deckHeight = Math.min(MAX_SLIDE_HEIGHT, (deckWidth * first.height) / first.width);
+  const deckHeight = Math.min(MAX_SLIDE_HEIGHT, Math.max(MIN_SLIDE_HEIGHT, (deckWidth * first.height) / first.width));
   deck.defineLayout({ name: 'EDITABLE', width: deckWidth, height: deckHeight });
   deck.layout = 'EDITABLE';
   deck.title = title;

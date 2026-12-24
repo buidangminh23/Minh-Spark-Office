@@ -91,8 +91,10 @@ export function parseMosQuestionsText(rawText: string, projectNumber = 1, lang: 
   }
 
   const lines = cleaned.split('\n').map((l) => l.trim()).filter(Boolean);
-  const taskStartRe = /^(?:task|c[aâ]u(?:\s*h[oỏ]i)?|nhi[eệ]m\s*v[uụ]|y[eê]u\s*c[aầ]u)\s*(\d+)\s*[:.)-]\s*(.*)$/i;
+  const taskStartRe = /^(?:task|c[aâ]u(?:\s*h[oỏ]i)?|nhi[eệ]m\s*v[uụ]|y[eê]u\s*c[aầ]u)\s*(\d+)\s*(?:[:.)-]\s*(.*))?$/i;
   const numberedRe = /^(\d{1,2})\s*[.)]\s+(.+)$/;
+
+  const headed = lines.filter((line) => taskStartRe.test(line)).length > 1;
 
   const scenarioLines: string[] = [];
   const rawTasks: Array<{ num: string; lines: string[] }> = [];
@@ -103,7 +105,7 @@ export function parseMosQuestionsText(rawText: string, projectNumber = 1, lang: 
       rawTasks.push({ num: explicit[1], lines: explicit[2] ? [explicit[2].trim()] : [] });
       continue;
     }
-    const numbered = numberedRe.exec(line);
+    const numbered = headed ? null : numberedRe.exec(line);
     if (numbered && Number(numbered[1]) <= 15 && (rawTasks.length > 0 || Number(numbered[1]) === 1)) {
       rawTasks.push({ num: numbered[1], lines: [numbered[2].trim()] });
       continue;

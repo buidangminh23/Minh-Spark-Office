@@ -1,5 +1,5 @@
 import type { SlideElement } from '../../lib/slideTypes';
-import { updateTextLinks } from '../../lib/slideTextLinks';
+import { movedTextRanges } from '../../lib/slideTextMarks';
 
 export const DICTIONARY: Record<string, string> = {
   'bài thuyết trình': 'presentation',
@@ -76,7 +76,7 @@ export function translateElement(el: SlideElement, direction: TranslateDirection
   const next = { ...el };
   if (el.text) {
     next.text = translateText(el.text, direction);
-    if (el.textLinks?.length && next.text !== el.text) next.textLinks = updateTextLinks(el.text, next.text, el.textLinks);
+    Object.assign(next, movedTextRanges(el, el.text, next.text));
   }
   if (el.chartTitle) next.chartTitle = translateText(el.chartTitle, direction);
   if (el.chartCategories) next.chartCategories = el.chartCategories.map((item) => translateText(item, direction));

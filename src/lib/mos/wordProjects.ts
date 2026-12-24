@@ -2,7 +2,7 @@ import { basePage, type DocContent } from '../storage';
 import type { MosWordProject } from './types';
 import {
   blockWithText, collectNodes, foldText, fullDocText, hasBookmarkAt, hasColumns, hasContinuousLineNumbers, hasEquation, hasMarkOnText, hasPageBreakBefore, heading, markedRuns,
-  nodeText, para, sameUrl, showsPageNumbers,
+  hiddenPageNumbers, nodeText, para, sameUrl, showsPageNumbers,
 } from './wordHelpers';
 
 export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
@@ -507,7 +507,7 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         instructionEn: 'Insert a document Footer containing “Hotline 1900 2026”.',
         copyTokens: ['Hotline 1900 2026'],
         ribbonPath: 'Bố cục → Đầu/chân trang → Chân trang',
-        hint: 'Vào Bố cục → Đầu/chân trang, nhập “Hotline 1900 2026” vào ô Chân trang rồi bấm Lưu.',
+        hint: 'Vào Bố cục → Đầu/chân trang, nhập “Hotline 1900 2026” vào ô Chân trang rồi bấm Áp dụng.',
         points: 20,
         check: (content) =>
           foldText(content.page.footer ?? '').includes('hotline 1900 2026')
@@ -679,7 +679,7 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         instruction: 'Áp dụng kiểu Chữ hoa lớn (Drop Cap) cho đoạn mở đầu bắt đầu bằng “Quý IV ghi nhận”.',
         instructionEn: 'Apply a Drop Cap to the opening paragraph starting with “Quý IV ghi nhận”.',
         ribbonPath: 'Chèn → Chữ hoa lớn (Drop Cap)',
-        hint: 'Đặt con trỏ trong đoạn “Quý IV ghi nhận…”, mở thẻ Chèn → Chữ hoa lớn → chọn Thả trong đoạn (Dropped) hoặc Ra lề.',
+        hint: 'Đặt con trỏ trong đoạn “Quý IV ghi nhận…”, mở thẻ Chèn → Chữ hoa lớn → chọn Trong đoạn (Dropped) hoặc Trên lề.',
         points: 20,
         check: (content) => {
           const ok = Boolean(blockWithText(content, 'IV ghi nhận')?.attrs?.dropCap);
@@ -728,8 +728,8 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
       {
         id: 'w6a-t4',
         domainId: 'word-format',
-        title: 'In nghiêng và đổi màu chữ cụm từ nổi bật',
-        titleEn: 'Italicize and recolor Office 23',
+        title: 'In nghiêng cụm từ nổi bật',
+        titleEn: 'Italicize Office 23',
         instruction: 'Áp dụng kiểu In nghiêng (Italic) cho cụm từ “Office 23” trong đoạn mở đầu.',
         instructionEn: 'Apply Italic formatting to “Office 23” in the opening paragraph.',
         ribbonPath: 'Trang chủ → Nghiêng (Ctrl+I)',
@@ -844,13 +844,15 @@ export const MOS_WORD_ASSOCIATE_PROJECTS: MosWordProject[] = [
         titleEn: 'Format page numbers as Roman numerals',
         instruction: 'Đổi kiểu hiển thị Số trang sang định dạng La Mã (Roman) trong hộp thoại Đầu/chân trang.',
         instructionEn: 'Change the Page Number format to Roman numerals.',
-        ribbonPath: 'Bố cục → Đầu/chân trang → Kiểu số trang: La Mã',
-        hint: 'Mở Bố cục → Đầu/chân trang, chọn Kiểu số trang là La Mã (i, ii, iii) và lưu.',
+        ribbonPath: 'Bố cục → Đầu/chân trang → Định dạng: La Mã',
+        hint: 'Mở Bố cục → Đầu/chân trang, chọn ô Định dạng là La Mã (i, ii, iii) rồi bấm Áp dụng.',
         points: 20,
         check: (content) =>
           content.page.pageNumberFormat === 'roman' && showsPageNumbers(content)
             ? { passed: true, detail: 'Đã đổi số trang sang định dạng La Mã.' }
-            : { passed: false, detail: `Định dạng số trang hiện là “${content.page.pageNumberFormat ?? 'plain'}”, cần chọn Roman (La Mã).` },
+            : content.page.pageNumberFormat === 'roman'
+              ? hiddenPageNumbers
+              : { passed: false, detail: `Định dạng số trang hiện là “${content.page.pageNumberFormat ?? 'plain'}”, cần chọn Roman (La Mã).` },
       },
       {
         id: 'w7a-t5',

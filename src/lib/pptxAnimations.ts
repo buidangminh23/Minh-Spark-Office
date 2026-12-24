@@ -159,9 +159,35 @@ function motionPreset(cTn: XmlNode, ratio: number): (Preset & Pick<ElementAnimat
   return { type: 'path-custom', motionPathCoords: { dx: percent(end.x), dy: percent(end.y) } };
 }
 
+function mediaSettings(root: XmlNode | undefined, shapes: Map<string, SlideElement[]>) {
+  const timing = descendants(root, 'p:timing')[0];
+  for (const node of ['p:video', 'p:audio'].flatMap((name) => descendants(timing, name))) {
+    const media = child(node, 'p:cMediaNode');
+    const element = shapes.get(descendants(media, 'p:spTgt')[0]?.attrs.spid ?? '')?.[0];
+    if (!media) continue;
+    const loop = child(media, 'p:cTn')?.attrs.repeatCount === 'indefinite';
+    if (element?.videoData && loop) element.videoData.loop = true;
+    if (!element?.audioData) continue;
+    const volume = parseInt(media.attrs.vol ?? '', 10) / 100000;
+    Object.assign(element.audioData, {
+      ...(loop ? { loop } : {}),
+      ...(['0', 'false'].includes(media.attrs.showWhenStopped ?? '') ? { hideDuringShow: true } : {}),
+      ...(Number(media.attrs.numSld) > 1 ? { playAcrossSlides: true } : {}),
+      ...(volume >= 0 && volume < 1 ? { volume } : {}),
+    });
+  }
+  for (const effect of descendants(timing, 'p:cTn').filter((node) => node.attrs.presetClass === 'mediacall' && node.attrs.nodeType !== 'clickEffect')) {
+    if (!descendants(effect, 'p:cmd').some((node) => node.attrs.cmd?.startsWith('playFrom'))) continue;
+    const element = shapes.get(descendants(effect, 'p:spTgt')[0]?.attrs.spid ?? '')?.[0];
+    const data = element?.videoData ?? element?.audioData;
+    if (data) data.autoplay = true;
+  }
+}
+
 export function readSlideAnimations(root: XmlNode | undefined, shapes: Map<string, SlideElement[]>, ratio = 16 / 9): number {
   const timing = descendants(root, 'p:timing')[0];
   if (!timing) return 0;
+  mediaSettings(root, shapes);
   const triggers = new Map<XmlNode, string>();
   for (const sequence of descendants(timing, 'p:seq')) {
     const cTn = child(sequence, 'p:cTn');

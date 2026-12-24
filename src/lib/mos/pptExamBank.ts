@@ -82,7 +82,7 @@ function makePptAssocTasks(prefix: string, version: MosVersion, variant: number,
   const layoutVi = layoutPick === 'comparison' ? 'So sánh (Comparison)' : 'Hai nội dung (Two Content)';
   const layoutEn = layoutPick === 'comparison' ? 'Comparison' : 'Two Content';
   const theme = themeName(seed.themeTarget);
-  const noteLead = seed.speakerNote.slice(0, 18).trim();
+  const noteLead = /^.{1,18}(?!\S)/u.exec(seed.speakerNote)?.[0].trim() ?? seed.speakerNote.trim();
 
   const t1: MosPptProject['tasks'][number] = {
     id: `${prefix}-t1`,
@@ -212,7 +212,7 @@ function makePptAssocTasks(prefix: string, version: MosVersion, variant: number,
             steps: [
               'Chọn Slide 3, vào thẻ Chèn (Insert) → bấm SmartArt → chọn mẫu Quy trình (Process) rồi chèn.',
               'Chọn một khung tiêu đề hoặc hình khối trên trang chiếu.',
-              `Mở Chèn → Liên kết (hoặc Ctrl + K), dán địa chỉ “${seed.portalUrl}” và lưu.`,
+              `Mở Chèn → Liên kết (hoặc Ctrl + K), dán địa chỉ “${seed.portalUrl}” rồi bấm OK.`,
             ],
             formulaOrValue: seed.portalUrl,
             shortcut: 'Ctrl + K',
@@ -359,14 +359,14 @@ function makePptAssocTasks(prefix: string, version: MosVersion, variant: number,
         instruction: `Bật hiển thị Số trang chiếu, đặt Chân trang (Footer) chứa “${seed.footerBrand}” và đính kèm ít nhất 1 Nhận xét (Comment) rà soát trên Slide 1.`,
         instructionEn: `Enable Slide Numbers, set Footer text to “${seed.footerBrand}”, and attach a Review Comment on Slide 1.`,
         copyTokens: [seed.footerBrand],
-        ribbonPath: 'Chèn → Đầu trang & Chân trang · Xem lại → Nhận xét mới',
-        hint: `Mở Đầu trang & Chân trang bật Số trang + nhập “${seed.footerBrand}”, sau đó sang thẻ Xem lại thêm 1 Nhận xét trên Slide 1.`,
+        ribbonPath: 'Chèn → Đầu & chân trang · Xem lại → Nhận xét mới',
+        hint: `Mở Đầu & chân trang bật Số trang + nhập “${seed.footerBrand}”, sau đó sang thẻ Xem lại thêm 1 Nhận xét trên Slide 1.`,
         points: 20,
         solution: {
           steps: [
-            `Mở Chèn → Đầu trang & Chân trang, tích bật Số trang chiếu và nhập “${seed.footerBrand}” vào ô Chân trang.`,
+            `Mở Chèn → Đầu & chân trang, tích bật Số trang chiếu và nhập “${seed.footerBrand}” vào ô Chân trang.`,
             'Bấm Áp dụng cho tất cả để lưu cấu hình chân trang.',
-            'Trên Slide 1, mở thẻ Xem lại (Review) → bấm Nhận xét mới (New Comment) và lưu ý kiến kiểm duyệt.',
+            'Trên Slide 1, mở thẻ Xem lại (Review) → bấm Nhận xét mới (New Comment), nhập ý kiến kiểm duyệt rồi bấm Đăng.',
           ],
           formulaOrValue: seed.footerBrand,
           examTrap: 'Kiểm tra đủ cả 3 điều kiện: Số trang bật, Chân trang đúng chuỗi và có ít nhất 1 Comment.',
@@ -394,12 +394,12 @@ function makePptAssocTasks(prefix: string, version: MosVersion, variant: number,
         instruction: `Bật Số trang chiếu, nhập Chân trang chứa “${seed.footerBrand}” (ẩn trên trang tiêu đề) và tạo ít nhất 1 Phần (Section), ví dụ “${seed.sectionLabel}”.`,
         instructionEn: `Enable Slide Numbers, set Footer to “${seed.footerBrand}” (hidden on title slide), and add a Section.`,
         copyTokens: [seed.footerBrand, seed.sectionLabel],
-        ribbonPath: 'Chèn → Đầu trang & Chân trang · Trang đầu → Phần (Section)',
+        ribbonPath: 'Chèn → Đầu & chân trang · Trang đầu → Phần (Section)',
         hint: `Thiết lập Chân trang “${seed.footerBrand}” + Số trang, sau đó ở thẻ Trang đầu bấm Phần → Thêm phần.`,
         points: 20,
         solution: {
           steps: [
-            `Mở hộp thoại Đầu trang & Chân trang, bật Số trang chiếu và nhập “${seed.footerBrand}” vào Chân trang.`,
+            `Mở hộp thoại Đầu & chân trang, bật Số trang chiếu và nhập “${seed.footerBrand}” vào Chân trang.`,
             'Tích chọn Không hiện trên trang tiêu đề (Don’t show on title slide) rồi áp dụng.',
             `Ở thẻ Trang đầu (Home) → bấm Phần (Section) → Thêm phần và đặt tên “${seed.sectionLabel}”.`,
           ],
@@ -531,7 +531,7 @@ function makePptExpertTasks(prefix: string, version: MosVersion, examNumber: Mos
       steps: [
         `Mở thẻ Thiết kế (Design) → chọn chủ đề “${theme}”.`,
         'Chuyển sang thẻ Xem (View) → bấm mở hộp cấu hình Bố cục gốc (Slide Master).',
-        `Bật kích hoạt Bố cục gốc (Slide Master), dán “${seed.footerBrand}” vào Chân trang và bật Số trang rồi lưu.`,
+        `Bật kích hoạt Bố cục gốc (Slide Master), dán “${seed.footerBrand}” vào Chân trang và bật Số trang rồi bấm Lưu thiết lập Master.`,
       ],
       formulaOrValue: seed.footerBrand,
       examTrap: 'Đề Expert kiểm tra trực tiếp cấu hình trong Bố cục gốc (Slide Master) chứ không chỉ hộp thoại Header & Footer thường.',
@@ -654,7 +654,7 @@ function makePptExpertTasks(prefix: string, version: MosVersion, examNumber: Mos
     solution: {
       steps: [
         'Mở thẻ Trình chiếu (Slide Show) → bấm Bài chiếu tùy biến (Custom Slide Show).',
-        'Tạo bộ chiếu mới, tích chọn tối thiểu 2 trang chiếu đầu tiên và bấm Lưu.',
+        'Bấm Thêm để tạo bộ chiếu mới, tích chọn tối thiểu 2 trang chiếu đầu tiên rồi bấm Đóng.',
         'Bấm Thiết lập trình chiếu (Set Up Slide Show) → bật Lặp liên tục đến khi bấm Esc (hoặc chế độ Tự chạy ở ki-ốt (Kiosk)).',
       ],
       examTrap: 'Một bộ Custom Show chỉ có 1 trang duy nhất sẽ chưa đạt điều kiện tối thiểu 2 trang của câu này.',

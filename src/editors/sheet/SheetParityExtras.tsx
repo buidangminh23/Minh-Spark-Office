@@ -1,3 +1,4 @@
+import { splitColumns } from '../../components/splitColumns';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Play, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { ParityDialog } from './SheetParityModals';
@@ -195,7 +196,7 @@ export function SmartArtModal({ onInsert, onClose }: { onInsert: (image: ImagePa
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
         {SMARTART_LAYOUTS.map((item) => <button key={item.id} className={`btn ${layout === item.id ? 'btn-sheet' : ''}`} onClick={() => setLayout(item.id)}>{item.label}</button>)}
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 10 }}>
+      <div className="split-grid" style={{ ...splitColumns('220px minmax(0, 1fr)'), gap: 10 }}>
         <textarea className="text-field" style={{ minHeight: 240 }} value={text} onChange={(e) => setText(e.target.value)} aria-label="Nội dung SmartArt" />
         <img src={preview.url} alt="Xem trước SmartArt" style={{ width: '100%', border: '1px solid #e2e8f0', borderRadius: 8 }} />
       </div>
@@ -501,8 +502,8 @@ export function OfficeScriptsModal({ scripts, initialId, onSave, onDelete, onRun
         </>
       }
     >
-      <div style={{ display: 'grid', gridTemplateColumns: '200px 1fr', gap: 10 }}>
-        <div style={{ borderRight: '1px solid #e2e8f0', paddingRight: 8 }}>
+      <div className="split-grid" style={{ ...splitColumns('200px minmax(0, 1fr)'), gap: 10 }}>
+        <div className="split-list" style={{ overflow: 'auto', borderRight: '1px solid #e2e8f0', paddingRight: 8 }}>
           <button className="btn" style={{ width: '100%', marginBottom: 6 }} onClick={() => setCurrent({ id: crypto.randomUUID(), name: `Script ${scripts.length + 1}`, code: SCRIPT_TEMPLATE })}><Plus size={14} /><span>Script mới</span></button>
           {[...scripts, ...unsaved].map((script) => (
             <div key={script.id} style={{ display: 'flex', alignItems: 'center' }}>

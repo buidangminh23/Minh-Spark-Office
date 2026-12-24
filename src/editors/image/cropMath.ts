@@ -12,6 +12,11 @@ export function imageSideForView(side: CropSide, { rotation, flipX, flipY }: Vie
   return SIDES[flipped ? (index + 2) % 4 : index];
 }
 
+export function flipForView(direction: 'horizontal' | 'vertical', rotation: number): 'flipX' | 'flipY' {
+  const quarter = Math.round(rotation / 90) % 2 !== 0;
+  return (direction === 'horizontal') !== quarter ? 'flipX' : 'flipY';
+}
+
 export function cropPercentsForView(width: number, height: number, ratio: string, view: ViewTransform): CropPercents {
   const quarter = Math.round(view.rotation / 90) % 2 !== 0;
   const visible = quarter ? cropPercentsForAspect(height, width, ratio) : cropPercentsForAspect(width, height, ratio);

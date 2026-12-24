@@ -2,7 +2,7 @@ import { basePage, type DocContent } from '../storage';
 import type { MosWordProject } from './types';
 import {
   appearsAfter, appearsBefore, blockWithText, collectNodes, foldText, fullDocText, hasColumns, hasEquation, hasPageBreakBefore, heading, markedRuns,
-  nodeText, para, showsPageNumbers, wordTableSize,
+  hiddenPageNumbers, nodeText, para, showsPageNumbers, wordTableSize,
 } from './wordHelpers';
 
 export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
@@ -181,19 +181,19 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         domainId: 'word-manage',
         title: 'Bật đầu/chân trang Chẵn – Lẻ khác nhau',
         titleEn: 'Enable Different Odd & Even Pages',
-        instruction: 'Bật tuỳ chọn Trang chẵn/lẻ khác nhau (Different Odd & Even) và nhập đầu trang chẵn chứa “Sổ tay Vận hành”.',
+        instruction: 'Bật tuỳ chọn Trang chẵn lẻ khác nhau (Different Odd & Even) và nhập đầu trang chẵn chứa “Sổ tay Vận hành”.',
         instructionEn: 'Enable Different Odd & Even pages and enter “Sổ tay Vận hành” in the Even page header.',
         copyTokens: ['Sổ tay Vận hành'],
-        ribbonPath: 'Bố cục → Đầu/chân trang → Trang chẵn/lẻ khác nhau',
-        hint: 'Mở hộp thoại Đầu/chân trang, tích chọn Trang chẵn/lẻ khác nhau rồi nhập “Sổ tay Vận hành” vào ô Đầu trang chẵn.',
+        ribbonPath: 'Bố cục → Đầu/chân trang → Trang chẵn lẻ khác nhau',
+        hint: 'Mở hộp thoại Đầu/chân trang, tích chọn Trang chẵn lẻ khác nhau rồi nhập “Sổ tay Vận hành” vào ô “Đầu trang, trang chẵn”.',
         points: 20,
         check: (content) => {
           const oddEven = Boolean(content.page.differentOddEven);
           const evenHdr = foldText(content.page.headerEven ?? '').includes('so tay van hanh');
-          if (oddEven && evenHdr) return { passed: true, detail: 'Đã bật Chẵn/Lẻ khác nhau và điền đầu trang chẵn.' };
+          if (oddEven && evenHdr) return { passed: true, detail: 'Đã bật Trang chẵn lẻ khác nhau và điền đầu trang chẵn.' };
           const issues: string[] = [];
-          if (!oddEven) issues.push('chưa bật Trang chẵn/lẻ khác nhau');
-          if (!evenHdr) issues.push('Đầu trang chẵn chưa chứa “Sổ tay Vận hành”');
+          if (!oddEven) issues.push('chưa bật Trang chẵn lẻ khác nhau');
+          if (!evenHdr) issues.push('Ô “Đầu trang, trang chẵn” chưa chứa “Sổ tay Vận hành”');
           return { passed: false, detail: `Chưa đạt: ${issues.join('; ')}.` };
         },
       },
@@ -205,17 +205,19 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         instruction: 'Cấu hình Số trang bắt đầu đánh số từ trang 3 thay vì 1.',
         instructionEn: 'Set the starting page number to 3.',
         ribbonPath: 'Bố cục → Đầu/chân trang → Bắt đầu từ: 3',
-        hint: 'Trong hộp thoại Đầu/chân trang, đổi ô số trang bắt đầu từ 1 sang 3 rồi lưu.',
+        hint: 'Trong hộp thoại Đầu/chân trang, đổi ô số trang bắt đầu từ 1 sang 3 rồi bấm Áp dụng.',
         points: 20,
         check: (content) =>
           Number(content.page.pageNumberStart ?? 1) === 3 && showsPageNumbers(content)
             ? { passed: true, detail: 'Đã đặt số trang bắt đầu từ 3.' }
-            : { passed: false, detail: `Số trang bắt đầu hiện là ${content.page.pageNumberStart ?? 1}, cần đặt là 3.` },
+            : Number(content.page.pageNumberStart ?? 1) === 3
+              ? hiddenPageNumbers
+              : { passed: false, detail: `Số trang bắt đầu hiện là ${content.page.pageNumberStart ?? 1}, cần đặt là 3.` },
       },
       {
         id: 'we2-t4',
         domainId: 'word-refs',
-        title: 'Chèn Mục lục tự động 2 cấp',
+        title: 'Chèn Mục lục tự động',
         titleEn: 'Insert Automatic Table of Contents',
         instruction: 'Chèn một Mục lục tự động vào đầu sổ tay để điều hướng toàn bộ các quy trình.',
         instructionEn: 'Insert an Automatic Table of Contents at the beginning of the manual.',

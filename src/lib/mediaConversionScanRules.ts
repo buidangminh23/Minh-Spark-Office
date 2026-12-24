@@ -1,6 +1,6 @@
 import type { MediaPage, MediaTextLine } from './mediaConversion';
 import { ruledTables, type PageRule } from './mediaConversionTables';
-import type { GrayImage } from './ocr/pagePrep';
+import { darkTextOnly, type GrayImage } from './ocr/pagePrep';
 
 type Point = [number, number];
 type Run = { at: number; from: number; to: number };
@@ -235,9 +235,10 @@ function inkRange(image: GrayImage, toSource: (x: number, y: number) => Point, f
   return last - first < 2 ? null : [Math.ceil(from) + first, Math.ceil(from) + last + 1];
 }
 
-export function applyScannedRules(page: MediaPage, image: GrayImage): void {
+export function applyScannedRules(page: MediaPage, source: GrayImage): void {
   const lines = page.ocrLines ?? [];
   if (lines.length < 2 || !page.width) return;
+  const image = darkTextOnly(source);
   const scale = image.width / page.width;
   const frame = uprightFrame(image.width, image.height, page.ocrAngle ?? 0);
   const upright = lines.map((line) => frame.uprightLine({ ...line, x: line.x * scale, y: line.y * scale, width: line.width * scale, height: line.height * scale }));

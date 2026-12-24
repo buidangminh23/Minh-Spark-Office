@@ -1,29 +1,25 @@
 import { useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Copy, Keyboard, Navigation } from 'lucide-react';
+import { copyText } from '../../lib/shellActions';
 import type { MosLang, MosTaskSolution } from '../../lib/mos/types';
 
 export function MosSolutionCard({
   solution,
   lang = 'vi',
   compact = false,
-  onCopy,
+  onCopy = copyText,
 }: {
   solution: MosTaskSolution;
   lang?: MosLang;
   compact?: boolean;
-  onCopy?: (value: string) => void;
+  onCopy?: (value: string) => Promise<boolean>;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'copied' | 'failed' | null>(null);
   const t = (vi: string, en: string) => (lang === 'en' ? en : vi);
 
-  const handleCopy = (value: string) => {
-    setCopied(true);
-    if (onCopy) {
-      onCopy(value);
-    } else if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      void navigator.clipboard.writeText(value).catch(() => undefined);
-    }
-    setTimeout(() => setCopied(false), 1500);
+  const handleCopy = async (value: string) => {
+    setCopied((await onCopy(value)) ? 'copied' : 'failed');
+    setTimeout(() => setCopied(null), 1500);
   };
 
   return (
@@ -56,10 +52,10 @@ export function MosSolutionCard({
           </div>
           <button
             type="button"
-            className={`mos-sol-copy-btn ${copied ? 'is-copied' : ''}`}
-            onClick={() => handleCopy(solution.formulaOrValue!)}
+            className={`mos-sol-copy-btn ${copied === 'copied' ? 'is-copied' : ''}`}
+            onClick={() => void handleCopy(solution.formulaOrValue!)}
           >
-            {copied ? <><Check size={13} /> {t('Đã chép', 'Copied')}</> : <><Copy size={13} /> {t('Sao chép', 'Copy')}</>}
+            {copied === 'copied' ? <><Check size={13} /> {t('Đã chép', 'Copied')}</> : copied === 'failed' ? <><AlertTriangle size={13} /> {t('Chưa chép được', 'Not copied')}</> : <><Copy size={13} /> {t('Sao chép', 'Copy')}</>}
           </button>
         </div>
       )}

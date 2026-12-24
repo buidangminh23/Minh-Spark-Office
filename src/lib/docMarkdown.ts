@@ -8,7 +8,7 @@ const INLINE = new Set(['text', 'hardBreak', 'image', 'equation', 'footnote', 'm
 const WRAPS: Record<string, [string, string, string]> = { bold: ['**', '**', 'strong'], italic: ['*', '*', 'em'], strike: ['~~', '~~', 's'], underline: ['<u>', '</u>', 'u'], superscript: ['<sup>', '</sup>', 'sup'], subscript: ['<sub>', '</sub>', 'sub'] };
 const WORD = /[\p{L}\p{N}]/u;
 const PUNCTUATION = /[\p{P}\p{S}]/u;
-const BLOCK_START = /^(?:(#{1,6})(?=\s|$)|(>)|([-+*])(?=\s|$)|([-=]{2,})\s*$|(\d{1,9})([.)])(?=\s|$)|(~~~|\|))/;
+const BLOCK_START = /^(?:(#{1,6})(?=\s|$)|(>)|([-+*])(?=\s|$)|(-{2,}|=+)\s*$|(\d{1,9})([.)])(?=\s|$)|(~~~|\|))/;
 
 const escapeText = (text: string) => {
   const escaped = text

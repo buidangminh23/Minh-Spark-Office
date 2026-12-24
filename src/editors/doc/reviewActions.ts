@@ -18,11 +18,12 @@ export const visibleChanges = (editor: Editor, view: ViewState): TrackedChange[]
 
 export const changeAuthors = (ctx: DocCtx) => [...new Set([...collectChanges(ctx.editor.state.doc).map((change) => change.author), ...ctx.comments.map((comment) => comment.author)].filter(Boolean))];
 
-const changeAtSelection = (ctx: DocCtx) => {
-  const { from, to } = ctx.editor.state.selection;
-  const list = visibleChanges(ctx.editor, ctx.view);
-  return list.find((change) => change.from <= to && change.to >= from) ?? null;
-};
+export function changesAt(list: TrackedChange[], { from, to }: { from: number; to: number }) {
+  const inside = list.filter((change) => change.from < to && change.to > from);
+  if (inside.length) return inside;
+  const touching = list.find((change) => change.from <= to && change.to >= from);
+  return touching ? [touching] : [];
+}
 
 export function jumpChange(ctx: DocCtx, dir: 1 | -1) {
   const { editor } = ctx;
@@ -43,17 +44,16 @@ export function jumpChange(ctx: DocCtx, dir: 1 | -1) {
 }
 
 export function resolveCurrent(ctx: DocCtx, accept: boolean, moveNext: boolean) {
-  const change = changeAtSelection(ctx);
-  if (!change) {
+  const changes = changesAt(visibleChanges(ctx.editor, ctx.view), ctx.editor.state.selection);
+  if (!changes.length) {
     if (!moveNext) ctx.ui.toast('Đặt con trỏ vào một thay đổi trước', true);
     if (moveNext) jumpChange(ctx, 1);
     return;
   }
   const { editor } = ctx;
-  const range = { from: change.from, to: change.to };
-  editor.chain().focus()[accept ? 'acceptChange' : 'rejectChange'](range).run();
+  editor.chain().focus().resolveChanges(changes.map(({ from, to }) => ({ from, to })), accept).run();
   if (moveNext) {
-    const at = Math.min(editor.state.tr.mapping.map(change.from), editor.state.doc.content.size);
+    const at = Math.min(changes[0].from, editor.state.doc.content.size);
     editor.commands.setTextSelection(at);
     jumpChange(ctx, 1);
   }

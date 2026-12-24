@@ -67,6 +67,13 @@ function styleNumbers(source: string | undefined, { styleLevels }: Numbering) {
   };
 }
 
+function hasFallbackCopy(paragraph: Element): boolean {
+  for (let node = paragraph.parentNode as Element | null; node?.nodeType === 1; node = node.parentNode as Element | null) {
+    if (node.localName === 'Choice' && child(node.parentNode as Element, 'Fallback')?.getElementsByTagNameNS('*', 'p').length) return true;
+  }
+  return false;
+}
+
 export async function markNumberedParagraphs(zip: JSZip): Promise<NumberedDocx | undefined> {
   const [documentXml, numberingXml, stylesXml] = await Promise.all(['document', 'numbering', 'styles'].map((part) => zip.file(`word/${part}.xml`)?.async('string')));
   if (!documentXml || !numberingXml) return undefined;
@@ -79,6 +86,7 @@ export async function markNumberedParagraphs(zip: JSZip): Promise<NumberedDocx |
   const counters = new NumberCounters((numId) => numbering.instances.get(numId) ?? empty);
   const numbers: ParagraphNumber[] = [];
   for (const paragraph of Array.from(document.getElementsByTagNameNS(word, 'p'))) {
+    if (hasFallbackCopy(paragraph)) continue;
     const properties = child(paragraph, 'pPr');
     const own = child(properties, 'numPr');
     const style = inherited(value(child(properties, 'pStyle')));

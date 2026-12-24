@@ -25,11 +25,12 @@ import {
   gradeExamAttempt,
   gradeSingleTask,
   projectById,
+  sessionInLanguage,
   tasksForProjectInSession,
   trackMeta,
   versionMeta,
 } from '../../lib/mos/grader';
-import { cappedDuration, createExamClock } from '../../lib/mos/examClock';
+import { cappedDuration, createExamClock, shortcutKey } from '../../lib/mos/examClock';
 import { createDraftGate } from '../../lib/mos/draftGate';
 import { leaveExam } from '../../lib/mos/leaveExam';
 import { moveTabFocus } from '../../lib/tabList';
@@ -259,7 +260,7 @@ export function MosExamRunner({
 
   const saveDraft = () => onSaveDraft({
     sessionId,
-    config: { ...config, lang },
+    config: sessionInLanguage(config, lang),
     projectIndex,
     activeTab,
     elapsedSec: elapsedRef.current,
@@ -320,7 +321,7 @@ export function MosExamRunner({
       await saveActiveDocumentForExit().catch(() => false);
       const snapshot = buildSnapshot();
       const attempt = gradeExamAttempt({
-        config: { ...config, lang },
+        config: sessionInLanguage(config, lang),
         contentsByProjectId: snapshot,
         durationSec: cappedDuration(elapsedRef.current, config.timeLimitSec),
         customProjects,
@@ -362,12 +363,15 @@ export function MosExamRunner({
     return true;
   }, [currentProject, currentResetEpoch, gate]);
 
-  const handleCopyToken = useCallback((token: string) => {
+  const handleCopyToken = useCallback(async (token: string) => {
+    const copied = await copyText(token);
+    ui.toast(copied ? `${lang === 'en' ? 'Copied' : 'Đã sao chép'}: ${token}` : lang === 'en' ? 'The text could not be copied. Select it and copy it manually.' : 'Chưa sao chép được văn bản. Hãy chọn chữ và sao chép thủ công.', !copied);
+    if (!copied) return false;
     setCopiedToken(token);
-    void copyText(token).then((copied) => ui.toast(copied ? `${lang === 'en' ? 'Copied' : 'Đã sao chép'}: ${token}` : lang === 'en' ? 'The text could not be copied. Select it and copy it manually.' : 'Chưa sao chép được văn bản. Hãy chọn chữ và sao chép thủ công.', !copied));
     setTimeout(() => {
       setCopiedToken((prev) => (prev === token ? null : prev));
     }, 1600);
+    return true;
   }, [lang, ui]);
 
   const selectTabWithDir = useCallback((nextTab: 'overview' | number, animate = true) => {
@@ -528,7 +532,7 @@ export function MosExamRunner({
     if (!started || summaryOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.altKey || event.ctrlKey || event.metaKey) return;
-      const key = event.key.toLowerCase();
+      const key = shortcutKey(event);
       if (key === 'arrowleft') {
         event.preventDefault();
         goPrevTask(false);

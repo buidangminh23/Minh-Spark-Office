@@ -167,10 +167,10 @@ class Workspace {
     return extent;
   }
 
-  run(formula: string, origin: string, overrides: Overrides): FormulaValue {
+  run(formula: string | FormulaNode, origin: string, overrides: Overrides): FormulaValue {
     const cache = new Map<string, Scalar>();
     const active = new Set<string>([origin]);
-    const evaluate = (source: string, sheet: string): FormulaValue => evaluateFormula(this.parse(source), context(sheet));
+    const evaluate = (source: string | FormulaNode, sheet: string): FormulaValue => evaluateFormula(typeof source === 'string' ? this.parse(source) : source, context(sheet));
     const context = (sheet: string): FormulaContext => ({
       sheet,
       extent: (name) => this.extent(name),
@@ -302,14 +302,50 @@ function scenarios(workspace: Workspace, reference: string, actual: string): Ove
   return out;
 }
 
+const criteriaOf = ({ name, parameters }: { name: string; parameters: FormulaNode[] }): number[] => {
+  if (name === 'SUMIF' || name === 'AVERAGEIF' || name === 'COUNTIF') return [1];
+  const first = name === 'COUNTIFS' ? 1 : /^(?:SUM|AVERAGE|MAX|MIN)IFS$/.test(name) ? 2 : parameters.length;
+  return parameters.flatMap((_, index) => (index >= first && (index - first) % 2 === 0 ? [index] : []));
+};
+
+function bindCriteria(workspace: Workspace, actual: FormulaNode, reference: FormulaNode): FormulaNode {
+  const named = new Set<string>();
+  visitFormula(reference, (node) => {
+    if (node.type !== 'call') return;
+    for (const index of criteriaOf(node)) {
+      const criterion = node.parameters[index];
+      if (criterion?.type === 'value' && typeof criterion.value === 'string') named.add(criterion.value.toLowerCase());
+    }
+  });
+  const criterionText = (node: FormulaNode): string | null => {
+    if (node.type !== 'range' || !node.single) return null;
+    const sheet = node.sheet ?? workspace.target;
+    if (workspace.formulaAt(sheet, node.top, node.left)) return null;
+    const value = scalarOf(cellAt(workspace.sheets.get(sheet.toLowerCase()), node.top, node.left));
+    return typeof value === 'string' && named.has(value.toLowerCase()) ? value : null;
+  };
+  const bind = (node: FormulaNode): FormulaNode => {
+    if (node.type === 'unary') return { ...node, operand: bind(node.operand) };
+    if (node.type === 'binary') return { ...node, left: bind(node.left), right: bind(node.right) };
+    if (node.type !== 'call') return node;
+    const criteria = criteriaOf(node);
+    return { ...node, parameters: node.parameters.map((parameter, index) => {
+      const value = criteria.includes(index) ? criterionText(parameter) : null;
+      return value === null ? bind(parameter) : { type: 'value', value };
+    }) };
+  };
+  return named.size ? bind(actual) : actual;
+}
+
 function matchesReference(workspace: Workspace, actual: string, reference: string, origin: string, exactCase: boolean): boolean {
   if (strictTokens(actual) === strictTokens(reference)) return true;
   try {
     let compared = 0;
+    const answer = bindCriteria(workspace, workspace.parse(actual), workspace.parse(reference));
     for (const overrides of scenarios(workspace, reference, actual)) {
       const expected = workspace.run(reference, origin, overrides);
       if (expected instanceof FormulaError) continue;
-      if (!sameResult(workspace.run(actual, origin, overrides), expected, exactCase)) return false;
+      if (!sameResult(workspace.run(answer, origin, overrides), expected, exactCase)) return false;
       compared += 1;
     }
     return compared > 0;

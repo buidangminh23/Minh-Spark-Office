@@ -120,7 +120,7 @@ const SCIENTIFIC = /^-?\d(?:[.,](\d+))?E[+-]\d{2,3}$/;
 const DOTTED_CODE = /^\d+(?:\.\d+){2,}$/;
 export const IP_ADDRESS = /^(?:(?:1\d\d|2[0-4]\d|25[0-5])(?:\.(?=\d)|$)){4}$/;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?$/;
-const SLASH_DATE = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?: (\d{1,2}):(\d{2})(?::(\d{2}))?)?$/;
+const SLASH_DATE = /^(?=\d+(?:\/\d+\/|\.\d+\.|-\d+-))(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?: (\d{1,2}):(\d{2})(?::(\d{2}))?)?$/;
 
 type NumericText = { negative: boolean; percent: string; whole: string; fraction: string; grouped: boolean; decimal?: DecimalMark; mark?: DecimalMark; space?: string; loneSpace?: boolean };
 

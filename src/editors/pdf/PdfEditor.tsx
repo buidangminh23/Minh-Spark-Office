@@ -310,9 +310,12 @@ export default function PdfEditor({ meta, content, onSave, onOpenFile, onBack, s
   const [versions, setVersions] = useState<FileVersion[]>([]);
 
   const handleOpenHistory = async () => {
-    const list = await listVersions(meta.id);
-    setVersions(list);
-    setShowHistoryModal(true);
+    try {
+      setVersions(await listVersions(meta.id));
+      setShowHistoryModal(true);
+    } catch {
+      ui.toast('Chưa tải được lịch sử phiên bản.', true);
+    }
   };
 
   const handleCreateSnapshot = async () => {
@@ -330,10 +333,28 @@ export default function PdfEditor({ meta, content, onSave, onOpenFile, onBack, s
     }
   };
 
+  const handleRestoreVersion = (version: FileVersion) => {
+    const saved = version.content;
+    try {
+      if (saved?.kind !== 'pdf' || (saved.pdfDataUrl && !looksLikePdf(pdfDataUrlToBytes(saved.pdfDataUrl)))) throw new Error('version');
+    } catch {
+      ui.toast('Chưa khôi phục được mốc này. Nội dung đang soạn vẫn được giữ nguyên.', true);
+      return;
+    }
+    applyEdit({ pdfDataUrl: saved.pdfDataUrl, comments: saved.comments ?? [] });
+    setTotalPages(saved.pageCount || 1);
+    setShowHistoryModal(false);
+    ui.toast('Đã khôi phục phiên bản đã chọn');
+  };
+
   const handleDeleteVersion = async (versionId: string) => {
-    await deleteVersion(meta.id, versionId);
-    setVersions((prev) => prev.filter((v) => v.id !== versionId));
-    ui.toast('Đã xoá phiên bản lưu');
+    try {
+      await deleteVersion(meta.id, versionId);
+      setVersions((prev) => prev.filter((v) => v.id !== versionId));
+      ui.toast('Đã xoá phiên bản lưu');
+    } catch {
+      ui.toast('Chưa xoá được phiên bản.', true);
+    }
   };
 
   const persistPdf = useCallback(async (explicit = false) => {
@@ -1317,7 +1338,7 @@ export default function PdfEditor({ meta, content, onSave, onOpenFile, onBack, s
 
               <div className="ribbon-section">
                 <div className="ribbon-controls">
-                  <button className="ribbon-btn-large" onClick={handleOpenHistory} title="Xem và xoá các phiên bản đã lưu">
+                  <button className="ribbon-btn-large" onClick={handleOpenHistory} title="Xem, khôi phục và xoá các phiên bản đã lưu">
                     <History size={20} color="#7c3aed" />
                     <span className="pdf-ribbon-label">Lịch sử phiên bản</span>
                   </button>
@@ -2077,7 +2098,7 @@ export default function PdfEditor({ meta, content, onSave, onOpenFile, onBack, s
 
       {/* MODAL 8: Play Presentation Modal */}
       {showPlayModal && (
-        <PdfPlayLayer onClose={() => setShowPlayModal(false)}>
+        <PdfPlayLayer onClose={() => setShowPlayModal(false)} onStep={(pages) => goToPage(currentPage + pages)}>
           <div>
             {pdfState.status === 'ready' && pdfState.sizes[currentPage - 1] ? (
               <PdfPlayPage
@@ -2159,9 +2180,14 @@ export default function PdfEditor({ meta, content, onSave, onOpenFile, onBack, s
                       {new Date(v.timestamp).toLocaleString('vi-VN')}
                     </div>
                   </div>
-                  <button className="icon-btn" onClick={() => handleDeleteVersion(v.id)} title="Xoá">
-                    <Trash2 size={13} />
-                  </button>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button className="btn" style={{ padding: '4px 8px', fontSize: 11 }} onClick={() => handleRestoreVersion(v)}>
+                      Khôi phục
+                    </button>
+                    <button className="icon-btn" onClick={() => handleDeleteVersion(v.id)} title="Xoá">
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
                 </div>
               ))
             )}

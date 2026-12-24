@@ -1,6 +1,6 @@
 import type { PresentationData, SlideElement } from './slideTypes';
 import { getShapeDef, shapeDrawing, shapeMaskUrl } from './slideShapes';
-import { elementHref, elementMarkup, masterMarkup, withoutDuplicates } from './slideHtmlElements';
+import { elementHref, elementMarkup, masterMarkup, withRunDecoration, withoutDuplicates } from './slideHtmlElements';
 import { slideWatermarkSpec, watermarkCss } from './watermark';
 
 const DEFAULT_TITLE = 'Bài Thuyết Trình 23 Slides';
@@ -234,7 +234,8 @@ export function buildStandaloneHtml(presentation: PresentationData): string {
   const extras = slideExtras(presentation);
   const deck = {
     aspectRatio: presentation.aspectRatio,
-    slides: presentation.slides.map((slide, index) => ({ ...slide, elements: slide.elements.map((el, at) => {
+    slides: presentation.slides.map((slide, index) => ({ ...slide, elements: slide.elements.map((source, at) => {
+      const el = withRunDecoration(source);
       const kept = withoutDuplicates(el, extras[index].markup[at]);
       return kept === el || el.type !== 'shape' ? withShapeMask(kept) : kept;
     }) })),

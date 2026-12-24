@@ -1,9 +1,10 @@
-import type { ICellData, IDocumentData, Nullable } from '@univerjs/presets';
+import type { ICellData, IDocumentData, Nullable, Workbook } from '@univerjs/presets';
+import type { SheetInterceptorService } from '@univerjs/sheets';
 import { getLanguage } from '../../lib/i18n/language';
 import { inferDelimitedRows, IP_ADDRESS } from '../../lib/delimitedTable';
 import { parseArea, tokenizeFormula } from '../../lib/xlsxFormula';
 import { delimitedCellValue } from '../../lib/xlsxShared';
-import type { WorkbookData } from '../../lib/sheetTypes';
+import type { CellValue, WorkbookData } from '../../lib/sheetTypes';
 import { coerceImportedCell } from './excelParity';
 
 export const parseUserNumber = (text: unknown, fallback: number): number => {
@@ -300,6 +301,23 @@ const GROUPED_VI_INTEGER = /^[-+]?[1-9]\d{0,2}(?:\.\d{3})+%?$/;
 const POINT_DECIMAL = /^[-+]?\d+\.\d+%?$/;
 const SHORT_VI_DATE = /^(\d{1,2})[/-](\d{1,2})$/;
 
+const SPLIT_DIGITS = /^[-+(]?\d+(?:\.+\d+)*\.+\d+(?:%|\)|)$/;
+const POINT_DATE = /^(?:(\d{1,2})\.(\d{1,2})\.(\d{4}|\d{2})|(\d{4})\.(\d{1,2})\.(\d{1,2}))$/;
+const POINT_EXPONENT = /^[-+]?\d+\.\d+e[-+]?\d+$/i;
+
+const isPointDate = (text: string): boolean => {
+  const parts = POINT_DATE.exec(text);
+  if (!parts) return false;
+  const [day, month, year] = (parts[1] ? [parts[1], parts[2], parts[3]] : [parts[6], parts[5], parts[4]]).map(Number);
+  return month >= 1 && month <= 12 && day >= 1 && day <= new Date(Date.UTC(year < 100 ? 2000 + year : year, month, 0)).getUTCDate();
+};
+
+const isSplitDigits = (text: string): boolean => {
+  if (!SPLIT_DIGITS.test(text) || isPointDate(text)) return false;
+  const [, ...groups] = text.replace(/^[-+(]|[%)]$/g, '').split('.');
+  return groups.length > 1 && groups.some((group) => group.length !== 3);
+};
+
 export type TypedTextContext = { vietnamese: boolean; year: number };
 
 export const normalizeTypedText = (text: string, { vietnamese, year }: TypedTextContext): string => {
@@ -310,7 +328,7 @@ export const normalizeTypedText = (text: string, { vietnamese, year }: TypedText
   }
   if (!vietnamese) return text;
   if (GROUPED_EN_DECIMAL.test(trimmed)) return trimmed.replace(/,/g, '').replace('.', ',');
-  if (POINT_DECIMAL.test(trimmed) && !GROUPED_VI_INTEGER.test(trimmed)) return trimmed.replace('.', ',');
+  if (POINT_EXPONENT.test(trimmed) || (POINT_DECIMAL.test(trimmed) && !GROUPED_VI_INTEGER.test(trimmed))) return trimmed.replace('.', ',');
   const short = SHORT_VI_DATE.exec(trimmed);
   if (!short) return text;
   const day = Number(short[1]);
@@ -349,9 +367,11 @@ export const normalizeTypedCell = (cell: Nullable<ICellData>, context: TypedText
   if (cell.p) {
     const uniform = uniformTypedText(cell.p);
     if (!uniform) return cell;
+    if (context.vietnamese && isSplitDigits(uniform.text.trim())) return { ...cell, p: null, v: uniform.text.trim(), t: FORCED_TEXT_CELL, s: uniform.style as ICellData['s'] };
     return { ...cell, p: null, v: normalizeTypedText(uniform.text, context), s: uniform.style as ICellData['s'] };
   }
   if (typeof cell.v !== 'string') return cell;
+  if (context.vietnamese && isSplitDigits(cell.v.trim())) return { ...cell, v: cell.v.trim(), t: FORCED_TEXT_CELL };
   const text = normalizeTypedText(cell.v, context);
   return text === cell.v ? cell : { ...cell, v: text };
 };
@@ -515,6 +535,7 @@ export const normalizePastedCell = <T extends ICellData>(cell: T, context: Typed
   if (typeof cell.v !== 'string' || cell.p) return {};
   const text = cell.v.replace(/[ \r]+$/, '');
   const hasPattern = Boolean(typeof cell.s === 'object' && cell.s?.n?.pattern);
+  if (!hasPattern && context.vietnamese && isSplitDigits(text)) return { v: text, t: FORCED_TEXT_CELL };
   return { v: hasPattern ? text : normalizeTypedText(text, context) };
 };
 
@@ -714,13 +735,48 @@ export function closeFormula(text: string): string {
   return open > 0 ? text + ')'.repeat(open) : text;
 }
 
-export function withTypedCell(workbook: WorkbookData, typed: TypedCell | null): WorkbookData {
+function withCell(workbook: WorkbookData, { sheetId, row, column }: TypedCell, cell: CellValue): WorkbookData {
+  const sheet = workbook.sheets[sheetId];
+  return { ...workbook, sheets: { ...workbook.sheets, [sheetId]: { ...sheet, cellData: { ...sheet.cellData, [row]: { ...sheet.cellData?.[row], [column]: cell } } } } };
+}
+
+const SET_VALUES_COMMAND = 'sheet.command.set-range-values';
+const SET_FORMAT_MUTATION = 'sheet.mutation.set.numfmt';
+
+export type SettledCell = { v: string | number; t: number; pattern?: string };
+
+export function settleTypedCell(interceptors: Pick<SheetInterceptorService, 'onWriteCell' | 'onCommandExecute'>, workbook: Workbook, { sheetId, row, column, text }: TypedCell): SettledCell | null {
+  const worksheet = workbook.getSheetBySheetId(sheetId);
+  if (!worksheet || !text || (text.length > 1 && text.startsWith('='))) return null;
+  if (text.startsWith("'")) return { v: text.slice(1), t: FORCED_TEXT_CELL };
+  const raw = worksheet.getCellRaw(row, column);
+  if (workbook.getStyles().getStyleByCell(raw)?.n?.pattern === '@') return { v: text, t: TEXT_CELL };
+  const written = interceptors.onWriteCell(workbook, worksheet, row, column, { ...raw, ...NO_CONTENT, v: text, t: undefined });
+  const range = { startRow: row, endRow: row, startColumn: column, endColumn: column };
+  const { redos } = interceptors.onCommandExecute({ id: SET_VALUES_COMMAND, params: { unitId: workbook.getUnitId(), subUnitId: sheetId, range, value: written } });
+  const format = redos.find(({ id }) => id === SET_FORMAT_MUTATION)?.params as { refMap?: Record<string, { pattern: string }> } | undefined;
+  const pattern = Object.values(format?.refMap ?? {})[0]?.pattern;
+  const { v, t } = written ?? {};
+  if (typeof v === 'number') return { v, t: t ?? NUMBER_CELL, ...(pattern && { pattern }) };
+  if (typeof v !== 'string') return null;
+  if (t) return { v, t };
+  if (/^(?:true|false)$/i.test(v)) return { v: v.toLowerCase() === 'true' ? 1 : 0, t: BOOLEAN_CELL };
+  return v.trim() && Number.isFinite(Number(v)) ? { v: Number(v), t: NUMBER_CELL } : { v, t: TEXT_CELL };
+}
+
+export function withTypedCell(workbook: WorkbookData, typed: TypedCell | null, settled: SettledCell | null = null): WorkbookData {
   const sheet = typed && workbook.sheets[typed.sheetId];
   if (!typed || !sheet) return workbook;
   const row = sheet.cellData?.[typed.row] ?? {};
   const style = row[typed.column]?.s;
   const plainNumber = /^-?(?:0|[1-9]\d{0,14})$/.test(typed.text);
   const formula = typed.text.length > 1 && typed.text.startsWith('=');
+  if (settled) {
+    const { pattern, ...value } = settled;
+    const base = typeof style === 'string' ? workbook.styles?.[style] : style;
+    const s = pattern ? { ...base, n: { pattern } } : style;
+    return withCell(workbook, typed, { ...(s === undefined ? {} : { s }), ...value });
+  }
   const cell = { ...(style === undefined ? {} : { s: style }), ...(formula ? { f: typed.text } : typed.text ? { v: plainNumber ? Number(typed.text) : typed.text, t: plainNumber ? 2 : 1 } : {}) };
-  return { ...workbook, sheets: { ...workbook.sheets, [typed.sheetId]: { ...sheet, cellData: { ...sheet.cellData, [typed.row]: { ...row, [typed.column]: cell } } } } };
+  return withCell(workbook, typed, cell);
 }

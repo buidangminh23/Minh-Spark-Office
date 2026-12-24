@@ -4,6 +4,7 @@ import { contentSignature } from './sourceFiles';
 import { hostShapes, isShapeBox, stampable, withHostedShapes, type BlockNode } from './docShapeBlocks';
 import { drawingReference, dropUnusedObjects, partPath, withDrawingReference } from './docxObjects';
 import { joinList, labelNumbers, levelLabel, linkedAbstract, listStyleOf, NumberCounters, shownStyle, usesPath, type NumberInstance, type NumberLevel, type NumberLevels, type NumberStep, type OpenList } from './docxNumbering';
+import { listStart } from './listFrames';
 import { symbolFromXml } from './wordSymbols';
 
 const DOCUMENT = 'word/document.xml';
@@ -25,12 +26,24 @@ const decode = (value: string) => value.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0
   if (name[0] !== '#') return ENTITIES[name] ?? whole;
   return String.fromCodePoint(name[1] === 'x' ? parseInt(name.slice(2), 16) : Number(name.slice(1)));
 });
-const normalize = (value: string) => value.normalize('NFC').replace(/[\s​­﻿]/g, '');
+const normalize = (value: string) => value.normalize('NFC').replace(/\u2011/g, '-').replace(/[\s​­﻿]/g, '');
 
-const FLOATING_TEXT = /<w:r(?:\s[^>]*)?>\s*<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*<w:vanish(?:\s+w:val="(?:1|true|on)")?\s*\/>(?:(?!<\/w:rPr>)[\s\S])*<\/w:rPr>[\s\S]*?<\/w:r>|<w:moveFrom\b(?:[^>]*[^/>])?>[\s\S]*?<\/w:moveFrom>|<w:txbxContent\b[\s\S]*?<\/w:txbxContent>|<mc:Fallback\b[\s\S]*?<\/mc:Fallback>/g;
+const FLOATING_TEXT = /<w:r(?:\s[^>]*)?>\s*<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*<w:vanish(?:\s+w:val="(?:1|true|on)")?\s*\/>(?:(?!<\/w:rPr>)[\s\S])*<\/w:rPr>[\s\S]*?<\/w:r>|<w:moveFrom\b(?:[^>]*[^/>])?>[\s\S]*?<\/w:moveFrom>|<w:txbxContent\b[\s\S]*?<\/w:txbxContent>|<mc:Fallback\b[\s\S]*?<\/mc:Fallback>|<w:rt>[\s\S]*?<\/w:rt>/g;
+const TEXT_TOKEN = /<w:(t|delText)(?:\s[^>]*)?>([^<]*)<\/w:\1>|<w:noBreakHyphen\b|(<w:sym\b[^>]*>)|<w:fldChar\b[^>]*\bw:fldCharType="(\w+)"|(<\/w:p>)/g;
 
-export const xmlText = (xml: string) =>
-  normalize([...xml.replace(FLOATING_TEXT, '').matchAll(/<w:(t|delText)(?:\s[^>]*)?>([^<]*)<\/w:\1>|<w:noBreakHyphen\b|(<w:sym\b[^>]*>)/g)].map((match) => (match[3] ? symbolFromXml(match[3]) : match[2] === undefined ? '-' : decode(match[2]))).join(''));
+export function xmlText(xml: string) {
+  let gathered = '';
+  let fields: number[] = [];
+  for (const [whole, , written, symbol, field, ended] of xml.replace(FLOATING_TEXT, '').matchAll(TEXT_TOKEN)) {
+    if (ended) fields = [];
+    else if (field === 'begin') fields.push(gathered.length);
+    else if (field === 'separate') gathered = gathered.slice(0, fields.at(-1));
+    else if (field === 'end') fields.pop();
+    else if (symbol) gathered += symbolFromXml(symbol);
+    else gathered += whole.startsWith('<w:noBreakHyphen') ? '-' : decode(written ?? '');
+  }
+  return normalize(gathered);
+}
 
 export function nodeText(node: DocNode): string {
   if (typeof node.text === 'string') return node.text;
@@ -234,6 +247,10 @@ const numberOf = (xml: string): HeadingNumber | undefined => {
 const headingLabels = (node: DocNode, listed = false): string[] => (node.type === 'heading' && !listed && node.attrs?.numberLabel ? [String(node.attrs.numberLabel)] : (node.content ?? []).flatMap((item, index) => headingLabels(item, node.type === 'listItem' && !index)));
 const escapeXml = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const styleDefinition = (styles: string, id: string) => new RegExp(`<w:style\\b[^>]*w:styleId="${escapeRegExp(id)}"[\\s\\S]*?</w:style>`).exec(styles)?.[0];
+const styleKey = (definition: string) => `${/^<w:style\b[^>]*\bw:type="([^"]*)"/.exec(definition)?.[1] ?? 'paragraph'}:${(/<w:name\b[^>]*w:val="([^"]*)"/.exec(definition)?.[1] ?? '').toLowerCase()}`;
+
 type ScannedParagraph = { from: number; to: number; properties: string; number?: HeadingNumber; heading: boolean; text: string };
 type SourceItem = ScannedParagraph & { shown: string; order: number; step?: NumberStep };
 type ListItem = { heading: boolean; root: number; level: number; shown: string; value?: number; path: (number | undefined)[]; text: string; numId?: string; source?: SourceItem; model?: SourceItem };
@@ -269,7 +286,7 @@ function listItems(nodes: DocNode[], scope: ListScope, items: ListItem[]): void 
     const ordered = node.type === 'orderedList';
     const root = scope.chain.length ? scope.root : items.length;
     const chain = [...scope.chain, { ordered, style: node.type === 'taskList' ? '' : String(node.attrs?.listStyle ?? '') }];
-    const start = Math.max(1, Math.floor(Number(node.attrs?.start)) || 1);
+    const start = listStart(node);
     (node.content ?? []).forEach((item, index) => {
       const value = ordered ? start + index : undefined;
       const path = [...scope.path, value];
@@ -328,6 +345,7 @@ class Transplant {
   private readonly items: ListItem[] = [];
   private readonly sourceItems: SourceItem[][] = [];
   private freshStyles = '';
+  private readonly ownStyles = new Map<string, string>();
   private numbering: string | undefined;
   private freshNumbering = '';
   private readonly notes = new Map<NoteKind, NoteStory>();
@@ -365,7 +383,7 @@ class Transplant {
       const parts = [`/${kind}s`, ...(kind === 'comment' ? ['/commentsExtended', '/commentsIds'] : [])];
       for (const item of this.freshRelationships.values()) if (parts.some((part) => item.type.endsWith(part)) && !this.source.file(located(this.source, DOCUMENT, item.target))) await this.relationship(item.id);
       const story = (await text(this.source, notePath(kind))) ?? '';
-      for (const [, style] of story.matchAll(/<w:(?:pStyle|rStyle) w:val="([^"]+)"/g)) this.style(style);
+      if (story) this.source.file(notePath(kind), this.restyled(story));
     }
   }
 
@@ -388,8 +406,7 @@ class Transplant {
       return same.id;
     }
     const next = String(existing.reduce((highest, item) => Math.max(highest, Number(item.id)), 0) + 1);
-    for (const [, style] of built.xml.matchAll(/<w:(?:pStyle|rStyle) w:val="([^"]+)"/g)) this.style(style);
-    const moved = built.xml.replace(/\bw:id="-?\d+"/, `w:id="${next}"`);
+    const moved = this.restyled(built.xml).replace(/\bw:id="-?\d+"/, `w:id="${next}"`);
     const [root, freshRoot] = [new RegExp(`<w:${kind}s\\b[^>]*>`).exec(story.source)![0], new RegExp(`<w:${kind}s\\b[^>]*>`).exec(story.fresh)![0]];
     story.source = story.source.replace(root, () => mergeNamespaces(root, freshRoot)).replace(`</w:${kind}s>`, () => `${moved}</w:${kind}s>`);
     story.used.add(next);
@@ -486,22 +503,44 @@ class Transplant {
     return renamed;
   }
 
+  private ownStyle(id: string): string {
+    const known = this.ownStyles.get(id);
+    if (known) return known;
+    const wanted = styleDefinition(this.styles, id) ? undefined : styleDefinition(this.freshStyles, id);
+    const same = !wanted || styleKey(wanted).endsWith(':') ? undefined : [...this.styles.matchAll(/<w:style\b[^>]*>[\s\S]*?<\/w:style>/g)].find(([definition]) => styleKey(definition) === styleKey(wanted))?.[0];
+    const own = /\bw:styleId="([^"]+)"/.exec(same ?? '')?.[1] ?? id;
+    this.ownStyles.set(id, own);
+    return own;
+  }
+
+  private restyled(xml: string): string {
+    return xml.replace(/(<w:(?:pStyle|rStyle|tblStyle|basedOn|link|next) w:val=")([^"]+)(")/g, (_, before: string, id: string, after: string) => {
+      this.style(id);
+      return `${before}${this.ownStyle(id)}${after}`;
+    });
+  }
+
   private style(id: string) {
-    const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    if (!id || new RegExp(`w:styleId="${escaped}"`).test(this.styles)) return;
-    const definition = new RegExp(`<w:style\\b[^>]*w:styleId="${escaped}"[\\s\\S]*?</w:style>`).exec(this.freshStyles)?.[0];
+    if (!id || this.ownStyle(id) !== id || styleDefinition(this.styles, id)) return;
+    const definition = styleDefinition(this.freshStyles, id);
     if (!definition) return;
-    this.styles = this.styles.replace('</w:styles>', () => `${definition}</w:styles>`);
+    const placed = definition.replace(/^<w:style\b[^>]*>/, (open) => {
+      const type = /\bw:type="([^"]*)"/.exec(open)?.[1];
+      const settled = [...this.styles.matchAll(/<w:style\b[^>]*\bw:default="(?:1|true|on)"[^>]*>/g)].some(([tag]) => /\bw:type="([^"]*)"/.exec(tag)?.[1] === type);
+      return settled ? open.replace(/\sw:default="[^"]*"/, '') : open;
+    });
+    this.styles = this.styles.replace('</w:styles>', () => `${placed}</w:styles>`);
     this.styleInfo.clear();
-    for (const [, linked] of definition.matchAll(/<w:(?:basedOn|link|next) w:val="([^"]+)"/g)) this.style(linked);
+    const linked = this.restyled(placed);
+    if (linked !== placed) this.styles = this.styles.replace(placed, () => linked);
   }
 
   private styleChain(id: string | undefined): string[] {
     const chain: string[] = [];
     const seen = new Set<string>();
-    for (let next = id; next && !seen.has(next);) {
+    for (let next = id && this.ownStyle(id); next && !seen.has(next);) {
       seen.add(next);
-      const definition = new RegExp(`<w:style\\b[^>]*w:styleId="${next.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[\\s\\S]*?</w:style>`).exec(this.styles)?.[0];
+      const definition = styleDefinition(this.styles, next);
       if (!definition) break;
       chain.push(definition);
       next = /<w:basedOn w:val="([^"]+)"/.exec(definition)?.[1];
@@ -620,7 +659,8 @@ class Transplant {
     return found.map((match, index) => {
       const properties = match[1] ?? '';
       const style = this.styled(/<w:pStyle\b[^>]*w:val="([^"]+)"/.exec(properties)?.[1]);
-      const number = numberOf(properties) ?? style.number;
+      const level = /<w:ilvl\b[^>]*w:val="(\d+)"/.exec(NUMBER_PROPERTIES.exec(properties)?.[0] ?? '')?.[1];
+      const number = numberOf(properties) ?? (style.number && level !== undefined ? { ...style.number, level } : style.number);
       const outline = /<w:outlineLvl w:val="(\d)"/.exec(properties)?.[1];
       const to = match.index + match[0].length;
       return { from: to - properties.length, to, properties, number: number?.numId === '0' ? undefined : number, heading: style.heading || (outline !== undefined && Number(outline) < 6), text: number ? xmlText(xml.slice(match.index, found[index + 1]?.index)) : '' };
@@ -892,7 +932,7 @@ class Transplant {
       result = result.replace(new RegExp(`(\\br:(?:id|embed|link|pict)=")${id}(")`, 'g'), `$1\u0000${renamed}$2`);
     }
     result = result.replace(/\u0000/g, '');
-    for (const [, id] of xml.matchAll(/<w:(?:pStyle|rStyle|tblStyle) w:val="([^"]+)"/g)) this.style(id);
+    result = this.restyled(result);
     if (/<w:numId\b/.test(xml)) this.adoptNumbering();
     return restore(result.replace(/(<w:numId w:val=")(\d+)(")/g, (_, before: string, id: string, after: string) => `${before}${this.number(id)}${after}`));
   }
@@ -917,15 +957,115 @@ const sectionOf = (children: Child[]) => {
 
 export function withSectionBreak(paragraphXml: string, section: string): string {
   if (/^<w:p\b[^>]*\/>$/.test(paragraphXml)) return `${paragraphXml.slice(0, -2).replace(/\s+$/, '')}><w:pPr>${section}</w:pPr></w:p>`;
-  if (/<w:pPr\s*\/>/.test(paragraphXml)) return paragraphXml.replace(/<w:pPr\s*\/>/, `<w:pPr>${section}</w:pPr>`);
+  if (/^<w:p\b[^>]*>\s*<w:pPr\s*\/>/.test(paragraphXml)) return paragraphXml.replace(/<w:pPr\s*\/>/, () => `<w:pPr>${section}</w:pPr>`);
   const change = paragraphXml.indexOf('<w:pPrChange');
-  const close = paragraphXml.indexOf('</w:pPr>');
+  const close = /^<w:p\b[^>]*>\s*<w:pPr>/.test(paragraphXml) ? paragraphXml.indexOf('</w:pPr>') : -1;
   if (close >= 0) {
     const at = change >= 0 && change < close ? change : close;
     return paragraphXml.slice(0, at) + section + paragraphXml.slice(at);
   }
   const open = /^<w:p\b[^>]*>/.exec(paragraphXml);
   return open ? `${open[0]}<w:pPr>${section}</w:pPr>${paragraphXml.slice(open[0].length)}` : paragraphXml;
+}
+
+const BOOKMARK_START = /<w:bookmarkStart\b[^>]*>/g;
+const bookmarkOf = (tag: string) => ({ id: /\bw:id="([^"]*)"/.exec(tag)?.[1] ?? '', name: /\bw:name="([^"]*)"/.exec(tag)?.[1] ?? '' });
+const LIKENESS = 0.5;
+
+function likeness(left: string, right: string) {
+  const shorter = Math.min(left.length, right.length);
+  if (!shorter) return 0;
+  let start = 0;
+  while (start < shorter && left[start] === right[start]) start += 1;
+  let end = 0;
+  while (end < shorter - start && left[left.length - 1 - end] === right[right.length - 1 - end]) end += 1;
+  return (start + end) / Math.max(left.length, right.length);
+}
+
+function withBookmark(paragraphXml: string, name: string, covered: string): string {
+  const parsed = splitRoot(paragraphXml, 'w:p');
+  if (!parsed) return paragraphXml;
+  const lead = parsed.children[0]?.name === 'w:pPr' ? 1 : 0;
+  let last = lead;
+  while (last < parsed.children.length && xmlText(parsed.children.slice(lead, last).map((child) => child.xml).join('')) !== covered) last += 1;
+  const parts = parsed.children.map((child) => child.xml);
+  return `${parsed.head}${parts.slice(0, lead).join('')}<w:bookmarkStart w:id="kept:${name}" w:name="${name}"/>${parts.slice(lead, last).join('')}<w:bookmarkEnd w:id="kept:${name}"/>${parts.slice(last).join('')}${parsed.tail}`;
+}
+
+function keepLinkTargets(segments: Segment[], children: Child[]) {
+  const written = segments.map((segment) => segment.xml).join('');
+  const present = new Set([...written.matchAll(BOOKMARK_START)].map(([tag]) => bookmarkOf(tag).name));
+  const kept = new Set(segments.map((segment) => segment.child));
+  const nearest = (index: number, step: number) => {
+    let at = index;
+    while (at >= 0 && at < children.length && !kept.has(at)) at += step;
+    return at;
+  };
+  children.forEach((child, index) => {
+    const owner = child.name === 'w:bookmarkStart' ? children.slice(index).find((item) => item.name === 'w:p') : child;
+    if (kept.has(index) || owner?.name !== 'w:p') return;
+    for (const [tag] of child.xml.matchAll(BOOKMARK_START)) {
+      const { id, name } = bookmarkOf(tag);
+      if (!name.startsWith('_') || present.has(name) || !new RegExp(`(?<![\\p{L}\\p{N}_])${escapeRegExp(name)}(?![\\p{L}\\p{N}_])`, 'u').test(written)) continue;
+      const [before, after] = [nearest(index, -1), nearest(index, 1)];
+      const from = before < 0 ? 0 : segments.findLastIndex((segment) => segment.child === before) + 1;
+      const next = segments.findIndex((segment) => segment.child === after);
+      const text = xmlText(owner.xml);
+      const likely = segments.slice(from, next < 0 ? segments.length : next).filter((segment) => segment.child === undefined && /^<w:p[\s>]/.test(segment.xml)).map((segment) => ({ segment, score: likeness(text, xmlText(segment.xml)) })).filter(({ score }) => score >= LIKENESS).sort((left, right) => right.score - left.score)[0];
+      if (!likely) continue;
+      const start = child.xml.indexOf(tag);
+      const end = [...child.xml.slice(start).matchAll(/<w:bookmarkEnd\b[^>]*>/g)].find(([closing]) => bookmarkOf(closing).id === id)?.index;
+      const covered = end === undefined ? '' : xmlText(child.xml.slice(start, start + end));
+      likely.segment.xml = withBookmark(likely.segment.xml, name, covered);
+      present.add(name);
+    }
+  });
+}
+
+const FIELD_MARK = /<w:fldChar\b[^>]*?(?:\/>|>[\s\S]*?<\/w:fldChar>)/g;
+const fieldKind = (tag: string) => /\bw:fldCharType="(\w+)"/.exec(tag)?.[1];
+const FIELD_END = '<w:r><w:fldChar w:fldCharType="end"/></w:r>';
+
+const openFields = (xml: string) => [...xml.matchAll(FIELD_MARK)].reduce((depth, [tag]) => depth + (fieldKind(tag) === 'begin' ? 1 : fieldKind(tag) === 'end' ? -1 : 0), 0);
+
+function balanceFields(segments: Segment[], children: Child[]) {
+  if (openFields(children.map((child) => child.xml).join(''))) return;
+  const open: number[] = [];
+  segments.forEach((segment, index) => {
+    segment.xml = segment.xml.replace(FIELD_MARK, (tag) => {
+      const kind = fieldKind(tag);
+      if (kind === 'begin') open.push(index);
+      else if (!open.length) return '';
+      else if (kind === 'end') open.pop();
+      return tag;
+    });
+  });
+  const kept = new Set(segments.map((segment) => segment.child));
+  for (const index of open.reverse()) {
+    const began = segments[index].child ?? children.length;
+    const lost = children.findIndex((child, at) => at > began && !kept.has(at) && openFields(child.xml) < 0);
+    const closing = lost < 0 ? index : segments.findLastIndex((segment) => segment.child !== undefined && segment.child < lost && /^<w:p[\s>][\s\S]*<\/w:p>$/.test(segment.xml));
+    const target = segments[Math.max(index, closing)];
+    if (/^<w:p[\s>][\s\S]*<\/w:p>$/.test(target.xml)) target.xml = target.xml.replace(/<\/w:p>$/, `${FIELD_END}</w:p>`);
+    else segments.splice(Math.max(index, closing) + 1, 0, { xml: `<w:p>${FIELD_END}</w:p>`, origin: -1 });
+  }
+}
+
+function separateIds(segments: Segment[], sourceXml: string) {
+  const top = (pattern: RegExp) => [...sourceXml.matchAll(pattern)].reduce((highest, match) => Math.max(highest, Number(match[1])), 0);
+  let bookmark = top(/<w:bookmark(?:Start|End)\b[^>]*\bw:id="(\d+)"/g);
+  let drawing = top(/<wp:docPr\b[^>]*?\sid="(\d+)"/g);
+  const moved = new Map<string, string>();
+  for (const segment of segments) {
+    if (segment.child !== undefined) continue;
+    for (const [tag] of segment.xml.matchAll(BOOKMARK_START)) moved.set(bookmarkOf(tag).id, String(bookmark += 1));
+  }
+  for (const segment of segments) {
+    if (segment.child !== undefined) continue;
+    segment.xml = segment.xml
+      .replace(/(<w:bookmark(?:Start|End)\b[^>]*\bw:id=")([^"]*)(")/g, (_, before: string, id: string, after: string) => `${before}${moved.get(id) ?? id}${after}`)
+      .replace(/(<wp:docPr\b[^>]*?\sid=")\d+(")/g, (_, before: string, after: string) => `${before}${drawing += 1}${after}`);
+  }
 }
 
 export async function mergeDocument(original: Uint8Array, generated: Uint8Array, blocks: DocBlocks, current: DocNode[]): Promise<Uint8Array> {
@@ -986,6 +1126,9 @@ export async function mergeDocument(original: Uint8Array, generated: Uint8Array,
     for (const child of built.children.slice(group.from, group.from + group.count)) segments.push({ xml: await transplant.adapt(child.xml, labels, gap), origin: -1, labels: written });
   }
   transplant.continueLists(segments);
+  keepLinkTargets(segments, kept.children);
+  separateIds(segments, sourceXml);
+  balanceFields(segments, kept.children);
   const used = new Set(segments.map((segment) => segment.origin));
   blocks.groups.forEach((group, index) => {
     if (used.has(index)) return;

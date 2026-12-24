@@ -1,11 +1,13 @@
 import JSZip from 'jszip';
 import { worksheetPaths } from './xlsmPackage';
 import { decodeXmlEntities } from './miniXml';
-import { cellName, relativeFormulaShift, sheetAxes, shiftFormula, tagAxis, unmoved, type ShiftContext, type ShiftTarget } from './sheetShift';
+import { cellName, relativeFormulaShift, sheetAxes, shiftFormula, shiftRange, shiftSqref, tagAxis, unmoved, type ShiftContext, type ShiftTarget } from './sheetShift';
 import type { SheetData, SourcePackage, WorkbookData } from './sheetTypes';
 import { columnNumber, parseArea } from './xlsxFormula';
 import { uniquePriorities } from './xlsxConditionalImport';
 import { readDataValidations } from './xlsxExtras';
+import { readDataTables, restoreDataTables, type SourceDataTable } from './xlsxCellParts';
+import { withoutShownLinks, type ShownLinks } from './xlsxLinks';
 import { escapeXml, readAttribute, rebuildTable, shiftPart, shiftSheetChild, tableColumnName, writeAttribute } from './xlsxRewrite';
 
 const MAX_ARCHIVE_CHARS = 32_000_000;
@@ -192,7 +194,7 @@ const trimmedStyles = (styleSheet: string) => {
   return root && `${root}${styleSection(styleSheet, 'dxfs') ?? ''}${styleSection(styleSheet, 'tableStyles') ?? ''}</styleSheet>`;
 };
 
-export async function captureSourcePackage(zip: JSZip, data: WorkbookData, displayed?: SourcePackage['displayed']): Promise<SourcePackage | undefined> {
+export async function captureSourcePackage(zip: JSZip, data: WorkbookData, displayed?: SourcePackage['displayed'], links?: ShownLinks): Promise<SourcePackage | undefined> {
   const paths = await worksheetPaths(zip);
   const sheets: Record<string, string> = {};
   data.sheetOrder.forEach((id, index) => {
@@ -201,7 +203,8 @@ export async function captureSourcePackage(zip: JSZip, data: WorkbookData, displ
   const kept = new JSZip();
   const sheetPaths = new Set(paths);
   const plainTheme = Object.values(zip.files).filter((file) => file.name.startsWith(THEME_FOLDER) && !file.dir).length === 1;
-  let positional = false;
+  let positional = !!links?.size;
+  const dataTables: Record<string, SourceDataTable[]> = {};
   for (const [path, file] of Object.entries(zip.files)) {
     if (file.dir || SKIPPED_PARTS.test(path) || (path.startsWith(THEME_FOLDER) && !plainTheme)) continue;
     if (!sheetPaths.has(path)) {
@@ -209,7 +212,12 @@ export async function captureSourcePackage(zip: JSZip, data: WorkbookData, displ
       kept.file(path, await file.async('uint8array'));
       continue;
     }
-    const xml = uniquePriorities((await file.async('string')).replace(/<sheetData\b[^>]*>[\s\S]*<\/sheetData>/, '<sheetData/>'));
+    const content = await file.async('string');
+    const owner = data.sheetOrder.find((id) => sheets[id] === path);
+    const tables = owner ? readDataTables(data.sheets[owner], content) : [];
+    if (owner && tables.length) dataTables[owner] = tables;
+    positional ||= !!tables.length;
+    const xml = uniquePriorities(withoutShownLinks(content, links?.get(path)).replace(/<sheetData\b[^>]*>[\s\S]*<\/sheetData>/, '<sheetData/>'));
     positional ||= POSITIONAL_CHILD.test(xml);
     kept.file(path, xml);
   }
@@ -225,7 +233,7 @@ export async function captureSourcePackage(zip: JSZip, data: WorkbookData, displ
     tagAxis(sheet.columnData, sheet.columnCount);
     tagged[id] = [sheet.rowCount, sheet.columnCount];
   }
-  return { archive, sheets, order: paths, tagged, ...(displayed && { displayed }) };
+  return { archive, sheets, order: paths, tagged, ...(displayed && { displayed }), ...(Object.keys(dataTables).length && { dataTables }) };
 }
 
 export class PartCopier {
@@ -300,18 +308,62 @@ export function mergeNamespaces(outputHead: string, sourceHead: string) {
   return /\smc:Ignorable="[^"]*"/.test(head) ? head.replace(/\smc:Ignorable="[^"]*"/, value) : head.replace(/>$/, `${value}>`);
 }
 
-function withPageFit(children: Child[], source: SplitXml) {
-  const fit = /<pageSetUpPr\b[^>]*\/>/.exec(source.children.find((child) => child.name === 'sheetPr')?.xml ?? '')?.[0];
-  if (!fit) return children;
-  const index = children.findIndex((child) => child.name === 'sheetPr');
-  if (index < 0) return [{ name: 'sheetPr', xml: `<sheetPr>${fit}</sheetPr>` }, ...children];
-  const current = children[index].xml;
-  if (/<pageSetUpPr\b/.test(current)) return children;
-  const xml = current.endsWith('/>') ? `${current.slice(0, -2)}>${fit}</sheetPr>` : current.replace('</sheetPr>', `${fit}</sheetPr>`);
-  return children.map((child, position) => (position === index ? { ...child, xml } : child));
+const KEPT_VIEW_ATTRIBUTES = ['showFormulas', 'showRowColHeaders', 'showZeros', 'rightToLeft', 'showRuler', 'showOutlineSymbols', 'showWhiteSpace', 'view'];
+
+function shiftedSelection(xml: string, axes: ShiftTarget): string {
+  const [cell, area] = ['activeCell', 'sqref'].map((name) => readAttribute(xml, name) ?? 'A1');
+  const active = shiftRange(cell, axes);
+  const sqref = shiftSqref(area, axes);
+  if (!active || !sqref) return '';
+  const moved = writeAttribute(writeAttribute(xml, 'activeCell', active), 'sqref', sqref);
+  return sqref.split(' ').length === area.trim().split(/\s+/).length ? moved : writeAttribute(moved, 'activeCellId', undefined);
 }
 
-function graftChildren(output: SplitXml, source: SplitXml, adapt: (child: Child) => string) {
+function withViewPlace(xml: string, source: string, axes: ShiftTarget): string {
+  const pane = (view: string) => /<pane\b[^>]*>/.exec(view)?.[0];
+  const [before, now] = [pane(source), pane(xml)];
+  const frozen = (tag: string) => /^frozen/.test(readAttribute(tag, 'state') ?? '');
+  if (now ? !before || ['xSplit', 'ySplit'].some((name) => Number(readAttribute(before, name) ?? 0) !== Number(readAttribute(now, name) ?? 0)) : before && frozen(before)) return xml;
+  const place = (tag: string, from: string) => {
+    const cell = readAttribute(from, 'topLeftCell');
+    const moved = cell && shiftRange(cell, axes);
+    return moved ? writeAttribute(tag, 'topLeftCell', moved) : tag;
+  };
+  const selections = (source.match(/<selection\b[^>]*>/g) ?? []).map((tag) => shiftedSelection(tag.replace(/\s*\/?>$/, '/>'), axes)).join('') || (xml.match(/<selection\b[^>]*>/g) ?? []).join('');
+  const held = now ?? before;
+  const head = place(/<sheetView\b[^>]*>/.exec(xml)![0], /<sheetView\b[^>]*>/.exec(source)![0]).replace(/\s*\/?>$/, '>');
+  const body = (held ? place(held, before!).replace(/\s*\/?>$/, '/>') : '') + selections;
+  return xml.replace(/<sheetView\b[^>]*?(?:\/>|>[\s\S]*?<\/sheetView>)/, () => (body ? `${head}${body}</sheetView>` : head.replace(/>$/, '/>')));
+}
+
+function withSheetViews(children: Child[], source: SplitXml, axes: ShiftTarget) {
+  const views = source.children.find((child) => child.name === 'sheetViews')?.xml ?? '';
+  const original = /<sheetView\b[^>]*>/.exec(views)?.[0];
+  if (!original) return children;
+  return children.map((child) => (child.name !== 'sheetViews' ? child : {
+    ...child,
+    xml: withViewPlace(child.xml, views.replace(/(<\/sheetView>)[\s\S]*/, '$1'), axes).replace(/<sheetView\b[^>]*>/, (tag) => KEPT_VIEW_ATTRIBUTES.reduce((view, name) => {
+      const value = readAttribute(original, name);
+      return value === undefined || readAttribute(view, name) !== undefined ? view : writeAttribute(view, name, value);
+    }, tag)),
+  }));
+}
+
+function withSheetProperties(children: Child[], source: SplitXml) {
+  const kept = source.children.find((child) => child.name === 'sheetPr')?.xml ?? '';
+  const index = children.findIndex((child) => child.name === 'sheetPr');
+  const current = index < 0 ? '' : children[index].xml;
+  const part = (name: string) => [current, kept].map((xml) => new RegExp(`<${name}\\b[^>]*?(?:/>|>[\\s\\S]*?</${name}>)`).exec(xml)?.[0]).find(Boolean) ?? '';
+  const outline = part('outlinePr');
+  const fit = part('pageSetUpPr');
+  if (!outline && !fit) return children;
+  const color = /<tabColor\b[^>]*?(?:\/>|>[\s\S]*?<\/tabColor>)/.exec(current)?.[0] ?? '';
+  const head = (/<sheetPr\b[^>]*>/.exec(current)?.[0] ?? '<sheetPr>').replace(/\s*\/>$/, '>');
+  const properties = { name: 'sheetPr', xml: `${head}${color}${outline}${fit}</sheetPr>` };
+  return index < 0 ? [properties, ...children] : children.map((child, position) => (position === index ? properties : child));
+}
+
+function graftChildren(output: SplitXml, source: SplitXml, axes: ShiftTarget, adapt: (child: Child) => string) {
   const present = new Set(output.children.map((child) => child.name));
   const replaced = new Set(source.children.map((child) => child.name).filter((name) => ALWAYS_FROM_SOURCE.has(name)));
   const children = output.children.filter((child) => !replaced.has(child.name));
@@ -320,7 +372,7 @@ function graftChildren(output: SplitXml, source: SplitXml, adapt: (child: Child)
     const xml = adapt(child);
     if (xml) insertChild(children, { name: child.name, xml }, WORKSHEET_ORDER);
   }
-  return { head: mergeNamespaces(output.head, source.head), children: withPageFit(children, source), tail: output.tail };
+  return { head: mergeNamespaces(output.head, source.head), children: withSheetProperties(withSheetViews(children, source, axes), source), tail: output.tail };
 }
 
 const LINK_ATTRIBUTE = /\br:(id|embed|link|pict)="([^"]*)"/g;
@@ -356,7 +408,7 @@ const withoutStyleIds = (xml: string) => xml.replace(/\s(?:dxfId|headerRowDxfId|
 
 type HeaderCell = { row: number; column: number; text: string };
 type Restoration = { orphans: Set<string>; shifted: boolean; styled: boolean; renamedColumns: { table: string; columns: [string, string][] }[]; headers: Map<string, HeaderCell[]>; plan: TablePlan };
-type RestoredSheet = { sheet: SheetData; sourcePath: string; outputPath: string; context: ShiftContext };
+type RestoredSheet = { sheet: SheetData; sourcePath: string; outputPath: string; context: ShiftContext; dataTables?: SourceDataTable[] };
 
 const lostTables = new WeakMap<JSZip, readonly string[]>();
 
@@ -465,14 +517,14 @@ async function restoreSheet(copier: PartCopier, source: JSZip, output: JSZip, ta
     return table.xml;
   };
   const existing = readRelationships(await text(output, relsPathOf(outputPath)));
-  const incoming = await copier.retarget(sourcePath, readRelationships(await text(source, relsPathOf(sourcePath))));
+  const incoming = await copier.retarget(sourcePath, readRelationships(await text(source, relsPathOf(sourcePath))).filter((item) => !item.external || !item.type.endsWith('/hyperlink') || sourceXml!.includes(`"${item.id}"`)));
   const renamed = new Map(incoming.map((item, index) => [item.id, `rIdKept${index + 1}`]));
   const adapt = (child: Child) => {
     const xml = state.styled ? child.xml : withoutStyleIds(child.xml);
     const moved = state.shifted ? shiftSheetChild(child.name, xml, context) : xml;
     return moved && renameLinks(child.name, moved, renamed);
   };
-  output.file(outputPath, joinRoot(graftChildren(outputParsed, sourceParsed, adapt)));
+  output.file(outputPath, restoreDataTables(joinRoot(graftChildren(outputParsed, sourceParsed, context.own, adapt)), sheet, target.dataTables, context));
   const relationships = [...existing, ...incoming.map((item) => ({ ...item, id: renamed.get(item.id)! }))];
   if (relationships.length) output.file(relsPathOf(outputPath), relationshipsXml(relationships));
 }
@@ -665,7 +717,7 @@ export async function restoreSourcePackage(output: JSZip, data: WorkbookData, sh
       if (own.name !== sourceNames[original]) shifted = true;
     }
     if (!unmoved(own)) shifted = true;
-    restored.push({ sheet, sourcePath, outputPath: outputPaths[index], context: { own, find } });
+    restored.push({ sheet, sourcePath, outputPath: outputPaths[index], context: { own, find }, dataTables: kept.dataTables?.[id] });
   }
   if ([...targets.values()].includes(null)) shifted = true;
   const copier = new PartCopier(source, output, sourceTypes);

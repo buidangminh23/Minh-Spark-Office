@@ -43,6 +43,7 @@ import {
   MOS_VERSIONS,
   projectById,
   projectsForVersion,
+  sessionInLanguage,
   sessionLabel,
   trackMeta,
   versionMeta,
@@ -265,7 +266,7 @@ function MosLibrary({ library }: { library: LoadedLibrary }) {
   const confirmDropDraft = async (draft: MosSavedDraft) => {
     const answer = await ui.ask({
       title: t('Xoá bài tạm dừng', 'Delete paused exam'),
-      message: t(`Bài làm “${draft.config.label}” sẽ bị xoá và không khôi phục được.`, `Your work in “${sessionLabel(draft.config, draft.config.lang, lang)}” will be deleted and cannot be recovered.`),
+      message: t(`Bài làm “${sessionLabel(draft.config, draft.config.lang, lang)}” sẽ bị xoá và không khôi phục được.`, `Your work in “${sessionLabel(draft.config, draft.config.lang, lang)}” will be deleted and cannot be recovered.`),
       confirmText: t('Xoá', 'Delete'),
       cancelText: t('Huỷ', 'Cancel'),
       danger: true,
@@ -288,7 +289,7 @@ function MosLibrary({ library }: { library: LoadedLibrary }) {
   };
 
   const reportSessionConfig = (attempt: MosAttemptRecord): MosSessionConfig => {
-    if (attempt.config) return { ...attempt.config, lang };
+    if (attempt.config) return sessionInLanguage(attempt.config, lang);
     const training = attempt.mode === 'training';
     const focused = attempt.format === 'weak-review' || attempt.format === 'domain-focus';
     return {
@@ -305,7 +306,7 @@ function MosLibrary({ library }: { library: LoadedLibrary }) {
       allowLiveCheck: training,
       passingScore: attempt.passingScore,
       ...(focused ? { focusTaskIds: attempt.projects.flatMap((project) => project.tasks.map((task) => task.taskId)) } : {}),
-      label: attempt.formatLabel,
+      label: sessionLabel({ ...attempt, label: attempt.formatLabel }, 'vi', lang),
     };
   };
 
@@ -1030,8 +1031,10 @@ function MosLibrary({ library }: { library: LoadedLibrary }) {
                   <MosSolutionCard
                     lang={lang}
                     solution={solutionForTask(task, solutionModalProject, lang)}
-                    onCopy={(val) => {
-                      void copyText(val).then((copied) => ui.toast(copied ? `${t('Đã sao chép', 'Copied')}: ${val}` : t('Chưa sao chép được văn bản. Hãy chọn chữ và sao chép thủ công.', 'The text could not be copied. Select it and copy it manually.'), !copied));
+                    onCopy={async (val) => {
+                      const copied = await copyText(val);
+                      ui.toast(copied ? `${t('Đã sao chép', 'Copied')}: ${val}` : t('Chưa sao chép được văn bản. Hãy chọn chữ và sao chép thủ công.', 'The text could not be copied. Select it and copy it manually.'), !copied);
+                      return copied;
                     }}
                   />
                 </div>

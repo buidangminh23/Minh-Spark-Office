@@ -402,7 +402,7 @@ export const findDuplicateRowIndexes = (rows: unknown[][], skipHeader = true): n
   const duplicates: number[] = [];
   rows.forEach((row, index) => {
     if (skipHeader && index === 0) return;
-    const key = JSON.stringify(row.map((value) => (value === null || value === undefined ? '' : String(value).trim())));
+    const key = JSON.stringify(row.map((value) => (value === null || value === undefined ? '' : String(value).trim().toLocaleLowerCase('vi'))));
     if (seen.has(key)) duplicates.push(index);
     else seen.add(key);
   });

@@ -1339,6 +1339,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
     width: 100%;
     border-left: 0;
   }
+
+  .pdf-workspace:has(> .doc-comments) {
+    position: relative;
+  }
+
+  .pdf-canvas:has(~ .doc-comments) {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+  }
 }
 
 .comments-header {
@@ -2157,7 +2167,14 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   display: flex;
   flex-direction: column;
   gap: 8px;
+  width: max-content;
+  max-width: min(480px, calc(100vw - 32px));
+  align-items: center;
   pointer-events: none;
+}
+
+.toast > svg {
+  flex: none;
 }
 
 .toast {
@@ -3121,8 +3138,21 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
     grid-template-columns: minmax(0, 1fr) 32px;
   }
 
-  .pro-row-tag {
+  .pro-row > * {
+    grid-column: 1;
+  }
+
+  .pro-row > .pro-row-tag {
     grid-column: 1 / -1;
+  }
+
+  .pro-row > .icon-btn {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  .pro-row.tagged > .icon-btn {
+    grid-row: 2;
   }
 
   .pro-shape-kinds,
@@ -3244,6 +3274,32 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   pointer-events: none;
 }
 
+[data-u-comp="rect-popup"]:has(.sh-live-peer-tag) {
+  pointer-events: none;
+}
+
 .univer-popup[style*="left: -99"][style*="top: -99"] {
   visibility: hidden;
+}
+
+.split-grid {
+  display: grid;
+  grid-template-columns: var(--split-columns);
+}
+
+.split-list {
+  max-height: 520px;
+}
+
+@media (max-width: 640px) {
+  .split-grid {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+  }
+
+  .split-list {
+    max-height: 176px;
+    border-right: 0 !important;
+    padding-right: 0 !important;
+  }
 }

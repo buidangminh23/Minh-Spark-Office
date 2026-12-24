@@ -8,6 +8,7 @@ import { conversionNodeText, listMarker } from './officeConversionDocument';
 import { conversionTableGrid } from './officeConversionTables';
 import { placeTable } from './docExports';
 import { imageToPng } from './imagePng';
+import { linkedPictureTarget } from './linkedPictures';
 import { withoutDeletedText } from './docRevisions';
 import { frameLabel, listFrame, outlineFormat, withListMarkers, type ListFrame } from './listFrames';
 import { listLabel } from './docxNumbering';
@@ -37,7 +38,8 @@ export async function resolveImages(json: JSONContent): Promise<JSONContent> {
         if (response.ok) data = await blobToDataUrl(await response.blob());
       }
       if (/^data:image\/(?:svg|webp|avif)/i.test(data)) data = await imageToPng(data, width, height).catch(() => data);
-      if (data !== src) return { ...json, attrs: { ...json.attrs, src: data } };
+      const linkedPicture = linkedPictureTarget(json.attrs);
+      if (data !== src) return { ...json, attrs: { ...json.attrs, src: data, ...(linkedPicture ? { linkedPicture } : {}) } };
     } catch {
       return json;
     }
@@ -114,7 +116,8 @@ export async function tablesToXlsx(tables: string[][][]): Promise<Blob> {
 
 const TEX_SPECIAL: Record<string, string> = { '\\': '\\textbackslash{}', '{': '\\{', '}': '\\}', $: '\\$', '&': '\\&', '#': '\\#', _: '\\_', '%': '\\%', '~': '\\textasciitilde{}', '^': '\\textasciicircum{}', '[': '{[}', ']': '{]}' };
 const texUrl = (url: string) => url.replace(/[\\{}^\s]/g, (c) => encodeURIComponent(c)).replace(/[%#&_]/g, '\\$&');
-const texEscape = (text: string) => text.replace(/[\\{}$&#_%~^[\]]/g, (c) => TEX_SPECIAL[c] ?? c);
+const texEscape = (text: string) => text.replace(/([-<>'`,])(?=\1)|[?!](?=`)|[\\{}$&#_%~^[\]]/g, (c) => TEX_SPECIAL[c] ?? `${c}{}`);
+const texJoin = (parts: string[]) => parts.reduce((text, part) => (/([-<>'`,])\n\1/.test(`${text.slice(-1)}\n${part.slice(0, 1)}`) || (/[?!]$/.test(text) && part.startsWith('`')) || (text.endsWith('\\\\\n') && part.startsWith('*')) ? `${text}{}${part}` : text + part), '');
 const SECTIONS = ['section', 'subsection', 'subsubsection', 'paragraph', 'subparagraph', 'subparagraph'];
 const PX_PER_CM = 96 / 2.54;
 
@@ -157,7 +160,7 @@ export async function exportLatex(source: JSONContent, page: PageSettings, title
       default: return text;
     }
   };
-  const inline = (nodes: JSONContent[] = []): string => nodes.map((node) => {
+  const inline = (nodes: JSONContent[] = []): string => texJoin(nodes.map((node) => {
     if (node.type === 'hardBreak') return cellDepth ? '\\newline\n' : '\\\\\n';
     if (node.type === 'footnote') return `\\footnote{${texEscape(String(node.attrs?.text ?? ''))}}`;
     if (node.type === 'equation') return node.attrs?.display ? `\\[${node.attrs?.latex ?? ''}\\]` : `$${node.attrs?.latex ?? ''}$`;
@@ -172,7 +175,7 @@ export async function exportLatex(source: JSONContent, page: PageSettings, title
     if (node.type === 'mergeField') return texEscape(`«${String(node.attrs?.name ?? '')}»`);
     if (node.type !== 'text') return inline(node.content);
     return ((node.marks ?? []) as Mark[]).reduce((text, mark) => wrap(mark, text), texEscape(node.text ?? ''));
-  }).join('');
+  }));
   const unordered = (write: () => string) => {
     const outer = enumFrame;
     enumFrame = null;
@@ -215,7 +218,7 @@ export async function exportLatex(source: JSONContent, page: PageSettings, title
       case 'image':
       case 'equation': return `${inline([node])}\n\n`;
       case 'codeBlock':
-        if (cellDepth) return `${nodeText(node).split('\n').map((line) => `\\texttt{${texEscape(line)}}`).join('\\newline\n')}\n\n`;
+        if (cellDepth || nodeText(node).includes('\\end{verbatim}')) return `${nodeText(node).split('\n').map((line) => `\\texttt{${texEscape(line)}}`).join(cellDepth ? '\\newline\n' : '\\\\\n')}\n\n`;
         return environment('verbatim', `${nodeText(node)}\n`);
       case 'horizontalRule': return '\\noindent\\rule{\\linewidth}{0.4pt}\n\n';
       case 'pageBreak': return '\\newpage\n\n';
@@ -341,7 +344,7 @@ const slideRuns = (node: JSONContent): SlideRun[] => {
 const listLines = (node: JSONContent, level: number): SlideLine[] => (node.content ?? []).flatMap((item, index) => (item.content ?? []).flatMap((child, position) => {
   if (child.type === 'bulletList' || child.type === 'orderedList' || child.type === 'taskList') return listLines(child, level + 1);
   const runs = slideRuns(child);
-  const marker = node.type === 'orderedList' && !position && item.attrs?.marker ? [{ text: `${cleanPdfText(listMarker(node, index))} ` }] : [];
+  const marker = node.type === 'orderedList' && !position && listMarker(node, index) ? [{ text: `${cleanPdfText(listMarker(node, index))} ` }] : [];
   return runs.length ? [{ runs: [...marker, ...runs], level, bullet: !marker.length, bold: false, anchors: nodeAnchors(child) }] : [];
 }));
 
@@ -473,7 +476,8 @@ function buildDeck(deck: PptxGenJS, sections: SlideSection[], page: PageSettings
   return deck;
 }
 
-export async function exportPptx(json: JSONContent, page: PageSettings, title: string): Promise<Blob> {
+export async function exportPptx(source: JSONContent, page: PageSettings, title: string): Promise<Blob> {
+  const json = withListMarkers(withoutDeletedText(source));
   const { default: PptxGenJS } = await import('pptxgenjs');
   const sections = toSections(json, title);
   const slideOf = new Map<string, number>();

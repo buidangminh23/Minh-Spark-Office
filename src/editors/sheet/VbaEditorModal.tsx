@@ -1,3 +1,4 @@
+import { splitColumns } from '../../components/splitColumns';
 import { useMemo, useState, type KeyboardEvent } from 'react';
 import { FilePlus2, Pencil, Play, Save, Trash2 } from 'lucide-react';
 import { ProDialog } from './SheetProModals';
@@ -127,8 +128,8 @@ export function VbaEditorModal({
         </>
       }
     >
-      <div style={{ display: 'grid', gridTemplateColumns: '210px minmax(0, 1fr)', gap: 12, minHeight: 440 }}>
-        <div style={{ display: 'grid', gap: 6, alignContent: 'start', maxHeight: 520, overflow: 'auto' }}>
+      <div className="split-grid" style={{ ...splitColumns('210px minmax(0, 1fr)'), gap: 12, minHeight: 440 }}>
+        <div className="split-list" style={{ display: 'grid', gap: 6, alignContent: 'start', overflow: 'auto' }}>
           <div style={{ display: 'flex', gap: 6 }}>
             <button className="btn" style={{ flex: 1 }} onClick={addModule} title="Thêm mô-đun mới">
               <FilePlus2 size={14} /> <span>Mô-đun</span>

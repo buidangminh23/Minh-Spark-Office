@@ -5,6 +5,8 @@ export type PageGeometry = { angle: number; sourceWidth: number; sourceHeight: n
 const SKEW_RANGE = 10;
 const SKEW_SAMPLE_WIDTH = 900;
 const MAX_INK_POINTS = 160_000;
+const DARK_PAGE_LEVEL = 110;
+const MIN_LIGHT_INK = 60;
 
 export function rgbaToGray(rgba: Uint8ClampedArray | Uint8Array, width: number, height: number): GrayImage {
   const data = new Uint8ClampedArray(width * height);
@@ -55,7 +57,17 @@ function blockBackground(image: GrayImage, block: number): { values: Float32Arra
   return { values: smooth, columns, rows };
 }
 
-export function flattenBackground(image: GrayImage): GrayImage {
+export function darkTextOnly(image: GrayImage): GrayImage {
+  const histogram = new Uint32Array(256);
+  for (const value of image.data) histogram[value]++;
+  const at = (fraction: number) => percentile(histogram, image.data.length, fraction);
+  const paper = at(0.5);
+  if (at(0.75) >= DARK_PAGE_LEVEL || at(0.995) - paper <= 2 * (paper - at(0.005)) || at(0.995) - paper < MIN_LIGHT_INK) return image;
+  return { ...image, data: image.data.map((value) => 255 - value) };
+}
+
+export function flattenBackground(source: GrayImage): GrayImage {
+  const image = darkTextOnly(source);
   const block = Math.max(16, Math.round(Math.max(image.width, image.height) / 48));
   const background = blockBackground(image, block);
   const data = new Uint8ClampedArray(image.data.length);

@@ -1815,6 +1815,16 @@ body:has(.mos-runner) .toasts { z-index: 400; }
     align-items: flex-start;
   }
 
+  .mos-btn {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .mos-project-actions {
+    align-self: flex-start;
+    flex-wrap: wrap;
+  }
+
   .mos-compass-file {
     display: none;
   }

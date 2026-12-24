@@ -544,7 +544,7 @@ function makeAssocSlot3(taskId: string, version: MosVersion, variant: number, se
         steps: [
           `Đặt con trỏ tại dòng tiêu đề “${seed.sec2}”.`,
           'Mở hộp thoại Đoạn văn (Paragraph) từ thẻ Trang chủ hoặc Bố cục.',
-          'Đánh dấu bật tuỳ chọn Giữ cùng trang với đoạn sau (Keep with next) rồi bấm Lưu.',
+          'Đánh dấu bật tuỳ chọn Giữ cùng trang với đoạn sau (Keep with next) rồi bấm Áp dụng.',
         ],
         examTrap: 'Không chèn ngắt trang thủ công; đề yêu cầu thuộc tính nối đoạn Keep with next.',
         verifyTip: 'Mở lại hộp thoại Đoạn văn tại tiêu đề thấy ô Giữ với đoạn sau đang được tích.',
@@ -579,7 +579,7 @@ function makeAssocSlot3(taskId: string, version: MosVersion, variant: number, se
     points: 20,
     solution: {
       steps: [
-        'Đặt con trỏ vào đoạn giới thiệu đầu bài, mở thẻ Chèn (Insert) → bấm Chữ hoa lớn (Drop Cap) → chọn Rớt dòng (Dropped).',
+        'Đặt con trỏ vào đoạn giới thiệu đầu bài, mở thẻ Chèn (Insert) → bấm Chữ hoa lớn (Drop Cap) → chọn Trong đoạn (Dropped).',
         'Di chuyển con trỏ xuống cuối tài liệu.',
         `Mở thẻ Chèn → bấm Công thức (Equation) và nhập công thức “${seed.equationLatex}” rồi chèn.`,
       ],
@@ -839,7 +839,7 @@ function makeAssocSlot5(taskId: string, version: MosVersion, variant: number, se
         steps: [
           'Mở thẻ Bố cục (Layout) → bấm Đầu/chân trang (Header & Footer).',
           `Dán chuỗi “${seed.orgHeader}” vào ô Đầu trang (Header).`,
-          'Tích bật tuỳ chọn Hiện số trang (Page Numbers) rồi bấm Lưu.',
+          'Tích bật tuỳ chọn Đánh số trang (Page Numbers) rồi bấm Áp dụng.',
         ],
         formulaOrValue: seed.orgHeader,
         examTrap: 'Phải bật cả công tắc Số trang bên cạnh việc điền chữ ở Đầu trang.',
@@ -867,14 +867,14 @@ function makeAssocSlot5(taskId: string, version: MosVersion, variant: number, se
       instruction: `Nhập Chân trang (Footer) chứa “${seed.footerCode}”, bật Số trang và chọn định dạng số La Mã (Roman: i, ii, iii).`,
       instructionEn: `Set the Footer to include “${seed.footerCode}”, enable Page Numbers, and format them as Roman numerals.`,
       copyTokens: [seed.footerCode],
-      ribbonPath: 'Bố cục → Đầu/chân trang → Định dạng số trang La Mã',
+      ribbonPath: 'Bố cục → Đầu/chân trang → Định dạng: La Mã',
       hint: `Vào Bố cục → Đầu/chân trang, nhập “${seed.footerCode}” vào Chân trang, bật Số trang và chọn kiểu La Mã.`,
       points: 20,
       solution: {
         steps: [
           'Mở hộp thoại Đầu/chân trang từ thẻ Bố cục hoặc Chèn.',
           `Dán mã “${seed.footerCode}” vào ô Chân trang (Footer).`,
-          'Bật Số trang và đổi Định dạng số trang sang chữ số La Mã (i, ii, iii) rồi lưu.',
+          'Bật Đánh số trang và đổi ô Định dạng sang chữ số La Mã (i, ii, iii) rồi bấm Áp dụng.',
         ],
         formulaOrValue: seed.footerCode,
         examTrap: 'Đừng để nguyên định dạng số 1, 2, 3 mặc định khi đề yêu cầu chữ số La Mã.',
@@ -979,7 +979,7 @@ function makeAssocSlot5(taskId: string, version: MosVersion, variant: number, se
       steps: [
         `Mở thẻ Tham chiếu (References) → tại mục Kiểu trích dẫn, chọn ${citeStyle.toUpperCase()}.`,
         'Bôi chọn một cụm từ cần lưu ý, chuyển sang thẻ Xem lại (Review).',
-        'Bấm Bình luận mới (New Comment), nhập nội dung góp ý rồi lưu.',
+        'Bấm Bình luận mới (New Comment), nhập nội dung góp ý rồi bấm Đăng.',
       ],
       examTrap: 'Mặc định tài liệu đang ở chuẩn APA; đừng quên đổi sang đúng chuẩn trích dẫn đề yêu cầu.',
       verifyTip: `Kiểu trích dẫn hiển thị ${citeStyle.toUpperCase()} và khung Nhận xét bên phải có tối thiểu 1 mục.`,
@@ -1009,21 +1009,21 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
         domainId: 'word-manage',
         title: 'Lề đối xứng (Mirrored) và đầu trang Chẵn/Lẻ khác biệt',
         titleEn: 'Mirrored Margins & Different Odd/Even Headers',
-        instruction: `Thiết lập lề Đối xứng (Mirrored Margins), bật Trang chẵn/lẻ khác nhau và điền đầu trang chẵn chứa “${seed.orgHeader}”.`,
+        instruction: `Thiết lập lề Đối xứng (Mirrored Margins), bật Trang chẵn lẻ khác nhau và điền đầu trang chẵn chứa “${seed.orgHeader}”.`,
         instructionEn: `Enable Mirrored Margins, turn on Different Odd & Even pages, and set the Even Page Header to include “${seed.orgHeader}”.`,
         copyTokens: [seed.orgHeader],
-        ribbonPath: 'Bố cục → Lề → Đối xứng · Bố cục → Đầu/chân trang → Chẵn/lẻ khác nhau',
-        hint: `Chọn Lề Đối xứng trong Bố cục, rồi mở Đầu/chân trang tích chọn Chẵn/lẻ khác nhau và nhập “${seed.orgHeader}” vào Đầu trang chẵn.`,
+        ribbonPath: 'Bố cục → Lề → Đối xứng · Bố cục → Đầu/chân trang → Trang chẵn lẻ khác nhau',
+        hint: `Chọn Lề Đối xứng trong Bố cục, rồi mở Đầu/chân trang tích chọn Trang chẵn lẻ khác nhau và nhập “${seed.orgHeader}” vào ô “Đầu trang, trang chẵn”.`,
         points: 20,
         solution: {
           steps: [
             'Mở thẻ Bố cục (Layout) → Lề (Margins) → chọn Đối xứng (Mirrored).',
-            'Bấm Đầu/chân trang (Header & Footer) → tích bật Trang chẵn/lẻ khác nhau (Different Odd & Even).',
-            `Nhập “${seed.orgHeader}” vào ô Đầu trang chẵn rồi bấm Lưu.`,
+            'Bấm Đầu/chân trang (Header & Footer) → tích bật Trang chẵn lẻ khác nhau (Different Odd & Even).',
+            `Nhập “${seed.orgHeader}” vào ô “Đầu trang, trang chẵn” rồi bấm Áp dụng.`,
           ],
           formulaOrValue: seed.orgHeader,
-          examTrap: 'Nhập nhầm vào Đầu trang thường thay vì ô Đầu trang chẵn sẽ không đạt điểm câu Expert này.',
-          verifyTip: 'Trang bật chế độ lề đóng gáy và ô Đầu trang chẵn lưu đúng tên đơn vị.',
+          examTrap: 'Nhập nhầm vào Đầu trang thường thay vì ô “Đầu trang, trang chẵn” sẽ không đạt điểm câu Expert này.',
+          verifyTip: 'Trang bật chế độ lề đóng gáy và ô “Đầu trang, trang chẵn” lưu đúng tên đơn vị.',
         },
         applySampleSolution: (doc) => {
           doc.page.mirrorMargins = true;
@@ -1034,7 +1034,7 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
           const ok = Boolean(doc.page.mirrorMargins && doc.page.differentOddEven && foldText(doc.page.headerEven ?? '').includes(foldText(seed.orgHeader)));
           return ok
             ? { passed: true, detail: 'Đã thiết lập lề đối xứng và đầu trang chẵn chuẩn in hai mặt.' }
-            : { passed: false, detail: `Cần bật đủ Lề đối xứng, Chẵn/lẻ khác nhau và điền Đầu trang chẵn “${seed.orgHeader}”.` };
+            : { passed: false, detail: `Cần bật đủ Lề đối xứng, Trang chẵn lẻ khác nhau và điền “Đầu trang, trang chẵn” “${seed.orgHeader}”.` };
         },
       }
     : {
@@ -1052,7 +1052,7 @@ function makeExpertTasks(prefix: string, version: MosVersion, orderIndex: number
           steps: [
             'Mở Bố cục → Đầu/chân trang (Header & Footer).',
             `Tích chọn Trang đầu khác (Different First Page) và nhập “${seed.orgHeader}” vào ô Đầu trang chính.`,
-            `Bật Số trang và đổi ô Bắt đầu từ (Start at) thành ${startPage} rồi lưu.`,
+            `Bật Đánh số trang và đổi ô Bắt đầu từ (Start at) thành ${startPage} rồi bấm Áp dụng.`,
           ],
           formulaOrValue: `${seed.orgHeader} | Start: ${startPage}`,
           examTrap: `Nhớ đổi giá trị Start at sang ${startPage} thay vì để mặc định là 1.`,

@@ -244,6 +244,29 @@ export function clearTableCells(table: SlideElement, range: TableRange): TablePa
   };
 }
 
+export function tableCellTexts(table: SlideElement, range: TableRange): string[][] {
+  return (table.tableData ?? []).slice(range.top, range.bottom + 1).map((line) => Array.from({ length: range.right - range.left + 1 }, (_, col) => line[range.left + col] ?? ''));
+}
+
+export function pasteTableCells(table: SlideElement, at: TableCell, texts: string[][]): TablePatch | null {
+  const width = Math.max(0, ...texts.map((line) => line.length));
+  const grow = (current: SlideElement, missing: number, insert: typeof insertTableRows, end: number): SlideElement | null => {
+    if (missing <= 0) return current;
+    const patch = insert(current, end, missing);
+    return patch && { ...current, ...patch };
+  };
+  const taller = grow(table, at.row + texts.length - (table.tableData?.length ?? 0), insertTableRows, table.tableData?.length ?? 0);
+  const grown = taller && grow(taller, at.col + width - columnsOf(taller), insertTableColumns, columnsOf(taller));
+  if (!grown) return null;
+  const grid = gridOf(grown);
+  texts.forEach((line, rowOffset) => line.forEach((text, colOffset) => {
+    const cell = { row: at.row + rowOffset, col: at.col + colOffset };
+    const anchor = cellAnchor(grown, cell);
+    if (anchor.row === cell.row && anchor.col === cell.col) grid.data[cell.row][cell.col] = text;
+  }));
+  return patchOf(grown, grid);
+}
+
 export function moveTableCell(table: SlideElement, cell: TableCell, direction: TableDirection): TableCell {
   const range = cellRange(table, cell);
   const rows = table.tableData?.length ?? 0;

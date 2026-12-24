@@ -37,6 +37,21 @@ export function createLiveRecovery(teamId: string, itemId: string, epoch = 0): L
   };
 }
 
+export async function rescueStrandedCopies(teamId: string, itemId: string, keep: (update: Uint8Array) => Promise<void>) {
+  const { del, get, keys } = await import('idb-keyval');
+  const first = liveRecoveryKey(teamId, itemId);
+  let rescued = 0;
+  for (const key of await keys()) {
+    if (typeof key !== 'string' || (key !== first && !key.startsWith(`${first}:`))) continue;
+    const update = await get(key);
+    if (!(update instanceof Uint8Array)) continue;
+    await keep(update);
+    await del(key);
+    rescued++;
+  }
+  return rescued;
+}
+
 export async function rescueReplacedCopies(teamId: string, itemId: string, epoch: number, keep: (update: Uint8Array) => Promise<void>) {
   const { del, get } = await import('idb-keyval');
   let rescued = 0;

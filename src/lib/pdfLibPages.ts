@@ -1,8 +1,44 @@
 import type { PDFDocument, PDFPage, PDFRef, PDFString } from 'pdf-lib';
+import { graphicsStateBalance, latin1 } from './mediaConversionPdfActualText';
+
+export const ENCRYPTED_PDF_MESSAGE = 'Tệp PDF đang được mã hoá hoặc đặt mật khẩu nên chưa xử lý được.';
+
+export const isEncryptedPdfError = (error: unknown) => error instanceof Error && /encrypt/i.test(`${error.name} ${error.message}`);
+
+export async function openPdfForEditing(source: ArrayBuffer | Uint8Array): Promise<PDFDocument> {
+  const { PDFDocument: Reader } = await import('pdf-lib');
+  try {
+    return await Reader.load(source, { updateMetadata: false });
+  } catch (error) {
+    throw new Error(isEncryptedPdfError(error) ? ENCRYPTED_PDF_MESSAGE : 'Không đọc được cấu trúc tệp PDF này.', { cause: error });
+  }
+}
 
 export function pdfUri(lib: typeof import('pdf-lib'), href: string): PDFString {
   const address = encodeURI(href.replace(/\p{Cs}/gu, '\ufffd')).replace(/%25/g, '%');
   return lib.PDFString.of(address.replace(/[\\()]/g, (character) => `\\${character}`));
+}
+
+export function isolatePageContent(lib: typeof import('pdf-lib'), page: PDFPage) {
+  const { context } = page.doc;
+  const key = lib.PDFName.of('Contents');
+  const contents = page.node.Contents();
+  if (!(contents instanceof lib.PDFArray || contents instanceof lib.PDFRawStream)) return;
+  const entries = contents instanceof lib.PDFArray ? contents.asArray() : [page.node.get(key)!];
+  page.node.set(key, context.obj(entries));
+  const streams = entries.map((entry) => context.lookup(entry)).filter((stream) => stream instanceof lib.PDFStream);
+  if (!streams.every((stream) => stream instanceof lib.PDFRawStream)) return;
+  let source: string;
+  try {
+    source = streams.map((stream) => latin1(lib.decodePDFRawStream(stream).decode())).join('\n');
+  } catch { return; }
+  const { extraRestores, openSaves } = graphicsStateBalance(source);
+  const closing = '\nQ'.repeat(openSaves);
+  if (extraRestores.length) {
+    const bytes = Uint8Array.from(source + closing, (character) => character.charCodeAt(0));
+    for (const index of extraRestores) bytes[index] = 32;
+    page.node.set(key, context.obj([context.register(context.flateStream(bytes))]));
+  } else if (openSaves) page.node.set(key, context.obj([...entries, context.register(context.stream(closing))]));
 }
 
 export async function savedPdf(pdf: PDFDocument, strict = true): Promise<Uint8Array> {

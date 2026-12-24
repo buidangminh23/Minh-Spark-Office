@@ -2,6 +2,7 @@ import { BuilderElement, XmlComponent, type IContext, type IXmlableObject, type 
 import type { ShapeObject, ShapePlace, WordShape } from './docShapeBlocks';
 import { CHART_LINK, DRAWING_LINK, type PlacedObject } from './docxObjects';
 import { imageToPng } from './imagePng';
+import { linkedPictureBytes, linkedPictureTarget } from './linkedPictures';
 import { localName, type XmlNode } from './miniXml';
 
 const EMU_PER_PX = 9525;
@@ -23,14 +24,17 @@ type Media = { type: 'png' | 'jpg' | 'gif' | 'bmp'; fileName: string; data: Uint
 let drawingId = 0;
 let mediaId = 0;
 let placedObjects: PlacedObject[] = [];
+let linkedCount = 0;
 
 export const restartShapeIds = () => {
   drawingId = 100000;
   mediaId = 0;
   placedObjects = [];
+  linkedCount = 0;
 };
 
 export const placedShapeObjects = () => placedObjects;
+export const linkedShapePictures = () => linkedCount;
 
 const emu = (value: number) => String(Math.round(value * EMU_PER_PX));
 
@@ -60,6 +64,12 @@ class ShapeRun extends XmlComponent {
 }
 
 async function mediaFrom(source: string): Promise<Media | undefined> {
+  const linked = linkedPictureTarget({ src: source });
+  if (linked) {
+    mediaId += 1;
+    linkedCount += 1;
+    return { type: 'png', fileName: `word-shape-${mediaId}.png`, data: linkedPictureBytes(linked), transformation: { pixels: { x: 1, y: 1 }, emus: { x: EMU_PER_PX, y: EMU_PER_PX } } };
+  }
   let match = /^data:image\/([\w.+-]+);base64,(.*)$/s.exec(source);
   if (!match || !IMAGE_TYPES[match[1].toLowerCase()]) match = /^data:image\/([\w.+-]+);base64,(.*)$/s.exec(await imageToPng(source, 0, 0).catch(() => ''));
   const type = match && IMAGE_TYPES[match[1].toLowerCase()];

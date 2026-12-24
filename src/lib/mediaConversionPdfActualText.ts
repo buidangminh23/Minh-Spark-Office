@@ -7,9 +7,10 @@ type PdfLib = typeof import('pdf-lib');
 const MAX_FORM_DEPTH = 12;
 const MAX_MARKERS = 200_000;
 const DELIMITER = /[\s()<>[\]{}/%]/;
+const IMAGE_END = /EI(?=$|[ \r\n](?:[\0\r\n -\x7f]{15}|[\0\r\n -\x7f]*$))/g;
 const documents = new WeakMap<PDFDocumentProxy, Promise<PDFDocument | null>>();
 
-function latin1(bytes: Uint8Array): string {
+export function latin1(bytes: Uint8Array): string {
   const parts: string[] = [];
   for (let offset = 0; offset < bytes.length; offset += 8192) parts.push(String.fromCharCode(...bytes.subarray(offset, offset + 8192)));
   return parts.join('');
@@ -35,6 +36,44 @@ function tokenEnd(source: string, start: number): number {
   return end;
 }
 
+function inlineImageEnd(source: string, start: number): number {
+  let at = start;
+  while (at < source.length) {
+    if (/\s/.test(source[at])) { at += 1; continue; }
+    const end = tokenEnd(source, at);
+    if (source.slice(at, end) === 'ID') {
+      IMAGE_END.lastIndex = end + 1;
+      const close = IMAGE_END.exec(source);
+      return close ? close.index + 2 : -1;
+    }
+    at = end;
+  }
+  return -1;
+}
+
+export function graphicsStateBalance(source: string): { extraRestores: number[]; openSaves: number } {
+  const extraRestores: number[] = [];
+  let openSaves = 0;
+  let nesting = 0;
+  for (let at = 0; at < source.length;) {
+    if (/\s/.test(source[at])) { at += 1; continue; }
+    const start = at;
+    const token = source.slice(start, at = tokenEnd(source, start));
+    if (token === '<<' || token === '[') nesting += 1;
+    else if (token === '>>' || token === ']') nesting = Math.max(0, nesting - 1);
+    else if (nesting) continue;
+    else if (token === 'BI') {
+      at = inlineImageEnd(source, at);
+      if (at < 0) break;
+    } else if (token === 'q') openSaves += 1;
+    else if (token === 'Q' && openSaves) openSaves -= 1;
+    else if (token === 'Q') extraRestores.push(start);
+  }
+  return { extraRestores, openSaves };
+}
+
+const decodedName = (name: string) => name.replace(/#([\da-f]{2})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16)));
+
 export function contentMarkers(lib: PdfLib, context: PDFContext, source: string, resources: PDFDict | undefined, depth = 0): Marker[] {
   const markers: Marker[] = [];
   const category = (name: string) => { const value = resources?.lookup(lib.PDFName.of(name)); return value instanceof lib.PDFDict ? value : undefined; };
@@ -57,12 +96,11 @@ export function contentMarkers(lib: PdfLib, context: PDFContext, source: string,
     if (/^[/(<+\-.\d]/.test(token)) { operands.push({ start: at, text: token }); at = end; continue; }
     at = end;
     if (token === 'BI') {
-      const data = source.indexOf('ID', end);
-      const close = data < 0 ? -1 : source.slice(data + 3).search(/\sEI(?=\s|$)/);
+      const close = inlineImageEnd(source, end);
       if (close < 0) return markers;
-      at = data + 3 + close + 3;
+      at = close;
     } else if (token === 'BMC' || token === 'BDC') {
-      const tag = operands.at(token === 'BMC' ? -1 : -2)?.text.slice(1) ?? '';
+      const tag = decodedName(operands.at(token === 'BMC' ? -1 : -2)?.text.slice(1) ?? '');
       markers.push({ tag, text: token === 'BDC' ? actualText(lib, context, operands.at(-1)?.text ?? '', category('Properties')) : null });
     } else if (token === 'Do' && depth < MAX_FORM_DEPTH) {
       const name = operands.at(-1)?.text.slice(1) ?? '';
@@ -85,7 +123,9 @@ function actualText(lib: PdfLib, context: PDFContext, operand: string, propertie
     value = lib.PDFObjectParser.forBytes(Uint8Array.from(operand, (character) => character.charCodeAt(0)), context).parseObject();
   } else value = properties?.lookup(lib.PDFName.of(operand.slice(1)));
   const text = value instanceof lib.PDFDict ? value.lookup(lib.PDFName.of('ActualText')) : undefined;
-  return text instanceof lib.PDFString || text instanceof lib.PDFHexString ? text.decodeText() : null;
+  if (!(text instanceof lib.PDFString || text instanceof lib.PDFHexString)) return null;
+  const bytes = text.asBytes();
+  return bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? new TextDecoder().decode(bytes) : text.decodeText();
 }
 
 async function loadStructure(lib: PdfLib, doc: PDFDocumentProxy): Promise<PDFDocument> {
@@ -120,12 +160,14 @@ const offsetAlong = (item: TextItem, origin: TextItem) => {
 };
 
 function replaced(items: TextItem[], text: string, following: TextItem | TextMarkedContent | undefined): TextItem | null {
-  const visible = items.find((item) => item.str.trim());
-  if (!visible) return null;
+  const first = items.findIndex((item) => item.str.trim());
+  if (first < 0) return null;
+  const visible = items[first];
+  const painted = items.slice(first);
   const [a, b] = visible.transform;
   const scale = Math.hypot(a, b) || 1;
-  let start = Math.min(...items.map((item) => offsetAlong(item, visible)));
-  let end = Math.max(...items.map((item) => offsetAlong(item, visible) + item.width));
+  let start = Math.min(...painted.map((item) => offsetAlong(item, visible)));
+  let end = Math.max(...painted.map((item) => offsetAlong(item, visible) + item.width));
   if (following && 'str' in following && !following.str.trim() && offsetAlong(following, visible) <= end && offsetAlong(following, visible) >= -scale) {
     start = Math.min(start, offsetAlong(following, visible));
     end = Math.max(end, offsetAlong(following, visible) + following.width);

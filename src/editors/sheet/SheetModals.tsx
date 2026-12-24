@@ -152,9 +152,9 @@ export function FormulaLibraryModal({
                 }}
               >
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 8px' }}>
                     <span style={{ fontWeight: 700, color: '#107c41', fontSize: 13.5 }}>{item.name}</span>
-                    <span style={{ fontSize: 10.5, padding: '1px 6px', background: '#f1f5f9', borderRadius: 4, color: '#475569' }}>
+                    <span style={{ fontSize: 10.5, padding: '1px 6px', background: '#f1f5f9', borderRadius: 4, color: '#475569', whiteSpace: 'nowrap' }}>
                       {item.group}
                     </span>
                     <code style={{ fontSize: 11.5, color: '#334155', background: '#f8fafc', padding: '1px 6px', borderRadius: 4 }}>
@@ -1188,8 +1188,8 @@ export function SignatureStampModal({
           </label>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
             <span style={{ fontSize: 12, fontWeight: 600, color: '#475569' }}>Màu mực:</span>
             {[
               ['#b91c1c', 'Đỏ dấu'],
@@ -2246,7 +2246,7 @@ export function HelpShortcutsModal({ onClose }: { onClose: () => void }) {
           <table className="file-table" style={{ fontSize: 12.5 }}>
             <thead>
               <tr>
-                <th style={{ width: 250 }}>Tổ hợp phím</th>
+                <th style={{ width: '45%' }}>Tổ hợp phím</th>
                 <th>Chức năng thực thi</th>
               </tr>
             </thead>
@@ -2254,7 +2254,7 @@ export function HelpShortcutsModal({ onClose }: { onClose: () => void }) {
               {shortcuts.map(([k, desc]) => (
                 <tr key={k}>
                   <td>
-                    <span className="keycap" style={{ fontWeight: 700, color: '#0f172a' }}>{k}</span>
+                    <span className="keycap" style={{ display: 'inline-block', lineHeight: 1.5, fontWeight: 700, color: '#0f172a' }}>{k}</span>
                   </td>
                   <td>{desc}</td>
                 </tr>

@@ -82,15 +82,19 @@ export function mergeConditionalFormats(merge: FormatMerge) {
   let originals: Map<string, SourceFormat> | undefined;
   const originalOf = (id: string) => (originals ??= new Map(merge.original().map((item) => [item.id, item]))).get(id);
   const written: Written[] = [];
-  for (const item of rules ?? []) {
-    const origin = known.get(item.cfId ?? '');
+  for (const shown of rules ?? []) {
+    const origin = known.get(shown.cfId ?? '');
+    let item = shown;
     const ranges = item.rule ? merge.rangeList(item.ranges ?? [], sheet) : [];
     if (!ranges.length) continue;
     if (origin?.model) {
       const matching = readings(origin).some((model) => sameRule(model, item));
       if (matching && rangeSignature(item.ranges) === rangeSignature(origin.model.ranges)) { written.push(keptRule(origin)); continue; }
       const initial = originalOf(origin.id);
-      if (initial?.model && readings(initial).some((model) => sameRule(model, item)) && rangeSignature(item.ranges) === rangeSignature(initial.model.ranges)) { written.push(keptRule(origin)); continue; }
+      if (initial?.model && readings(initial).some((model) => sameRule(model, item))) {
+        if ([initial.model, origin.model].some((model) => rangeSignature(item.ranges) === rangeSignature(model.ranges))) { written.push(keptRule(origin)); continue; }
+        if (!matching) item = { ...item, rule: origin.model.rule };
+      }
       if (matching && !usesReferences(origin.xml) && !usesReferences(origin.companion ?? '')) { written.push(keptRule(origin, ranges.join(' '))); continue; }
     }
     const created = generatedRule(item, ranges, origin, merge) ?? (origin ? keptRule(origin) : null);

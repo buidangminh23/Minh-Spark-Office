@@ -3,6 +3,7 @@ import { BookOpen, ChevronLeft, ChevronRight, Copy, File, Files, LayoutGrid, Lay
 import { PAPERS, mmToPx, type OrientationChoice, type ScaleMode } from '../../lib/print/printLayout';
 import { PAPER_CATALOG, PAPER_GROUP_LABELS, PAPER_KEYS, type PaperKey } from '../../lib/paperSizes';
 import { PRINT_ROOT_ID, PRINTING_CLASS, onAfterPrint, openSystemPrint, printErrorMessage, printPlatform, waitForPrintReady, type PrintTarget } from '../../lib/print/printRun';
+import { useDialogKeys } from '../useDialogKeys';
 import { PrinterPicker } from './PrinterPicker';
 import { usePrinters } from './usePrinters';
 import { directPrinting, loadChoice, printerNotes, resolveChoice, saveChoice, savesAsPdf, targetFor, type PrinterChoice } from './printerChoice';
@@ -276,6 +277,7 @@ export function PrintDialog({ source, onClose, extraOptions, cards, autoNotes, i
     return () => window.removeEventListener('keydown', onKey, true);
   }, [startPrint, scrollToPage, current, outputs.length]);
 
+  const keys = useDialogKeys(() => undefined);
   const rangeValue: RangeChoice = settings.parity !== 'all' ? settings.parity : settings.range;
   const rangeOption = RANGE_OPTIONS.find((o) => o.value === rangeValue)!;
   const setRange = (value: RangeChoice) => (value === 'odd' || value === 'even' ? update({ parity: value, range: 'all' }) : update({ range: value, parity: 'all' }));
@@ -303,7 +305,7 @@ export function PrintDialog({ source, onClose, extraOptions, cards, autoNotes, i
 
   return (
     <div className="dialog-backdrop mp-backdrop" onMouseDown={(e) => e.target === e.currentTarget && (phase === 'idle' || phase === 'done') && onClose()}>
-      <section className="mp-dialog" role="dialog" aria-modal="true" aria-label="In">
+      <section {...keys} className="mp-dialog" role="dialog" aria-modal="true" aria-label="In">
         <aside className="mp-settings">
           <header className="mp-head">
             <div className="mp-head-text">

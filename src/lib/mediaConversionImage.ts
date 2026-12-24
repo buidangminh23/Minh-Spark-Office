@@ -79,6 +79,27 @@ export async function svgzImage(file: File, options: ConversionOptions) {
   return new Blob(chunks, { type: 'image/svg+xml' });
 }
 
+const SVG_ROOT = /<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>/i;
+
+export function svgPixelSize(source: string, width: number, height: number) {
+  const root = SVG_ROOT.exec(source)?.[0] ?? '';
+  const attribute = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(root)?.slice(1).find((value) => value !== undefined)?.trim();
+  const isFixed = (size?: string) => !!size && !size.endsWith('%') && size !== 'auto';
+  const [, , boxWidth, boxHeight] = (attribute('viewBox') ?? '').split(/[\s,]+/).map(Number);
+  if (!(boxWidth > 0 && boxHeight > 0) || isFixed(attribute('width')) || isFixed(attribute('height')) || /(?:^|[;\s])(?:width|height)\s*:/.test(attribute('style') ?? '')) return { width, height };
+  const grow = width && height ? Math.max(1, boxWidth / width, boxHeight / height) : 0;
+  return grow ? { width: Math.round(width * grow), height: Math.round(height * grow) } : { width: Math.ceil(boxWidth), height: Math.ceil(boxHeight) };
+}
+
+export function svgWithPixelSize(bytes: Uint8Array, width: number, height: number) {
+  let source = '';
+  for (let offset = 0; offset < bytes.length; offset += 32_768) source += String.fromCharCode(...bytes.subarray(offset, offset + 32_768));
+  const sized = source.replace(SVG_ROOT, (root) => root
+    .replace(/\s(?:width|height)\s*=\s*(?:"[^"]*"|'[^']*')/g, '')
+    .replace(/^<svg/i, (tag) => `${tag} width="${width}" height="${height}"`));
+  return Uint8Array.from(sized, (character) => character.charCodeAt(0));
+}
+
 export async function validatedImageCopy(file: File, target: string, options: ConversionOptions) {
   const bytes = new Uint8Array(await file.slice(0, 4096).arrayBuffer());
   const view = new DataView(bytes.buffer);
@@ -227,9 +248,14 @@ export async function* sourceImages(file: File, options: ConversionOptions, flat
       yield* decodedCanvases(file, 'avif', options, flatten);
       return;
     }
-    const { canvas, context } = canvasFor(image.naturalWidth, image.naturalHeight);
-    if (flatten) { context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height); }
-    context.drawImage(image, 0, 0);
-    yield { canvas, scale: 1 };
+    const natural = { width: image.naturalWidth, height: image.naturalHeight };
+    const size = ext === 'svg' || ext === 'svgz' ? svgPixelSize(await blob.text(), natural.width, natural.height) : natural;
+    checkSourceImageSize(size.width, size.height);
+    const { width, height, scale } = fittedImageSize(size.width, size.height);
+    const { canvas, context } = canvasFor(width, height);
+    if (flatten) { context.fillStyle = '#fff'; context.fillRect(0, 0, width, height); }
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(image, 0, 0, width, height);
+    yield { canvas, scale };
   } finally { image.src = ''; URL.revokeObjectURL(source); }
 }

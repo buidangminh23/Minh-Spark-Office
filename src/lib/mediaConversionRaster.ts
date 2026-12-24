@@ -76,7 +76,7 @@ export function encodeBmp({ width, height, data }: ImageData, dpi = DEFAULT_IMAG
 export function dibAsBitmap(buffer: ArrayBuffer): Blob {
   const view = new DataView(buffer);
   if (view.byteLength >= 14 && view.getUint16(0) === 0x424d) return new Blob([buffer], { type: 'image/bmp' });
-  const headerSize = view.getUint32(0, true);
+  const headerSize = view.byteLength < 16 ? 0 : view.getUint32(0, true);
   if (![12, 40, 52, 56, 108, 124].includes(headerSize) || headerSize > buffer.byteLength) throw new Error('Đầu tệp DIB không hợp lệ.');
   const core = headerSize === 12;
   const bits = view.getUint16(core ? 10 : 14, true);

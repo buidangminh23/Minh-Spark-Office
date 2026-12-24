@@ -582,7 +582,7 @@ export function useSheetParity(host: SheetParityHost) {
     const horizontal = columns > 1 && rows === 1;
     const series = horizontal ? (values[0] ?? []).map((_, c) => values.map((row) => row[c])) : values;
     const count = Math.min(series.length, horizontal ? columns : rows);
-    let made = 0;
+    const images = [];
     for (let i = 0; i < count; i++) {
       const numbers = series[i].filter((value) => value !== null && value !== '').map(Number).filter(Number.isFinite);
       if (!numbers.length) continue;
@@ -600,11 +600,11 @@ export function useSheetParity(host: SheetParityHost) {
         .setWidth(width)
         .setHeight(height)
         .buildAsync();
-      ctx.fWorksheet.insertImages([built]);
-      made++;
+      images.push(built);
     }
+    if (images.length) ctx.fWorksheet.insertImages(images);
     hostRef.current.markDirty();
-    return made ? `Đã tạo ${made} sparkline` : 'Vùng dữ liệu chưa có số';
+    return images.length ? `Đã tạo ${images.length} sparkline` : 'Vùng dữ liệu chưa có số';
   };
 
   const selectionOrSmartRange = () => (hostRef.current.activeRangeA1.includes(':') ? hostRef.current.activeRangeA1 : hostRef.current.getSmartRange());

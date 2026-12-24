@@ -6,7 +6,10 @@ export type ListFrame = { style: string; from: number; ordered: number; path: nu
 const OUTLINE_FORMATS = ['decimal', 'lower-alpha', 'lower-roman'];
 const isMultilevel = (style: string) => style.startsWith('multi-');
 
-export const listStart = (list: JSONContent) => Math.max(1, Math.floor(Number(list.attrs?.start)) || 1);
+export function listStart(list: JSONContent): number {
+  const start = Math.floor(Number(list.attrs?.start ?? 1));
+  return start >= 0 && Number.isFinite(start) ? start : 1;
+}
 export const outlineFormat = (depth: number) => OUTLINE_FORMATS[depth] ?? 'decimal';
 
 export function listFrame(list: JSONContent, depth: number, outer: ListFrame | null): ListFrame {

@@ -28,13 +28,13 @@ export const STD_FIELDS: { id: StdField; label: string; hints: string[] }[] = [
   { id: 'firstName', label: 'Tên', hints: ['ten', 'first name', 'firstname', 'given'] },
   { id: 'fullName', label: 'Họ và tên', hints: ['ho va ten', 'ho ten', 'full name', 'fullname', 'name', 'nguoi nhan', 'khach hang'] },
   { id: 'company', label: 'Công ty', hints: ['cong ty', 'don vi', 'co quan', 'company', 'organization', 'to chuc'] },
-  { id: 'address1', label: 'Địa chỉ', hints: ['dia chi', 'address', 'so nha', 'duong'] },
-  { id: 'address2', label: 'Địa chỉ dòng 2', hints: ['dia chi 2', 'address 2', 'phuong', 'xa'] },
+  { id: 'address1', label: 'Địa chỉ', hints: ['dia chi', 'address', 'address 1', 'address line 1', 'dia chi 1', 'so nha', 'duong'] },
+  { id: 'address2', label: 'Địa chỉ dòng 2', hints: ['dia chi 2', 'address 2', 'address line 2', 'phuong', 'xa', 'phuong xa'] },
   { id: 'district', label: 'Quận/Huyện', hints: ['quan', 'huyen', 'quan huyen', 'district', 'city'] },
   { id: 'province', label: 'Tỉnh/Thành phố', hints: ['tinh', 'thanh pho', 'tinh thanh', 'province', 'state'] },
   { id: 'postal', label: 'Mã bưu chính', hints: ['ma buu chinh', 'zip', 'postal', 'postcode'] },
   { id: 'country', label: 'Quốc gia', hints: ['quoc gia', 'nuoc', 'country'] },
-  { id: 'email', label: 'Email', hints: ['email', 'e-mail', 'thu dien tu', 'mail'] },
+  { id: 'email', label: 'Email', hints: ['email', 'e-mail', 'thu dien tu', 'mail', 'gmail', 'email address', 'dia chi email'] },
   { id: 'phone', label: 'Điện thoại', hints: ['dien thoai', 'sdt', 'so dien thoai', 'phone', 'mobile'] },
 ];
 
@@ -49,16 +49,34 @@ export const DEFAULT_GREETING: GreetingOptions = { salutation: 'Kính gửi', na
 
 export const fold = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase().replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim();
 
+const headerWords = (text: string) => text.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const ACCENTED: Record<string, string> = { quan: 'quận', huyen: 'huyện', tinh: 'tỉnh', duong: 'đường', phuong: 'phường', nuoc: 'nước' };
+const LOOSE_ORDER: StdField[] = ['email', 'phone', 'postal', 'address2', 'address1', 'company', 'country', 'province', 'district', 'title', 'lastName', 'firstName', 'fullName'];
+const LOOSE_EXCEPT: Partial<Record<StdField, RegExp>> = { fullName: /\b(?:company|product|file|user|cong ty|don vi|to chuc)\b/, title: /\b(?:job|chuc)\b/ };
+
+function mentions(header: string, hint: string) {
+  const plain = ` ${fold(headerWords(header))} `;
+  if (!plain.includes(` ${hint} `)) return false;
+  return !ACCENTED[hint] || headerWords(header) === plain.trim() || ` ${headerWords(header)} `.includes(` ${ACCENTED[hint]} `);
+}
+
 export function guessFieldMap(headers: string[]): FieldMap {
   const map: FieldMap = {};
   const used = new Set<string>();
-  for (const field of STD_FIELDS) {
-    const exact = headers.find((h) => !used.has(h) && field.hints.includes(fold(h)));
-    const loose = exact ?? headers.find((h) => !used.has(h) && field.hints.some((hint) => hint.length > 3 && fold(h).includes(hint)));
-    if (loose) {
-      map[field.id] = loose;
-      used.add(loose);
-    }
+  const hintsOf = (id: StdField) => STD_FIELDS.find((field) => field.id === id)!.hints.map((hint) => fold(headerWords(hint)));
+  const claim = (id: StdField, header: string | undefined) => {
+    if (!header) return;
+    map[id] = header;
+    used.add(header);
+  };
+  for (const { id } of STD_FIELDS) {
+    const hints = hintsOf(id);
+    claim(id, headers.find((header) => !used.has(header) && hints.includes(fold(headerWords(header)))));
+  }
+  for (const id of LOOSE_ORDER) {
+    if (map[id]) continue;
+    const hints = hintsOf(id).filter((hint) => hint.length > 3);
+    claim(id, headers.find((header) => !used.has(header) && !LOOSE_EXCEPT[id]?.test(fold(headerWords(header))) && hints.some((hint) => mentions(header, hint))));
   }
   return map;
 }
@@ -68,9 +86,12 @@ export function activeRecords(source: MergeSource): { row: MergeRecord; index: n
   return source.rows.map((row, index) => ({ row, index })).filter((item) => !excluded.has(item.index));
 }
 
+const GENDER_TITLES: Record<string, string> = { nam: 'Ông', nữ: 'Bà' };
+
 export function stdValue(source: MergeSource, row: MergeRecord, field: StdField): string {
   const map = source.fieldMap ?? {};
   const read = (key: StdField) => (map[key] ? (row[map[key]] ?? '').trim() : '');
+  if (field === 'title') return GENDER_TITLES[headerWords(read('title'))] ?? read('title');
   if (field === 'fullName') return read('fullName') || [read('lastName'), read('firstName')].filter(Boolean).join(' ');
   if (field === 'firstName') return read('firstName') || read('fullName').split(/\s+/).pop() || '';
   if (field === 'lastName') return read('lastName') || read('fullName').split(/\s+/)[0] || '';

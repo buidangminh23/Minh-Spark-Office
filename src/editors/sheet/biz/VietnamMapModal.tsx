@@ -1,3 +1,4 @@
+import { splitColumns } from '../../../components/splitColumns';
 import { useMemo, useState } from 'react';
 import { MapPin } from 'lucide-react';
 import { ProDialog } from '../SheetProModals';
@@ -77,7 +78,7 @@ export function VietnamMapModal({
           </select>
         </label>
       </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '220px minmax(0, 1fr)', gap: 16 }}>
+      <div className="split-grid" style={{ ...splitColumns('220px minmax(0, 1fr)'), gap: 16 }}>
         <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: 8 }}>
           <svg viewBox="0 0 200 345" style={{ width: '100%', height: 300 }} role="img" aria-label="Bản đồ Việt Nam theo 3 miền">
             {REGIONS.map((r) => (

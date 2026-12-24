@@ -177,4 +177,10 @@ export function showsPageNumbers(content: DocContent): boolean {
   return Boolean(page.pageNumbers) || [page.header, page.footer].some((value) => (value ?? '').includes('{page}'));
 }
 
+export const hiddenPageNumbers = {
+  passed: false,
+  detail: 'Cài đặt đã đúng nhưng số trang chưa hiện trong tài liệu. Hãy bật Số trang.',
+  detailEn: 'The setting is correct, but page numbers are not shown in the document. Turn on Page Numbers.',
+};
+
 export const hasContinuousLineNumbers = ({ page }: DocContent) => Boolean(page.lineNumbers) && (page.lineNumberMode ?? 'continuous') === 'continuous';

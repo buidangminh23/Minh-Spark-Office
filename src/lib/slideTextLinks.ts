@@ -27,7 +27,7 @@ export function slideTextSegments(text: string, start: number, end: number, link
   return segments;
 }
 
-export function updateTextLinks(before: string, after: string, links: SlideTextLink[]) {
+export function updateTextRanges<T extends { start: number; text: string }>(before: string, after: string, links: T[]): T[] {
   if (before.length === after.length && before.toLocaleLowerCase('vi') === after.toLocaleLowerCase('vi')) {
     return links.map((link) => ({ ...link, text: after.slice(link.start, link.start + link.text.length) }));
   }
@@ -46,3 +46,5 @@ export function updateTextLinks(before: string, after: string, links: SlideTextL
     return [];
   });
 }
+
+export const updateTextLinks = (before: string, after: string, links: SlideTextLink[]) => updateTextRanges(before, after, links);

@@ -1,6 +1,6 @@
 import { symbolText } from './wordSymbols';
 
-export type NumberLevel = { format: string; text: string; start: number; font?: string | null; legal?: boolean; restart?: number };
+export type NumberLevel = { format: string; text: string; start: number; font?: string | null; legal?: boolean; restart?: number; indent?: { left: number; first: number; standard: boolean; given: boolean } };
 export type NumberLevels = Map<number, NumberLevel>;
 
 const CSS_FORMATS: Record<string, string> = { decimal: 'decimal', decimalZero: 'decimal-leading-zero', lowerLetter: 'lower-alpha', upperLetter: 'upper-alpha', lowerRoman: 'lower-roman', upperRoman: 'upper-roman', none: 'none' };

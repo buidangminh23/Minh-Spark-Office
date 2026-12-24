@@ -132,6 +132,7 @@ export type SheetPrintSettings = {
   fitToPage: boolean;
   showGridlines: boolean;
   printArea?: string;
+  printAreas?: Record<string, string>;
   pageBreaks?: Record<string, number[]>;
   signedBy?: string;
   signedRole?: string;

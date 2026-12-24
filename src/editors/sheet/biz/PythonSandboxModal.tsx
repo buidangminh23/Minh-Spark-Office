@@ -1,3 +1,4 @@
+import { splitColumns } from '../../../components/splitColumns';
 import { useEffect, useRef, useState } from 'react';
 import { FileSpreadsheet, Play, Square } from 'lucide-react';
 import { ProDialog } from '../SheetProModals';
@@ -135,7 +136,7 @@ export function PythonSandboxModal({
         </>
       }
     >
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 12 }}>
+      <div className="split-grid" style={{ ...splitColumns('minmax(0, 1fr) minmax(0, 1fr)'), gap: 12 }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
             <span style={{ fontSize: 12, fontWeight: 600, color: '#334155', marginRight: 4 }}>Mẫu:</span>

@@ -7,16 +7,17 @@ import { useUi } from '../ui';
 import { loadEditor, loadedEditors } from '../../lib/editorModules';
 import { withTimeout } from '../../lib/desktopClose';
 import { tabHost } from '../../lib/documentTabs';
-import { useWorkspace, type FileContent, type FileMeta, type WorkspaceStorage } from '../../lib/storage';
+import { basePage, useWorkspace, type FileContent, type FileMeta, type WorkspaceStorage } from '../../lib/storage';
 import { contentPreview, teamErrorMessage, type TeamStore } from '../../lib/teamStore';
 import { can, colorForUid, type TeamItem, type TeamRole } from '../../lib/teams';
 import { createPeerMesh, type LivePeer, type MeshStatus, type PeerMesh } from '../../lib/live/peerMesh';
-import { createLiveDocument, type LiveDocument, type OpenResult, type SaveState } from '../../lib/live/liveDoc';
+import { createLiveDocument, EDIT_SETTLE_MS, type LiveDocument, type OpenResult, type SaveState } from '../../lib/live/liveDoc';
 import { hasLiveContent, seedLate as seedLateContent, seedStructured } from '../../lib/live/liveSeed';
-import { parseSharedTabId, pickLeader, rememberSharedMeta, sharedMeta } from '../../lib/live/sharedTabs';
+import { roleWatcher } from '../../lib/live/roleWatcher';
+import { parseSharedTabId, pickLeader, rememberSharedMeta, restoredSharedMeta, sharedMeta } from '../../lib/live/sharedTabs';
 import { caretColorsByUid, keepCaretColorUnique } from '../../lib/live/caretColors';
 import { contentFromLive } from '../../lib/live/liveContent';
-import { rescueReplacedCopies } from '../../lib/live/liveRecovery';
+import { rescueReplacedCopies, rescueStrandedCopies } from '../../lib/live/liveRecovery';
 import { newFileId } from '../../lib/fileIds';
 import { LiveBar, LivePeople } from './LiveBar';
 import { TmButton } from './TeamParts';
@@ -27,6 +28,7 @@ const WAIT_PREVIEW_MS = 20_000;
 const SEED_RETRY_MS = 15_000;
 const LIVE_SAVE_LIMIT_MS = 12_000;
 const SNAPSHOT_SAVE_LIMIT_MS = 10_000;
+const LOST_ACCESS = new Set(['team/not-member', 'team/item-gone']);
 
 type Session = { store: TeamStore; item: TeamItem; role: TeamRole; content: FileContent; mesh: PeerMesh; live: LiveDocument; opened: OpenResult };
 type Phase = { kind: 'loading'; text: string } | { kind: 'error'; text: string } | { kind: 'ready'; session: Session };
@@ -45,7 +47,10 @@ function SharedMessage({ icon, title, text, action }: { icon: ReactNode; title: 
 }
 
 async function openSession(store: TeamStore, teamId: string, itemId: string, onProgress: (text: string) => void): Promise<Session> {
-  const role = await store.getMyRole(teamId);
+  const role = await store.getMyRole(teamId).catch((failure: unknown) => {
+    if ((failure as { code?: string } | null)?.code === 'permission-denied') return null;
+    throw failure;
+  });
   if (!role) throw new Error('team/not-member');
   const found = await store.getItem(teamId, itemId);
   if (!found) throw new Error('team/item-gone');
@@ -74,21 +79,30 @@ function liveContent(session: Session): FileContent {
   return (session.content.kind === 'doc' ? null : contentFromLive(session.live.ydoc, session.content)) ?? session.content;
 }
 
+async function keepAsFile(update: Uint8Array, base: FileContent, title: string, label: string, workspace: WorkspaceStorage) {
+  const ydoc = new Y.Doc();
+  try {
+    Y.applyUpdate(ydoc, update);
+    const kept = contentFromLive(ydoc, base);
+    if (!kept || kept.kind === 'image') return;
+    const now = Date.now();
+    const extension = kept.kind === 'doc' ? '.docx' : kept.kind === 'sheet' ? '.xlsx' : '.pptx';
+    const name = `${title.replace(/\.(docx?|xls[xm]?|pptx?)$/i, '')} (${label})${extension}`;
+    await workspace.saveFile({ id: newFileId(kept.kind), name, kind: kept.kind, createdAt: now, updatedAt: now, openedAt: now, starred: false, deletedAt: null, size: update.length, preview: contentPreview(kept).slice(0, 160) }, kept);
+  } finally { ydoc.destroy(); }
+}
+
 async function rescueUnsavedWork(session: Session, workspace: WorkspaceStorage) {
   const { item, content } = session;
-  if (!item.liveEpoch) return 0;
-  return rescueReplacedCopies(item.teamId, item.id, item.liveEpoch, async (update) => {
-    const ydoc = new Y.Doc();
-    try {
-      Y.applyUpdate(ydoc, update);
-      const kept = contentFromLive(ydoc, content);
-      if (!kept || kept.kind === 'image') return;
-      const now = Date.now();
-      const extension = kept.kind === 'doc' ? '.docx' : kept.kind === 'sheet' ? '.xlsx' : '.pptx';
-      const name = `${item.name.replace(/\.(docx?|xls[xm]?|pptx?)$/i, '')} (bản của tôi trước khi thay)${extension}`;
-      await workspace.saveFile({ id: newFileId(kept.kind), name, kind: kept.kind, createdAt: now, updatedAt: now, openedAt: now, starred: false, deletedAt: null, size: update.length, preview: contentPreview(kept).slice(0, 160) }, kept);
-    } finally { ydoc.destroy(); }
-  });
+  const readOnly = !can(session.role, 'editDocument');
+  return rescueReplacedCopies(item.teamId, item.id, item.liveEpoch + (readOnly ? 1 : 0), (update) => keepAsFile(update, content, item.name, readOnly ? 'bản của tôi chưa lưu' : 'bản của tôi trước khi thay', workspace));
+}
+
+async function rescueLostAccess(frameId: string, ids: { teamId: string; itemId: string }, workspace: WorkspaceStorage) {
+  const meta = restoredSharedMeta(frameId);
+  if (!meta) return 0;
+  const base = (meta.kind === 'doc' ? { kind: 'doc', json: '', page: basePage() } : { kind: meta.kind }) as FileContent;
+  return rescueStrandedCopies(ids.teamId, ids.itemId, (update) => keepAsFile(update, base, meta.name, 'bản của tôi chưa lưu', workspace));
 }
 
 function useMeshState(mesh: PeerMesh | null) {
@@ -185,32 +199,66 @@ export function SharedFrame({ frameId, onEditing }: { frameId: string; onEditing
     }, (failure) => {
       if (!alive) return;
       const code = failure instanceof Error ? failure.message : '';
+      if (LOST_ACCESS.has(code)) rescueLostAccess(frameId, ids, workspace).then((count) => {
+        if (count) ui.toast('Phần bạn soạn chưa kịp lưu lên nhóm đã được giữ thành tệp riêng ở Trang chủ.');
+      }, (problem) => console.warn('shared: unsaved work could not be kept as a file', problem));
       setPhase({ kind: 'error', text: code === 'team/not-member' ? 'Bạn không còn là thành viên của nhóm này.' : code === 'team/item-gone' ? 'Tài liệu chung này đã bị xoá khỏi nhóm.' : teamErrorMessage(failure) });
     });
     return () => {
       alive = false;
       if (opened) { void opened.live.destroy(); opened.mesh.stop(); }
     };
-  }, [ready, user, store, storeError, ids, reopened]);
+  }, [ready, user, store, storeError, ids, reopened, frameId, workspace, ui]);
 
   useEffect(() => {
     if (!session) return;
     let handled = false;
-    return session.store.subscribeItem(session.item.teamId, session.item.id, (latest) => {
-      if (handled || !latest || latest.liveEpoch <= session.item.liveEpoch) return;
+    const { teamId, id } = session.item;
+    const close = (text: string) => {
       handled = true;
       const reopen = () => setReopened((count) => count + 1);
       session.live.destroy(true).then(reopen, reopen);
       session.mesh.stop();
-      setPhase({ kind: 'loading', text: 'Đang mở nội dung mới…' });
+      setPhase({ kind: 'loading', text });
+    };
+    const stop = session.store.subscribeItem(teamId, id, (latest) => {
+      if (handled) return;
+      if (!latest) {
+        session.store.getItem(teamId, id).then((item) => { if (!item && !handled) close('Đang mở tài liệu chung…'); }, () => undefined);
+        return;
+      }
+      if (latest.liveEpoch <= session.item.liveEpoch) return;
+      close('Đang mở nội dung mới…');
       ui.toast('Tài liệu chung vừa được thay bằng nội dung mới. Đang mở lại.');
     }, (failure) => console.warn('shared: item listener failed', failure));
+    return () => { handled = true; stop(); };
+  }, [session, ui]);
+
+  useEffect(() => {
+    if (!session) return;
+    let role = session.role;
+    let change = roleWatcher(session.item.teamId, role);
+    return session.store.subscribeMemberships((memberships) => {
+      if (!change(memberships)) return;
+      const next = memberships.find(({ team }) => team.id === session.item.teamId)?.role;
+      if (next && can(next, 'editDocument') === can(role, 'editDocument')) {
+        role = next;
+        change = roleWatcher(session.item.teamId, role);
+        session.mesh.setRole(role);
+        return;
+      }
+      const reopen = () => setReopened((count) => count + 1);
+      new Promise((resolve) => { setTimeout(resolve, EDIT_SETTLE_MS); }).then(() => session.live.destroy()).then(reopen, reopen);
+      session.mesh.stop();
+      setPhase({ kind: 'loading', text: 'Đang mở lại theo quyền mới…' });
+      ui.toast('Quyền của bạn với tài liệu này vừa thay đổi. Đang mở lại.');
+    }, (failure) => console.warn('shared: membership listener failed', failure));
   }, [session, ui]);
 
   useEffect(() => {
     if (!session) return;
     rescueUnsavedWork(session, workspace).then((count) => {
-      if (count) ui.toast('Phần bạn soạn chưa kịp lưu trước khi tài liệu được thay đã được giữ thành tệp riêng ở Trang chủ.');
+      if (count) ui.toast(can(session.role, 'editDocument') ? 'Phần bạn soạn chưa kịp lưu trước khi tài liệu được thay đã được giữ thành tệp riêng ở Trang chủ.' : 'Phần bạn soạn chưa kịp lưu lên nhóm đã được giữ thành tệp riêng ở Trang chủ.');
     }, (failure) => console.warn('shared: unsaved work could not be kept as a file', failure));
   }, [session, workspace, ui]);
 
@@ -291,6 +339,7 @@ export function SharedFrame({ frameId, onEditing }: { frameId: string; onEditing
     if (!session || !host) return;
     return host.attach(frameId, {
       save: async () => {
+        await new Promise((resolve) => { setTimeout(resolve, EDIT_SETTLE_MS); });
         if (!(await session.live.saveWithin(LIVE_SAVE_LIMIT_MS))) return false;
         await withTimeout(flushSnapshot(true), SNAPSHOT_SAVE_LIMIT_MS, undefined);
         return true;

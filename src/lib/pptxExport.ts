@@ -1,15 +1,17 @@
 import PptxGenJS from 'pptxgenjs';
 import JSZip from 'jszip';
-import type { ChartSeries, PresentationData, SlideBackground, SlideElement } from './slideTypes';
+import type { ChartSeries, PresentationData, SlideBackground, SlideElement, SlideTextMark } from './slideTypes';
 import { approximateGradientColor, cssAlpha, parseCssColor } from './pptxColor';
-import { elementToken, finishSlideXml } from './pptxSlideXml';
+import { capsToken, elementToken, equationToken, finishSlideXml } from './pptxSlideXml';
 import { FOOTER_NAMES, autoDateFormat, withFooterPlaceholders, withNotesHeaderFooter } from './pptxHeaderFooter';
 import { presentationSections, withSectionList } from './pptxSections';
 import { masterForSlide } from './slideHeaderFooter';
 import { displayText } from './slideTextOps';
-import { PIE_COLORS } from './slideChartSvg';
+import { PIE_COLORS, escapeHtml } from './slideChartSvg';
 import { iconDataUrl } from './slideIconImage';
 import { tableSpanLookup } from './slideTableMerge';
+import { cleanXmlParts } from './xmlText';
+import { linkedPictureTarget } from './linkedPictures';
 import { downloadBlob } from './download';
 import { hasComments, writePptxComments } from './pptxComments';
 import { sourceSlideName } from './pptxPreserve';
@@ -18,7 +20,8 @@ import { buildPptxKeepingSource, shapeKey, type PptxShapeIds } from './sourceExp
 import { activeGeometry, getShapeDef, parseSimplePath } from './slideShapes';
 import { slideAspectInfo } from './settings/slideOptions';
 import { tableCellStyle, tableFractions } from './slideTable';
-import { safeSlideLinkUrl, slideTextSegments } from './slideTextLinks';
+import { safeSlideLinkUrl } from './slideTextLinks';
+import { lineFormats, markBaseline, runFormat, slideTextPieces, usableMarks } from './slideTextMarks';
 import { clampOpacity, decodeDataUrl, estimateTextWidth, fitBox, imageSize, slideWatermarkSpec, watermarkColorHex, WATERMARK_ANGLE, type WatermarkSpec } from './watermark';
 
 const DEFAULT_SHAPE_FILL = '0284C7';
@@ -106,7 +109,7 @@ function slideWidthIn(presentation: PresentationData): number {
   return slideAspectInfo(presentation.aspectRatio).widthIn;
 }
 
-function fontFace(el: SlideElement, fallback = 'Segoe UI'): string {
+function fontFace(el: Pick<SlideElement, 'fontFamily'>, fallback = 'Segoe UI'): string {
   return el.fontFamily?.replace(/['"]/g, '').split(',')[0].trim() || fallback;
 }
 
@@ -145,28 +148,76 @@ function numberedLines(lines: string[]): Map<number, { start: number; text: stri
   return result;
 }
 
-export function textRuns(text: string, links?: SlideElement['textLinks'], slides?: PresentationData['slides'], list?: SlideElement): PptxGenJS.TextProps[] {
+const BASELINE_UNITS = 20;
+const NUMBERED_LABEL = /^(\s*)(\(?[\p{L}\d]{1,8}[.)]?\s)(.*)$/u;
+const RUN_OPTIONS = ['bold', 'italic', 'underline', 'strike', 'highlight', 'transparency'] as const;
+
+const lineSpacing = (lineHeight: number) => Math.max(0.6, Math.round((lineHeight / 1.2) * 100) / 100);
+
+function textTransparency(color: string | undefined, opacity: number | undefined) {
+  const alpha = clampOpacity(opacity ?? 1) * cssAlpha(color);
+  return alpha < 1 ? Math.round((1 - alpha) * 100) : undefined;
+}
+
+function runOptions(box: PptxGenJS.TextPropsOptions, el: SlideElement, mark: SlideTextMark | undefined, linked: boolean): PptxGenJS.TextPropsOptions {
+  const format = runFormat(mark);
+  const color = parseCssColor(format.color) ?? undefined;
+  return {
+    bold: format.bold ?? box.bold,
+    italic: format.italic ?? box.italic,
+    underline: format.underline === undefined ? box.underline : format.underline ? { style: 'sng' } : undefined,
+    strike: format.strike === undefined ? box.strike : format.strike ? 'sngStrike' : undefined,
+    highlight: format.highlight === undefined ? box.highlight : parseCssColor(format.highlight) ?? undefined,
+    transparency: color ? textTransparency(format.color, el.opacity) : box.transparency,
+    ...(color || !linked ? { color: color ?? box.color } : {}),
+    ...(format.fontSize ? { fontSize: format.fontSize } : {}),
+    ...(format.fontFamily ? { fontFace: fontFace({ fontFamily: format.fontFamily }) } : {}),
+  };
+}
+
+function withoutRunOptions(options: PptxGenJS.TextPropsOptions): PptxGenJS.TextPropsOptions {
+  return Object.fromEntries(Object.entries(options).filter(([name]) => !(RUN_OPTIONS as readonly string[]).includes(name)));
+}
+
+export function textRuns(text: string, links?: SlideElement['textLinks'], slides?: PresentationData['slides'], list?: SlideElement, box?: PptxGenJS.TextPropsOptions): PptxGenJS.TextProps[] {
   const lines = text.split('\n');
   const numbered = list?.isBullet ? undefined : numberedLines(lines);
+  const formats = list ? lineFormats(list) : undefined;
   let offset = 0;
   return lines.flatMap((line, index) => {
+    const format = formats?.get(offset);
     const bullet = /^(\s*)•\s?(.*)$/.exec(line);
-    const number = numbered?.get(index);
+    const label = !bullet && format?.number ? NUMBERED_LABEL.exec(line) : null;
+    const number = label ? { start: format!.number!.start, text: label[3], level: Math.min(8, Math.floor(label[1].length / 2)) } : numbered?.get(index);
     const end = offset + line.length;
-    const segments = slideTextSegments(text, bullet ? end - bullet[2].length : number ? end - number.text.length : offset, end, links);
+    const segments = slideTextPieces(text, bullet ? end - bullet[2].length : number ? end - number.text.length : offset, end, links, list?.field ? undefined : list?.textMarks);
     offset = end + 1;
     return segments.map((segment, i) => {
-      const options: PptxGenJS.TextPropsOptions = { breakLine: i === segments.length - 1 && index < lines.length - 1 };
+      const options: PptxGenJS.TextPropsOptions = {
+        breakLine: i === segments.length - 1 && index < lines.length - 1,
+        ...(box && list ? runOptions(box, list, segment.mark, Boolean(segment.link)) : {}),
+        ...(format?.textAlign ? { align: format.textAlign } : {}),
+        ...(format?.lineHeight ? { lineSpacingMultiple: lineSpacing(format.lineHeight) } : {}),
+        ...(format?.spaceBefore ? { paraSpaceBefore: format.spaceBefore } : {}),
+        ...(format?.spaceAfter ? { paraSpaceAfter: format.spaceAfter } : {}),
+        ...(format?.indentLevel ? { indentLevel: format.indentLevel } : {}),
+        ...(format?.rtl ? { rtlMode: true } : {}),
+      };
       if (bullet && i === 0) {
-        options.bullet = { indent: 18 };
+        options.bullet = { indent: 18, ...(format?.bullet ? { characterCode: format.bullet.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0') } : {}) };
         options.indentLevel = Math.floor(bullet[1].length / 2);
       } else if (number && i === 0) {
-        options.bullet = { type: 'number', indent: 24, style: 'arabicPeriod', numberStartAt: number.start };
+        options.bullet = { type: 'number', indent: 24, style: (label ? format!.number!.type : 'arabicPeriod') as 'arabicPeriod', numberStartAt: number.start };
         options.indentLevel = number.level;
       } else if (list?.isBullet && line.trim() && i === 0) {
         options.bullet = listBullet(list);
-        options.indentLevel = Math.max(0, Math.min(8, list.indentLevel ?? 0));
+        options.indentLevel = Math.max(0, Math.min(8, format?.indentLevel ?? list.indentLevel ?? 0));
       }
+      const caps = segment.mark?.caps ?? list?.textCaps;
+      const baseline = markBaseline(segment.mark);
+      if (caps === 'all' || caps === 'small') options.lang = capsToken(caps);
+      if (baseline) options.baseline = baseline * BASELINE_UNITS;
+      if (segment.mark?.equation) options.lang = equationToken(list!.textMarks!.indexOf(segment.mark));
       if (segment.link) {
         const { slideId, tooltip, color, underline } = segment.link;
         const url = safeSlideLinkUrl(segment.link.url);
@@ -193,19 +244,18 @@ function textMargin(el: SlideElement, padding: number): number | [number, number
 function textOptions(el: SlideElement, defaults: { color: string; size: number; align: string; valign: string }) {
   const outlineColor = parseCssColor(el.textOutline);
   const glowColor = parseCssColor(el.textGlow);
-  const alpha = clampOpacity(el.opacity ?? 1) * cssAlpha(el.color);
   return {
     fontSize: el.fontSize || defaults.size,
     fontFace: fontFace(el),
     color: colorOr(el.color, defaults.color),
-    transparency: alpha < 1 ? Math.round((1 - alpha) * 100) : undefined,
+    transparency: textTransparency(el.color, el.opacity),
     bold: isBold(el),
     italic: el.fontStyle === 'italic',
     underline: el.textDecoration === 'underline' ? ({ style: 'sng' } as const) : undefined,
     strike: el.textDecoration === 'line-through' || el.strikethrough ? ('sngStrike' as const) : undefined,
     align: (el.textAlign || defaults.align) as PptxGenJS.HAlign,
     valign: (el.verticalAlign || defaults.valign) as PptxGenJS.VAlign,
-    lineSpacingMultiple: el.lineHeight ? Math.max(0.6, Math.round((el.lineHeight / 1.2) * 100) / 100) : undefined,
+    lineSpacingMultiple: el.lineHeight ? lineSpacing(el.lineHeight) : undefined,
     charSpacing: el.letterSpacing || undefined,
     highlight: parseCssColor(el.highlight) ?? undefined,
     vert: VERTICAL_TEXT[el.textDirection ?? ''],
@@ -327,6 +377,24 @@ export function uniqueShapeIds(xml: string): string {
   });
 }
 
+const noteParagraphs = (xml: string) =>
+  xml.replace(/<a:p>(<a:r>(?:<a:rPr\b[^>]*\/>)?<a:t>)([^<]*[\r\n][^<]*)<\/a:t><\/a:r>(<a:endParaRPr\b[^>]*\/>)?<\/a:p>/, (_, open: string, value: string, end = '') =>
+    value.split(/\r\n?|\n/).map((line) => `<a:p>${line ? `${open}${line}</a:t></a:r>` : ''}${end}</a:p>`).join(''));
+
+function withCustomShows(xml: string, { customShows, slides }: PresentationData): string {
+  const links = [...xml.matchAll(/<p:sldId\b[^>]*\br:id="([^"]+)"/g)].map((match) => match[1]);
+  const shows = (customShows ?? []).flatMap((show, id) => {
+    const listed = show.slideIds.flatMap((slideId) => links[slides.findIndex((slide) => slide.id === slideId)] ?? []);
+    return listed.length ? [`<p:custShow name="${escapeHtml(show.name)}" id="${id}"><p:sldLst>${listed.map((link) => `<p:sld r:id="${link}"/>`).join('')}</p:sldLst></p:custShow>`] : [];
+  });
+  return shows.length ? xml.replace(/(?=<p:defaultTextStyle\b|<p:extLst\b|<\/p:presentation>)/, () => `<p:custShowLst>${shows.join('')}</p:custShowLst>`) : xml;
+}
+
+async function removeUnusedMedia(zip: JSZip) {
+  const relationships = (await Promise.all(zip.file(/\.rels$/).map((part) => part.async('string')))).join('');
+  for (const part of zip.file(/^ppt\/media\//)) if (!relationships.includes(`media/${part.name.slice('ppt/media/'.length)}"`)) zip.remove(part.name);
+}
+
 export async function addSlideTransitions(
   file: ArrayBuffer | Uint8Array,
   presentation: PresentationData,
@@ -368,22 +436,28 @@ export async function addSlideTransitions(
     const xml = await zip.file(path)?.async('string');
     if (xml) zip.file(path, withFooterPlaceholders(xml, layer, cx, cy));
   }
+  for (const part of zip.file(/^ppt\/notesSlides\/notesSlide\d+\.xml$/)) zip.file(part.name, noteParagraphs(await part.async('string')));
   const notesHeader = presentation.notesMaster?.header || presentation.headerFooter?.notesHeader;
   const notesFooter = presentation.notesMaster?.footer || presentation.headerFooter?.notesFooter;
   if (notesHeader || notesFooter) {
     for (const part of zip.file(/^ppt\/notesSlides\/notesSlide\d+\.xml$/)) zip.file(part.name, withNotesHeaderFooter(await part.async('string'), notesHeader, notesFooter));
   }
   const sections = presentationSections(presentation);
-  const main = sections.length ? await zip.file('ppt/presentation.xml')?.async('string') : undefined;
+  const shows = presentation.customShows ?? [];
+  const main = sections.length || shows.length ? await zip.file('ppt/presentation.xml')?.async('string') : undefined;
   if (main) {
     const slideIds = [...main.matchAll(/<p:sldId\b[^>]*?\bid="(\d+)"/g)].map((match) => Number(match[1]));
-    zip.file('ppt/presentation.xml', withSectionList(main, sections, slideIds));
+    zip.file('ppt/presentation.xml', withCustomShows(withSectionList(main, sections, slideIds), presentation));
   }
   const types = await zip.file('[Content_Types].xml')?.async('string');
   if (types) zip.file('[Content_Types].xml', types.replace(/<Override\b[^>]*PartName="\/([^"]+)"[^>]*\/>/g, (tag, part: string) => (zip.file(part) ? tag : '')));
+  await cleanXmlParts(zip);
+  await removeUnusedMedia(zip);
   await orderPackage(zip);
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
+
+const LINKED_PICTURE_PIXEL = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 export const WATERMARK_OBJECT_NAME = 'MinhWatermark';
 const WATERMARK_TEXT_PADDING_IN = 0.2;
@@ -525,13 +599,15 @@ export function createPptxDocument(presentation: PresentationData, scatterCharts
       const objectName = elementToken(slideData.elements.indexOf(el));
       const box = { x, y, w, h, objectName };
       const text = displayText(el, slideIndex);
-      const runs = () => textRuns(text, el.textLinks, presentation.slides, el);
-      const rotate = el.rotation ? Math.round(el.rotation) : undefined;
+      const formatted = usableMarks(el).some((mark) => Object.keys(runFormat(mark)).length > 0);
+      const addRuns = (options: PptxGenJS.TextPropsOptions) =>
+        slide.addText(textRuns(text, el.textLinks, presentation.slides, el, formatted ? options : undefined), formatted ? withoutRunOptions(options) : options);
+      const rotate = el.rotation ? Math.round((((el.rotation % 360) + 360) % 360) * 100) / 100 : undefined;
       const flips = { flipH: el.flipH || undefined, flipV: el.flipV || undefined };
       const transparency = el.opacity !== undefined && el.opacity < 1 ? Math.round((1 - el.opacity) * 100) : undefined;
 
       if (el.type === 'text' && text) {
-        slide.addText(runs(), {
+        addRuns({
           ...box,
           rotate,
           ...textOptions(el, { color: '000000', size: 18, align: 'left', valign: 'top' }),
@@ -568,7 +644,7 @@ export function createPptxDocument(presentation: PresentationData, scatterCharts
         if (line && geometry?.arrows?.head) line.beginArrowType = 'triangle';
         if (line && geometry?.arrows?.tail) line.endArrowType = 'triangle';
         if (text && !custom) {
-          slide.addText(runs(), {
+          addRuns({
             ...box,
             rotate,
             ...flips,
@@ -582,7 +658,7 @@ export function createPptxDocument(presentation: PresentationData, scatterCharts
         } else {
           slide.addShape(shapeName, { ...box, rotate, ...flips, fill, line, shadow, points: custom });
           if (text) {
-            slide.addText(runs(), {
+            addRuns({
               ...box,
               rotate,
               ...textOptions(el, { color: 'FFFFFF', size: 16, align: 'center', valign: 'middle' }),
@@ -591,7 +667,8 @@ export function createPptxDocument(presentation: PresentationData, scatterCharts
         }
       } else if (el.type === 'image' && el.src) {
         const image = { ...box, ...(croppedImageFrame(el, x, y, w, h) ?? fittedImageFrame(el, x, y, w, h)), rotate, ...flips, rounding: el.imageMask === 'circle' || undefined, transparency };
-        if (el.src.startsWith('data:image')) slide.addImage({ data: el.src, ...image });
+        if (linkedPictureTarget(el)) slide.addImage({ data: LINKED_PICTURE_PIXEL, ...image });
+        else if (el.src.startsWith('data:image')) slide.addImage({ data: el.src, ...image });
         else if (el.src.startsWith('http')) slide.addImage({ path: el.src, ...image });
       } else if (el.type === 'table' && el.tableData) {
         const spanAt = tableSpanLookup(el);

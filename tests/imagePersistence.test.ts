@@ -295,8 +295,8 @@ test('crop, drawing, rotation, flips and filters undo and redo in the order they
   const look = async () => {
     editor.render();
     await handler(editor.render(), 'handleSaveNow')();
-    const { imageDataUrl, width, height, rotation, flipX, filter } = editor.saved();
-    return JSON.stringify([imageDataUrl, width, height, rotation, flipX, filter]);
+    const { imageDataUrl, width, height, rotation, flipX, flipY, filter } = editor.saved();
+    return JSON.stringify([imageDataUrl, width, height, rotation, flipX, flipY, filter]);
   };
   const looks = [await look()];
   chooseTool(editor, 'Bút vẽ');

@@ -80,6 +80,7 @@ import {
   placeOnTop,
 } from '../../lib/slideArrange';
 import { buildSelectionStylePatch } from '../../lib/slideSelectionStyle';
+import { tableCellTexts } from '../../lib/slideTableOps';
 import { applyBrandColors, applyDeckTheme, changeSlideLayout, replaceInSlides } from '../../lib/slideEditOps';
 import { baseTheme, remapSlideTheme, resolveTheme } from '../../lib/slideThemeOps';
 import { blocksBehindDialog, isDialogOpen, isEditableKeyTarget, isFindShortcut, isInsideDialog } from './slideKeyTarget';
@@ -101,7 +102,7 @@ import { SlideQuickAccess, type SlideQatAction } from './SlideQuickAccess';
 import './slideEditor.css';
 import './slideExtras.css';
 import { SlideExtrasContext } from './slideExtrasContext';
-import { copiedObjects, copiedObjectsId, putCopiedObjects } from './slideClipboard';
+import { copiedObjects, copiedObjectsId, pastedCells, putCopiedCells, putCopiedObjects } from './slideClipboard';
 import { useSlideExtrasController } from './useSlideExtrasController';
 import { SlideDialogHost, useShowSession } from './SlideExtrasHost';
 import { CommentsPane } from './SlideCommentsPane';
@@ -657,6 +658,12 @@ export default function SlideEditor({
       if (event.defaultPrevented || isEditableKeyTarget(event.target) || isInsideDialog(event.target) || isDialogOpen() || isSlideShowActive) return;
       if (event.type !== 'paste') {
         if (selectedElements.length === 0 || (event.type === 'cut' && liveReadOnly)) return;
+        if (tableTools.range && selectedElement && event.clipboardData) {
+          event.preventDefault();
+          putCopiedCells(event.clipboardData, tableCellTexts(selectedElement, tableTools.range));
+          if (event.type === 'cut') tableTools.clearText();
+          return;
+        }
         copySelectedElements(event);
         if (event.type === 'cut') deleteSlideElements(selectedElements.map((el) => el.id));
         const count = selectedElements.length;
@@ -669,6 +676,12 @@ export default function SlideEditor({
       if (id) {
         event.preventDefault();
         void copiedObjects(id).then((elements) => { if (elements) pasteElementsRef.current(elements); });
+        return;
+      }
+      const cells = tableTools.range ? pastedCells(event.clipboardData) : null;
+      if (cells) {
+        event.preventDefault();
+        tableTools.pasteCells(cells);
         return;
       }
       const image = [...(event.clipboardData?.files ?? [])].find((file) => file.type.startsWith('image/'));

@@ -168,6 +168,35 @@ export interface SlideTextLink {
   tooltip?: string;
 }
 
+export interface SlideTextMark {
+  start: number;
+  text: string;
+  baseline?: number;
+  caps?: 'all' | 'small';
+  equation?: string;
+  fontFamily?: string;
+  fontSize?: number;
+  color?: string;
+  highlight?: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+}
+
+export interface SlideTextParagraph {
+  start: number;
+  text: string;
+  textAlign?: 'left' | 'center' | 'right' | 'justify';
+  lineHeight?: number;
+  spaceBefore?: number;
+  spaceAfter?: number;
+  indentLevel?: number;
+  rtl?: boolean;
+  bullet?: string;
+  number?: { type: string; start: number };
+}
+
 export interface SlideLink {
   kind: SlideLinkKind;
   url?: string;
@@ -299,6 +328,9 @@ export interface SlideElement {
   // Text properties
   text?: string;
   textLinks?: SlideTextLink[];
+  textMarks?: SlideTextMark[];
+  textParagraphs?: SlideTextParagraph[];
+  textCaps?: 'all' | 'small';
   fontFamily?: string;
   fontSize?: number; // pt (10 - 96)
   fontWeight?: 'normal' | 'bold' | '600' | '700' | '800';
@@ -353,6 +385,7 @@ export interface SlideElement {
   imageAdjust?: ImageAdjustments;
   crop?: ImageCrop;
   originalSrc?: string;
+  equationBody?: string;
 
   // Table properties
   tableRows?: number;
@@ -426,6 +459,7 @@ export interface SlideElement {
     url: string;
     trimStart?: number;
     trimEnd?: number;
+    trimTail?: number;
     autoplay?: boolean;
     loop?: boolean;
     poster?: string;

@@ -1,4 +1,6 @@
 import { useLiveFields } from '../../lib/live/useLiveFields';
+import { mergePage, sharedPage, writePageChanges } from '../../lib/live/livePage';
+import { seedDocument } from '../../lib/live/liveSeed';
 import { SuiteLogo } from '../../components/SuiteLogo';
 import { DomScrollBar } from '../sheet/SheetScrollBar';
 import { useAccount } from '../../components/Authentication';
@@ -7,7 +9,7 @@ import Collaboration from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import type * as Y from 'yjs';
 import type { Awareness } from 'y-protocols/awareness';
-import { useEditor, type Editor } from '@tiptap/react';
+import { createDocument, useEditor, type Editor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import { Table, TableRow } from '@tiptap/extension-table';
 import TaskList from '@tiptap/extension-task-list';
@@ -183,7 +185,8 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
     autoTitleRef.current = false;
     setTitle(name);
   });
-  const [page, setPageState] = useState<PageSettings>({ ...basePage(), ...content.page });
+  const [page, setPageState] = useState<PageSettings>(() => ({ ...basePage(), ...((live && sharedPage(live.ydoc.getMap(LIVE_META))) ?? content.page) }));
+  const syncedPage = useRef(page);
   const [comments, setCommentsState] = useState<CommentItem[]>(content.comments ?? []);
   const [view, setViewState] = useState<ViewState>(loadView);
   const [tab, setTab] = useState<TabId>('home');
@@ -461,12 +464,7 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
     const binding = liveRef.current;
     if (!binding || !binding.seed || seeded.current) return;
     seeded.current = true;
-    editor.commands.setContent(content.json || { type: 'doc', content: [{ type: 'paragraph' }] });
-    const shared = binding.ydoc.getMap(LIVE_META);
-    binding.ydoc.transact(() => {
-      shared.set('page', { ...basePage(), ...content.page });
-      shared.set('comments', content.comments ?? []);
-    });
+    seedDocument(binding.ydoc, createDocument(content.json || { type: 'doc', content: [{ type: 'paragraph' }] }, editor.schema), { ...basePage(), ...content.page }, content.comments ?? []);
     binding.onSeeded();
   }, [editor, content]);
 
@@ -475,8 +473,15 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
     if (!binding) return;
     const shared = binding.ydoc.getMap(LIVE_META);
     const pull = () => {
-      const remotePage = shared.get('page') as PageSettings | undefined;
-      if (remotePage) setPageState((current) => (sameJson(current, remotePage) ? current : { ...basePage(), ...remotePage }));
+      const saved = sharedPage(shared);
+      if (!saved) return;
+      const before = syncedPage.current;
+      const remote = { ...basePage(), ...saved };
+      syncedPage.current = remote;
+      setPageState((current) => {
+        const next = mergePage(before, current, remote);
+        return sameJson(current, next) ? current : next;
+      });
     };
     pull();
     shared.observe(pull);
@@ -486,8 +491,9 @@ export default function DocEditor({ meta, content, onSave, onBack, onNewDocument
   useEffect(() => {
     const binding = liveRef.current;
     if (!binding || binding.readOnly) return;
-    const shared = binding.ydoc.getMap(LIVE_META);
-    if (!sameJson(shared.get('page'), page)) shared.set('page', page);
+    const before = syncedPage.current;
+    syncedPage.current = page;
+    writePageChanges(binding.ydoc.getMap(LIVE_META), before, page);
   }, [page]);
 
   useLiveFields({

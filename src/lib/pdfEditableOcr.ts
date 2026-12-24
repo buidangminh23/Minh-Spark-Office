@@ -107,6 +107,7 @@ export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, sourc
     backgroundBytes += prepared.page.background.byteLength;
     if (backgroundBytes > MAX_MEMORY_OUTPUT_BYTES) throw new Error('Kết quả OCR vượt 200 MB. Hãy nhận dạng từng phần nhỏ hơn.');
     pages.push(prepared.page);
+    if ((await (await doc.getPage(number)).getAnnotations()).length) warnings.add(`Trang ${number}: liên kết, ghi chú và ô biểu mẫu đã thành ảnh nền nên không còn bấm hoặc điền được. Bấm Hoàn tác để lấy lại trang gốc.`);
   }
   checkConversionAbort(options);
   if (!pages.length) return { bytes: new Uint8Array(source), pages: 0, warnings: [...warnings] };

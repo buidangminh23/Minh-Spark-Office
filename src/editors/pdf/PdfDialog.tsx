@@ -1,4 +1,4 @@
-import { useId, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type CSSProperties, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { useDialogKeys } from '../../components/useDialogKeys';
 
@@ -27,8 +27,22 @@ export function PdfDialog({ title, icon, width, onClose, children }: PdfDialogPr
 
 const PLAY_LAYER: CSSProperties = { background: 'rgba(0,0,0,0.92)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 16, outline: 'none' };
 
-export function PdfPlayLayer({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+const PLAY_KEYS: Record<string, number> = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 };
+
+export function PdfPlayLayer({ onClose, onStep, children }: { onClose: () => void; onStep: (pages: number) => void; children: ReactNode }) {
   const keys = useDialogKeys(onClose);
+  const stepRef = useRef(onStep);
+  useEffect(() => { stepRef.current = onStep; });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const step = PLAY_KEYS[event.key];
+      if (!step || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      stepRef.current(step);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   return (
     <section {...keys} className="dialog-backdrop" role="dialog" aria-modal="true" aria-label="Trình chiếu PDF" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }} style={PLAY_LAYER}>
       <button type="button" className="icon-btn" style={{ position: 'absolute', top: 16, right: 16, color: '#fff' }} onClick={onClose} title="Thoát trình chiếu">

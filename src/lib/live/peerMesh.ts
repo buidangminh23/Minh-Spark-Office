@@ -96,7 +96,8 @@ function waitForIce(pc: RTCPeerConnection) {
   });
 }
 
-export function createPeerMesh(db: Firestore, path: { teamId: string; itemId: string; epoch?: number }, self: MeshSelf) {
+export function createPeerMesh(db: Firestore, path: { teamId: string; itemId: string; epoch?: number }, person: MeshSelf) {
+  let self = person;
   const peerId = `${self.uid}_${randomId(10)}`;
   const epoch = path.epoch ?? 0;
   const base = ['teams', path.teamId, 'items', path.itemId] as const;
@@ -296,6 +297,7 @@ export function createPeerMesh(db: Firestore, path: { teamId: string; itemId: st
     send,
     peers,
     status,
+    setRole: (role: string) => { self = { ...self, role }; if (!stopped) void writePresence(); emitPeers(); },
     serverNow: steadyClock.serverNow,
     onMessage: (listener: Message) => { messageListeners.add(listener); return () => { messageListeners.delete(listener); }; },
     onPeers: (listener: (peers: LivePeer[]) => void) => { peerListeners.add(listener); listener(peers()); return () => { peerListeners.delete(listener); }; },
