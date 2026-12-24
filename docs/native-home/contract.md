@@ -26,7 +26,7 @@ Home to editor:
 1. Home calls `Core::stop_engine`, which waits for the current pass to finish or be abandoned and releases the engine lease.
 2. Home starts the same executable with `--editor --ready=<token> --request=<request>` and shows its opening state.
 3. The editor calls `Core::start_engine`, shows its window and creates the file `ready-<token>` in the library folder.
-4. Home exits. If the ready file does not appear in 30 seconds, or the editor exits first, home restarts its engine, stays open and shows an error.
+4. Home exits. If the ready file does not appear in 30 seconds, or the editor exits first, home restarts its engine, stays open and shows an error. The new process writes `instance.json` only at the moment it announces ready, and after a failed handover the surviving process writes its own address back, so it stays reachable. A process started with `--ready` that cannot show the home screen exits without announcing; it never opens an editor in its place.
 
 Editor to home uses the same steps the other way round (`--home --ready=<token>`). `src/lib/nativeHome.ts` asks for it after 600 ms without input when nothing holds the editor. Anything that needs the WebView holds it with `useKeepEditor` or `keepEditorDuring`: open tabs, a view other than the home, a dialog, a toast, a file being imported, a sign-in, an update being fetched. `home/busy` means another window is open and is retried; any other failure keeps the web home for the rest of the session.
 
@@ -173,10 +173,13 @@ A file that is active or open is held: its remote change is deferred exactly as 
 
 ## Web side
 
-The page reaches the core through one Tauri command, `library`, accepted only from the main window. The body is a little-endian `u32` header length, a JSON header `{op, ...fields, sizes}` and the raw sections (content, versions), so document JSON is never encoded twice.
+The page reaches the core through one Tauri command, `library`, accepted from the main window and from document windows (`window-N`). Opening, importing, signing in or out, launch requests and going home stay with the main window. A document window carries `officeWindow=<id>` in its address, because on macOS it reports the label of the window that opened it. `setOpenFiles` names that id as `holder`; library events reach these windows through a `BroadcastChannel`, and files from the operating system are taken by the main window only. The body is a little-endian `u32` header length, a JSON header `{op, ...fields, sizes}` and the raw sections (content, versions), so document JSON is never encoded twice.
 
 - `nativeLibrary.ts`: framing, errors and the local flag that says the store is ready.
 - `nativeWorkspace.ts`: the `WorkspaceStorage` and `SyncedWorkspace` interfaces over the core. Calls of one window run in order.
 - `nativeImport.ts`: the one-time copy from IndexedDB. It runs before the app is drawn, sends drafts and every account, and publishes them in one transaction. Unsent edits win over the local copy, and content that JSON would change stops the import. IndexedDB is only read.
 - `nativeSession.ts`: the core owns the session. The page gets it before Firebase starts, and web sign-in or sign-out is passed to the core.
 - `nativeBoot.ts`: start order. Before the store is ready any failure keeps this session on IndexedDB. Once it is ready a failure shows a retry screen, because falling back would show old documents.
+- Sign-in: only the main window's top page changes the native account. Tab frames follow it. While a web sign-in has not reached the core, `minh-office-native-sign-in` is set in local storage; it holds the native account at that moment, keeps the editor open and stops the next start from removing that sign-in while the native account is unchanged. The first empty account event after a start is never treated as a sign-out.
+- Import: `pending.attempt` carries the revision of an upload that may already have reached the cloud, so the core recognises it as its own.
+- Files opened during a handover are queued and passed to the process that takes over.

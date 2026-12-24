@@ -52,9 +52,27 @@ struct Address {
 
 type Handler = Box<dyn Fn(Message) -> Reply + Send>;
 
-pub struct Server {
+#[derive(Clone)]
+pub struct Entry {
     file: PathBuf,
     token: String,
+    address: Vec<u8>,
+}
+
+impl Entry {
+    pub fn publish(&self) -> Result<()> {
+        write_private(&self.file, &self.address)
+    }
+
+    pub fn take_back(&self) {
+        if let Err(error) = self.publish() {
+            eprintln!("instance: {}", error.kind());
+        }
+    }
+}
+
+pub struct Server {
+    entry: Entry,
     handler: Arc<Mutex<Option<Handler>>>,
 }
 
@@ -95,11 +113,18 @@ fn answer(mut stream: TcpStream, token: &str, handler: &Mutex<Option<Handler>>) 
 }
 
 impl Server {
-    pub fn register(folder: &Path) -> Result<Self> {
+    fn register(folder: &Path) -> Result<Self> {
+        let server = Self::listen(folder)?;
+        server.entry.publish()?;
+        Ok(server)
+    }
+
+    pub fn listen(folder: &Path) -> Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let token = uuid::Uuid::new_v4().to_string();
         let address = Address { port: listener.local_addr()?.port(), token: token.clone(), process: std::process::id() };
-        let server = Self { file: folder.join(INSTANCE_FILE), token: token.clone(), handler: Arc::default() };
+        let entry = Entry { file: folder.join(INSTANCE_FILE), token: token.clone(), address: serde_json::to_vec(&address)? };
+        let server = Self { entry, handler: Arc::default() };
         let handler = Arc::clone(&server.handler);
         std::thread::Builder::new().name("office-instance".to_owned()).spawn(move || {
             for stream in listener.incoming() {
@@ -113,8 +138,11 @@ impl Server {
                 }
             }
         })?;
-        write_private(&server.file, &serde_json::to_vec(&address)?)?;
         Ok(server)
+    }
+
+    pub fn entry(&self) -> Entry {
+        self.entry.clone()
     }
 
     pub fn on_message(&self, handler: impl Fn(Message) -> Reply + Send + 'static) {
@@ -124,8 +152,8 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        if read_address(&self.file).is_some_and(|address| address.token == self.token) {
-            let _ = std::fs::remove_file(&self.file);
+        if read_address(&self.entry.file).is_some_and(|address| address.token == self.entry.token) {
+            let _ = std::fs::remove_file(&self.entry.file);
         }
     }
 }
@@ -144,6 +172,19 @@ fn send(mut stream: TcpStream, address: &Address, message: &Message) -> Result<R
     let mut reply = Vec::new();
     stream.take(MAX_MESSAGE_BYTES).read_to_end(&mut reply)?;
     Ok(serde_json::from_slice(&reply)?)
+}
+
+pub fn forward(folder: &Path, paths: Vec<PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    let program = std::iter::once(String::new());
+    let message = Message { cwd: folder.to_owned(), args: program.chain(paths.into_iter().map(|path| path.to_string_lossy().into_owned())).collect() };
+    let running = read_address(&folder.join(INSTANCE_FILE)).and_then(|address| Some((connect(&address)?, address)));
+    let reply = running.ok_or(ErrorKind::NotConnected.into()).and_then(|(stream, address)| send(stream, &address, &message));
+    if !matches!(reply, Ok(Reply::Accepted)) {
+        eprintln!("instance: files could not be passed on");
+    }
 }
 
 pub fn claim(folder: &Path, message: Message) -> Result<Claim> {
@@ -200,6 +241,23 @@ mod tests {
         let address = Address { port, token: "t".into(), process: 1 };
         std::fs::write(folder.path().join(INSTANCE_FILE), serde_json::to_vec(&address).unwrap()).unwrap();
         assert!(matches!(claim(folder.path(), message("a")).unwrap(), Claim::Primary(_)));
+    }
+
+    #[test]
+    fn a_successor_is_reachable_only_after_it_is_ready() {
+        let folder = tempfile::tempdir().unwrap();
+        let _old = Server::register(folder.path()).unwrap();
+        let before = std::fs::read(folder.path().join(INSTANCE_FILE)).unwrap();
+        let next = Server::listen(folder.path()).unwrap();
+        assert_eq!(std::fs::read(folder.path().join(INSTANCE_FILE)).unwrap(), before);
+        next.entry().publish().unwrap();
+        let (received, messages) = std::sync::mpsc::channel();
+        next.on_message(move |message| {
+            received.send(message).unwrap();
+            Reply::Accepted
+        });
+        forward(folder.path(), vec![PathBuf::from("/tệp.docx")]);
+        assert_eq!(messages.recv().unwrap().args, ["", "/tệp.docx"]);
     }
 
     #[test]

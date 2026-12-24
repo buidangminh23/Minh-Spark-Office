@@ -69,8 +69,8 @@ fn an_import_is_invisible_until_every_listed_file_arrived() {
     let (_folder, mut store) = store();
     let (scope, content) = (account(), slide("old"));
     store.import_file(&scope, imported("a", content.as_bytes(), None)).unwrap();
-    store.import_file(&scope, imported("a", content.as_bytes(), Some(ImportedPending { base_revision: None, deleted: false }))).unwrap();
-    let removed = ImportedFile { id: "b".into(), meta: None, content: None, versions: b"[]", base_revision: Some("r".into()), pending: Some(ImportedPending { base_revision: Some(None), deleted: true }) };
+    store.import_file(&scope, imported("a", content.as_bytes(), Some(ImportedPending { base_revision: None, deleted: false, attempt: None }))).unwrap();
+    let removed = ImportedFile { id: "b".into(), meta: None, content: None, versions: b"[]", base_revision: Some("r".into()), pending: Some(ImportedPending { base_revision: Some(None), deleted: true, attempt: None }) };
     store.import_file(&scope, removed).unwrap();
     assert!(store.list_files(&scope).unwrap().is_empty() && store.pending(&scope).unwrap().is_empty());
     let incomplete = ImportManifest { file_ids: vec!["a".into(), "c".into()], deleted_ids: vec!["b".into()] };
@@ -127,10 +127,23 @@ fn one_incomplete_scope_publishes_nothing() {
 fn a_cut_off_import_starts_again_from_nothing() {
     let (_folder, mut store) = store();
     let content = slide("old");
-    store.import_file(&account(), imported("stale", content.as_bytes(), Some(ImportedPending { base_revision: None, deleted: false }))).unwrap();
+    store.import_file(&account(), imported("stale", content.as_bytes(), Some(ImportedPending { base_revision: None, deleted: false, attempt: None }))).unwrap();
     store.discard_import(&account()).unwrap();
     store.import_file(&account(), imported("a", content.as_bytes(), None)).unwrap();
     store.complete_import(&[whole(account(), "a")]).unwrap();
     assert!(store.pending(&account()).unwrap().is_empty());
     assert_eq!(store.list_files(&account()).unwrap()[0].id, "a");
+}
+
+#[test]
+fn an_upload_from_before_the_import_is_still_ours() {
+    let (_folder, mut store) = store();
+    let content = slide("newer");
+    let pending = ImportedPending { attempt: Some("sent-before".into()), ..ImportedPending::default() };
+    store.import_file(&account(), imported("a", content.as_bytes(), Some(pending))).unwrap();
+    store.complete_import(&[whole(account(), "a")]).unwrap();
+    let attempt = store.own_attempt(&account(), "a", "sent-before").unwrap().unwrap();
+    store.adopt_own_commit(&account(), "a", &attempt).unwrap();
+    let waiting = store.pending(&account()).unwrap();
+    assert_eq!((waiting.len(), waiting[0].base.as_deref()), (1, Some("sent-before")));
 }

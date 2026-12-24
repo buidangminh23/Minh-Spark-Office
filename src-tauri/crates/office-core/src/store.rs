@@ -9,6 +9,8 @@ use std::time::Duration;
 const SCHEMA_VERSION: i64 = 1;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const PAGE_CACHE_KIB: i64 = 512;
+const BEFORE_IMPORT: i64 = -1;
+const IMPORTED_TABLES: [&str; 4] = ["files", "bases", "pending", "attempts"];
 const ATTEMPT_LIMIT: i64 = 50;
 const ORPHAN_LIMIT: i64 = 200;
 const ORPHAN_MAX_ATTEMPTS: i64 = 20;
@@ -261,6 +263,11 @@ fn begin_attempt(connection: &Connection, scope: &str, entry: &Pending) -> Resul
     Ok(attempt)
 }
 
+fn put_earlier_attempt(connection: &Connection, scope: &str, id: &str, revision: &str) -> Result<()> {
+    connection.execute("INSERT INTO attempts (scope, file_id, generation, revision) VALUES (?1, ?2, ?3, ?4)", params![scope, id, BEFORE_IMPORT, revision])?;
+    Ok(())
+}
+
 fn load_record(connection: &Connection, scope: &str, id: &str) -> Result<Record> {
     let meta = get_meta(connection, scope, id)?;
     if meta.is_none() {
@@ -290,7 +297,7 @@ fn publish_import(transaction: &Transaction, scope: &Scope, manifest: &ImportMan
     if occupied > 0 {
         return Err(CoreError::new("import/not-empty", "scope"));
     }
-    for table in ["files", "bases", "pending"] {
+    for table in IMPORTED_TABLES {
         transaction.execute(&format!("UPDATE {table} SET scope = ?2 WHERE scope = ?1"), [&staging, &key])?;
     }
     put_setting(transaction, &done, b"1")
@@ -484,7 +491,7 @@ impl Store {
     pub fn discard_import(&mut self, scope: &Scope) -> Result<()> {
         let staging = import_scope(scope);
         self.write(|transaction| {
-            for table in ["files", "bases", "pending"] {
+            for table in IMPORTED_TABLES {
                 transaction.execute(&format!("DELETE FROM {table} WHERE scope = ?1"), [&staging])?;
             }
             Ok(())
@@ -513,8 +520,12 @@ impl Store {
             put_record(transaction, &staging, &record)?;
             put_base(transaction, &staging, &record.id, file.base_revision.as_deref())?;
             drop_pending(transaction, &staging, &record.id)?;
+            clear_attempts(transaction, &staging, &record.id)?;
             if let Some(pending) = file.pending {
                 put_pending(transaction, &staging, &record.id, pending.base_revision.unwrap_or(file.base_revision).as_deref(), pending.deleted)?;
+                if let Some(revision) = pending.attempt {
+                    put_earlier_attempt(transaction, &staging, &record.id, &revision)?;
+                }
             }
             Ok(())
         })

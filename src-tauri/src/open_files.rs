@@ -133,6 +133,10 @@ pub fn launch_paths(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<P
         .collect()
 }
 
+pub fn take_waiting(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    app.state::<OpenFiles>().0.lock().unwrap_or_else(|error| error.into_inner()).files.drain(..).collect()
+}
+
 pub fn queue_arguments(app: &tauri::AppHandle, args: impl IntoIterator<Item = String>, cwd: &Path) {
     let paths = launch_paths(args, cwd);
     if !paths.is_empty() {

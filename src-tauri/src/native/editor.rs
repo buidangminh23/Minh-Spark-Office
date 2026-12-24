@@ -1,9 +1,10 @@
-use super::instance::{Message, Reply, Server};
+use super::instance::{self, Message, Reply, Server};
 use super::{handover, launch, library};
 use crate::{close_guard, open_files};
 use office_core::{Core, CoreError, Subscription};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -11,7 +12,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 const CORE_EVENT: &str = "office-library";
 const IMPORT: &str = "import:";
-const MAIN: &str = "main";
+pub const MAIN: &str = "main";
+const DOCUMENT_WINDOW: &str = "window-";
 
 struct Opened {
     core: Core,
@@ -23,7 +25,13 @@ pub struct Editor {
     ready: Mutex<Option<String>>,
     requests: Mutex<Vec<String>>,
     opened: Mutex<Option<Opened>>,
+    held: Mutex<HashMap<String, HeldFiles>>,
     leaving: AtomicBool,
+}
+
+struct HeldFiles {
+    window: String,
+    ids: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -56,6 +64,10 @@ pub fn show_main(app: &AppHandle) {
     }
 }
 
+pub fn uses_library(window: &str) -> bool {
+    window == MAIN || window.starts_with(DOCUMENT_WINDOW)
+}
+
 fn receive(app: &AppHandle, message: Message) -> Reply {
     if app.state::<Editor>().leaving.load(Ordering::SeqCst) {
         return Reply::Busy;
@@ -67,7 +79,7 @@ fn receive(app: &AppHandle, message: Message) -> Reply {
 
 impl Editor {
     pub fn new(server: Option<Server>, ready: Option<String>, requests: Vec<String>) -> Self {
-        Self { server, ready: Mutex::new(ready), requests: Mutex::new(requests), opened: Mutex::default(), leaving: AtomicBool::new(false) }
+        Self { server, ready: Mutex::new(ready), requests: Mutex::new(requests), opened: Mutex::default(), held: Mutex::default(), leaving: AtomicBool::new(false) }
     }
 
     pub fn owns_instance(&self) -> bool {
@@ -90,7 +102,8 @@ impl Editor {
 
     pub fn page_loaded(app: &AppHandle) {
         if let Some(token) = lock(&app.state::<Editor>().ready).take() {
-            handover::announce(&token);
+            let entry = app.state::<Editor>().server.as_ref().map(Server::entry);
+            handover::announce(&token, entry.as_ref());
         }
     }
 
@@ -107,7 +120,7 @@ impl Editor {
         if let Some(opened) = opened.as_ref() {
             return Ok(opened.core.clone());
         }
-        let core = library::open_for_editor(firebase)?;
+        let core = library::open_for_editor(firebase).map_err(library::unavailable)?;
         let app = app.clone();
         let events = core.subscribe(move |event| {
             let _ = app.emit_to(MAIN, CORE_EVENT, event);
@@ -134,14 +147,34 @@ impl Editor {
             return Err(Failure::new("home/busy", "already leaving"));
         }
         core.stop_engine();
-        if let Err(error) = handover::start(&[launch::HOME.to_owned()]) {
+        if let Err(error) = handover::start(&[launch::HOME.to_owned()], self.server.as_ref().map(Server::entry).as_ref()) {
             self.leaving.store(false, Ordering::SeqCst);
             core.start_engine()?;
             return Err(Failure::new("home/failed", &error.kind().to_string()));
         }
         close_guard::approve(app);
         crate::RESTARTING.store(true, Ordering::SeqCst);
+        if let Some(folder) = library::folder() {
+            instance::forward(&folder, open_files::take_waiting(app));
+        }
         app.exit(0);
         Ok(())
+    }
+
+    fn update_held(&self, change: impl FnOnce(&mut HashMap<String, HeldFiles>)) {
+        let mut held = lock(&self.held);
+        change(&mut held);
+        let ids: Vec<String> = held.values().flat_map(|files| files.ids.iter().cloned()).collect();
+        if let Ok(core) = self.core() {
+            core.set_open_files(&ids);
+        }
+    }
+
+    pub fn set_open(&self, window: &str, holder: String, ids: Vec<String>) {
+        self.update_held(|held| drop(held.insert(holder, HeldFiles { window: window.to_owned(), ids })));
+    }
+
+    pub fn release(app: &AppHandle, window: &str) {
+        app.state::<Editor>().update_held(|held| held.retain(|_, files| files.window != window));
     }
 }

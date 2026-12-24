@@ -36,7 +36,7 @@ fn claim(folder: Option<&PathBuf>, launch: &Launch) -> Result<Option<Server>, Fo
         return Ok(None);
     };
     if launch.ready.is_some() {
-        return Ok(Server::register(folder).ok());
+        return Ok(Server::listen(folder).ok());
     }
     match instance::claim(folder, instance::Message::from_environment()) {
         Ok(Claim::Primary(server)) => Ok(Some(server)),
@@ -48,16 +48,20 @@ fn claim(folder: Option<&PathBuf>, launch: &Launch) -> Result<Option<Server>, Fo
     }
 }
 
+fn editor_instead(launch: &Launch, server: Option<Server>) -> Option<Editor> {
+    launch.ready.is_none().then(|| Editor::new(server, None, Vec::new()))
+}
+
 fn start_home(launch: &Launch, server: Option<Server>, forced: bool) -> Option<Editor> {
     let core = if launch.has_files { None } else { library::open_for_home(forced) };
     let Some(core) = core else {
-        return Some(Editor::new(server, launch.ready.clone(), Vec::new()));
+        return editor_instead(launch, server);
     };
     match home::run(core, server.as_ref(), launch.ready.clone()) {
         Ok(()) => None,
         Err(error) => {
             eprintln!("home: {error}");
-            Some(Editor::new(server, launch.ready.clone(), Vec::new()))
+            editor_instead(launch, server)
         }
     }
 }

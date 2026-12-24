@@ -1,5 +1,6 @@
 import type { Auth, User } from 'firebase/auth';
-import { callLibrary, libraryReady, NativeLibraryError } from './nativeLibrary';
+import { keepEditorDuring } from './nativeHome';
+import { callLibrary, isMainWindow, libraryReady, NativeLibraryError } from './nativeLibrary';
 
 export type WebSession = {
   profile: { uid: string; email: string; displayName: string; photoUrl: string };
@@ -9,6 +10,7 @@ export type WebSession = {
 };
 
 const APP_NAME = '[DEFAULT]';
+const ADOPTION_KEY = 'minh-office-native-sign-in';
 const FIRST_RETRY_MS = 2000;
 const LAST_RETRY_MS = 5 * 60_000;
 const REJECTED = /user-disabled|user-not-found|token-expired|invalid-refresh-token|account-changed/;
@@ -35,23 +37,28 @@ export function firebaseUserEntry(session: WebSession, apiKey: string) {
   };
 }
 
-const storedUid = (raw: string | null): string | null => {
+type StoredUser = { uid?: string; stsTokenManager?: { refreshToken?: string } };
+
+const holdsSession = (raw: string | null, session: WebSession): boolean => {
   try {
-    return (JSON.parse(raw ?? 'null') as { uid?: string } | null)?.uid ?? null;
+    const user = JSON.parse(raw ?? 'null') as StoredUser | null;
+    return user?.uid === session.profile.uid && user.stsTokenManager?.refreshToken === session.refreshToken;
   } catch {
-    return null;
+    return false;
   }
 };
+
+export function adoptionPending(nativeUid: string | null, storage: Pick<Storage, 'getItem'> = localStorage): boolean {
+  return storage.getItem(ADOPTION_KEY) === (nativeUid ?? '');
+}
 
 export function seedFirebaseSession(session: WebSession | null, apiKey: string, storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> = localStorage) {
   const key = storageKey(apiKey);
   if (!session) return storage.removeItem(key);
-  if (storedUid(storage.getItem(key)) !== session.profile.uid) storage.setItem(key, JSON.stringify(firebaseUserEntry(session, apiKey)));
+  if (!holdsSession(storage.getItem(key), session)) storage.setItem(key, JSON.stringify(firebaseUserEntry(session, apiKey)));
 }
 
-const nativeUid = async () => (await callLibrary<WebSession | null>('webSession'))?.profile.uid ?? null;
-
-async function adoptUntilDone(auth: Auth, user: User) {
+async function retryAdoption(auth: Auth, user: User) {
   for (let delay = FIRST_RETRY_MS; auth.currentUser?.uid === user.uid; delay = Math.min(delay * 2, LAST_RETRY_MS)) {
     try {
       await callLibrary('adoptSession', { refreshToken: user.refreshToken });
@@ -63,24 +70,39 @@ async function adoptUntilDone(auth: Auth, user: User) {
   }
 }
 
+async function adoptUntilDone(auth: Auth, user: User, replaces: string | null) {
+  localStorage.setItem(ADOPTION_KEY, replaces ?? '');
+  await keepEditorDuring(retryAdoption(auth, user));
+  if (auth.currentUser?.uid === user.uid) localStorage.removeItem(ADOPTION_KEY);
+}
+
+type AccountChange = { user: Pick<User, 'uid' | 'refreshToken'> | null; session: WebSession | null; starting: boolean; pending: boolean };
+type AccountAction = 'follow' | 'adopt' | 'signOutNative' | 'signOutWeb';
+
+export function accountAction({ user, session, starting, pending }: AccountChange): AccountAction {
+  if (!user) return session && !starting ? 'signOutNative' : 'follow';
+  if (session?.profile.uid === user.uid && session.refreshToken === user.refreshToken) return 'follow';
+  return starting && !session && !pending ? 'signOutWeb' : 'adopt';
+}
+
 export function createSessionBridge(auth: Auth) {
   let first = true;
   return async (user: User | null): Promise<User | null> => {
     const starting = first;
     first = false;
-    if (!libraryReady()) return user;
-    const known = await nativeUid();
-    if (!user) {
-      if (known) await callLibrary('signOut');
-      return null;
+    if (!libraryReady() || !isMainWindow()) return user;
+    const session = await callLibrary<WebSession | null>('webSession');
+    const known = session?.profile.uid ?? null;
+    const action = accountAction({ user, session, starting, pending: adoptionPending(known) });
+    if (action === 'adopt' && user) {
+      void adoptUntilDone(auth, user, known);
+      return user;
     }
-    if (known === user.uid) return user;
-    if (starting && !known) {
-      const { signOut } = await import('firebase/auth');
-      await signOut(auth);
-      return null;
-    }
-    void adoptUntilDone(auth, user);
-    return user;
+    localStorage.removeItem(ADOPTION_KEY);
+    if (action === 'signOutNative') await callLibrary('signOut');
+    if (action !== 'signOutWeb') return user;
+    const { signOut } = await import('firebase/auth');
+    await signOut(auth);
+    return null;
   };
 }

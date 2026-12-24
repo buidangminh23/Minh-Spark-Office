@@ -21,6 +21,27 @@ export class NativeLibraryError extends Error {
 export const DRAFTS: LibraryScope = { kind: 'drafts' };
 export const accountScope = (uid: string): LibraryScope => ({ kind: 'account', uid });
 
+const MAIN_WINDOW = 'main';
+const WINDOW_PARAM = 'officeWindow';
+
+type TauriInternals = { metadata?: { currentWindow?: { label?: string } } };
+
+export const documentWindowId = (win: Window = window) => new URLSearchParams(win.location.search).get(WINDOW_PARAM);
+
+export const libraryHolder = () => documentWindowId() ?? MAIN_WINDOW;
+
+export function newWindowUrl(win: Window = window): string {
+  if (!supportsNativeLibrary()) return win.location.href;
+  const url = new URL(win.location.href);
+  url.searchParams.set(WINDOW_PARAM, crypto.randomUUID());
+  return url.href;
+}
+
+export function isMainWindow(win: Window = window): boolean {
+  const internals = (win as unknown as { __TAURI_INTERNALS__?: TauriInternals }).__TAURI_INTERNALS__;
+  return win.parent === win && !documentWindowId(win) && internals?.metadata?.currentWindow?.label === MAIN_WINDOW;
+}
+
 export const supportsNativeLibrary = () => isDesktop() && !isMobileApp();
 
 export function libraryReady(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): boolean {

@@ -121,9 +121,14 @@ impl App {
     pub fn opening_failed(&self) {
         self.shell().set_dialog(Dialog::None);
         self.fail("Không mở được tài liệu này. Hãy thử lại.");
+        self.open_paths(self.waiting.take());
     }
 
     pub fn open_paths(&self, paths: Vec<PathBuf>) {
+        if self.shell().get_dialog() == Dialog::Opening {
+            self.waiting.borrow_mut().extend(paths);
+            return;
+        }
         self.request(paths.into_iter().filter_map(|path| Some(format!("import:{}", path.to_str()?))).collect());
     }
 

@@ -277,6 +277,12 @@ fn run_app(builder: tauri::Builder<Wry>) {
                         }
                     }
                 }
+                #[cfg(desktop)]
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::Destroyed,
+                    ..
+                } => native::Editor::release(app, label),
                 tauri::RunEvent::WindowEvent {
                     label,
                     event: tauri::WindowEvent::CloseRequested { api, .. },
@@ -292,7 +298,7 @@ fn run_app(builder: tauri::Builder<Wry>) {
                     close_guard::request(app);
                 }
                 tauri::RunEvent::ExitRequested { code, .. } => {
-                    RESTARTING.store(*code == Some(tauri::RESTART_EXIT_CODE), Ordering::SeqCst);
+                    RESTARTING.fetch_or(*code == Some(tauri::RESTART_EXIT_CODE), Ordering::SeqCst);
                 }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Exit if !RESTARTING.load(Ordering::SeqCst) => {

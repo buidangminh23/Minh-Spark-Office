@@ -2,6 +2,7 @@ import { suiteLogos } from './lib/suiteBranding';
 import { Authentication, useAccount } from './components/Authentication';
 import { WorkspaceContext, useWorkspace } from './lib/storage';
 import { wasLaunchedByRequest, keepEditorDuring, requestHome, startReturningHome, takeLaunchRequests } from './lib/nativeHome';
+import { documentWindowId } from './lib/nativeLibrary';
 import { accountWorkspace, draftWorkspace, syncedWorkspace } from './lib/workspaces';
 import { WorkspaceStatus } from './components/WorkspaceStatus';
 import { DesktopUpdater } from './components/DesktopUpdater';
@@ -946,13 +947,13 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   importFromDesktop.current = handleImportFile;
   const drainDesktopFiles = useRef<() => void>(() => {});
   useEffect(() => {
-    if (frameId || !ready || !isDesktop()) return;
+    if (frameId || documentWindowId() || !ready || !isDesktop()) return;
     let alive = true;
     let unlisten: (() => void) | undefined;
     const queue = createDesktopFileQueue({
       isEditing: () => workspaceLifecycle.isBlocked(),
       drain: async () => {
-        const batch = await invoke<DesktopFileBatch>('drain_open_files');
+        const batch = await keepEditorDuring(invoke<DesktopFileBatch>('drain_open_files'));
         launchFiles.current.resolve(batch.files.length > 0);
         return batch;
       },

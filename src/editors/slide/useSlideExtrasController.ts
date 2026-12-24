@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PresentationData, SlideAspect, SlideElement } from '../../lib/slideTypes';
+import { newWindowUrl } from '../../lib/nativeLibrary';
 import { resolveTheme } from '../../lib/slideThemeOps';
 import { changeCase, extractFormat, formatPatchFor, type ElementFormat, type TextCase } from '../../lib/slideTextOps';
 import { applyPatch } from '../../lib/slideArrange';
@@ -273,7 +274,7 @@ export function useSlideExtrasController(deps: ExtrasDeps) {
   useEffect(() => () => recognitionRef.current?.stop(), []);
 
   const openNewWindow = useCallback(() => {
-    const opened = window.open(window.location.href, '_blank', 'popup,width=1100,height=760');
+    const opened = window.open(newWindowUrl(), '_blank', 'popup,width=1100,height=760');
     if (!opened) {
       depsRef.current.toast('Trình duyệt đã chặn cửa sổ mới', true);
       return;

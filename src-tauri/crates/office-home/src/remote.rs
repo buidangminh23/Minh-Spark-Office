@@ -7,8 +7,11 @@ use std::time::Duration;
 
 const UPDATE_REQUEST: &str = "view:update";
 
-pub fn quit() {
-    let _ = slint::quit_event_loop();
+pub fn quit(pass_on: impl FnOnce(Vec<PathBuf>) + Send + 'static) {
+    on_window_thread(move |app| {
+        pass_on(app.waiting.take());
+        let _ = slint::quit_event_loop();
+    });
 }
 
 pub fn opening_failed() {

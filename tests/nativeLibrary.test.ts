@@ -4,8 +4,8 @@ import { importScope, assertPortable } from '../src/lib/nativeImport';
 import { accountScope, DRAFTS, frameCall, NativeLibraryError } from '../src/lib/nativeLibrary';
 import { createNativeStorage, createNativeWorkspace } from '../src/lib/nativeWorkspace';
 import { createReturnHome } from '../src/lib/nativeHome';
-import { seedFirebaseSession, type WebSession } from '../src/lib/nativeSession';
-import { createWorkspaceLifecycle } from '../src/lib/workspaceLifecycle';
+import { accountAction, adoptionPending, seedFirebaseSession, type WebSession } from '../src/lib/nativeSession';
+import { acquireWorkspaceExit, createWorkspaceLifecycle } from '../src/lib/workspaceLifecycle';
 import type { FileContent, FileMeta, FileVersion, WorkspaceStorage } from '../src/lib/storage';
 import type { RemoteRecord, SyncState } from '../src/lib/syncTypes';
 
@@ -42,7 +42,8 @@ test('a call is framed as length, header and sections', () => {
 
 test('the import takes unsent edits over the local copy and keeps bases, order and deletions', async () => {
   const { sent, call } = recorder();
-  const state: SyncState = {
+  const state: SyncState & { attempts: Record<string, { revision: string }> } = {
+    attempts: { edited: { revision: 'sent' } },
     generation: 9,
     bases: { newest: 'b1', edited: 'b2', removed: 'b3', arrived: 'b4', lost: 'b5' },
     pending: {
@@ -57,9 +58,9 @@ test('the import takes unsent edits over the local copy and keeps bases, order a
   assert.equal(sent[0].op, 'discardImport');
   const imported = new Map(sent.slice(1).map((item) => [item.fields.id, item]));
   assert.match(String(imported.get('edited')!.sections[0]), /unsent/);
-  assert.deepEqual(imported.get('edited')!.fields.pending, { baseRevision: 'b2', deleted: false });
-  assert.deepEqual(imported.get('lost')!.fields.pending, { baseRevision: 'older', deleted: false });
-  assert.deepEqual([imported.get('removed')!.fields.pending, imported.get('removed')!.fields.meta], [{ baseRevision: null, deleted: true }, null]);
+  assert.deepEqual(imported.get('edited')!.fields.pending, { baseRevision: 'b2', deleted: false, attempt: 'sent' });
+  assert.deepEqual(imported.get('lost')!.fields.pending, { baseRevision: 'older', deleted: false, attempt: undefined });
+  assert.deepEqual([imported.get('removed')!.fields.pending, imported.get('removed')!.fields.meta], [{ baseRevision: null, deleted: true, attempt: undefined }, null]);
   assert.match(String(imported.get('arrived')!.sections[0]), /from cloud/);
   assert.equal(imported.get('newest')!.fields.baseRevision, 'b1');
   assert.equal(imported.has('gone'), false);
@@ -120,9 +121,11 @@ test('the stored web session follows the native one', () => {
   seedFirebaseSession(session, 'key', storage);
   const key = 'firebase:authUser:key:[DEFAULT]';
   assert.equal(JSON.parse(values.get(key)!).stsTokenManager.expirationTime, 5);
-  values.set(key, JSON.stringify({ uid: 'u1', kept: true }));
+  values.set(key, JSON.stringify({ uid: 'u1', kept: true, stsTokenManager: { refreshToken: 'sample' } }));
   seedFirebaseSession(session, 'key', storage);
   assert.equal(JSON.parse(values.get(key)!).kept, true);
+  seedFirebaseSession({ ...session, refreshToken: 'newer' }, 'key', storage);
+  assert.equal(JSON.parse(values.get(key)!).stsTokenManager.refreshToken, 'newer');
   seedFirebaseSession(null, 'key', storage);
   assert.equal(values.size, 0);
 });
@@ -131,10 +134,12 @@ test('the editor goes home only when nothing holds it, the user is idle and no w
   context.mock.timers.enable({ apis: ['setTimeout'] });
   const settle = async (ms: number) => { context.mock.timers.tick(ms); for (let turn = 0; turn < 5; turn++) await Promise.resolve(); };
   const lifecycle = createWorkspaceLifecycle();
+  const page = new EventTarget();
   const outcomes: Array<Error | null> = [new NativeLibraryError('home/busy'), new NativeLibraryError('home/failed')];
   let calls = 0;
   let idle = 10_000;
-  const home = createReturnHome({ leave: async () => { calls += 1; const outcome = outcomes.shift(); if (outcome) throw outcome; }, idleMs: () => idle, lifecycle });
+  const home = createReturnHome({ leave: async () => { calls += 1; assert.equal(reaches(), false); const outcome = outcomes.shift(); if (outcome) throw outcome; }, idleMs: () => idle, acquireExit: () => acquireWorkspaceExit(lifecycle, page) });
+  const reaches = () => page.dispatchEvent(new Event('keydown', { cancelable: true }));
   context.mock.method(console, 'error', () => undefined);
   const release = home.hold();
   home.start();
@@ -153,8 +158,31 @@ test('the editor goes home only when nothing holds it, the user is idle and no w
   await settle(600);
   assert.equal(calls, 1);
   assert.equal(lifecycle.isBlocked(), false);
+  assert.equal(reaches(), true);
   await settle(5000);
   assert.equal(calls, 2);
   await settle(60_000);
   assert.equal(calls, 2);
+});
+
+test('only a real change of account reaches the other side', () => {
+  const user = { uid: 'u1', refreshToken: 'new' };
+  const held = (refreshToken: string, uid = 'u1') => ({ profile: { uid, email: '', displayName: '', photoUrl: '' }, refreshToken, idToken: '', expiresAt: 0 });
+  const decide = (change: Partial<Parameters<typeof accountAction>[0]>) => accountAction({ user, session: null, starting: false, pending: false, ...change });
+  assert.equal(decide({ session: held('new') }), 'follow');
+  assert.equal(decide({ session: held('revoked') }), 'adopt');
+  assert.equal(decide({ session: held('new', 'u2') }), 'adopt');
+  assert.equal(decide({}), 'adopt');
+  assert.equal(decide({ starting: true }), 'signOutWeb');
+  assert.equal(decide({ starting: true, pending: true }), 'adopt');
+  assert.equal(decide({ user: null, session: held('new') }), 'signOutNative');
+  assert.equal(decide({ user: null, session: held('new'), starting: true }), 'follow');
+});
+
+test('a waiting web sign-in counts only while the app still has the same account', () => {
+  const waiting = (value: string | null) => ({ getItem: () => value });
+  assert.equal(adoptionPending(null, waiting(null)), false);
+  assert.equal(adoptionPending(null, waiting('')), true);
+  assert.equal(adoptionPending('u2', waiting('')), false);
+  assert.equal(adoptionPending('u1', waiting('u1')), true);
 });

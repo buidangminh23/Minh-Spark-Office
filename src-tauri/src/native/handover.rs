@@ -1,3 +1,4 @@
+use super::instance::Entry;
 use super::launch::ready_arg;
 use super::library;
 use std::io::{Error, ErrorKind, Result};
@@ -12,7 +13,10 @@ fn ready_file(folder: &Path, token: &str) -> PathBuf {
     folder.join(format!("ready-{token}"))
 }
 
-pub fn announce(token: &str) {
+pub fn announce(token: &str, entry: Option<&Entry>) {
+    if let Some(entry) = entry {
+        entry.take_back();
+    }
     let written = library::folder().map(|folder| std::fs::write(ready_file(&folder, token), b""));
     if let Some(Err(error)) = written {
         eprintln!("handover: {}", error.kind());
@@ -42,7 +46,7 @@ fn wait_until_ready(child: &mut Child, ready: &Path) -> Result<()> {
     Err(ErrorKind::TimedOut.into())
 }
 
-pub fn start(args: &[String]) -> Result<()> {
+pub fn start(args: &[String], own: Option<&Entry>) -> Result<()> {
     let folder = library::folder().ok_or(ErrorKind::NotFound)?;
     let token = uuid::Uuid::new_v4().to_string();
     let ready = ready_file(&folder, &token);
@@ -51,5 +55,8 @@ pub fn start(args: &[String]) -> Result<()> {
     allow_foreground(child.id());
     let outcome = wait_until_ready(&mut child, &ready);
     let _ = std::fs::remove_file(&ready);
+    if let (Err(_), Some(own)) = (&outcome, own) {
+        own.take_back();
+    }
     outcome
 }

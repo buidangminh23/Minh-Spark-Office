@@ -217,9 +217,11 @@ pub enum CoreEvent {
     SignIn(SignInEvent),
 }
 
+#[derive(Default)]
 pub struct ImportedPending {
     pub base_revision: Option<Option<String>>,
     pub deleted: bool,
+    pub attempt: Option<String>,
 }
 
 pub struct ImportedFile<'a> {

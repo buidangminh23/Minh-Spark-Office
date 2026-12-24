@@ -1,8 +1,8 @@
 import { useEffect } from 'react';
-import { libraryReady, NativeLibraryError } from './nativeLibrary';
+import { isMainWindow, libraryReady, NativeLibraryError } from './nativeLibrary';
 import { queuedLibrary } from './nativeWorkspace';
 import { activitySnapshot } from './userActivity';
-import { workspaceLifecycle } from './workspaceLifecycle';
+import { acquireWorkspaceExit, workspaceLifecycle, type WorkspaceExitLease } from './workspaceLifecycle';
 
 const LEAVE_DELAY_MS = 600;
 const BUSY_RETRY_MS = 5000;
@@ -11,10 +11,10 @@ const HOME_BUSY = 'home/busy';
 type ReturnHomeOptions = {
   leave: () => Promise<unknown>;
   idleMs: () => number;
-  lifecycle: Pick<typeof workspaceLifecycle, 'acquireExit' | 'subscribe'>;
+  acquireExit: () => WorkspaceExitLease | null;
 };
 
-export function createReturnHome({ leave, idleMs, lifecycle }: ReturnHomeOptions) {
+export function createReturnHome({ leave, idleMs, acquireExit }: ReturnHomeOptions) {
   const holds = new Set<symbol>();
   let started = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -27,8 +27,9 @@ export function createReturnHome({ leave, idleMs, lifecycle }: ReturnHomeOptions
   const tryLeave = async () => {
     const wait = LEAVE_DELAY_MS - idleMs();
     if (wait > 0) return schedule(wait);
-    const release = lifecycle.acquireExit();
-    if (!release) return schedule();
+    const lease = acquireExit();
+    if (!lease) return schedule();
+    lease.blockInput();
     disabled = true;
     let retry = false;
     try {
@@ -39,7 +40,7 @@ export function createReturnHome({ leave, idleMs, lifecycle }: ReturnHomeOptions
       if (!retry) console.error('The home screen could not be opened', error);
     }
     disabled = !retry;
-    release();
+    lease.release();
     schedule(BUSY_RETRY_MS);
   };
 
@@ -60,7 +61,7 @@ export function createReturnHome({ leave, idleMs, lifecycle }: ReturnHomeOptions
 const returnHome = createReturnHome({
   leave: () => queuedLibrary()('goHome'),
   idleMs: () => activitySnapshot().idleMs,
-  lifecycle: workspaceLifecycle,
+  acquireExit: () => acquireWorkspaceExit(workspaceLifecycle),
 });
 
 let launchRequests: string[] = [];
@@ -83,7 +84,7 @@ export function onHomeRequest(show: (request: string) => void) {
   return () => window.removeEventListener(HOME_REQUEST, receive);
 }
 
-export const startReturningHome = () => { if (libraryReady()) returnHome.start(); };
+export const startReturningHome = () => { if (libraryReady() && isMainWindow()) returnHome.start(); };
 export const keepEditor = returnHome.hold;
 
 export async function keepEditorDuring<T>(work: Promise<T>): Promise<T> {

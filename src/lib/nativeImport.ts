@@ -8,10 +8,11 @@ import type { RemoteRecord, SyncState } from './syncTypes';
 const ACCOUNT_DATABASE = 'minh-office-user:';
 
 type Call = typeof callLibrary;
-type Pending = { baseRevision: string | null; deleted: boolean };
+type Pending = { baseRevision: string | null; deleted: boolean; attempt?: string };
+type ImportedState = SyncState & { attempts?: Record<string, { revision: string }> };
 type Manifest = { fileIds: string[]; deletedIds: string[] };
 export type ScopeImport = { scope: LibraryScope; manifest: Manifest };
-type Sources = { local: WorkspaceStorage; state: SyncState };
+type Sources = { local: WorkspaceStorage; state: ImportedState };
 
 export function assertPortable(value: unknown): void {
   const stack: unknown[] = [value];
@@ -49,12 +50,17 @@ export async function importScope(scope: LibraryScope, { local, state }: Sources
   const records = new Map<string, RemoteRecord>(Object.entries(state.incoming ?? {}));
   const pending = new Map<string, Pending>();
   const base = (id: string) => state.bases[id] ?? null;
+  const wait = (id: string, baseRevision: string | null | undefined, deleted: boolean) => pending.set(id, {
+    baseRevision: baseRevision === undefined ? base(id) : baseRevision,
+    deleted,
+    attempt: state.attempts?.[id]?.revision,
+  });
   for (const [id, entry] of Object.entries(state.pending)) {
     records.set(id, entry.record);
-    pending.set(id, { baseRevision: entry.baseRevision === undefined ? base(id) : entry.baseRevision, deleted: entry.record.deleted || !entry.record.meta });
+    wait(id, entry.baseRevision, entry.record.deleted || !entry.record.meta);
   }
   for (const [id, entry] of Object.entries(state.lost ?? {})) {
-    if (files.has(id)) pending.set(id, { baseRevision: entry.baseRevision === undefined ? base(id) : entry.baseRevision, deleted: false });
+    if (files.has(id)) wait(id, entry.baseRevision, false);
   }
 
   const manifest: Manifest = { fileIds: [], deletedIds: [] };

@@ -1,6 +1,6 @@
-use crate::native::editor::{Editor, Failure};
-use crate::native::Firebase;
-use office_core::{valid_id, Core, FileMeta, ImportedFile, ImportedPending, MetaPatch, Scope, ScopeImport};
+use crate::native::editor::{uses_library, Editor, Failure, MAIN};
+use crate::native::{library, Firebase};
+use office_core::{Core, FileMeta, ImportedFile, ImportedPending, MetaPatch, Scope, ScopeImport};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use tauri::ipc::{InvokeBody, InvokeResponseBody, Request, Response};
@@ -17,6 +17,7 @@ struct Pending {
     base_revision: Option<Option<String>>,
     #[serde(default)]
     deleted: bool,
+    attempt: Option<String>,
 }
 
 fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Option<String>>, D::Error> {
@@ -25,7 +26,7 @@ fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Option<S
 
 impl From<Pending> for ImportedPending {
     fn from(pending: Pending) -> Self {
-        Self { base_revision: pending.base_revision, deleted: pending.deleted }
+        Self { base_revision: pending.base_revision, deleted: pending.deleted, attempt: pending.attempt }
     }
 }
 
@@ -55,8 +56,7 @@ enum Call {
     StartEngine,
     SyncStatus,
     SyncNow,
-    SetActiveFile { id: Option<String> },
-    SetOpenFiles { ids: Vec<String> },
+    SetOpenFiles { holder: String, ids: Vec<String> },
     SaveHome { settings: Value },
     TakeRequests,
     GoHome,
@@ -153,26 +153,33 @@ fn library_call(core: &Core, call: Call, sections: &Sections) -> Result<String, 
             core.sync_now();
             Ok(NOTHING.to_owned())
         }
-        Call::SetActiveFile { id } => {
-            core.set_active_file(id.as_deref().filter(|id| valid_id(id)));
-            Ok(NOTHING.to_owned())
-        }
-        Call::SetOpenFiles { ids } => {
-            core.set_open_files(&ids);
-            Ok(NOTHING.to_owned())
-        }
         _ => Err(broken_call()),
     }
 }
 
-fn run(app: &AppHandle, body: &[u8]) -> Result<String, Failure> {
+fn main_only(call: &Call) -> bool {
+    matches!(call, Call::Open { .. } | Call::TakeRequests | Call::GoHome | Call::AdoptSession { .. } | Call::SignOut | Call::StartEngine | Call::DiscardImport { .. } | Call::ImportFile { .. } | Call::CompleteImport { .. })
+}
+
+fn forbidden() -> Failure {
+    Failure::new("library/forbidden", "this window may not use the library")
+}
+
+fn run(app: &AppHandle, window: &str, body: &[u8]) -> Result<String, Failure> {
     let editor = app.state::<Editor>();
     let (call, sections) = split(body).ok_or_else(broken_call)?;
+    if window != MAIN && main_only(&call) {
+        return Err(forbidden());
+    }
     match call {
-        Call::Open { firebase } => json(editor.open(app, firebase)?.is_ready()?),
+        Call::Open { firebase } => json(editor.open(app, firebase)?.is_ready().map_err(library::unavailable)?),
         Call::TakeRequests => json(editor.take_requests()),
         Call::SaveHome { settings } => done(Editor::save_home(&settings)),
         Call::GoHome => done(editor.go_home(app)),
+        Call::SetOpenFiles { holder, ids } => {
+            editor.set_open(window, holder, ids);
+            Ok(NOTHING.to_owned())
+        }
         call => file_call(&editor.core()?, call, &sections),
     }
 }
@@ -186,12 +193,12 @@ fn bytes(body: &InvokeBody) -> Result<Vec<u8>, Failure> {
 
 #[tauri::command]
 pub async fn library(window: WebviewWindow, request: Request<'_>) -> Result<Response, Failure> {
-    if window.label() != "main" {
-        return Err(Failure::new("library/forbidden", "only the main window may use the library"));
+    if !uses_library(window.label()) {
+        return Err(forbidden());
     }
     let body = bytes(request.body())?;
-    let app = window.app_handle().clone();
-    tauri::async_runtime::spawn_blocking(move || run(&app, &body))
+    let (app, label) = (window.app_handle().clone(), window.label().to_owned());
+    tauri::async_runtime::spawn_blocking(move || run(&app, &label, &body))
         .await
         .map_err(|_| Failure::new("internal", "library task"))?
         .map(|text| Response::new(InvokeResponseBody::Json(text)))

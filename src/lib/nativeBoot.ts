@@ -6,8 +6,8 @@ import { getLanguage } from './i18n/language';
 import { relayLibraryEvents } from './nativeEvents';
 import { setLaunchRequests } from './nativeHome';
 import { importWebLibrary } from './nativeImport';
-import { callLibrary, libraryReady, rememberLibraryReady } from './nativeLibrary';
-import { seedFirebaseSession, type WebSession } from './nativeSession';
+import { callLibrary, isMainWindow, libraryReady, NativeLibraryError, rememberLibraryReady } from './nativeLibrary';
+import { adoptionPending, seedFirebaseSession, type WebSession } from './nativeSession';
 import { autoUpdateEnabled } from './settings/resetPreferences';
 import { copySourceFile, removeSourceFile } from './sourceFiles';
 
@@ -46,16 +46,27 @@ async function moveWebLibrary() {
 
 async function openLibrary() {
   const firebase = firebaseProject();
-  if (!await callLibrary<boolean>('open', { firebase })) await moveWebLibrary();
-  else seedFirebaseSession(await callLibrary<WebSession | null>('webSession'), firebase.apiKey);
+  if (!await callLibrary<boolean>('open', { firebase })) {
+    await moveWebLibrary();
+    rememberLibraryReady();
+    return;
+  }
   rememberLibraryReady();
+  const session = await callLibrary<WebSession | null>('webSession');
+  if (!adoptionPending(session?.profile.uid ?? null)) seedFirebaseSession(session, firebase.apiKey);
 }
 
+const mustUseLibrary = (error: unknown) => libraryReady() || (error instanceof NativeLibraryError && error.code === 'library/unavailable');
+
 export async function startNativeLibrary(): Promise<void> {
+  if (!isMainWindow()) {
+    if (libraryReady()) await relayLibraryEvents();
+    return;
+  }
   try {
     await openLibrary();
   } catch (error) {
-    if (libraryReady()) throw error;
+    if (mustUseLibrary(error)) throw error;
     console.warn('The native library is not ready; this session keeps the browser storage', error);
     return;
   }

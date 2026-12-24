@@ -1,4 +1,4 @@
-use super::instance::{Message, Reply, Server};
+use super::instance::{self, Entry, Message, Reply, Server};
 use super::{handover, launch, library, updates};
 use crate::open_files;
 use office_core::Core;
@@ -19,10 +19,14 @@ fn receive(message: Message, leaving: &AtomicBool) -> Reply {
     Reply::Accepted
 }
 
-fn open_editor(core: &Core, leaving: &AtomicBool, requests: &[String]) {
+fn open_editor(core: &Core, leaving: &AtomicBool, own: Option<&Entry>, requests: &[String]) {
     core.stop_engine();
-    match handover::start(&launch::editor_args(requests)) {
-        Ok(()) => remote::quit(),
+    match handover::start(&launch::editor_args(requests), own) {
+        Ok(()) => remote::quit(|paths| {
+            if let Some(folder) = library::folder() {
+                instance::forward(&folder, paths);
+            }
+        }),
         Err(error) => {
             eprintln!("editor: {error}");
             if let Err(error) = core.start_engine() {
@@ -34,12 +38,12 @@ fn open_editor(core: &Core, leaving: &AtomicBool, requests: &[String]) {
     }
 }
 
-fn launcher(core: &Core, leaving: &Arc<AtomicBool>) -> office_home::Launch {
+fn launcher(core: &Core, leaving: &Arc<AtomicBool>, own: Option<Entry>) -> office_home::Launch {
     let (core, leaving) = (core.clone(), Arc::clone(leaving));
     Box::new(move |requests| {
         leaving.store(true, Ordering::SeqCst);
-        let (core, leaving_job) = (core.clone(), Arc::clone(&leaving));
-        let started = std::thread::Builder::new().name("office-handover".to_owned()).spawn(move || open_editor(&core, &leaving_job, &requests));
+        let (core, leaving_job, own) = (core.clone(), Arc::clone(&leaving), own.clone());
+        let started = std::thread::Builder::new().name("office-handover".to_owned()).spawn(move || open_editor(&core, &leaving_job, own.as_ref(), &requests));
         if let Err(error) = started {
             leaving.store(false, Ordering::SeqCst);
             return Err(error.into());
@@ -57,6 +61,7 @@ pub fn run(core: Core, server: Option<&Server>, ready: Option<String>) -> Result
         let leaving = Arc::clone(&leaving);
         server.on_message(move |message| receive(message, &leaving));
     }
+    let entry = server.map(Server::entry);
     #[cfg(target_os = "macos")]
     super::apple_events::receive_documents();
     updates::follow(folder, preferences.auto_update);
@@ -64,10 +69,10 @@ pub fn run(core: Core, server: Option<&Server>, ready: Option<String>) -> Result
         core: core.clone(),
         preferences,
         version: env!("CARGO_PKG_VERSION").to_owned(),
-        launch: launcher(&core, &leaving),
+        launch: launcher(&core, &leaving, entry.clone()),
         shown: Box::new(move || {
             if let Some(token) = ready {
-                handover::announce(&token);
+                handover::announce(&token, entry.as_ref());
             }
         }),
     });

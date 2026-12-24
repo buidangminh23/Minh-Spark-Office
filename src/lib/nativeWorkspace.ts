@@ -1,5 +1,5 @@
 import { embedDeviceImage } from './deviceImages';
-import { callLibrary, type LibraryEvent, type LibraryScope } from './nativeLibrary';
+import { callLibrary, libraryHolder, type LibraryEvent, type LibraryScope } from './nativeLibrary';
 import { onLibraryEvent } from './nativeEvents';
 import { parseWorkspaceBackup, type FileContent, type FileMeta, type FileVersion, type WorkspaceBackup, type WorkspaceStorage } from './storage';
 import type { SyncStatus, SyncedWorkspace } from './syncTypes';
@@ -113,7 +113,7 @@ export function createNativeWorkspace(uid: string, { call = queuedLibrary(), fol
     syncNow: async () => { await call('syncNow'); },
     setActiveFile: () => undefined,
     setOpenFiles: (ids) => {
-      if (ownsOpenFiles) void call('setOpenFiles', { ids: [...ids] }).catch((error: unknown) => console.error('Open files could not be reported', error));
+      if (ownsOpenFiles) void call('setOpenFiles', { holder: libraryHolder(), ids: [...ids] }).catch((error: unknown) => console.error('Open files could not be reported', error));
     },
   };
 }

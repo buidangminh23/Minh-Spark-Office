@@ -1,3 +1,4 @@
+use super::editor::Failure;
 use office_core::{Core, CoreConfig, CoreError, Endpoints, FirebaseConfig, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,13 @@ pub fn folder() -> Option<PathBuf> {
 
 pub fn home_file(folder: &Path) -> PathBuf {
     folder.join(HOME_FILE)
+}
+
+pub fn unavailable(error: CoreError) -> Failure {
+    if folder().is_some_and(|folder| home_file(&folder).exists()) {
+        return Failure::new("library/unavailable", error.code());
+    }
+    error.into()
 }
 
 pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
