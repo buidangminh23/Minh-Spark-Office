@@ -80,7 +80,7 @@ impl Flow<'_> {
         let taken = (block.width() + drop.gap - shift).max(0.0);
         let height = drop.above + size * drop.line;
         let beside = frame.shapes.first().map_or(0.0, |shape| shape.x);
-        unit.art.push(Placed { x: look.pad.0 + beside - shift, y: look.pad.1 + drop.above, art: Art { parts: vec![Part::Text { block, x: 0.0, y: 0.0 }], ..Art::default() } });
+        unit.art.push(Placed { x: look.pad.0 + beside - shift, y: look.pad.1 + drop.above, art: Art { parts: vec![Part::Text { block: Box::new(block), x: 0.0, y: 0.0 }], ..Art::default() } });
         if taken > 0.0 {
             frame.shapes = overlaid(&frame.shapes, Shape { until: height, x: taken, width: 0.0 }, frame.width);
             frame.least = height;

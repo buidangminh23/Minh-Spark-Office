@@ -73,7 +73,7 @@ fn mirrored(bitmap: &Bitmap, mirror: Mirror) -> Bitmap {
     let (width, height) = (bitmap.width() as f32, bitmap.height() as f32);
     bitmap.remap(bitmap.width(), bitmap.height(), |x, y| {
         let v = 1.0 - y / height;
-        (v > mirror.from).then(|| (x / width, v, (v - mirror.from) / (1.0 - mirror.from) * mirror.strength))
+        (v > mirror.from).then_some((x / width, v, (v - mirror.from) / (1.0 - mirror.from) * mirror.strength))
     })
 }
 

@@ -159,7 +159,7 @@ impl Document {
                         return;
                     }
                     if let Some(inline) = node.inline_mut() {
-                        inline.restyle(range, &change);
+                        inline.restyle(range, change);
                     }
                 });
             }

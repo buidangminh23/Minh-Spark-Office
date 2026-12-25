@@ -120,7 +120,7 @@ impl Flow<'_> {
     fn paragraph(&mut self, text: &str, style: &TextStyle, width: f32) -> Art {
         let options = TextOptions { width: Some(width), line_height: Some(LINE), ..TextOptions::default() };
         let block = self.tools.fonts.layout(text, style, &[], options, self.tools.scale);
-        Art { width, above: 0.0, below: block.height(), parts: vec![Part::Text { block, x: 0.0, y: 0.0 }] }
+        Art { width, above: 0.0, below: block.height(), parts: vec![Part::Text { block: Box::new(block), x: 0.0, y: 0.0 }] }
     }
 
     fn list_title(&mut self, title: &str, room: &Room) {
@@ -128,7 +128,7 @@ impl Flow<'_> {
         let options = TextOptions { width: Some(room.width), line_height: Some(LINE), ..TextOptions::default() };
         let spacing = [(0..title.len(), TITLE_SPACING)];
         let block = self.tools.fonts.layout_rich(title, &style, &[], Rich { options, spacing: &spacing, ..Rich::default() }, self.tools.scale);
-        let art = Art { width: room.width, above: 0.0, below: block.height() + TITLE_AFTER, parts: vec![Part::Text { block, x: 0.0, y: 0.0 }] };
+        let art = Art { width: room.width, above: 0.0, below: block.height() + TITLE_AFTER, parts: vec![Part::Text { block: Box::new(block), x: 0.0, y: 0.0 }] };
         self.card(room, art, None);
     }
 
@@ -141,7 +141,7 @@ impl Flow<'_> {
         let top = ROW_PAD + lead;
         let (tall, end) = (block.height(), indent + block.width());
         let base = top + baseline(&block);
-        let mut parts = vec![Part::Text { block, x: indent, y: top }];
+        let mut parts = vec![Part::Text { block: Box::new(block), x: indent, y: top }];
         if let Some(page) = &line.page {
             let number = self.line_of(page, &style, LINE);
             let near = end + GAP + NEAR_DOTS + GAP;
@@ -149,7 +149,7 @@ impl Flow<'_> {
             if look.to_edge {
                 parts.extend(leader(&look.leader, (end + GAP, x - GAP), base - DOTS_LIFT));
             }
-            parts.push(Part::Text { y: base - baseline(&number), block: number, x });
+            parts.push(Part::Text { y: base - baseline(&number), block: Box::new(number), x });
         }
         Art { width, above: 0.0, below: top + tall + ROW_PAD, parts }
     }
@@ -185,7 +185,7 @@ impl Flow<'_> {
         let parts = vec![
             Part::Fill { area: Rect::new(left, 0.0, width, height), color: VIDEO_FILL, radius: VIDEO_RADIUS },
             Part::Polygon { points: play, color: Color::WHITE },
-            Part::Text { x: left + PAD, y: (height - address.height() - PAD).max(0.0), block: address },
+            Part::Text { x: left + PAD, y: (height - address.height() - PAD).max(0.0), block: Box::new(address) },
         ];
         self.margin(VIDEO_MARGIN);
         self.card(room, Art { width: room.width, above: 0.0, below: height, parts }, None);

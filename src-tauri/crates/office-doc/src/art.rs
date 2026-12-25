@@ -3,7 +3,7 @@ use office_paint::{Color, MathBlock, Rect, TextBlock};
 use std::sync::Arc;
 
 pub enum Part {
-    Text { block: TextBlock, x: f32, y: f32 },
+    Text { block: Box<TextBlock>, x: f32, y: f32 },
     Math { block: MathBlock, x: f32, y: f32 },
     Fill { area: Rect, color: Color, radius: f32 },
     Frame { area: Rect, color: Color, radius: f32, width: f32 },

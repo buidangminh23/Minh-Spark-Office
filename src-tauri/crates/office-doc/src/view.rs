@@ -5,7 +5,7 @@ use crate::floats::Float;
 use crate::flow::{Flow, Room, Tools};
 use crate::format::{BlockStyle, Format};
 use crate::ink::Sketch;
-use crate::ledger::Labels;
+use crate::ledger::{Labels, MergeLook, MergeSight};
 use crate::look::POINT;
 use crate::node::Node;
 use crate::notable::Notable;
@@ -62,6 +62,7 @@ pub struct View {
     pub(crate) goal: Option<f32>,
     pub(crate) is_plain: bool,
     pub(crate) sketch: Sketch,
+    pub(crate) merge: MergeSight,
 }
 
 impl View {
@@ -94,6 +95,7 @@ impl View {
             goal: None,
             is_plain: false,
             sketch: Sketch::default(),
+            merge: MergeSight::default(),
         }
     }
 
@@ -205,6 +207,14 @@ impl View {
     pub fn set_title(&mut self, title: &str) {
         if self.title != title {
             title.clone_into(&mut self.title);
+            self.seen = None;
+        }
+    }
+
+    pub fn show_merge(&mut self, values: Option<Vec<String>>, lit: bool) {
+        let sight = MergeSight { values, look: if lit { MergeLook::Lit } else { MergeLook::Usual } };
+        if self.merge != sight {
+            self.merge = sight;
             self.seen = None;
         }
     }

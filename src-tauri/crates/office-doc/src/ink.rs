@@ -124,7 +124,7 @@ fn nib(width: f32) -> Nib {
 
 impl Stroke {
     fn dots(&self) -> Vec<Dot> {
-        self.points.chunks_exact(2).map(|pair| (pair[0], pair[1])).collect()
+        self.points.as_chunks().0.iter().map(|[across, down]| (*across, *down)).collect()
     }
 
     fn reach(&self) -> Option<(f32, f32)> {
@@ -147,10 +147,10 @@ impl Stroke {
         let place = Transform::from_translate(shift.0, shift.1);
         match self.kind {
             Pen::Fountain => match fountain(&dots, self.width * FOUNTAIN_SWELL) {
-                Some(outline) => return surface.fill_path(&outline, place, ink),
+                Some(outline) => surface.fill_path(&outline, place, ink),
                 None => surface.stroke_path(&line, place, &nib(self.width), ink),
             },
-            Pen::Galaxy => return self.paint_galaxy(surface, &line, (place, ink)),
+            Pen::Galaxy => self.paint_galaxy(surface, &line, (place, ink)),
             Pen::Action => {
                 let glow = ink.with_alpha((self.opacity.clamp(0.0, 1.0) * GLOW_ALPHA * 255.0) as u8);
                 GLOW_RINGS.iter().for_each(|ring| surface.stroke_path(&line, place, &nib(self.width * (1.0 + ring)), glow));

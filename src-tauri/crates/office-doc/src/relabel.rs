@@ -54,7 +54,7 @@ impl View {
         let entries: Vec<Entry> = self.slots.iter().enumerate().flat_map(|(slot, own)| own.notables.iter().map(move |notable| Entry { slot, page: self.page_of(slot, notable.at), notable })).collect();
         let counts_words = entries.iter().filter_map(|entry| entry.notable.atom()).any(|atom| atom.kind == AtomKind::DocField && atom.word("kind") == "numwords");
         let words = if counts_words { document.counts().words } else { 0 };
-        Ledger::new(entries, Facts { page: document.page(), title: &self.title, pages: self.page_count(), words, first_number: self.sheet.first_number })
+        Ledger::new(entries, Facts { page: document.page(), title: &self.title, pages: self.page_count(), words, first_number: self.sheet.first_number, merge: &self.merge })
     }
 
     fn relabel(&mut self, document: &Document, fonts: &mut Fonts) -> bool {
@@ -63,7 +63,7 @@ impl View {
         }
         let labels = self.ledger(document).labels(self.slots.len());
         let mut changed = false;
-        for (index, labels) in labels.into_iter().enumerate().filter(|(_, labels)| !labels.is_empty()) {
+        for (index, labels) in labels.into_iter().enumerate() {
             if self.slots[index].labels == labels {
                 continue;
             }
