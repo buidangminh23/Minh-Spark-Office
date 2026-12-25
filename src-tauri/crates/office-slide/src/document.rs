@@ -95,6 +95,7 @@ pub struct Document {
     content: Fields,
     pub(crate) deck: Fields,
     pub(crate) slides: Slides,
+    opened: (Fields, Slides),
     done: Vec<Step>,
     undone: Vec<Step>,
     grouping: Grouping,
@@ -139,7 +140,7 @@ impl Document {
     }
 
     fn with(content: Fields, deck: Fields, slides: Slides) -> Self {
-        Self { content, deck, slides, done: Vec::new(), undone: Vec::new(), grouping: Grouping::Alone, revision: 0, saved: 0 }
+        Self { content, opened: (deck.clone(), slides.clone()), deck, slides, done: Vec::new(), undone: Vec::new(), grouping: Grouping::Alone, revision: 0, saved: 0 }
     }
 
     pub fn open(bytes: &[u8]) -> Result<Opened, SlideError> {
@@ -156,6 +157,12 @@ impl Document {
         let document = Self::with(content, deck, slides);
         let missing = missing(&document);
         Ok(if missing.is_empty() { Opened::Ready(Box::new(document)) } else { Opened::NeedsFullEditor(missing) })
+    }
+
+    pub fn as_opened(&self) -> Option<Self> {
+        let (deck, slides) = &self.opened;
+        let is_same = slides.len() == self.slides.len() && slides.iter().zip(&self.slides).all(|(one, two)| Arc::ptr_eq(one, two)) && deck.is_same(&self.deck);
+        (!is_same).then(|| Self::with(Fields::default(), deck.clone(), slides.clone()))
     }
 
     pub fn bytes(&self) -> Result<Vec<u8>, SlideError> {

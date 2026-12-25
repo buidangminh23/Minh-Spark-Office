@@ -60,6 +60,7 @@ pub struct Item {
     pub units: Option<(UnitMode, f64)>,
     pub start: f64,
     pub end: f64,
+    pub sound: Option<String>,
     delay: f64,
 }
 
@@ -176,7 +177,8 @@ fn item(entry: &Entry, width: f32, anchor: f64) -> Item {
     let rounds = if let Repeat::Times(times) = repeat { times } else { 1.0 } * if reverses { 2.0 } else { 1.0 };
     let ease = ease_of(fields, plan.as_ref().map_or(Ease::Linear, |plan| plan.ease));
     let start = anchor + delay;
-    Item { element: entry.element.id.clone(), category, plan, ease, seconds, repeat, reverses, after: after_of(fields), units, start, end: start + seconds * rounds + stagger, delay }
+    let sound = fields.text("sound").filter(|sound| sound != NONE);
+    Item { element: entry.element.id.clone(), category, plan, ease, seconds, repeat, reverses, after: after_of(fields), units, start, end: start + seconds * rounds + stagger, sound, delay }
 }
 
 fn lay_out(entries: &[(Entry, Start)], width: f32) -> Vec<Vec<Item>> {

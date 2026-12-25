@@ -27,6 +27,8 @@ const SHORTEST: f64 = 0.1;
 const USUAL_PASSING: f64 = 0.7;
 const NARRATION: &str = "Thuyết minh";
 const NARROW: f32 = 1.0;
+const SILENCE: &str = "none";
+const ZOOM_SOUND: &str = "whoosh";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -38,8 +40,25 @@ pub enum Answer {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Spot {
-    Go(LinkTarget),
+    Go(LinkTarget, Option<String>),
     Fire(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cue {
+    pub sound: String,
+    pub loops: bool,
+}
+
+impl Cue {
+    fn once(sound: &str) -> Self {
+        Self { sound: sound.to_owned(), loops: false }
+    }
+
+    fn of(slide: &Slide) -> Self {
+        let change = slide.fields.get::<Fields>("transition").unwrap_or_default();
+        Self { sound: change.text("sound").unwrap_or_else(|| SILENCE.to_owned()), loops: change.flag("loopSound") }
+    }
 }
 
 pub(super) struct Leaving {
@@ -65,6 +84,8 @@ pub struct Showing {
     is_ended: bool,
     is_blank: bool,
     times: Vec<(usize, f64)>,
+    cues: Vec<Cue>,
+    heard: f64,
 }
 
 fn prepared(document: &Document, index: usize, plan: &ShowPlan) -> Result<Arc<Slide>, SlideError> {
@@ -116,7 +137,8 @@ impl Showing {
         let slide = prepared(document, index, &plan)?;
         let mut playback = Playback::new(Timeline::of(&slide, document.aspect().width()));
         playback.enter(now);
-        Ok(Self { plan, at, slide, playback, stage: None, leaving: None, settled: now, stepped: now, entered: now, is_ended: false, is_blank: false, times: Vec::new() })
+        let cues = vec![Cue::of(&slide)];
+        Ok(Self { cues, heard: now, plan, at, slide, playback, stage: None, leaving: None, settled: now, stepped: now, entered: now, is_ended: false, is_blank: false, times: Vec::new() })
     }
 
     pub fn slide_index(&self) -> usize {
@@ -134,6 +156,13 @@ impl Showing {
     pub fn set_blank(&mut self, blank: bool, now: f64) {
         self.is_blank = blank;
         self.stepped = now;
+    }
+
+    pub fn take_cues(&mut self, now: f64) -> Vec<Cue> {
+        let started = self.playback.sounds(self.heard, now);
+        self.cues.extend(started.into_iter().map(Cue::once));
+        self.heard = now;
+        std::mem::take(&mut self.cues)
     }
 
     pub fn is_moving(&self, now: f64) -> bool {
@@ -175,6 +204,7 @@ impl Showing {
             self.leaving = Some(Leaving { slide: left, index, playback: left_playback, started: now, passage, morph, shots: None });
         }
         self.playback.enter(self.settled);
+        self.cues.push(Cue::of(&self.slide));
         Ok(())
     }
 
@@ -272,13 +302,13 @@ impl Showing {
             }
             let mut written = || TextBody::of(element, fonts, page, false).and_then(|body| text_link(element, &body, (x - place.x, y - place.y)));
             if let Some(target) = written() {
-                return Some((Spot::Go(target), false));
+                return Some((Spot::Go(target, None), false));
             }
             if let Some(link) = ElementLink::of(element) {
-                return Some((Spot::Go(link.target), link.on_hover));
+                return Some((Spot::Go(link.target, ElementLink::sound(element)), link.on_hover));
             }
             if let Some(id) = element.fields.text("zoomSlideId") {
-                return Some((Spot::Go(LinkTarget::Slide(id)), false));
+                return Some((Spot::Go(LinkTarget::Slide(id), Some(ZOOM_SOUND.to_owned())), false));
             }
             self.playback.timeline.triggers.iter().any(|(id, _)| *id == element.id).then(|| (Spot::Fire(element.id.to_string()), false))
         })
@@ -286,7 +316,10 @@ impl Showing {
 
     pub fn follow(&mut self, document: &Document, spot: &Spot, now: f64) -> Result<Answer, SlideError> {
         match spot {
-            Spot::Go(target) => self.go(document, target, now),
+            Spot::Go(target, sound) => {
+                self.cues.extend(sound.as_deref().map(Cue::once));
+                self.go(document, target, now)
+            }
             Spot::Fire(id) => {
                 self.leaving = None;
                 self.playback.fire(id, now);
