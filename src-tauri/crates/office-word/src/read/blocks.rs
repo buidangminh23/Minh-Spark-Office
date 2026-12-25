@@ -194,9 +194,7 @@ fn paragraph_blocks(element: &Element, context: &mut Context<'_>) -> Vec<Block> 
     let (before, after) = placed(written.shapes, None, if count == 1 { &written.parts } else { &[] }, paragraph.is_item());
     let mut blocks = before;
     if count > 1 && !written.parts.iter().any(|part| is_visible(part)) {
-        blocks.extend((1..count).map(|_| page_break("page")));
-        blocks.extend(after);
-        return blocks;
+        return blocks.into_iter().chain((1..count).map(|_| page_break("page"))).chain(after).collect();
     }
     for (index, part) in written.parts.into_iter().enumerate() {
         if index > 0 {
@@ -204,9 +202,7 @@ fn paragraph_blocks(element: &Element, context: &mut Context<'_>) -> Vec<Block> 
         }
         let shown = is_visible(&part);
         let mut own = look.clone();
-        if index + 1 == count {
-            own.extend(marks.clone());
-        }
+        own.extend(marks.clone().into_iter().filter(|_| index + 1 == count));
         if index == 0 && (count == 1 || shown) {
             blocks.push(paragraph.lead(own, to_nodes(part), context));
         } else if index > 0 && shown {
