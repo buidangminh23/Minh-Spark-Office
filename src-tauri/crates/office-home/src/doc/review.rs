@@ -36,6 +36,7 @@ impl App {
             "barriers" => self.toggle_doc_pane(Side::Barriers),
             "compare" => self.ask_compared_file(),
             "aloud" => self.toggle_reading_aloud(),
+            "password" => self.toggle_protection(),
             "lock" | "unlock" => self.lock_paragraphs(verb == "lock", rest == "all"),
             _ if rest == "off" => self.ask_to_unprotect(),
             _ => self.ask_to_protect(),

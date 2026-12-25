@@ -2902,5 +2902,19 @@
   "Tính từ các ô số phía trên hoặc bên trái ô đang chọn. Kết quả được chèn vào ô, không tự cập nhật khi số thay đổi.": "Calculates from the number cells above or to the left of the selected cell. The result is inserted into the cell and doesn't update when the numbers change.",
   "Chèn kết quả": "Insert result",
   "Hàm": "Function",
-  "Vùng tính": "Range"
+  "Vùng tính": "Range",
+  "Không đọc được ảnh này để sửa. Ảnh từ trang web khác có thể bị chặn, hãy tải ảnh lên từ máy.": "Couldn't read this image for editing. Images from other websites may be blocked; upload the image from your device instead.",
+  "Đã đặt lại ảnh gốc": "Original picture restored",
+  "Đã bỏ kiểu ảnh. Ảnh chưa qua chỉnh sửa nào khác": "Picture style removed. The picture has no other edits",
+  "Không xoay": "No rotation",
+  "Không lật": "No flip",
+  "Cả hai": "Both",
+  "Cắt ảnh: nhập bốn số từ 0 đến 45, cách nhau bằng dấu phẩy.": "Crop: enter four numbers from 0 to 45, separated by commas.",
+  "Độ sáng, tương phản, bão hoà: nhập ba số từ 0 đến 200, cách nhau bằng dấu phẩy.": "Brightness, contrast, saturation: enter three numbers from 0 to 200, separated by commas.",
+  "Đen trắng, nâu cổ: nhập hai số từ 0 đến 100, cách nhau bằng dấu phẩy.": "Grayscale, sepia: enter two numbers from 0 to 100, separated by commas.",
+  "Làm mờ phải từ 0 đến 10.": "Blur must be from 0 to 10.",
+  "Cắt ảnh: trái, phải, trên, dưới (%)": "Crop: left, right, top, bottom (%)",
+  "Độ sáng, tương phản, bão hoà (%)": "Brightness, contrast, saturation (%)",
+  "Đen trắng, nâu cổ (%)": "Grayscale, sepia (%)",
+  "Làm mờ (px)": "Blur (px)"
 }

@@ -143,7 +143,7 @@ mod tests {
                 let source = diagram_source(&json!({"layout": kind.id, "text": text, "palette": "green"}));
                 assert!(!source.contains("NaN") && !source.contains("inf"), "{} {text}", kind.id);
                 let drawn = office_doc::draw(&source, (300, 200)).unwrap_or_else(|| panic!("{} {text}", kind.id));
-                let coloured = drawn.pixels().chunks_exact(4).filter(|pixel| pixel[3] > 0).count();
+                let coloured = drawn.pixels().as_chunks::<4>().0.iter().filter(|pixel| pixel[3] > 0).count();
                 assert!(text.is_empty() || coloured > 200, "{} {text} {coloured}", kind.id);
             }
         }

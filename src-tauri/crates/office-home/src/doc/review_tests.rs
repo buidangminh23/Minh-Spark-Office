@@ -107,3 +107,20 @@ fn a_protected_document_refuses_edits_until_it_is_opened() {
     write(&bench, "!");
     assert_eq!(words(&bench), "Giữ nguyên!");
 }
+
+#[test]
+fn the_password_button_locks_and_opens_a_document() {
+    let (bench, id) = writing();
+    write(&bench, "Bản chính");
+    review(&bench, "password");
+    submit(&bench, &["", "abc", "abc"]);
+    bench.act(Act::Save, "");
+    let page = stored(&bench, &id).page().text("protectHash");
+    assert_eq!(page.as_deref(), Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+    review(&bench, "password");
+    submit(&bench, &["sai"]);
+    assert_eq!(bench.app.editor().get_ask_error(), "Mật khẩu không đúng");
+    submit(&bench, &["abc"]);
+    write(&bench, "!");
+    assert_eq!(words(&bench), "Bản chính!");
+}

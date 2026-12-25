@@ -149,7 +149,7 @@ mod tests {
         for kind in Catalog::charts().kinds {
             let source = chart_source(&spec(&kind.id, &kind.raw));
             let drawn = office_doc::draw(&source, (360, 210)).unwrap_or_else(|| panic!("{}", kind.id));
-            let coloured = drawn.pixels().chunks_exact(4).filter(|pixel| pixel[0].abs_diff(pixel[2]) > 40 || pixel[1].abs_diff(pixel[2]) > 40).count();
+            let coloured = drawn.pixels().as_chunks::<4>().0.iter().filter(|pixel| pixel[0].abs_diff(pixel[2]) > 40 || pixel[1].abs_diff(pixel[2]) > 40).count();
             assert!(coloured > 100, "{} {coloured}", kind.id);
             assert!(!source.contains("NaN") && !source.contains("inf"), "{}", kind.id);
         }

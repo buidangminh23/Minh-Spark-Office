@@ -88,7 +88,7 @@ pub(super) fn sunburst(chart: &Chart, board: &mut Board) {
     let slices: Vec<Slice> = chart.data.categories.iter().zip(values).map(|(name, value)| {
         let mut parts = name.split(['>', '/']).map(str::trim);
         let group = parts.next().unwrap_or_default();
-        Slice { group, name: parts.last().unwrap_or(group), value }
+        Slice { group, name: parts.next_back().unwrap_or(group), value }
     }).collect();
     let mut groups: Vec<&str> = Vec::new();
     slices.iter().for_each(|slice| if !groups.contains(&slice.group) { groups.push(slice.group) });

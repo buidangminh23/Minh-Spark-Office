@@ -44,6 +44,11 @@ impl App {
         });
     }
 
+    pub(super) fn toggle_protection(&self) {
+        let guard = self.with_writing(|writing| writing.document.guard());
+        if guard == Some(Guard::Open) { self.ask_to_protect() } else { self.ask_to_unprotect() }
+    }
+
     fn ask_known_password(&self, (title, label, agree): (&'static str, &'static str, &'static str), open: fn(&mut Document, &str) -> bool, done: &'static str) {
         self.ask_form(Form {
             title: title.into(),
