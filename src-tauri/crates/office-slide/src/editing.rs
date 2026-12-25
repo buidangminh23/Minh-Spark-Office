@@ -4,7 +4,7 @@ use crate::error::SlideError;
 use crate::gestures::Pointer;
 use crate::text::TextBody;
 use crate::view::View;
-use office_paint::{Cursor, Fonts, Rect, Selection};
+use office_paint::{BoundingBox, Cursor, Fonts, Rect, Selection};
 use unicode_segmentation::UnicodeSegmentation;
 
 const CARET_WIDTH: f32 = 1.5;
@@ -36,6 +36,10 @@ pub(crate) struct Editing {
     pub selection: Selection,
 }
 
+fn zoomed(spot: Rect, area: Rect, zoom: f32) -> Rect {
+    Rect::new(area.x + spot.x * zoom, area.y + spot.y * zoom, spot.width * zoom, spot.height * zoom)
+}
+
 fn is_mark(letter: char) -> bool {
     matches!(letter, '\u{300}'..='\u{36F}')
 }
@@ -60,8 +64,8 @@ fn moved(selection: Selection, body: &TextBody, motion: Motion, extend: bool) ->
     match motion {
         Motion::Left => selection.previous_visual(layout, extend),
         Motion::Right => selection.next_visual(layout, extend),
-        Motion::Up => selection.previous_line(layout, extend),
-        Motion::Down => selection.next_line(layout, extend),
+        Motion::Up => body.block.step_line(&selection, false, extend),
+        Motion::Down => body.block.step_line(&selection, true, extend),
         Motion::WordLeft => selection.previous_visual_word(layout, extend),
         Motion::WordRight => selection.next_visual_word(layout, extend),
         Motion::LineStart => selection.line_start(layout, extend),
@@ -115,8 +119,7 @@ impl View {
         let element = document.element(self.slide, id)?;
         let area = self.area_of(element);
         let (x, y) = self.unturned(element, pointer.x, pointer.y);
-        let scale = body.block.scale();
-        Ok((((x - area.x) / self.zoom() - body.x) * scale, ((y - area.y) / self.zoom() - body.y) * scale))
+        Ok(body.inside((x - area.x) / self.zoom(), (y - area.y) / self.zoom()))
     }
 
     pub(crate) fn place_caret(&mut self, document: &Document, fonts: &mut Fonts, pointer: Pointer) -> Result<(), SlideError> {
@@ -218,14 +221,14 @@ impl View {
         let Some((id, selection, body)) = self.edited(document, fonts)? else { return Ok(None) };
         let (area, zoom) = (self.area_of(document.element(self.slide, &id)?), self.zoom());
         let caret = body.block.caret(&selection.focus());
-        let (left, top) = (area.x + (body.x + caret.x0 as f32) * zoom, area.y + (body.y + caret.y0 as f32) * zoom);
-        Ok(Some(Rect::new(left, top, CARET_WIDTH, (caret.y1 - caret.y0) as f32 * zoom)))
+        let spot = body.placed(Rect::new(body.x + caret.x0 as f32, body.y + caret.y0 as f32, CARET_WIDTH / zoom, (caret.y1 - caret.y0) as f32));
+        Ok(Some(zoomed(spot, area, zoom)))
     }
 
     pub(crate) fn selected_lines(&self, document: &Document, fonts: &mut Fonts) -> Result<Vec<Rect>, SlideError> {
         let Some((id, selection, body)) = self.edited(document, fonts)? else { return Ok(Vec::new()) };
         let (area, zoom) = (self.area_of(document.element(self.slide, &id)?), self.zoom());
-        let place = |line: &office_paint::BoundingBox| Rect::new(area.x + (body.x + line.x0 as f32) * zoom, area.y + (body.y + line.y0 as f32) * zoom, (line.x1 - line.x0) as f32 * zoom, (line.y1 - line.y0) as f32 * zoom);
+        let place = |line: &BoundingBox| zoomed(body.placed(Rect::new(body.x + line.x0 as f32, body.y + line.y0 as f32, (line.x1 - line.x0) as f32, (line.y1 - line.y0) as f32)), area, zoom);
         Ok(body.block.selected(&selection).iter().map(place).collect())
     }
 }

@@ -1,10 +1,10 @@
 use crate::samples::{deck, ids, open, picture, single, text_of, DECK};
-use crate::{Align, Aspect, Bullet, Document, ElementChange, Focus, Layout, LineStyle, Missing, Opened, Order, SlideError, Spread, TextAlign, TextChange, VerticalAlign, SHAPES};
+use crate::{Align, Aspect, Bullet, Caps, Direction, Document, ElementChange, Focus, Layout, LineStyle, Missing, Opened, Order, SlideError, Spread, TextAlign, TextCase, TextChange, VerticalAlign, SHAPES};
 use office_paint::Color;
 
 type Edit = fn(&mut Document) -> Result<(), SlideError>;
 
-const EDITS: [(&str, Edit); 33] = [
+const EDITS: [(&str, Edit); 43] = [
     ("add slide", |deck| deck.add_slide(0, Layout::Comparison).map(drop)),
     ("duplicate slide", |deck| deck.duplicate_slide(0).map(drop)),
     ("delete slide", |deck| deck.delete_slide(0).map(drop)),
@@ -38,6 +38,16 @@ const EDITS: [(&str, Edit); 33] = [
     ("bullets", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Bullets(Some(Bullet::Number)))),
     ("text align", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Align(TextAlign::Justify))),
     ("vertical align", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Vertical(VerticalAlign::Bottom))),
+    ("range bold", |deck| deck.format_range(0, &"a".into(), 0..3, &TextChange::Bold(true))),
+    ("range align", |deck| deck.format_range(0, &"a".into(), 0..3, &TextChange::Align(TextAlign::Right))),
+    ("range case", |deck| deck.format_range(0, &"a".into(), 0..3, &TextChange::Case(TextCase::Upper))),
+    ("caps", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Caps(Caps::Small))),
+    ("columns", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Columns(2))),
+    ("direction", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Direction(Some(Direction::Stacked)))),
+    ("spacing", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Spacing(3.0))),
+    ("word art", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::WordArt(3))),
+    ("case", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Case(TextCase::Upper))),
+    ("clear", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Clear)),
 ];
 
 #[test]
@@ -201,10 +211,7 @@ fn what_cannot_be_drawn_asks_for_the_full_editor() {
         (r#"{"id":"a","type":"chart"}"#, Missing::Charts),
         (r#"{"id":"a","type":"video"}"#, Missing::Video),
         (r#"{"id":"a","type":"hologram"}"#, Missing::Other),
-        (r#"{"id":"a","type":"text","textColumns":2}"#, Missing::TextLayouts),
-        (r#"{"id":"a","type":"text","text":"ab","textMarks":[{"start":0,"text":"a","bold":true}]}"#, Missing::TextLayouts),
-        (r#"{"id":"a","type":"text","text":"ab","textParagraphs":[{"start":0,"text":"ab","textAlign":"right"}]}"#, Missing::TextLayouts),
-        (r#"{"id":"a","type":"text","text":"ab","textCaps":"all"}"#, Missing::TextLayouts),
+        (r#"{"id":"a","type":"text","text":"ab","textMarks":[{"start":0,"text":"a","color":"color-mix(in srgb, red, blue)"}]}"#, Missing::Colors),
         (r#"{"id":"a","type":"image","src":"data:image/svg+xml;base64,AAAA"}"#, Missing::Pictures),
         (r#"{"id":"a","type":"image","src":"https://example.com/a.png"}"#, Missing::Pictures),
         (r#"{"id":"a","type":"shape","shapeType":"custom","customPath":"M0 0 ?"}"#, Missing::Shapes),

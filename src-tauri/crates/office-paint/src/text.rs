@@ -1,3 +1,4 @@
+use crate::flow::{height_of, width_of, Placement};
 use crate::glyphs::GlyphCache;
 use crate::surface::{Color, Surface};
 use parley::{Alignment, AlignmentOptions, BoundingBox, Cursor, FontContext, FontFamily, FontStyle, FontWeight, GlyphRun, Layout, LayoutContext, LineHeight, OverflowWrap, PositionedLayoutItem, Selection, StyleProperty, TextWrapMode};
@@ -37,7 +38,7 @@ impl TextStyle {
         format!("{}, {DEFAULT_FAMILY}", quoted.collect::<Vec<_>>().join(", "))
     }
 
-    fn properties(&self) -> [StyleProperty<'static, Color>; 7] {
+    pub(crate) fn properties(&self) -> [StyleProperty<'static, Color>; 7] {
         [
             FontFamily::Source(Cow::Owned(self.families())).into(),
             StyleProperty::FontSize(self.size),
@@ -76,7 +77,7 @@ pub struct TextDetail {
 }
 
 impl TextDetail {
-    fn properties(self) -> impl Iterator<Item = StyleProperty<'static, Color>> {
+    pub(crate) fn properties(self) -> impl Iterator<Item = StyleProperty<'static, Color>> {
         let weight = self.weight.map(|weight| StyleProperty::FontWeight(FontWeight::new(weight)));
         let spacing = (self.letter_spacing != 0.0).then_some(StyleProperty::LetterSpacing(self.letter_spacing));
         weight.into_iter().chain(spacing)
@@ -86,6 +87,7 @@ impl TextDetail {
 pub struct TextBlock {
     layout: Layout<Color>,
     scale: f32,
+    placement: Option<Box<Placement>>,
 }
 
 pub struct Fonts {
@@ -103,6 +105,10 @@ impl Default for Fonts {
 impl Fonts {
     pub fn new() -> Self {
         Self { fonts: FontContext::new(), layouts: LayoutContext::new(), glyphs: GlyphCache::default() }
+    }
+
+    pub(crate) fn contexts(&mut self) -> (&mut FontContext, &mut LayoutContext<Color>) {
+        (&mut self.fonts, &mut self.layouts)
     }
 
     pub fn file_of(&mut self, family: &str, bold: bool, italic: bool) -> Option<(FontBlob, u32)> {
@@ -142,12 +148,14 @@ impl Fonts {
         let mut layout = builder.build(text);
         layout.break_all_lines(options.width.map(|width| width * scale));
         layout.align(options.align, AlignmentOptions::default());
-        TextBlock { layout, scale }
+        TextBlock { layout, scale, placement: None }
     }
 
     pub fn draw(&mut self, surface: &mut Surface, block: &TextBlock, x: f32, y: f32) {
         let (x, y) = (x * surface.scale(), y * surface.scale());
-        for line in block.layout.lines() {
+        for (index, line) in block.layout.lines().enumerate() {
+            let shift = block.placement().map_or((0.0, 0.0), |placement| placement.shift(index));
+            let (x, y) = (x + shift.0, y + shift.1);
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else { continue };
                 self.glyphs.draw(surface, &run, x, y);
@@ -173,12 +181,24 @@ fn draw_decorations(surface: &mut Surface, run: &GlyphRun<Color>, x: f32, y: f32
 }
 
 impl TextBlock {
+    pub(crate) fn placed(layout: Layout<Color>, scale: f32, placement: Placement) -> Self {
+        Self { layout, scale, placement: Some(Box::new(placement)) }
+    }
+
+    pub(crate) fn parts(self) -> (Layout<Color>, f32, Option<Placement>) {
+        (self.layout, self.scale, self.placement.map(|placement| *placement))
+    }
+
+    pub(crate) fn placement(&self) -> Option<&Placement> {
+        self.placement.as_deref()
+    }
+
     pub fn width(&self) -> f32 {
-        self.layout.width() / self.scale
+        self.placement().map_or(self.layout.width(), |placement| width_of(placement, &self.layout)) / self.scale
     }
 
     pub fn height(&self) -> f32 {
-        self.layout.height() / self.scale
+        self.placement().map_or(self.layout.height(), height_of) / self.scale
     }
 
     pub fn line_count(&self) -> usize {
@@ -194,20 +214,24 @@ impl TextBlock {
     }
 
     pub fn cursor_at(&self, x: f32, y: f32) -> Cursor {
-        Cursor::from_point(&self.layout, x * self.scale, y * self.scale)
+        let (x, y) = self.point(x, y);
+        Cursor::from_point(&self.layout, x, y)
     }
 
     pub fn caret(&self, cursor: &Cursor) -> BoundingBox {
-        self.unscaled(cursor.geometry(&self.layout, self.scale))
+        let area = cursor.geometry(&self.layout, self.scale);
+        self.unscaled(area, self.line_of(&area))
     }
 
     pub fn selected(&self, selection: &Selection) -> Vec<BoundingBox> {
-        selection.geometry(&self.layout).into_iter().map(|(area, _)| self.unscaled(area)).collect()
+        selection.geometry(&self.layout).into_iter().map(|(area, line)| self.unscaled(area, line)).collect()
     }
 
-    fn unscaled(&self, area: BoundingBox) -> BoundingBox {
+    fn unscaled(&self, area: BoundingBox, line: usize) -> BoundingBox {
         let scale = f64::from(self.scale);
-        BoundingBox { x0: area.x0 / scale, y0: area.y0 / scale, x1: area.x1 / scale, y1: area.y1 / scale }
+        let (across, down) = self.line_shift(line);
+        let (across, down) = (f64::from(across), f64::from(down));
+        BoundingBox { x0: area.x0 / scale + across, y0: area.y0 / scale + down, x1: area.x1 / scale + across, y1: area.y1 / scale + down }
     }
 }
 

@@ -4,9 +4,9 @@ use crate::document::Document;
 use crate::element::{Element, Kind};
 use crate::fields::Fields;
 use crate::pictures::is_readable;
+use crate::ranges::{marks_of, Format};
 use crate::slide::Slide;
 use crate::svg_path::read_path;
-use serde_json::Value as Json;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Missing {
@@ -24,7 +24,6 @@ pub enum Missing {
     Cameos,
     Objects,
     Code,
-    TextLayouts,
     Backgrounds,
     Pictures,
     Shapes,
@@ -54,10 +53,10 @@ fn missing_kind(kind: Option<&str>) -> Missing {
     }
 }
 
-fn is_plain_text(fields: &Fields) -> bool {
-    let flat = fields.text("textDirection").is_none_or(|direction| direction == "horizontal");
-    let has_runs = ["textMarks", "textParagraphs"].iter().any(|key| fields.get::<Vec<Json>>(key).is_some_and(|runs| !runs.is_empty()));
-    flat && !has_runs && fields.text("textCaps").is_none() && fields.number("textColumns").is_none_or(|columns| columns <= 1.0)
+fn are_runs_readable(element: &Element) -> bool {
+    let marks = marks_of(&element.fields, &element.text());
+    let inks = |mark: &Format| [mark.fields.text("color"), mark.fields.text("highlight").filter(|text| text != "none")];
+    marks.iter().flat_map(inks).flatten().all(|text| color(&text).is_some())
 }
 
 fn is_shape_readable(element: &Element) -> bool {
@@ -79,7 +78,7 @@ fn missing_in_element(element: &Element, found: &mut Vec<Missing>) {
     }
     let holds_gradient = element.kind == Kind::Shape && fields.text("fillType").as_deref() == Some("gradient");
     let checks = [
-        (is_plain_text(fields) || !element.holds_text(), Missing::TextLayouts),
+        (!element.holds_text() || are_runs_readable(element), Missing::Colors),
         (element.kind != Kind::Image || fields.text("src").is_none_or(|source| is_readable(&source)), Missing::Pictures),
         (element.kind != Kind::Shape || is_shape_readable(element), Missing::Shapes),
         (is_gradient_readable(fields.text("gradient").filter(|_| holds_gradient)), Missing::Colors),

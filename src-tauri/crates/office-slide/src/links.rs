@@ -1,5 +1,6 @@
 use crate::error::SlideError;
 use crate::fields::Fields;
+use crate::ranges::{byte_of, units};
 use std::ops::Range;
 
 const LINKS: &str = "textLinks";
@@ -12,21 +13,6 @@ pub struct Link {
 
 fn is_safe(url: &str) -> bool {
     SAFE.iter().any(|scheme| url.get(..scheme.len()).is_some_and(|start| start.eq_ignore_ascii_case(scheme)))
-}
-
-fn byte_of(text: &str, unit: usize) -> Option<usize> {
-    let mut units = 0;
-    for (index, letter) in text.char_indices() {
-        if units >= unit {
-            return (units == unit).then_some(index);
-        }
-        units += letter.len_utf16();
-    }
-    (units == unit).then_some(text.len())
-}
-
-fn units(text: &str) -> usize {
-    text.encode_utf16().count()
 }
 
 pub fn links_of(fields: &Fields, text: &str) -> Vec<Link> {

@@ -5,6 +5,10 @@ use crate::error::SlideError;
 use crate::fields::Fields;
 use crate::links::follow_text;
 use crate::markers::Bullet;
+use crate::ranges::{change_between, follow_change};
+use crate::runs::Caps;
+use crate::turn::Direction;
+use crate::words::{TextCase, WORD_ARTS};
 use office_paint::Color;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +41,15 @@ pub enum TextChange {
     LineHeight(f64),
     Bullets(Option<Bullet>),
     Indent(u32),
+    Caps(Caps),
+    Columns(u32),
+    Direction(Option<Direction>),
+    Spacing(f64),
+    Shadow(bool),
+    WordArt(usize),
+    Case(TextCase),
+    Padding(f64),
+    Clear,
 }
 
 impl TextAlign {
@@ -50,7 +63,7 @@ impl TextAlign {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Left => "left",
             Self::Center => "center",
@@ -61,6 +74,14 @@ impl TextAlign {
 }
 
 impl VerticalAlign {
+    pub fn share(self) -> f32 {
+        match self {
+            Self::Top => 0.0,
+            Self::Middle => 0.5,
+            Self::Bottom => 1.0,
+        }
+    }
+
     pub fn read(text: Option<&str>) -> Option<Self> {
         match text? {
             "top" => Some(Self::Top),
@@ -79,8 +100,29 @@ impl VerticalAlign {
     }
 }
 
+fn put_or_remove(fields: &mut Fields, key: &str, value: Option<&str>) -> Result<(), SlideError> {
+    match value {
+        Some(value) => fields.set(key, value),
+        None => {
+            fields.remove(key);
+            Ok(())
+        }
+    }
+}
+
+fn clear(fields: &mut Fields) -> Result<(), SlideError> {
+    for key in ["highlight", "letterSpacing", "wordArt", "textOutline", "textGradient", "textGlow", "textCaps"] {
+        fields.remove(key);
+    }
+    for (key, value) in [("fontWeight", "normal"), ("fontStyle", "normal"), ("textDecoration", "none")] {
+        fields.set(key, value)?;
+    }
+    fields.set("strikethrough", &false)?;
+    fields.set("textShadow", &false)
+}
+
 impl TextChange {
-    fn write(&self, fields: &mut Fields) -> Result<(), SlideError> {
+    pub(crate) fn write(&self, fields: &mut Fields) -> Result<(), SlideError> {
         match self {
             Self::Bold(on) => fields.set("fontWeight", if *on { "bold" } else { "normal" }),
             Self::Italic(on) => fields.set("fontStyle", if *on { "italic" } else { "normal" }),
@@ -91,7 +133,10 @@ impl TextChange {
                 }
                 fields.set("strikethrough", on)
             }
-            Self::Color(color) => fields.set("color", &css(*color)),
+            Self::Color(color) => {
+                fields.remove("textGradient");
+                fields.set("color", &css(*color))
+            }
             Self::Highlight(Some(color)) => fields.set("highlight", &css(*color)),
             Self::Highlight(None) => {
                 fields.remove("highlight");
@@ -108,6 +153,15 @@ impl TextChange {
                 fields.set("bulletStyle", bullet.id())
             }
             Self::Indent(level) => fields.set("indentLevel", level),
+            Self::Caps(caps) => put_or_remove(fields, "textCaps", caps.name()),
+            Self::Columns(columns) => fields.set("textColumns", &(*columns).max(1)),
+            Self::Direction(direction) => fields.set("textDirection", direction.map_or("horizontal", Direction::name)),
+            Self::Spacing(spacing) => fields.set_number("letterSpacing", *spacing),
+            Self::Shadow(on) => fields.set("textShadow", on),
+            Self::WordArt(index) => WORD_ARTS.get(*index).map_or(Ok(()), |art| art.write(fields)),
+            Self::Padding(padding) => fields.set_number("padding", padding.max(0.0)),
+            Self::Case(_) => Ok(()),
+            Self::Clear => clear(fields),
         }
     }
 }
@@ -118,13 +172,11 @@ impl Document {
             return Err(SlideError::NotEditable);
         }
         self.edit(Grouping::Typing(id.clone()), slide, std::slice::from_ref(id), |element, fields| {
-            follow_text(fields, &element.text(), text)?;
+            let before = element.text();
+            follow_text(fields, &before, text)?;
+            follow_change(fields, &before, text, &change_between(&before, text))?;
             fields.remove("field");
             fields.set("text", text)
         })
-    }
-
-    pub fn format_text(&mut self, slide: usize, ids: &[ElementId], change: &TextChange) -> Result<(), SlideError> {
-        self.edit(Grouping::Alone, slide, ids, |element, fields| if element.holds_text() { change.write(fields) } else { Ok(()) })
     }
 }
