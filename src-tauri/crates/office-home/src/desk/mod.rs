@@ -5,6 +5,8 @@ mod export;
 mod files;
 mod history;
 mod import;
+mod listbook;
+pub(crate) mod lists;
 pub(crate) mod menus;
 mod paper;
 mod print;
