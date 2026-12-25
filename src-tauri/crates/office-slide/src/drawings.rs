@@ -25,7 +25,7 @@ pub fn is_drawn(element: &Element) -> bool {
 fn paint_ink(element: &Element, board: &mut Board, (width, height): (f32, f32)) {
     let fields = &element.fields;
     let numbers: Vec<Option<f64>> = fields.get("inkPoints").unwrap_or_default();
-    let points: Vec<(f32, f32)> = numbers.chunks_exact(2).take(INK_LIMIT).filter_map(|pair| Some((pair[0]? as f32 / 100.0 * width, pair[1]? as f32 / 100.0 * height))).filter(|(x, y)| x.is_finite() && y.is_finite()).collect();
+    let points: Vec<(f32, f32)> = numbers.as_chunks::<2>().0.iter().take(INK_LIMIT).filter_map(|pair| Some((pair[0]? as f32 / 100.0 * width, pair[1]? as f32 / 100.0 * height))).filter(|(x, y)| x.is_finite() && y.is_finite()).collect();
     let ink = fields.text("inkColor").and_then(|text| color(&text)).unwrap_or(Color::BLACK);
     let size = fields.number("inkWidth").filter(|size| *size > 0.0).unwrap_or(INK_WIDTH) as f32;
     if let [point] = points.as_slice() {

@@ -46,7 +46,7 @@ impl App {
 
     pub(super) fn doc_pointer(&self, step: PointerStep, at: (f32, f32), shift: bool, control: bool) {
         self.doc_screen.pointer.set(at);
-        if self.ink_pointer(step) {
+        if self.ink_pointer(step) || self.docs().get_reading() && (step == PointerStep::Context || self.on_checkbox()) {
             return;
         }
         match step {
@@ -56,7 +56,7 @@ impl App {
                 let again = self.doc_screen.doubled.take().is_some_and(|moment| moment.elapsed() < TRIPLE_WITHIN);
                 self.press_doc(if again { TRIPLE } else { SINGLE }, shift);
             }
-            PointerStep::Double if self.open_margin_here() || self.open_atom_here() || self.open_picture_here() => {}
+            PointerStep::Double if !self.docs().get_reading() && (self.open_margin_here() || self.open_atom_here() || self.open_picture_here()) => {}
             PointerStep::Double => {
                 self.press_doc(DOUBLE, false);
                 self.release_doc();
@@ -66,6 +66,11 @@ impl App {
             PointerStep::Release => self.release_doc(),
             PointerStep::Context => self.context_doc(),
         }
+    }
+
+    fn on_checkbox(&self) -> bool {
+        let (x, y) = self.place_in_doc();
+        self.with_page(|writing, fonts| matches!(writing.view.hit(&writing.document, fonts, x, y), Hit::Check(_))).unwrap_or_default()
     }
 
     fn open_margin_here(&self) -> bool {

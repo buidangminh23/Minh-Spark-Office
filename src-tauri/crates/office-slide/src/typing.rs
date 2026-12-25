@@ -122,29 +122,33 @@ fn clear(fields: &mut Fields) -> Result<(), SlideError> {
     fields.set("textShadow", &false)
 }
 
+fn put_strike(fields: &mut Fields, on: bool) -> Result<(), SlideError> {
+    if fields.text("textDecoration").as_deref() == Some("line-through") {
+        fields.set("textDecoration", "none")?;
+    }
+    fields.set("strikethrough", &on)
+}
+
 impl TextChange {
     pub(crate) fn write(&self, fields: &mut Fields) -> Result<(), SlideError> {
         match self {
             Self::Bold(on) => fields.set("fontWeight", if *on { "bold" } else { "normal" }),
             Self::Italic(on) => fields.set("fontStyle", if *on { "italic" } else { "normal" }),
             Self::Underline(on) => fields.set("textDecoration", if *on { "underline" } else { "none" }),
-            Self::Strike(on) => {
-                if fields.text("textDecoration").as_deref() == Some("line-through") {
-                    fields.set("textDecoration", "none")?;
-                }
-                fields.set("strikethrough", on)
-            }
+            Self::Strike(on) => put_strike(fields, *on),
             Self::Color(color) => {
                 fields.remove("textGradient");
                 fields.set("color", &css(*color))
             }
-            Self::Highlight(Some(color)) => fields.set("highlight", &css(*color)),
-            Self::Highlight(None) => {
-                fields.remove("highlight");
-                Ok(())
-            }
+            Self::Highlight(color) => put_or_remove(fields, "highlight", color.map(css).as_deref()),
             Self::Font(font) => fields.set("fontFamily", font),
             Self::Size(size) => fields.set_number("fontSize", *size),
+            _ => self.write_block(fields),
+        }
+    }
+
+    fn write_block(&self, fields: &mut Fields) -> Result<(), SlideError> {
+        match self {
             Self::Align(align) => fields.set("textAlign", align.name()),
             Self::Vertical(align) => fields.set("verticalAlign", align.name()),
             Self::LineHeight(height) => fields.set_number("lineHeight", *height),
@@ -161,8 +165,8 @@ impl TextChange {
             Self::Shadow(on) => fields.set("textShadow", on),
             Self::WordArt(index) => WORD_ARTS.get(*index).map_or(Ok(()), |art| art.write(fields)),
             Self::Padding(padding) => fields.set_number("padding", padding.max(0.0)),
-            Self::Case(_) | Self::Raise(_) => Ok(()),
             Self::Clear => clear(fields),
+            _ => Ok(()),
         }
     }
 }

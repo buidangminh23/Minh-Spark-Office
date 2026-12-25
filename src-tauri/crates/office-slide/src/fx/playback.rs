@@ -77,6 +77,10 @@ impl Playback {
         self.runs.iter_mut().for_each(|run| run.is_closed = true);
     }
 
+    pub fn steps(&self) -> (usize, usize) {
+        (self.clicks, self.timeline.clicks())
+    }
+
     pub fn has_steps(&self) -> bool {
         self.clicks < self.timeline.clicks()
     }

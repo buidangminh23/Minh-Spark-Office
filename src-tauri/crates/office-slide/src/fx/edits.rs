@@ -40,6 +40,7 @@ pub enum PassingChange {
 pub struct AnimationRow {
     pub element: ElementId,
     pub id: String,
+    pub kind: String,
     pub name: String,
     pub label: &'static str,
     pub category: Category,
@@ -107,6 +108,21 @@ fn put_text(fields: &mut Fields, key: &str, value: &str) -> Result<(), SlideErro
         return Ok(());
     }
     fields.set(key, value)
+}
+
+impl PassingChange {
+    fn write(&self, saved: &mut Fields) -> Result<(), SlideError> {
+        match self {
+            Self::Kind(kind) => saved.set("type", kind),
+            Self::Way(way) => saved.set("direction", way),
+            Self::Seconds(seconds) => saved.set_number("duration", *seconds),
+            Self::Sound(sound) => saved.set("sound", sound),
+            Self::Loops(on) => saved.set("loopSound", on),
+            Self::Mode(mode) => saved.set("morphMode", mode),
+            Self::OnClick(on) => saved.set("advanceOnClick", on),
+            Self::After(seconds) => saved.set_number("advanceAfterSeconds", *seconds),
+        }
+    }
 }
 
 impl Timing {
@@ -180,21 +196,14 @@ impl Document {
         }
     }
 
-    pub fn set_passing(&mut self, slide: usize, change: &PassingChange) -> Result<(), SlideError> {
+    pub fn set_passing(&mut self, slide: usize, changes: &[PassingChange]) -> Result<(), SlideError> {
         self.edit_slides(|index, fields| {
             if index != slide {
                 return Ok(());
             }
             let mut saved = transition_fields(fields)?;
-            match change {
-                PassingChange::Kind(kind) => saved.set("type", kind)?,
-                PassingChange::Way(way) => saved.set("direction", way)?,
-                PassingChange::Seconds(seconds) => saved.set_number("duration", *seconds)?,
-                PassingChange::Sound(sound) => saved.set("sound", sound)?,
-                PassingChange::Loops(on) => saved.set("loopSound", on)?,
-                PassingChange::Mode(mode) => saved.set("morphMode", mode)?,
-                PassingChange::OnClick(on) => saved.set("advanceOnClick", on)?,
-                PassingChange::After(seconds) => saved.set_number("advanceAfterSeconds", *seconds)?,
+            for change in changes {
+                change.write(&mut saved)?;
             }
             fields.set(TRANSITION, &saved)
         })
@@ -203,6 +212,10 @@ impl Document {
     pub fn spread_passing(&mut self, slide: usize) -> Result<(), SlideError> {
         let saved = self.slide(slide)?.fields.get::<Fields>(TRANSITION).unwrap_or_default();
         self.edit_slides(|_, fields| fields.set(TRANSITION, &saved))
+    }
+
+    pub fn named_elements(&self, slide: usize) -> Vec<(ElementId, String)> {
+        self.slide(slide).map(|slide| slide.elements.iter().map(|element| (element.id.clone(), name_of(element))).collect()).unwrap_or_default()
     }
 
     pub fn animation_rows(&self, slide: usize) -> Vec<AnimationRow> {
@@ -218,6 +231,7 @@ impl Document {
                 category: known.map_or(Category::Entrance, |known| known.category),
                 seconds: entry.fields.number("duration").unwrap_or(USUAL_SECONDS),
                 start: entry.fields.text("trigger").unwrap_or_else(|| "on-click".to_owned()),
+                kind,
             }
         };
         sequence(slide).into_iter().map(row).collect()

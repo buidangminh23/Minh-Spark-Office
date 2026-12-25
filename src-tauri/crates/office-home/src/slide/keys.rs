@@ -1,5 +1,6 @@
+use super::show_marks::NO_TOOL;
 use crate::app::App;
-use crate::{Act, SlideStep};
+use crate::Act;
 use office_slide::{Erase, Motion};
 use slint::platform::Key;
 use slint::SharedString;
@@ -33,6 +34,19 @@ fn arrow(text: &str) -> Option<(f64, f64)> {
     [(Key::LeftArrow, (-1.0, 0.0)), (Key::RightArrow, (1.0, 0.0)), (Key::UpArrow, (0.0, -1.0)), (Key::DownArrow, (0.0, 1.0))].into_iter().find_map(|(key, step)| is(text, key).then_some(step))
 }
 
+const PAGE_KEYS: [(Key, Act); 4] = [(Key::PageUp, Act::PreviousPage), (Key::PageDown, Act::NextPage), (Key::Home, Act::FirstPage), (Key::End, Act::LastPage)];
+
+fn control_tool(text: &str) -> Option<(Act, &'static str)> {
+    let tool = match text {
+        "p" => return Some((Act::Print, "")),
+        "f" => "find",
+        "h" => "replace",
+        "k" => "link:url",
+        _ => return None,
+    };
+    Some((Act::SlideTool, tool))
+}
+
 fn control_act(text: &str, shift: bool) -> Option<(Act, &'static str)> {
     let act = match (text.to_lowercase().as_str(), shift) {
         ("z", false) => Act::Undo,
@@ -58,12 +72,8 @@ fn control_act(text: &str, shift: bool) -> Option<(Act, &'static str)> {
         ("0", _) => Act::FitWidth,
         (">" | ".", true) => Act::Bigger,
         ("<" | ",", true) => Act::Smaller,
-        ("f", _) => return Some((Act::SlideTool, "find")),
-        ("h", _) => return Some((Act::SlideTool, "replace")),
-        ("k", _) => return Some((Act::SlideTool, "link:url")),
-        ("p", _) => Act::Print,
         ("e", true) => Act::ExportOffice,
-        _ => return None,
+        (other, _) => return control_tool(other),
     };
     Some((act, ""))
 }
@@ -119,31 +129,30 @@ impl App {
         self.act(if backwards { Act::Outdent } else { Act::Indent }, "");
     }
 
+    fn arrow_key(&self, (across, down): (f64, f64), (picked, shift): (usize, bool)) {
+        if picked == 0 {
+            return self.act(if across + down < 0.0 { Act::PreviousPage } else { Act::NextPage }, "");
+        }
+        let step = if shift { LONG_NUDGE } else { NUDGE };
+        self.change_deck(|deck, _| deck.view.nudge(&mut deck.document, across * step, down * step));
+    }
+
     fn object_key(&self, text: &str, shift: bool) -> bool {
         let picked = self.with_deck(|deck| deck.view.selection().len()).unwrap_or_default();
-        if let Some((across, down)) = arrow(text) {
-            if picked == 0 {
-                self.act(if across + down < 0.0 { Act::PreviousPage } else { Act::NextPage }, "");
-            } else {
-                let step = if shift { LONG_NUDGE } else { NUDGE };
-                self.change_deck(|deck, _| deck.view.nudge(&mut deck.document, across * step, down * step));
-            }
+        if let Some(way) = arrow(text) {
+            self.arrow_key(way, (picked, shift));
             return true;
         }
-        if is(text, Key::Backspace) || is(text, Key::Delete) {
+        if let Some((_, act)) = PAGE_KEYS.iter().find(|(key, _)| is(text, *key)) {
+            self.act(*act, "");
+        } else if is(text, Key::Backspace) || is(text, Key::Delete) {
             if picked > 0 {
                 self.act(Act::Delete, "");
             }
-        } else if is(text, Key::PageUp) {
-            self.act(Act::PreviousPage, "");
-        } else if is(text, Key::PageDown) {
-            self.act(Act::NextPage, "");
-        } else if is(text, Key::Home) {
-            self.act(Act::FirstPage, "");
-        } else if is(text, Key::End) {
-            self.act(Act::LastPage, "");
         } else if is(text, Key::Tab) || is(text, Key::Backtab) {
             self.look_at_deck(|deck, _| deck.view.select_next(&deck.document, shift || is(text, Key::Backtab)));
+        } else if is(text, Key::Escape) && self.is_drawing() {
+            self.take_pen(NO_TOOL);
         } else if is(text, Key::Escape) {
             self.look_at_deck(|deck, _| {
                 deck.view.select(Vec::new());
@@ -182,23 +191,5 @@ impl App {
         if editing || self.enter_text() {
             self.change_deck(|deck, fonts| deck.view.type_text(&mut deck.document, fonts, text));
         }
-    }
-
-    pub(super) fn show_key(&self, text: &str) -> bool {
-        let step = if is(text, Key::Escape) {
-            SlideStep::Leave
-        } else if [Key::LeftArrow, Key::UpArrow, Key::PageUp, Key::Backspace].into_iter().any(|key| is(text, key)) || text.eq_ignore_ascii_case("p") {
-            SlideStep::Back
-        } else if is(text, Key::Home) {
-            SlideStep::First
-        } else if is(text, Key::End) {
-            SlideStep::Last
-        } else if [Key::RightArrow, Key::DownArrow, Key::PageDown, Key::Return].into_iter().any(|key| is(text, key)) || text == " " || text.eq_ignore_ascii_case("n") {
-            SlideStep::Next
-        } else {
-            return false;
-        };
-        self.step_show(step);
-        true
     }
 }

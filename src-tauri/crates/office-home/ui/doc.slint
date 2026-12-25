@@ -4,7 +4,8 @@ import { Editor, Act, Ask } from "editor-state.slint";
 import { PointerStep } from "sheet-state.slint";
 import { Docs, DocCursor } from "doc-state.slint";
 import { DocPane } from "doc-pane.slint";
-import { Ink, FindCard, IconButton, Scroller, Toggle, Typist } from "editor-parts.slint";
+import { OutlinePane, Ruler } from "doc-tools.slint";
+import { Ink, PlainButton, FindCard, IconButton, Scroller, Toggle, Typist } from "editor-parts.slint";
 
 component Page inherits Rectangle {
     private property <bool> wide: Docs.page-x < 0.999;
@@ -46,7 +47,7 @@ component Page inherits Rectangle {
             typed(text) => { Docs.typed(text); }
         }
         Rectangle {
-            visible: Docs.caret-shown && typist.focused && root.lit;
+            visible: Docs.caret-shown && typist.focused && root.lit && !Docs.reading;
             x: Docs.caret.x;
             y: Docs.caret.y;
             width: 1.5px;
@@ -96,10 +97,19 @@ component StatusBar inherits Rectangle {
 }
 
 export component DocBody inherits Rectangle {
+    private property <bool> paned: Docs.panel && !Docs.reading;
+    private property <bool> ruled: Docs.ruler && !Docs.reading;
+    private property <length> left: (root.paned ? 260px : 0px) + (root.ruled ? 18px : 0px);
+    private property <length> above: root.ruled ? 18px : 0px;
     background: #e9edf3;
-    private property <length> pane-width: Docs.pane-shown ? 300px : 0px;
-    Page { x: 0px; y: 0px; width: parent.width - root.pane-width; height: parent.height - 28px; }
-    if Docs.pane-shown: DocPane { x: parent.width - root.pane-width; y: 0px; width: root.pane-width; height: parent.height - 28px; }
+    private property <length> pane-width: Docs.pane-shown && !Docs.reading ? 300px : 0px;
+    Page { x: root.left; y: root.above; width: parent.width - root.left - root.pane-width; height: parent.height - 28px - root.above; }
+    if root.ruled: Ruler { x: root.left; y: 0px; width: root.width - root.left - root.pane-width - 14px; height: 18px; line: Docs.across; }
+    if root.ruled: Ruler { upright: true; x: root.left - 18px; y: 18px; width: 18px; height: root.height - 46px; line: Docs.down; }
+    if root.ruled: Rectangle { x: root.left - 18px; y: 0px; width: 18px; height: 18px; background: #f1f3f7; }
+    if root.paned: OutlinePane { x: 0px; y: 0px; width: 260px; height: root.height - 28px; }
+    if Docs.reading: PlainButton { x: root.width - self.width - 28px; y: 12px; label: Words.t("Thoát (Esc)"); clicked => { Editor.act(Act.doc-reading, ""); } }
+    if Docs.pane-shown && !Docs.reading: DocPane { x: parent.width - root.pane-width; y: 0px; width: root.pane-width; height: parent.height - 28px; }
     if Docs.finding: FindCard {
         x: root.width - root.pane-width - self.width - 28px;
         y: 10px;

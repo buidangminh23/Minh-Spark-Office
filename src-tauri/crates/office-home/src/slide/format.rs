@@ -16,10 +16,21 @@ pub(super) fn next_size(size: f64, up: bool) -> f64 {
     if up { sizes.find(|known| *known > size + 0.5) } else { sizes.rfind(|known| *known < size - 0.5) }.unwrap_or(size)
 }
 
+fn listed(value: &str, first: &Element) -> TextChange {
+    match value {
+        "" => switched(first, Bullet::Disc),
+        "none" => TextChange::Bullets(None),
+        _ => TextChange::Bullets(Some(Bullet::read(Some(value)))),
+    }
+}
+
+fn switched(first: &Element, bullet: Bullet) -> TextChange {
+    TextChange::Bullets((first.bullet().is_none_or(|had| (had == Bullet::Number) != (bullet == Bullet::Number))).then_some(bullet))
+}
+
 fn text_change(act: Act, value: &str, (first, look): (&Element, &TextLook)) -> Option<TextChange> {
     let (style, indent) = (&look.style, look.indent);
     let raised = |raise: f64| TextChange::Raise(if look.raise * raise as f32 > 0.0 { 0.0 } else { raise });
-    let toggled = |bullet: Bullet| TextChange::Bullets((first.bullet().is_none_or(|had| (had == Bullet::Number) != (bullet == Bullet::Number))).then_some(bullet));
     Some(match act {
         Act::Bold => TextChange::Bold(!style.bold),
         Act::Italic => TextChange::Italic(!style.italic),
@@ -36,10 +47,8 @@ fn text_change(act: Act, value: &str, (first, look): (&Element, &TextLook)) -> O
         Act::Middle => TextChange::Vertical(VerticalAlign::Middle),
         Act::Bottom => TextChange::Vertical(VerticalAlign::Bottom),
         Act::LineHeight => TextChange::LineHeight(value.parse().ok()?),
-        Act::Bullets if value.is_empty() => toggled(Bullet::Disc),
-        Act::Bullets if value == "none" => TextChange::Bullets(None),
-        Act::Bullets => TextChange::Bullets(Some(Bullet::read(Some(value)))),
-        Act::Numbers => toggled(Bullet::Number),
+        Act::Bullets => listed(value, first),
+        Act::Numbers => switched(first, Bullet::Number),
         Act::Superscript => raised(RAISED),
         Act::Subscript => raised(LOWERED),
         Act::ClearFormat => TextChange::Clear,

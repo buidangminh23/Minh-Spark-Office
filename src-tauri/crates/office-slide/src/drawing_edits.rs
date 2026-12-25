@@ -37,8 +37,7 @@ fn number(text: &str) -> Result<f64, SlideError> {
 
 fn row_of(chart: &Chart, index: usize) -> String {
     let series = &chart.series[index];
-    let values = series.values.iter().enumerate();
-    let values = if chart.is(ChartKind::Scatter) { joined(values.map(|(at, value)| format!("{} {value}", series.across_at(at)))) } else { joined(values.map(|(_, value)| value.to_string())) };
+    let values = if chart.is(ChartKind::Scatter) { joined(series.values.iter().enumerate().map(|(at, value)| format!("{} {value}", series.across_at(at)))) } else { joined(series.values.iter().map(ToString::to_string)) };
     format!("{}: {values}", series.name)
 }
 

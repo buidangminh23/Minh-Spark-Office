@@ -1,5 +1,6 @@
 mod act;
 mod clip;
+mod covers;
 mod designmenus;
 mod drawing;
 mod equations;
@@ -11,6 +12,7 @@ mod forms;
 mod guardforms;
 mod inking;
 mod keys;
+mod mailforms;
 mod menus;
 mod page;
 mod pagemenus;
@@ -27,6 +29,7 @@ mod ribbon;
 mod show;
 mod tabletools;
 mod templates;
+mod viewtools;
 mod wordart;
 
 pub(crate) use act::connect;
@@ -127,6 +130,9 @@ impl App {
     }
 
     fn change_doc(&self, work: impl FnOnce(&mut Document)) {
+        if self.docs().get_reading() {
+            return;
+        }
         let author = self.doc_author();
         self.with_page(|writing, fonts| {
             let tracked = writing.is_tracked();
@@ -151,5 +157,7 @@ mod page_tests;
 mod refs_tests;
 #[cfg(test)]
 mod picture_tests;
+#[cfg(test)]
+mod viewtools_tests;
 #[cfg(test)]
 mod review_tests;

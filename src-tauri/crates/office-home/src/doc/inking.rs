@@ -82,7 +82,7 @@ impl Inking {
 }
 
 impl App {
-    pub(super) fn pen_rows(&self) -> Vec<PopupRow> {
+    pub(super) fn doc_pen_rows(&self) -> Vec<PopupRow> {
         let inking = &self.doc_screen.inking;
         let drawing = inking.tool.get() == Tool::Draw;
         let pens = PENS.iter().map(|pen| choice(&self.text.t(pen.label), Act::DocPen, pen.id, drawing && inking.pen.get().id == pen.id));

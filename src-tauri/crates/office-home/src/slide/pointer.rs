@@ -24,6 +24,9 @@ fn cursor_of(hit: &Hit) -> SlideCursor {
 impl App {
     pub(super) fn hover_slide(&self, x: f32, y: f32) {
         self.slides_screen.pointer.set((x, y));
+        if self.is_drawing() {
+            return self.slides().set_cursor(SlideCursor::Pen);
+        }
         if let Some(hit) = self.with_deck(|deck| deck.view.hit(&deck.document, x, y)) {
             self.slides().set_cursor(cursor_of(&hit));
         }
@@ -31,6 +34,9 @@ impl App {
 
     pub(super) fn slide_pointer(&self, step: PointerStep, x: f32, y: f32, shift: bool) {
         self.slides_screen.pointer.set((x, y));
+        if self.is_drawing() && step != PointerStep::Context {
+            return self.draw_on_slide(step);
+        }
         match step {
             PointerStep::Press => {
                 let again = self.slides_screen.doubled.take().is_some_and(|moment| moment.elapsed() < TRIPLE_WITHIN);

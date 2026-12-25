@@ -18,7 +18,7 @@ impl App {
             "show-remove" => self.change_deck(|deck, _| deck.document.remove_custom_show(given)),
             "show-play" => {
                 if let Some(show) = self.custom_show(given) {
-                    self.start_show(show.slides, 0);
+                    self.play_custom(&show.slides);
                 }
             }
             _ => return false,
@@ -26,7 +26,13 @@ impl App {
         true
     }
 
-    fn custom_shows(&self) -> Vec<CustomShow> {
+    fn play_custom(&self, slides: &[usize]) {
+        if let Some(plan) = self.with_deck(|deck| deck.document.show_plan(Some(slides), None)) {
+            self.start_show(plan);
+        }
+    }
+
+    pub(super) fn custom_shows(&self) -> Vec<CustomShow> {
         self.with_deck(|deck| deck.document.custom_shows()).unwrap_or_default()
     }
 

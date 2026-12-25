@@ -34,6 +34,22 @@ pub(super) fn read_slides(text: &str, count: usize) -> Option<Vec<usize>> {
     Some(slides).filter(|slides| !slides.is_empty())
 }
 
+fn typed_footer(fields: &[FormField], date_format: &str) -> HeaderFooter {
+    let text = |index: usize| fields[index].value.trim().to_owned();
+    HeaderFooter {
+        shows_date: fields[0].picked > 0,
+        is_fixed: fields[0].picked == 2,
+        fixed_date: text(1),
+        shows_number: is_yes(&fields[2]),
+        shows_footer: !text(3).is_empty(),
+        footer: text(3),
+        skips_title: is_yes(&fields[4]),
+        notes_header: text(5),
+        notes_footer: text(6),
+        date_format: date_format.to_owned(),
+    }
+}
+
 impl App {
     pub(super) fn deck_tool(&self, name: &str, given: &str) -> bool {
         match (name, given) {
@@ -167,19 +183,7 @@ impl App {
                 FormField { picked: 1, ..choice_field("Phạm vi", scopes) },
             ],
             submit: Box::new(move |_, fields| {
-                let text = |index: usize| fields[index].value.trim().to_owned();
-                let wanted = HeaderFooter {
-                    shows_date: fields[0].picked > 0,
-                    is_fixed: fields[0].picked == 2,
-                    fixed_date: text(1),
-                    shows_number: is_yes(&fields[2]),
-                    shows_footer: !text(3).is_empty(),
-                    footer: text(3),
-                    skips_title: is_yes(&fields[4]),
-                    notes_header: text(5),
-                    notes_footer: text(6),
-                    date_format: now.date_format.clone(),
-                };
+                let wanted = typed_footer(fields, &now.date_format);
                 let everywhere = is_yes(&fields[7]);
                 Ok(Box::new(move |app| app.restyle_deck(|deck, _| deck.document.set_header_footer(slide, &wanted, everywhere))))
             }),

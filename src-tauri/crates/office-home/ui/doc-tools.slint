@@ -1,0 +1,154 @@
+import { Label, Press } from "parts.slint";
+import { Words } from "state.slint";
+import { Editor, Act } from "editor-state.slint";
+import { Docs, RulerLine, RulerEdge } from "doc-state.slint";
+import { Ink, IconButton, Scroller } from "editor-parts.slint";
+
+export component OutlinePane inherits Rectangle {
+    private property <length> line: 30px;
+    private property <length> full: Docs.outline.length * line;
+    private property <length> top: Docs.outlining ? 74px : 40px;
+    private property <length> seen: root.height - root.top;
+    private property <int> chosen: -1;
+    background: white;
+    Label { x: 14px; y: 0px; width: parent.width - 56px; height: 40px; text: Docs.outlining ? Words.t("Dàn ý") : Words.t("Ngăn điều hướng"); font-size: 13px; font-weight: 700; }
+    Rectangle {
+        x: parent.width - 38px;
+        y: 6px;
+        width: 28px;
+        height: 28px;
+        IconButton { size: 28px; icon-size: 14px; label: Words.t("Đóng"); icon: @image-url("icons/x.svg"); clicked => { Editor.act(Act.doc-panel, "close"); } }
+    }
+    if Docs.outlining: HorizontalLayout {
+        x: 10px;
+        y: 38px;
+        height: 30px;
+        spacing: 4px;
+        alignment: start;
+        IconButton { size: 30px; icon-size: 15px; label: Words.t("Chuyển mục lên"); icon: @image-url("icons/chevron-up.svg"); clicked => { Docs.move-section(root.chosen, true); } }
+        IconButton { size: 30px; icon-size: 15px; label: Words.t("Chuyển mục xuống"); icon: @image-url("icons/chevron-down.svg"); clicked => { Docs.move-section(root.chosen, false); } }
+        IconButton { size: 30px; icon-size: 15px; label: Words.t("Tăng một cấp"); icon: @image-url("icons/chevron-left.svg"); clicked => { Docs.shift-section(root.chosen, false); } }
+        IconButton { size: 30px; icon-size: 15px; label: Words.t("Giảm một cấp"); icon: @image-url("icons/chevron-right.svg"); clicked => { Docs.shift-section(root.chosen, true); } }
+    }
+    if Docs.outline.length == 0: Label { x: 14px; y: root.top; width: parent.width - 28px; height: 44px; text: Words.t("Tài liệu chưa có tiêu đề nào."); font-size: 12.5px; color: Ink.soft; wrap: word-wrap; }
+    flick := Flickable {
+        x: 0px;
+        y: root.top;
+        width: root.width - 15px;
+        height: root.seen;
+        content-height: max(root.full, self.height);
+        for row[i] in Docs.outline: Rectangle {
+            init => { if (row.on) { root.chosen = row.block; } }
+            property <bool> on: row.on;
+            changed on => { if (row.on) { root.chosen = row.block; } }
+            y: i * root.line;
+            height: root.line;
+            background: row.on ? Ink.on : touch.has-hover ? #f3f5f9 : transparent;
+            Label { x: 14px + (row.level - 1) * 14px; width: parent.width - self.x - 8px; text: row.label; font-size: 12.5px; font-weight: row.level == 1 ? 600 : 400; color: row.on ? Ink.deep : Ink.text; }
+            touch := Press { label: row.label; clicked => { root.chosen = row.block; Docs.go-to(row.block); } }
+        }
+    }
+    if root.full > root.seen: Scroller {
+        x: root.width - 15px;
+        y: root.top;
+        width: 14px;
+        height: root.seen;
+        upright: true;
+        at: -flick.content-y / (root.full - root.seen);
+        page: root.seen / root.full;
+        moved(at) => { flick.content-y = (root.seen - root.full) * at; }
+        stepped(across, down) => { flick.content-y = clamp(flick.content-y + down, root.seen - root.full, 0px); }
+    }
+    Rectangle { x: root.width - 1px; width: 1px; background: Ink.line; }
+}
+
+component Grip inherits Rectangle {
+    in property <string> hint;
+    in property <bool> upright;
+    in property <length> origin;
+    callback pulled(length);
+    accessible-role: slider;
+    accessible-label: root.hint;
+    touch := TouchArea {
+        private property <length> start;
+        mouse-cursor: root.upright ? MouseCursor.ns-resize : MouseCursor.ew-resize;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) { self.start = root.upright ? self.mouse-y : self.mouse-x; }
+        }
+        moved => { root.pulled((root.upright ? root.y + self.mouse-y : root.x + self.mouse-x) - self.start + (root.upright ? root.height : root.width) / 2 - root.origin); }
+    }
+}
+
+component Mark inherits Grip {
+    in property <bool> pointing-up;
+    width: 10px;
+    height: 8px;
+    Path {
+        width: 10px;
+        height: 8px;
+        viewbox-width: 10;
+        viewbox-height: 8;
+        fill: Ink.accent;
+        commands: root.pointing-up ? "M 0 8 L 0 5 L 5 0 L 10 5 L 10 8 Z" : "M 0 0 L 10 0 L 10 3 L 5 8 L 0 3 Z";
+    }
+}
+
+export component Ruler inherits Rectangle {
+    in property <bool> upright;
+    in property <RulerLine> line;
+    private property <length> cm: 37.795px * Editor.zoom / 100;
+    private property <int> before: ceil(line.near / cm);
+    private property <int> marks: ceil(line.length / cm) + 1;
+    background: #f1f3f7;
+    clip: true;
+    paper := Rectangle {
+        x: root.upright ? 0px : line.start;
+        y: root.upright ? line.start : 0px;
+        width: root.upright ? root.width : line.length;
+        height: root.upright ? line.length : root.height;
+        background: #dfe3ea;
+        clip: true;
+        Rectangle {
+            x: root.upright ? 3px : line.near;
+            y: root.upright ? line.near : 3px;
+            width: root.upright ? parent.width - 6px : max(0px, line.length - line.near - line.far);
+            height: root.upright ? max(0px, line.length - line.near - line.far) : parent.height - 6px;
+            background: white;
+        }
+        for i in root.marks: Label {
+            private property <length> at: line.near + (i - root.before) * root.cm;
+            visible: i != root.before;
+            x: root.upright ? 0px : self.at - 12px;
+            y: root.upright ? self.at - 7px : 0px;
+            width: root.upright ? parent.width : 24px;
+            height: root.upright ? 14px : parent.height;
+            text: abs(i - root.before);
+            font-size: 9px;
+            color: Ink.soft;
+            horizontal-alignment: center;
+        }
+    }
+    Grip {
+        upright: root.upright;
+        hint: root.upright ? Words.t("Lề trên") : Words.t("Lề trái");
+        origin: line.start;
+        x: root.upright ? 0px : line.start + line.near - 3px;
+        y: root.upright ? line.start + line.near - 3px : 0px;
+        width: root.upright ? root.width : 6px;
+        height: root.upright ? 6px : root.height;
+        pulled(at) => { Docs.pull(root.upright ? RulerEdge.top : RulerEdge.left, at); }
+    }
+    Grip {
+        upright: root.upright;
+        hint: root.upright ? Words.t("Lề dưới") : Words.t("Lề phải");
+        origin: line.start;
+        x: root.upright ? 0px : line.start + line.length - line.far - 3px;
+        y: root.upright ? line.start + line.length - line.far - 3px : 0px;
+        width: root.upright ? root.width : 6px;
+        height: root.upright ? 6px : root.height;
+        pulled(at) => { Docs.pull(root.upright ? RulerEdge.bottom : RulerEdge.right, line.length - at); }
+    }
+    if !root.upright && Docs.marks.shown: Mark { hint: Words.t("Thụt dòng đầu"); origin: line.start + line.near + Docs.marks.left; x: self.origin + Docs.marks.first - 5px; y: 0px; pulled(at) => { Docs.pull(RulerEdge.first, at); } }
+    if !root.upright && Docs.marks.shown: Mark { pointing-up: true; hint: Words.t("Thụt lề trái"); origin: line.start + line.near; x: self.origin + Docs.marks.left - 5px; y: root.height - 8px; pulled(at) => { Docs.pull(RulerEdge.indent, at); } }
+    if !root.upright && Docs.marks.shown: Mark { pointing-up: true; hint: Words.t("Thụt lề phải"); origin: line.start; x: line.start + line.length - line.far - Docs.marks.right - 5px; y: root.height - 8px; pulled(at) => { Docs.pull(RulerEdge.indent-right, line.length - line.far - at); } }
+}

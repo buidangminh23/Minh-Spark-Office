@@ -109,9 +109,13 @@ fn sliding(kind: &str, direction: &str) -> Option<Passage> {
     })
 }
 
+fn opening(ease: Ease, veil: Veil, start: impl FnOnce(Frame) -> Frame) -> Passage {
+    let [from, to] = unveiled(veil);
+    coming(ease, [start(from), to])
+}
+
 fn covering(kind: &str, direction: &str) -> Option<Passage> {
     let upright = is_upright(direction, true);
-    let dots = |size: f32| unveiled(Veil::Dots(size));
     let lit = |light: f32| frame().tone(0.0, 1.0, light, 0.0);
     Some(match kind {
         "fade" => coming(Ease::BOTH, [frame().fade(0.0), frame()]),
@@ -123,23 +127,14 @@ fn covering(kind: &str, direction: &str) -> Option<Passage> {
         "shape" if direction == "in" => leaving(Ease::BOTH, [frame().circle(75.0), frame().circle(0.0)]),
         "shape" => coming(Ease::BOTH, [frame().circle(0.0), frame().circle(75.0)]),
         "flash" => coming(Ease::OUT, [lit(5.0).fade(0.0), lit(5.0).at(0.3), lit(1.0)]),
-        "dissolve" => coming(Ease::Linear, dots(FEW_DOTS)),
+        "dissolve" => coming(Ease::Linear, unveiled(Veil::Dots(FEW_DOTS))),
         "checkerboard" => coming(Ease::Linear, unveiled(Veil::Checker)),
         "blinds" => coming(Ease::Linear, unveiled(Veil::Blinds { upright })),
         "clock" => coming(Ease::Linear, unveiled(if direction == "in" { Veil::Wedge } else { Veil::Clock })),
         "ripple" => coming(Ease::OUT, [even(1.12).circle(0.0), even(0.98).circle(45.0).at(0.6), frame().circle(75.0)]),
-        "honeycomb" => {
-            let [from, to] = dots(COMB_DOTS);
-            coming(Ease::BOTH, [from.grow(1.15, 1.15), to])
-        }
-        "glitter" => {
-            let [from, to] = dots(GLITTER_DOTS);
-            coming(Ease::IN, [from.tone(0.0, 1.0, 2.2, 0.0), to])
-        }
-        "comb" => {
-            let [from, to] = unveiled(Veil::Blinds { upright: false });
-            coming(Ease::OUT, [from.shift(12.0, 0.0), to])
-        }
+        "honeycomb" => opening(Ease::BOTH, Veil::Dots(COMB_DOTS), |from| from.grow(1.15, 1.15)),
+        "glitter" => opening(Ease::IN, Veil::Dots(GLITTER_DOTS), |from| from.tone(0.0, 1.0, 2.2, 0.0)),
+        "comb" => opening(Ease::OUT, Veil::Blinds { upright: false }, |from| from.shift(12.0, 0.0)),
         "zoom" if direction == "out" => leaving(Ease::IN, [frame(), even(0.2).fade(0.0)]),
         "zoom" => coming(Ease::SWIFT, [even(0.2).fade(0.0), frame()]),
         "fly-through" if direction == "out" => both(Ease::SMOOTH, [frame(), even(0.3).fade(0.0)], [even(2.6).fade(0.0), frame()]),

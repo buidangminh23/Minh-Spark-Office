@@ -18,6 +18,7 @@ export enum Act {
     opacity, rotation, turn-by, flip-across, flip-down, radius, shadow, lock, align-objects, spread, order, group, ungroup, placement, sorter, present, present-here, delete,
     block-style, spacing, checklist, quote, subscript, superscript, link, unlink, insert-table, insert-row, insert-column, delete-row, delete-column, delete-table, page-break, rule, margins, orientation, paper-size, word-count,
     print, export-pdf, export-office, history,
+    doc-cover, doc-mail, doc-panel, doc-reading, doc-ruler,
     page-setting, paragraph-setting, page-form, doc-break, text-effect, underline-style, watermark, page-color,
     doc-add, doc-form, doc-refs, doc-go, doc-picture, doc-box, doc-review, doc-table, doc-theme, doc-pen, doc-marker, doc-eraser,
     slide-tool,
@@ -34,7 +35,7 @@ export enum Popup {
     contents, notes, citations, sources, captions, index-marks, dates, symbols, signatures, chips,
     text-boxes, word-art, picture-wrap, picture-frame, picture-size, picture-turn, equations, comments, tracking, accepting, rejecting, guarding, on-comment, on-change, merging, table-look, themes, theme-colors, theme-fonts, gaps, covers, pens, charts, diagrams,
     slide-spacing, slide-case, slide-columns, slide-direction, slide-word-art, slide-themes, slide-variants, slide-palettes, slide-fonts, slide-size, slide-backdrop, slide-gradient, slide-picture, slide-crop, slide-table, slide-table-style, slide-rows,
-    slide-charts, slide-chart-kind, slide-smart-art, slide-smart-kind, slide-icons, slide-symbols, slide-transition, slide-pace, slide-animation, slide-animations, slide-comments, slide-links, slide-shows, slide-master, slide-sections, slide-pen, slide-marker, slide-media, slide-fields, slide-equations, slide-templates,
+    slide-charts, slide-chart-kind, slide-smart-art, slide-smart-kind, slide-icons, slide-symbols, slide-transition, slide-sounds, slide-animation, slide-animations, slide-comments, slide-links, slide-shows, slide-master, slide-sections, slide-pen, slide-ways, slide-setup, slide-fields, slide-templates,
 }
 
 export enum ItemKind { large, small, compact, choice, sum }
@@ -100,6 +101,7 @@ export struct FormField {
     choices: [string],
     picked: int,
     lines: int,
+    stacked: bool,
 }
 
 export struct SheetTab {

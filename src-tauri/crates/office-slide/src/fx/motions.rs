@@ -112,16 +112,29 @@ fn moon(t: f32) -> Point {
     (angle.cos() * if is_outer { 0.5 } else { 0.22 }, angle.sin() * 0.5)
 }
 
+fn round_ring(kind: &str, t: f32) -> Option<Point> {
+    let a = t * TAU;
+    let twice = (a * 2.0).cos();
+    let (turn, radius, (across, down)) = match kind {
+        "path-circle" => (0.0, 0.5, (1.0, 1.0)),
+        "path-bean" => (0.0, 0.5 + 0.18 * twice + 0.1 * a.sin(), (1.2, 0.8)),
+        "path-peanut" => (0.0, 0.45 + 0.2 * twice, (0.9, 1.3)),
+        "path-curved-square" => (0.0, 0.5 / a.sin().abs().max(a.cos().abs()).sqrt(), (1.0, 1.0)),
+        "path-curved-x" => (FRAC_PI_4, 0.25 + 0.4 * (a * 2.0).sin().abs(), (1.0, 1.0)),
+        "path-buzz-saw" => (0.0, 0.45 + 0.08 * (t * 8.0).fract(), (1.0, 1.0)),
+        _ => return None,
+    };
+    Some(((a + turn).sin() * radius * across, -(a + turn).cos() * radius * down))
+}
+
 fn round_trip(kind: &str, t: f32) -> Option<Point> {
     let a = t * TAU;
     let (sin, cos) = a.sin_cos();
-    let polar = |radius: f32| (sin * radius, -cos * radius);
     let coil = 0.7 * (1.0 - t);
     let (coil_sin, coil_cos) = (a * 2.5).sin_cos();
     Some(match kind {
         "path-spiral-left" => (-coil_sin * coil, -coil_cos * coil),
         "path-spiral-right" => (coil_sin * coil, -coil_cos * coil),
-        "path-circle" => polar(0.5),
         "path-oval" => (sin * 0.8, -cos * 0.4),
         "path-heart" => (16.0 * sin.powi(3) / 30.0, -(13.0 * cos - 5.0 * (2.0 * a).cos() - 2.0 * (3.0 * a).cos() - (4.0 * a).cos()) / 30.0),
         "path-crescent-moon" => moon(t),
@@ -130,22 +143,8 @@ fn round_trip(kind: &str, t: f32) -> Option<Point> {
         "path-loop" => (sin * 0.8, (a * 2.0).sin() * 0.4),
         "path-vertical-figure-8" => ((a * 2.0).sin() * 0.4, sin * 0.8),
         "path-figure-8-four" => ((a * 2.0).sin() * 0.7, (a * 4.0).sin() * 0.35),
-        "path-bean" => {
-            let radius = 0.5 + 0.18 * (a * 2.0).cos() + 0.1 * sin;
-            (sin * radius * 1.2, -cos * radius * 0.8)
-        }
-        "path-peanut" => {
-            let radius = 0.45 + 0.2 * (a * 2.0).cos();
-            (sin * radius * 0.9, -cos * radius * 1.3)
-        }
-        "path-curved-square" => polar(0.5 / sin.abs().max(cos.abs()).sqrt()),
-        "path-curved-x" => {
-            let radius = 0.25 + 0.4 * (a * 2.0).sin().abs();
-            ((a + FRAC_PI_4).sin() * radius, -(a + FRAC_PI_4).cos() * radius)
-        }
         "path-neutron" => ((a * 3.0).sin() * 0.6 * cos, -(a * 3.0).sin() * 0.6 * sin),
-        "path-buzz-saw" => polar(0.45 + 0.08 * (t * 8.0).fract()),
-        _ => return None,
+        _ => return round_ring(kind, t),
     })
 }
 

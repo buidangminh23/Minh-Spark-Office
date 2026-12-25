@@ -91,7 +91,7 @@ const HOME: &[Group] = &[
 ];
 
 const INSERT: &[Group] = &[
-    group("Trang", &[web("Trang bìa", "book-open", INDIGO), large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), large("Đường kẻ", "minus", SLATE, Act::Rule)]),
+    group("Trang", &[opens("Trang bìa ▾", "book-open", INDIGO, Popup::Covers), large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), large("Đường kẻ", "minus", SLATE, Act::Rule)]),
     group("Bảng", &[TABLE]),
     group("Minh hoạ", &[PICTURE, opens("Hình ▾", "shapes", ORANGE, Popup::Shapes), opens("Biểu đồ ▾", "chart-column", BLUE, Popup::Charts), opens("SmartArt ▾", "workflow", VIOLET, Popup::Diagrams)]),
     group("Liên kết", &[LINK, with(large("Dấu trang", "bookmark", AMBER, Act::DocForm), "bookmark"), with(large("Tham chiếu chéo", "link-2", BLUE, Act::DocForm), "refer"), with(large("Bình luận", "message-square", GOLD, Act::DocReview), "comment-new")]),
@@ -127,7 +127,7 @@ const REFERENCES: &[Group] = &[
 ];
 
 const MAILINGS: &[Group] = &[
-    group("Tạo", &[web("Phong bì", "mail", BLUE), web("Nhãn dán", "layout-grid", TEAL)]),
+    group("Tạo", &[with(large("Phong bì", "mail", BLUE, Act::DocMail), "envelope"), with(large("Nhãn dán", "layout-grid", TEAL, Act::DocMail), "labels")]),
     group("Trộn thư", &[web("Bắt đầu trộn", "users", ORANGE), web("Chèn trường", "code-xml", INDIGO), web("Hoàn tất & trộn", "file-check", GREEN)]),
 ];
 
@@ -139,7 +139,7 @@ const REVIEW: &[Group] = &[
 ];
 
 const VIEW: &[Group] = &[
-    group("Dạng xem", &[web("Chế độ đọc", "book-open", INDIGO), web("Dàn ý", "list", TEAL), large("Toàn màn hình", "maximize-2", BLUE, Act::FullScreen)]),
+    group("Dạng xem", &[large("Chế độ đọc", "book-open", INDIGO, Act::DocReading), with(large("Dàn ý", "list", TEAL, Act::DocPanel), "outline"), large("Toàn màn hình", "maximize-2", BLUE, Act::FullScreen)]),
     Group {
         title: "Thu phóng",
         large: &[large("Vừa bề rộng", "move-horizontal", SLATE, Act::FitWidth), large("100%", "search", SLATE, Act::ZoomReset)],
@@ -148,7 +148,7 @@ const VIEW: &[Group] = &[
         after: &[],
     },
     group("Di chuyển", &[large("Đến trang", "corner-down-right", SLATE, Act::GoToPage)]),
-    group("Hiển thị", &[web("Thước kẻ", "pencil-ruler", SLATE), web("Ngăn điều hướng", "panel-left", TEAL), web("Macro", "play", GREEN)]),
+    group("Hiển thị", &[large("Thước kẻ", "pencil-ruler", SLATE, Act::DocRuler), large("Ngăn điều hướng", "panel-left", TEAL, Act::DocPanel), web("Macro", "play", GREEN)]),
 ];
 
 pub(crate) const RIBBON: [&[Group]; 10] = [FILE, HOME, INSERT, DRAW, DESIGN, LAYOUT, REFERENCES, MAILINGS, REVIEW, VIEW];

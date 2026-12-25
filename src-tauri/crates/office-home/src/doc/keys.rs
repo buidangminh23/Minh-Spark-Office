@@ -4,6 +4,8 @@ use office_doc::{Motion, Unit};
 use slint::platform::Key;
 use slint::SharedString;
 
+const READING_ACTS: [Act; 7] = [Act::Copy, Act::SelectAll, Act::Find, Act::ZoomIn, Act::ZoomOut, Act::ZoomReset, Act::Print];
+
 fn is(text: &str, key: Key) -> bool {
     text == SharedString::from(key).as_str()
 }
@@ -85,12 +87,26 @@ fn style_key(text: &str) -> Option<&'static str> {
 }
 
 impl App {
+    fn reading_key(&self, text: &str, control: bool) {
+        if is(text, Key::Escape) {
+            return self.act(Act::DocReading, "");
+        }
+        let allowed = plain_act(&text.to_lowercase()).filter(|(act, _)| control && READING_ACTS.contains(act));
+        if let Some((act, value)) = allowed {
+            self.act(act, value);
+        }
+    }
+
     pub(super) fn doc_key(&self, text: &str, control: bool, shift: bool, alt: bool) -> bool {
         if let Some(motion) = motion(text, control, alt) {
             self.look_at_doc(|writing, fonts| {
                 writing.view.move_caret(&mut writing.document, fonts, motion, shift);
                 writing.view.reveal(&writing.document, fonts);
             });
+            return true;
+        }
+        if self.docs().get_reading() {
+            self.reading_key(text, control);
             return true;
         }
         if self.doc_edit_key(text, control, shift, alt) {

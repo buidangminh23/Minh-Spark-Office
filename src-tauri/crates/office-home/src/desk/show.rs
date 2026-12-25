@@ -112,7 +112,10 @@ impl App {
     }
 
     pub(crate) fn paint_onto(&self, size: (f32, f32), show: impl Fn(Image), draw: impl FnOnce(Canvas)) {
-        let scale = self.home.window().scale_factor();
+        self.paint_scaled(size, self.home.window().scale_factor(), show, draw);
+    }
+
+    pub(crate) fn paint_scaled(&self, size: (f32, f32), scale: f32, show: impl Fn(Image), draw: impl FnOnce(Canvas)) {
         let (width, height) = ((size.0 * scale).round() as u32, (size.1 * scale).round() as u32);
         if !(1..=LARGEST_SIDE).contains(&width) || !(1..=LARGEST_SIDE).contains(&height) {
             return;

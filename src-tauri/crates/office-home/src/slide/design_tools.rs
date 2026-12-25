@@ -72,6 +72,12 @@ impl App {
         self.show_deck();
     }
 
+    fn palette_rows(&self, current: &str) -> Vec<PopupRow> {
+        let schemes = COLOR_SCHEMES.iter().map(|scheme| swatch(tool_row(&self.text.t(scheme.label), &format!("colors:{}", scheme.id), scheme.id == current), scheme.colors[0], WHITE));
+        let brands = BRANDS.iter().enumerate().map(|(index, (label, colors))| swatch(tool_row(&self.text.t(label), &format!("brand:{index}"), false), colors[0], WHITE));
+        [tool_row(&self.text.t("Khôi phục màu của chủ đề"), "colors:", current.is_empty()), heading(self.text.t("Bảng màu"))].into_iter().chain(schemes).chain([heading(self.text.t("Bảng màu thương hiệu"))]).chain(brands).collect()
+    }
+
     pub(super) fn design_rows(&self, popup: Popup) -> Vec<PopupRow> {
         let now = |key: &str| self.with_deck(|deck| deck.document.override_of(key)).flatten().unwrap_or_default();
         match popup {
@@ -86,10 +92,7 @@ impl App {
                 variants.chain([heading(self.text.t("Hiệu ứng"))]).chain(effects).collect()
             }
             Popup::SlidePalettes => {
-                let current = now("colorSchemeId");
-                let schemes = COLOR_SCHEMES.iter().map(|scheme| swatch(tool_row(&self.text.t(scheme.label), &format!("colors:{}", scheme.id), scheme.id == current), scheme.colors[0], WHITE));
-                let brands = BRANDS.iter().enumerate().map(|(index, (label, colors))| swatch(tool_row(&self.text.t(label), &format!("brand:{index}"), false), colors[0], WHITE));
-                [tool_row(&self.text.t("Khôi phục màu của chủ đề"), "colors:", current.is_empty()), heading(self.text.t("Bảng màu"))].into_iter().chain(schemes).chain([heading(self.text.t("Bảng màu thương hiệu"))]).chain(brands).collect()
+                self.palette_rows(&now("colorSchemeId"))
             }
             Popup::SlideFonts => {
                 let current = now("fonts");
