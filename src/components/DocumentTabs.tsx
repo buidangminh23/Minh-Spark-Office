@@ -4,6 +4,7 @@ import { useAccount } from './Authentication';
 import { useUi } from './ui';
 import { WorkspaceStatus } from './WorkspaceStatus';
 import { useWorkspace, type FileContent, type FileMeta } from '../lib/storage';
+import { useKeepEditor } from '../lib/nativeHome';
 import { syncedWorkspace } from '../lib/workspaces';
 import { suiteFavicons, suiteLogos, suiteNames } from '../lib/suiteBranding';
 import { useDocumentCloser } from '../lib/documentCloser';
@@ -101,6 +102,7 @@ function useTabState(uid: string | null, ready: boolean) {
   useEffect(() => {
     if (restoredFor === uid) writeTabSession(uid, { ids: state.tabs.map((tab) => tab.id), active: state.active });
   }, [restoredFor, uid, state]);
+  useKeepEditor(restoredFor !== uid || state.tabs.length > 0);
   return [state, setState] as const;
 }
 

@@ -99,6 +99,8 @@ const isPlainObject = (value: object) => {
   return proto === Object.prototype || proto === null;
 };
 
+const definedKeys = (value: object) => Object.entries(value).filter(([, item]) => item !== undefined).map(([key]) => key);
+
 export function sameContent(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
@@ -113,8 +115,8 @@ export function sameContent(a: unknown, b: unknown): boolean {
     return a.every((item, index) => sameContent(item, b[index]));
   }
   if (!isPlainObject(a) || !isPlainObject(b)) return false;
-  const leftKeys = Object.keys(a);
-  const rightKeys = Object.keys(b);
+  const leftKeys = definedKeys(a);
+  const rightKeys = definedKeys(b);
   if (leftKeys.length !== rightKeys.length) return false;
   return leftKeys.every((key) => Object.prototype.hasOwnProperty.call(b, key) && sameContent((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 }

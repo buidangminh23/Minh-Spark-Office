@@ -1,0 +1,171 @@
+import { Label } from "parts.slint";
+import { Words } from "state.slint";
+import { PointerStep } from "sheet-state.slint";
+import { Slides, SlideStep } from "slide-state.slint";
+import { ShowPointer, ShowTools, SoundPad, Prompter } from "slide-extras.slint";
+import { Ink, PlainButton, Scroller } from "editor-parts.slint";
+
+component ShowStage inherits Rectangle {
+    out property <bool> near-edge: touch.has-hover && touch.mouse-y > root.height - 96px;
+    background: black;
+    clip: true;
+    init => { Slides.show-resized(self.width, self.height); }
+    changed width => { Slides.show-resized(self.width, self.height); }
+    changed height => { Slides.show-resized(self.width, self.height); }
+    callback taken;
+    if !Slides.ended && Slides.blank == 0: Image { width: parent.width; height: parent.height; source: Slides.picture; image-fit: fill; }
+    if Slides.blank == 2: Rectangle { background: white; }
+    if Slides.ended && Slides.blank == 0: Label { text: Words.t("Kết thúc trình chiếu. Bấm để thoát."); color: white; font-size: 18px; horizontal-alignment: center; }
+    touch := TouchArea {
+        mouse-cursor: Slides.show-tool >= 4 ? MouseCursor.none : Slides.show-tool > 0 ? MouseCursor.crosshair : Slides.over-link ? MouseCursor.pointer : MouseCursor.default;
+        changed mouse-x => { if (!self.pressed) { Slides.show-hover(self.mouse-x, self.mouse-y); } }
+        changed mouse-y => { if (!self.pressed) { Slides.show-hover(self.mouse-x, self.mouse-y); } }
+        moved => { Slides.show-pointer(PointerStep.drag, self.mouse-x, self.mouse-y); }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                root.taken();
+                Slides.show-pointer(event.button == PointerEventButton.right ? PointerStep.context : PointerStep.press, self.mouse-x, self.mouse-y);
+            } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                Slides.show-pointer(PointerStep.release, self.mouse-x, self.mouse-y);
+            }
+        }
+        scroll-event(event) => { Slides.step-show(event.delta-y > 0px ? SlideStep.back : SlideStep.next); return accept; }
+    }
+    if Slides.show-tool == 4 && touch.has-hover: Rectangle {
+        x: touch.mouse-x - 7px;
+        y: touch.mouse-y - 7px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: Slides.laser-color;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: Slides.laser-color;
+    }
+    if touch.has-hover && Slides.blank == 0 && !Slides.ended: ShowPointer { width: parent.width; height: parent.height; at-x: touch.mouse-x; at-y: touch.mouse-y; }
+}
+
+component SpeakerNotes inherits Rectangle {
+    border-radius: 8px;
+    background: white;
+    clip: true;
+    flick := Flickable {
+        x: 0px;
+        y: 0px;
+        width: root.width - 14px;
+        height: root.height;
+        interactive: false;
+        content-height: words.preferred-height;
+        words := VerticalLayout {
+            padding: 14px;
+            alignment: start;
+            Label {
+                text: Slides.show-notes != "" ? Slides.show-notes : Words.t("Không có ghi chú nào cho trang chiếu này.");
+                font-size: 16px;
+                color: Slides.show-notes != "" ? Ink.text : Ink.soft;
+                wrap: word-wrap;
+                overflow: clip;
+            }
+        }
+        changed content-height => { flick.content-y = 0px; }
+    }
+    Scroller {
+        x: root.width - 14px;
+        y: 0px;
+        width: 14px;
+        height: root.height;
+        upright: true;
+        at: flick.content-height > flick.height ? -flick.content-y / (flick.content-height - flick.height) : 0;
+        page: min(1, flick.height / max(1px, flick.content-height));
+        moved(at) => { flick.content-y = min(0px, flick.height - flick.content-height) * at; }
+        stepped(across, down) => { flick.content-y = clamp(flick.content-y + down, min(0px, flick.height - flick.content-height), 0px); }
+    }
+}
+
+component SpeakerView inherits Rectangle {
+    callback taken;
+    private property <length> side: min(360px, root.width * 0.34);
+    background: #0f172a;
+    HorizontalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: 56px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 10px;
+        Label { text: Words.t("Chế Độ Diễn Giả (Presenter View)"); color: white; font-size: 15px; font-weight: 700; }
+        Rectangle { horizontal-stretch: 1; }
+        Label { text: Words.t("Thời gian:") + " " + Slides.show-clock; color: white; font-size: 15px; font-weight: 600; }
+        VerticalLayout { alignment: center; PlainButton { label: Slides.clock-running ? Words.t("Tạm dừng") : Words.t("Tiếp tục"); clicked => { root.taken(); Slides.show-button("pause"); } } }
+        VerticalLayout { alignment: center; PlainButton { label: Words.t("Bắt đầu lại bộ đếm"); clicked => { root.taken(); Slides.show-button("restart"); } } }
+        VerticalLayout { alignment: center; PlainButton { label: Words.t("Chuyển sang chiếu toàn màn hình chuẩn"); clicked => { Slides.show-button("full"); } } }
+        VerticalLayout { alignment: center; PlainButton { label: Words.t("Thoát trình chiếu (Esc)"); clicked => { Slides.show-button("leave"); } } }
+    }
+    ShowStage {
+        x: 16px;
+        y: 56px;
+        width: root.width - root.side - 48px;
+        height: root.height - 56px - 60px;
+        taken => { root.taken(); }
+    }
+    Label { x: root.width - root.side - 16px; y: 56px; width: root.side; height: 24px; text: Words.t("Trang chiếu tiếp theo"); color: #cbd5e1; font-size: 13px; font-weight: 600; }
+    following := Rectangle {
+        x: root.width - root.side - 16px;
+        y: 84px;
+        width: root.side;
+        height: self.width / Slides.ratio;
+        background: black;
+        if Slides.next-picture.width > 0: Image { width: parent.width; height: parent.height; source: Slides.next-picture; image-fit: contain; }
+        if Slides.next-picture.width == 0: Label { text: Words.t("Hết trang chiếu"); color: #cbd5e1; font-size: 13px; horizontal-alignment: center; }
+    }
+    Label { x: following.x; y: following.y + following.height + 12px; width: root.side; height: 24px; text: Words.t("Ghi chú của Diễn giả"); color: #cbd5e1; font-size: 13px; font-weight: 600; }
+    SpeakerNotes { x: following.x; y: following.y + following.height + 40px; width: root.side; height: max(0px, root.height - self.y - 60px); }
+    HorizontalLayout {
+        x: 0px;
+        y: root.height - 60px;
+        width: root.width;
+        height: 60px;
+        padding-left: 16px;
+        padding-right: 16px;
+        spacing: 10px;
+        Label { text: Slides.show-place + " " + Slides.show-steps; color: white; font-size: 14px; font-weight: 600; }
+        ShowTools { taken => { root.taken(); } }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; PlainButton { label: Words.t("Lùi lại (Mũi tên trái)"); clicked => { root.taken(); Slides.step-show(SlideStep.back); } } }
+        VerticalLayout { alignment: center; PlainButton { filled: true; label: Words.t("Tiến tới (Mũi tên phải / Phím cách)"); clicked => { root.taken(); Slides.step-show(SlideStep.next); } } }
+    }
+    Timer { interval: 1s; running: true; triggered => { Slides.show-button("tick"); } }
+}
+
+component PlainShow inherits Rectangle {
+    callback taken;
+    stage := ShowStage { width: parent.width; height: parent.height; taken => { root.taken(); } }
+    if Slides.show-tools: Rectangle {
+        visible: stage.near-edge || zone.has-hover;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 20px;
+        width: strip.preferred-width;
+        height: 48px;
+        border-radius: 12px;
+        background: #0f172ae6;
+        zone := TouchArea {
+            strip := HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                ShowTools { taken => { root.taken(); } }
+            }
+        }
+    }
+}
+
+export component ShowLayer inherits Rectangle {
+    background: black;
+    init => { keys.focus(); }
+    keys := FocusScope {
+        key-pressed(event) => { return Slides.show-key(event.text) ? accept : reject; }
+        if !Slides.presenter: PlainShow { width: parent.width; height: parent.height; taken => { keys.focus(); } }
+        if Slides.presenter: SpeakerView { width: parent.width; height: parent.height; taken => { keys.focus(); } }
+        if Slides.show-pad: SoundPad { x: Slides.presenter ? 16px : (parent.width - self.width) / 2; y: parent.height - self.height - (Slides.presenter ? 68px : 80px); taken => { keys.focus(); } }
+        if Slides.show-prompter: Prompter { x: parent.width - self.width - 20px; y: Slides.presenter ? 64px : 20px; taken => { keys.focus(); } }
+    }
+}

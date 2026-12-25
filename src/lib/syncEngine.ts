@@ -1,6 +1,7 @@
 import { createStore, delMany, get, getMany, keys, set, setMany } from 'idb-keyval';
-import { parseWorkspaceBackup, type FileContent, type FileVersion, type WorkspaceStorage } from './storage';
+import { parseWorkspaceBackup, type FileVersion, type WorkspaceStorage } from './storage';
 import { isDeviceOnlyImage } from './cloudCodec';
+import { embedDeviceImage } from './deviceImages';
 import { RemoteConflictError, type LostPending, type PendingRecord, type RemoteFile, type RemoteRecord, type RemoteWorkspace, type SyncState, type SyncStateStore, type SyncStatus, type SyncedWorkspace } from './syncTypes';
 
 type UploadMark = { generation: number; revision: string; editor?: boolean };
@@ -182,27 +183,12 @@ const conflictCopy = (record: RemoteRecord): RemoteRecord => {
 const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 const LOCAL_SAVE_FAILED = 'Chưa lưu được thay đổi vào bộ nhớ của máy. Hãy giải phóng dung lượng rồi lưu lại; thay đổi vẫn nằm trong hàng đợi và chưa được tải lên.';
 const OUTBOX_REBUILT = 'Một thay đổi chờ đồng bộ bị thiếu trong hàng đợi nên đã được dựng lại từ bản lưu trên máy. Hãy kiểm tra lại tài liệu vừa sửa.';
-const BYTES_PER_SLICE = 0x8000;
-async function embeddedImage(content: FileContent): Promise<FileContent> {
-  if (content.kind !== 'image' || !isDeviceOnlyImage(content) || typeof fetch !== 'function') return content;
-  try {
-    const blob = await (await fetch(content.imageDataUrl)).blob();
-    const type = blob.type.startsWith('image/') ? blob.type : content.mimeType?.startsWith('image/') ? content.mimeType : '';
-    if (!type) return content;
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    let binary = '';
-    for (let offset = 0; offset < bytes.length; offset += BYTES_PER_SLICE) binary += String.fromCharCode(...bytes.subarray(offset, offset + BYTES_PER_SLICE));
-    return { ...content, imageDataUrl: `data:${type};base64,${btoa(binary)}` };
-  } catch {
-    return content;
-  }
-}
 async function portableRecord(record: RemoteRecord): Promise<RemoteRecord> {
   const stale = isDeviceOnlyImage(record.content) || record.versions.some((version) => isDeviceOnlyImage(version.content));
   if (!stale) return record;
   const versions: FileVersion[] = [];
-  for (const version of record.versions) versions.push({ ...version, content: await embeddedImage(version.content) });
-  return { ...record, content: record.content && await embeddedImage(record.content), versions };
+  for (const version of record.versions) versions.push({ ...version, content: await embedDeviceImage(version.content) });
+  return { ...record, content: record.content && await embedDeviceImage(record.content), versions };
 }
 
 export function createSyncedWorkspace(userId: string, local: WorkspaceStorage, remote: RemoteWorkspace, stateStore: SyncStateStore): SyncedWorkspace {

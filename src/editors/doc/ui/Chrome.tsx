@@ -119,7 +119,7 @@ export function Backstage({ onClose, initialSection = 'info' }: { onClose: () =>
             <h1>Mới</h1>
             <div className="template-grid">
               {DOC_TEMPLATES.map((t) => (
-                <button key={t.id} className="template-tile clickable" onClick={() => act(() => ctx.onNewDocument(t.html()))}>
+                <button key={t.id} className="template-tile clickable" onClick={() => act(() => ctx.onNewDocument(t.html(), t.name))}>
                   <div className="template-thumb" dangerouslySetInnerHTML={{ __html: t.html() }} />
                   <strong>{t.name}</strong>
                   <span>{t.description}</span>

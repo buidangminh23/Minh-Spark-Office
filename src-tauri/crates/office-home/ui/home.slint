@@ -1,0 +1,599 @@
+import { Theme, FileRow, Label, Icon, Press, NavItem, AppCard, TableRow, FileCard, TemplateCard, MenuItem, Menu } from "parts.slint";
+
+import { Shell, Dialog, Words, SyncMode, DraftRow, ToastRow } from "state.slint";
+import { Dialogs } from "dialogs.slint";
+import { AppWindow } from "app-window.slint";
+import { Editor } from "editor-state.slint";
+import { EditorScreen, DocumentStrip } from "editor.slint";
+import { SyncButton, AccountButton, SyncMenu, AccountMenu, Toasts, DropCard } from "overlays.slint";
+
+export { Theme, Shell, Dialog, Words, SyncMode, DraftRow, ToastRow }
+export { Act, Kind, Popup, ItemKind, SaveState, Ask, RibbonItem, RibbonGroup, PopupRow, Swatch, DocumentTab, HeaderButton, FormField, SheetTab, Tools, Editor } from "editor-state.slint";
+export { PointerStep, GridCursor, Spot, Stats, Sheets } from "sheet-state.slint";
+export { PageThumb, Pdf } from "pdf-state.slint";
+export { SlideThumb, SlideCursor, SlideStep, Caret, Slides } from "slide-state.slint";
+export { DocCursor, Docs, OutlineRow, RulerLine, RulerMarks, RulerEdge } from "doc-state.slint";
+
+export enum OpenMenu { none, create, filter, row, sync, account }
+
+export component Home inherits AppWindow {
+    title: "Office 23";
+    preferred-width: 1400px;
+    preferred-height: 900px;
+    min-width: 900px;
+    min-height: 600px;
+    background: Theme.page;
+    default-font-size: 14px;
+
+    in property <[FileRow]> files;
+    in property <int> total;
+    in property <int> trash-count;
+    in property <string> heading;
+    in property <string> summary;
+    in property <string> empty-hint;
+    in property <string> more-label;
+    in property <string> shortcut: "⌘ K";
+    in-out property <int> view: 0;
+    in-out property <int> kind-tab: 0;
+    in-out property <int> sort: 0;
+    in-out property <bool> starred-only;
+    in-out property <bool> grid;
+    in-out property <string> query <=> search.text;
+    in-out property <length> scroll: 0px;
+    callback refresh;
+    callback toggle-star(int);
+    callback trash(int);
+    callback restore(int);
+    callback open(int);
+    callback rename(int);
+    callback duplicate(int);
+    callback remove(int);
+
+    in-out property <OpenMenu> menu: none;
+    private property <length> menu-x: 1234px;
+    private property <length> menu-y: 500px;
+    private property <FileRow> menu-file;
+
+    private property <bool> dashboard: view == 0 && query == "";
+    private property <bool> kind-fixed: view >= 10 && view < 14 && query == "";
+    private property <length> cw: page.width - 80px;
+    private property <int> app-cols: cw < 560px ? 1 : cw < 880px ? 2 : cw < 1440px ? 3 : 5;
+    private property <length> app-w: (cw - 16px * (app-cols - 1)) / app-cols;
+    private property <[bool]> on: Shell.home-apps;
+    private property <int> app-count: slot(5);
+    private property <length> apps-h: app-count == 0 ? -40px : app-y(ceil(app-count / app-cols)) - 16px;
+    private property <length> bar-top: dashboard ? 122.4px + apps-h + 40px : 122.4px;
+    private property <length> list-top: bar-top + 62px;
+    private property <int> shown: dashboard ? min(files.length, Shell.recent-count) : files.length;
+    private property <int> grid-cols: max(1, floor((cw + 16px) / 256px));
+    private property <length> grid-w: (cw - 16px * (grid-cols - 1)) / grid-cols;
+    private property <length> list-h: shown == 0 ? 180px : grid ? ceil(shown / grid-cols) * 232px - 16px : 46px + shown * 52px;
+    private property <bool> has-more: dashboard && files.length > Shell.recent-count;
+    private property <length> tpl-top: list-top + list-h + (has-more ? 56px : 0px) + 40px;
+    private property <int> tpl-cols: min(4, max(1, floor((cw + 16px) / 248px)));
+    private property <length> tpl-w: (cw - 16px * (tpl-cols - 1)) / tpl-cols;
+    private property <length> tpl-h: 287px;
+    private property <length> total-h: dashboard ? tpl-top + 56px + ceil(4 / tpl-cols) * (tpl-h + 16px) - 16px + 48px : list-top + list-h + 48px;
+    private property <bool> narrow: cw < 860px;
+
+    pure function slot(card: int) -> int {
+        return (card > 0 && on[0] ? 1 : 0) + (card > 1 && on[1] ? 1 : 0) + (card > 2 && on[2] ? 1 : 0) + (card > 3 && on[3] ? 1 : 0) + (card > 4 && on[4] ? 1 : 0);
+    }
+    pure function in-row(card: int, row: int) -> bool {
+        return on[card] && floor(slot(card) / app-cols) == row;
+    }
+    pure function row-height(row: int) -> length {
+        return max(in-row(0, row) ? card-0.wanted : 0px, in-row(1, row) ? card-1.wanted : 0px, in-row(2, row) ? card-2.wanted : 0px, in-row(3, row) ? card-3.wanted : 0px, in-row(4, row) ? card-4.wanted : 0px);
+    }
+    pure function app-y(row: int) -> length {
+        return (row > 0 ? row-height(0) + 16px : 0px) + (row > 1 ? row-height(1) + 16px : 0px) + (row > 2 ? row-height(2) + 16px : 0px) + (row > 3 ? row-height(3) + 16px : 0px) + (row > 4 ? row-height(4) + 16px : 0px);
+    }
+    pure function app-row(card: int) -> int {
+        return floor(slot(card) / app-cols);
+    }
+
+    function show-menu(next: OpenMenu, right: length, top: length) {
+        root.menu-x = right;
+        root.menu-y = top;
+        root.menu = next;
+    }
+    function go(next: int) {
+        root.view = next;
+        root.kind-tab = 0;
+        search.text = "";
+        flick.content-y = 0px;
+        root.refresh();
+    }
+    function show-row-menu(file: FileRow, px: length, py: length) {
+        root.menu-file = file;
+        root.menu-x = px;
+        root.menu-y = min(py, root.height - 260px);
+        root.menu = OpenMenu.row;
+    }
+
+    changed scroll => { flick.content-y = -root.scroll; }
+
+    private property <length> strip: Editor.documents.length > 0 ? 38px : 0px;
+    if root.strip > 0px && !Editor.open: DocumentStrip { y: 0px; home: true; }
+    keys := FocusScope {
+        visible: !Editor.open;
+        y: root.strip;
+        height: root.height - root.strip;
+        capture-key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "k" || event.text == "K")) {
+                search.focus();
+                search.select-all();
+                return accept;
+            }
+            if (event.text == Key.Escape && root.menu != OpenMenu.none) {
+                root.menu = OpenMenu.none;
+                return accept;
+            }
+            return reject;
+        }
+
+        page := Rectangle {
+            x: 248px;
+            width: root.width - 248px;
+            clip: true;
+
+            flick := Flickable {
+                y: 64px;
+                height: parent.height - 64px;
+                interactive: false;
+                content-width: self.width;
+                content-height: max(self.height, root.total-h);
+
+                Label { x: 32px; y: 27.2px; height: 48px; text: root.heading; font-size: 32px; font-weight: 700; letter-spacing: Theme.apple ? -0.3px : -0.6px; }
+                Label { x: 32px; y: 74.4px; text: root.summary; color: Theme.muted; font-size: 16px; }
+                Rectangle {
+                    x: 32px + root.cw - self.width;
+                    y: 32px;
+                    width: open-text.preferred-width + 71px;
+                    height: 48px;
+                    border-radius: 10px;
+                    border-width: 1.5px;
+                    border-color: Theme.blue;
+                    background: open-touch.has-hover ? Theme.blue-soft : white;
+                    Icon { x: 21.5px; tint: Theme.blue; source: @image-url("icons/upload.svg"); }
+                    open-text := Label { x: 49.5px; text: Words.t("Mở tệp từ máy"); color: Theme.blue; font-size: 16px; font-weight: 600; }
+                    open-touch := Press { label: Words.t("Mở tệp từ máy"); clicked => { Shell.pick-files(false); } }
+                }
+
+                card-0 := AppCard { visible: root.dashboard && root.on[0]; x: 32px + mod(root.slot(0), root.app-cols) * (root.app-w + 16px); y: 122.4px + root.app-y(root.app-row(0)); width: root.app-w; height: root.row-height(root.app-row(0)); kind: 0; title: "23 Docs"; desc: Words.t("Soạn thảo văn bản"); fill: #eef4ff; edge: #d8e4fb; tone: #2563eb; chip: #dbe7fe; clicked => { Shell.request("new:doc"); } }
+                card-1 := AppCard { visible: root.dashboard && root.on[1]; x: 32px + mod(root.slot(1), root.app-cols) * (root.app-w + 16px); y: 122.4px + root.app-y(root.app-row(1)); width: root.app-w; height: root.row-height(root.app-row(1)); kind: 1; title: "23 Sheets"; desc: Words.t("Tạo bảng tính"); fill: #edf8f1; edge: #d3ecdc; tone: #15803d; chip: #d4f0de; clicked => { Shell.request("new:sheet"); } }
+                card-2 := AppCard { visible: root.dashboard && root.on[2]; x: 32px + mod(root.slot(2), root.app-cols) * (root.app-w + 16px); y: 122.4px + root.app-y(root.app-row(2)); width: root.app-w; height: root.row-height(root.app-row(2)); kind: 2; title: "23 Slides"; desc: Words.t("Soạn bài thuyết trình"); fill: #fff3ec; edge: #fadcc9; tone: #c2410c; chip: #fde0cc; clicked => { Shell.request("new:slide"); } }
+                card-3 := AppCard { visible: root.dashboard && root.on[3]; x: 32px + mod(root.slot(3), root.app-cols) * (root.app-w + 16px); y: 122.4px + root.app-y(root.app-row(3)); width: root.app-w; height: root.row-height(root.app-row(3)); kind: 3; arrow: true; title: "23 PDF"; desc: Words.t("Chỉnh sửa & chuyển đổi"); fill: #fdf1f0; edge: #f6d9d6; tone: #d13438; chip: #fbdcda; clicked => { Shell.request("new:pdf"); } }
+                card-4 := AppCard { visible: root.dashboard && root.on[4]; x: 32px + mod(root.slot(4), root.app-cols) * (root.app-w + 16px); y: 122.4px + root.app-y(root.app-row(4)); width: root.app-w; height: root.row-height(root.app-row(4)); kind: 4; arrow: true; title: "23 Photos"; desc: Words.t("Xem và sửa ảnh đa định dạng"); fill: #ecf6fe; edge: #d3e8fb; tone: #0284c7; chip: #d6ebfb; clicked => { Shell.pick-files(true); } }
+
+                recent-title := Label { visible: root.dashboard; x: 32px; y: root.bar-top; height: 46px; text: Words.t("Tài liệu gần đây"); font-size: 22px; font-weight: 700; letter-spacing: Theme.apple ? -0.23px : -0.3px; }
+                if !root.kind-fixed: Rectangle {
+                    x: root.dashboard ? 32px + recent-title.preferred-width + 32px : 32px;
+                    y: root.bar-top;
+                    width: tabs.preferred-width;
+                    height: 46px;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    background: white;
+                    tabs := HorizontalLayout {
+                        padding: 5px;
+                        spacing: 4px;
+                        for label[i] in [Words.t("Tất cả"), "Docs", "Sheets", "Slides", "PDF"]: Rectangle {
+                            width: tab-text.preferred-width + 40px;
+                            border-radius: 8px;
+                            background: root.kind-tab == i ? Theme.blue : tab-touch.has-hover ? Theme.blue-soft : transparent;
+                            tab-text := Label { text: label; font-size: 15px; font-weight: root.kind-tab == i ? 600 : 500; color: root.kind-tab == i ? white : Theme.blue; overflow: clip; }
+                            tab-touch := Press { label: label; clicked => { root.kind-tab = i; root.refresh(); } }
+                        }
+                    }
+                }
+                filter := Rectangle {
+                    property <bool> active: root.starred-only || root.sort != 0 || filter-touch.has-hover;
+                    x: 32px + root.cw - 102px - 16px - self.width;
+                    y: root.bar-top + 1px;
+                    width: 112px;
+                    height: 44px;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: active ? #c7d4ee : Theme.line;
+                    background: white;
+                    Icon { x: 17px; size: 18px; tint: filter.active ? Theme.blue : Theme.ink-2; source: @image-url("icons/funnel.svg"); }
+                    Label { x: 43px; text: Words.t("Lọc"); font-size: 15px; color: filter.active ? Theme.blue : Theme.ink-2; }
+                    Icon { x: 83px; size: 12px; tint: filter.active ? Theme.blue : Theme.ink-2; source: @image-url("icons/chevron.svg"); }
+                    filter-touch := Press {
+                        label: Words.t("Lọc");
+                        clicked => {
+                            root.menu-x = self.absolute-position.x + self.width;
+                            root.menu-y = self.absolute-position.y + 52px;
+                            root.menu = OpenMenu.filter;
+                        }
+                    }
+                }
+                Rectangle {
+                    x: 32px + root.cw - self.width;
+                    y: root.bar-top;
+                    width: 102px;
+                    height: 46px;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    background: white;
+                    for mode in 2: Rectangle {
+                        property <bool> on: root.grid == (mode == 1);
+                        x: 5px + mode * 48px;
+                        width: 44px;
+                        height: 36px;
+                        border-radius: 8px;
+                        background: on ? Theme.blue-soft : transparent;
+                        Icon { size: 18px; tint: parent.on ? Theme.blue : Theme.ink-2; source: mode == 1 ? @image-url("icons/layout-grid.svg") : @image-url("icons/list.svg"); }
+                        Press { label: mode == 1 ? Words.t("Dạng lưới") : Words.t("Dạng danh sách"); clicked => { root.grid = mode == 1; } }
+                    }
+                }
+
+                if root.shown > 0 && !root.grid: table := Rectangle {
+                    property <length> inner: self.width - 2px;
+                    property <length> col-updated: inner - 72px - inner * 0.18 + 16px;
+                    property <length> col-location: col-updated - inner * 0.22;
+                    property <int> first: max(0, floor((-flick.content-y - root.list-top - 45px) / 52px));
+                    property <int> window: min(root.shown, ceil(flick.height / 52px) + 1);
+                    x: 32px;
+                    y: root.list-top;
+                    width: root.cw;
+                    height: root.list-h;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    background: white;
+                    Rectangle {
+                        x: 1px;
+                        y: 1px;
+                        width: table.inner;
+                        height: 44px;
+                        border-top-left-radius: 11px;
+                        border-top-right-radius: 11px;
+                        background: #f8f9fc;
+                        Label { x: 80px; text: Words.t("Tên tài liệu"); color: Theme.ink-2; font-weight: 500; }
+                        if !root.narrow: Label { x: table.col-location; text: Words.t("Vị trí"); color: Theme.ink-2; font-weight: 500; }
+                        Label { x: table.col-updated; text: Words.t("Cập nhật"); color: Theme.ink-2; font-weight: 500; }
+                        Rectangle { y: 43px; height: 1px; background: Theme.line; }
+                    }
+                    for slot in table.window: TableRow {
+                        property <int> index: table.first + slot;
+                        visible: index < root.shown;
+                        x: 1px;
+                        y: 45px + index * 52px;
+                        width: table.inner;
+                        file: root.files[index];
+                        last: index == root.shown - 1;
+                        narrow: root.narrow;
+                        col-location: table.col-location;
+                        col-updated: table.col-updated;
+                        star => { root.toggle-star(self.file.id); }
+                        open => { root.open(self.file.id); }
+                        menu(px, py) => { root.show-row-menu(self.file, px, py); }
+                    }
+                }
+
+                if root.shown > 0 && root.grid: cards := Rectangle {
+                    property <int> first-row: max(0, floor((-flick.content-y - root.list-top) / 232px));
+                    property <int> window: min(root.shown, (ceil(flick.height / 232px) + 1) * root.grid-cols);
+                    x: 32px;
+                    y: root.list-top;
+                    width: root.cw;
+                    height: root.list-h;
+                    for slot in cards.window: FileCard {
+                        property <int> index: cards.first-row * root.grid-cols + slot;
+                        visible: index < root.shown;
+                        x: mod(index, root.grid-cols) * (root.grid-w + 16px);
+                        y: floor(index / root.grid-cols) * 232px;
+                        width: root.grid-w;
+                        file: root.files[index];
+                        star => { root.toggle-star(self.file.id); }
+                        open => { root.open(self.file.id); }
+                        menu(px, py) => { root.show-row-menu(self.file, px, py); }
+                    }
+                }
+
+                if root.shown == 0: Rectangle {
+                    x: 32px;
+                    y: root.list-top;
+                    width: root.cw;
+                    height: root.list-h;
+                    border-radius: 12px;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                    background: white;
+                    Icon { y: 48px; size: 32px; tint: Theme.muted; source: @image-url("icons/hard-drive.svg"); }
+                    Label { y: 92px; text: Shell.load-error != "" ? Shell.load-error : Words.t("Không có tài liệu nào"); font-size: 16px; font-weight: 700; }
+                    if Shell.load-error != "": Rectangle {
+                        y: 116px;
+                        width: retry.preferred-width + 32px;
+                        height: 40px;
+                        retry := Label { text: Words.t("Thử lại"); color: Theme.blue; font-weight: 600; }
+                        Press { label: Words.t("Thử lại"); clicked => { Shell.reload(); } }
+                    }
+                    Label { y: 120px; visible: Shell.load-error == ""; text: root.empty-hint; color: Theme.muted; }
+                }
+
+                if root.has-more: Rectangle {
+                    x: 32px;
+                    y: root.list-top + root.list-h + 16px;
+                    width: more-text.preferred-width + 36px;
+                    height: 40px;
+                    more-text := Label { x: 6px; text: root.more-label; color: Theme.blue; font-size: 16px; font-weight: 500; }
+                    Icon { x: more-text.preferred-width + 14px; size: 16px; tint: Theme.blue; source: @image-url("icons/arrow-right.svg"); }
+                    Press { label: more-text.text; clicked => { root.go(1); } }
+                }
+
+                if root.dashboard: Rectangle {
+                    x: 32px;
+                    y: root.tpl-top;
+                    width: root.cw;
+                    height: 56px + root.tpl-h;
+                    Label { x: 0px; y: 0px; height: 40px; text: Words.t("Bắt đầu từ mẫu"); font-size: 22px; font-weight: 700; letter-spacing: Theme.apple ? -0.23px : -0.3px; }
+                    all-templates := Label { x: parent.width - 32px - self.width; y: 0px; height: 40px; text: Words.t("Xem tất cả"); color: Theme.blue; font-size: 16px; font-weight: 500; }
+                    Icon { x: parent.width - 24px; y: 11px; size: 18px; tint: Theme.blue; source: @image-url("icons/arrow-right.svg"); }
+                    Press { x: all-templates.x; y: 0px; width: parent.width - all-templates.x; height: 40px; label: Words.t("Xem tất cả"); clicked => { Shell.request("view:templates"); } }
+                    for tpl[i] in [
+                        { id: "report", title: Words.t("Báo cáo hoạt động quý"), kind: 0, thumb: @image-url("img/tpl0.png") },
+                        { id: "minutes", title: Words.t("Biên bản cuộc họp"), kind: 0, thumb: @image-url("img/tpl1.png") },
+                        { id: "budget", title: Words.t("Ngân sách quý IV"), kind: 1, thumb: @image-url("img/tpl2.png") },
+                        { id: "project", title: Words.t("Kế hoạch dự án"), kind: 1, thumb: @image-url("img/tpl3.png") },
+                    ]: TemplateCard {
+                        x: mod(i, root.tpl-cols) * (root.tpl-w + 16px);
+                        y: 56px + floor(i / root.tpl-cols) * (root.tpl-h + 16px);
+                        width: root.tpl-w;
+                        height: root.tpl-h;
+                        title: tpl.title;
+                        kind: tpl.kind;
+                        thumb: tpl.thumb;
+                        clicked => { Shell.request("template:" + tpl.id); }
+                    }
+                }
+            }
+
+            Rectangle {
+                y: 0px;
+                height: 64px;
+                background: white;
+                Rectangle { y: 63px; height: 1px; background: Theme.line; }
+                Rectangle {
+                    x: 32px;
+                    y: 9.5px;
+                    width: min(760px, sync.x - 56px);
+                    height: 44px;
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: search.has-focus ? Theme.blue : Theme.line;
+                    background: search.has-focus ? white : #f4f6f9;
+                    drop-shadow-blur: search.has-focus ? 3px : 0px;
+                    drop-shadow-color: search.has-focus ? #2563eb40 : transparent;
+                    TouchArea { mouse-cursor: text; clicked => { search.focus(); } }
+                    Icon { x: 17px; tint: Theme.muted; source: @image-url("icons/search.svg"); }
+                    if search.text == "": Label { x: 50px; text: Words.t("Tìm kiếm tài liệu..."); color: #a3a8b3; font-size: 15px; }
+                    search := TextInput {
+                        x: 50px;
+                        width: parent.width - 118px;
+                        height: 24px;
+                        single-line: true;
+                        color: Theme.ink;
+                        font-size: 15px;
+                        letter-spacing: Theme.tracking(self.font-size, 400);
+                        vertical-alignment: center;
+                        accessible-role: text-input;
+                        accessible-label: Words.t("Tìm kiếm tài liệu");
+                        edited => { flick.content-y = 0px; root.refresh(); }
+                        key-pressed(event) => {
+                            if (event.text == Key.Escape) {
+                                self.text = "";
+                                root.refresh();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                    }
+                    Rectangle {
+                        x: parent.width - 9px - self.width;
+                        width: Theme.apple ? 43px : hint.preferred-width + 18px;
+                        height: 30px;
+                        border-radius: 6px;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        background: white;
+                        hint := Label { text: root.shortcut; color: Theme.muted; font-size: 12px; font-weight: 500; }
+                    }
+                }
+                sync := SyncButton { x: account.x - 33px - self.width; clicked => { root.show-menu(OpenMenu.sync, self.absolute-position.x + self.width, 60px + root.strip); } }
+                Rectangle { x: account.x - 17px; width: 1px; height: 28px; background: Theme.line; }
+                account := AccountButton {
+                    x: parent.width - 48px - self.width;
+                    clicked => {
+                        if (Shell.signed-in) { root.show-menu(OpenMenu.account, self.absolute-position.x + self.width, 62px + root.strip); } else { Shell.dialog = Dialog.sign-in; }
+                    }
+                }
+            }
+
+            if flick.content-height > flick.height: Rectangle {
+                property <length> thumb-h: max(32px, self.height * self.height / (flick.content-height + 64px));
+                property <length> travel: self.height - thumb-h;
+                property <length> range: flick.content-height - flick.height;
+                x: parent.width - 16px;
+                y: 0px;
+                width: 16px;
+                height: parent.height;
+                background: #ececf0;
+                thumb := Rectangle {
+                    x: 4px;
+                    y: -flick.content-y / parent.range * parent.travel;
+                    width: 8px;
+                    height: parent.thumb-h;
+                    border-radius: 4px;
+                    background: bar.has-hover ? #6b6b6f : #808084;
+                }
+                bar := TouchArea {
+                    property <length> grab;
+                    property <length> start;
+                    pointer-event(event) => {
+                        if (event.kind == PointerEventKind.down) {
+                            if (self.mouse-y < thumb.y || self.mouse-y > thumb.y + thumb.height) {
+                                flick.content-y = -clamp((self.mouse-y - parent.thumb-h / 2) / parent.travel, 0, 1) * parent.range;
+                            }
+                            self.grab = self.mouse-y;
+                            self.start = thumb.y;
+                        }
+                    }
+                    moved => {
+                        flick.content-y = -clamp((self.start + self.mouse-y - self.grab) / parent.travel, 0, 1) * parent.range;
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            x: 0px;
+            width: 248px;
+            background: Theme.nav;
+            clip: true;
+            nav-flick := Flickable {
+                interactive: false;
+                content-height: max(self.height, 875px);
+                Image { x: 20px; y: 26.5px; width: 48px; height: 48px; source: @image-url("img/brand.png"); }
+                Label { x: 80px; y: 24px; height: 24px; text: "Office"; color: white; font-size: 20px; font-weight: 700; letter-spacing: Theme.apple ? -0.1px : -0.2px; }
+                Image { x: 80px; y: 51px; height: 26px; width: self.source.width / self.source.height * 26px; source: @image-url("img/brand23.png"); }
+                Press { x: 16px; y: 20px; width: 140px; height: 60px; label: "Office 23"; clicked => { root.go(0); } }
+                create := Rectangle {
+                    x: 16px;
+                    y: 101px;
+                    width: 216px;
+                    height: 48px;
+                    border-radius: 12px;
+                    background: create-touch.has-hover ? Theme.blue-hover : Theme.blue;
+                    drop-shadow-blur: 16px;
+                    drop-shadow-offset-y: 6px;
+                    drop-shadow-color: #2563eb52;
+                    Icon { x: 64px; tint: white; source: @image-url("icons/plus.svg"); }
+                    Label { x: 92.5px; text: Words.t("Tạo mới"); color: white; font-size: 16px; font-weight: 600; }
+                    create-touch := Press { label: Words.t("Tạo mới"); clicked => { root.menu = OpenMenu.create; } }
+                }
+                for item in [
+                    { label: Words.t("Trang chủ"), view: 0, y: 173px, icon: @image-url("icons/house.svg"), size: 20px, tinted: true },
+                    { label: Words.t("Tất cả tệp"), view: 1, y: 221px, icon: @image-url("icons/file.svg"), size: 20px, tinted: true },
+                    { label: Words.t("Được gắn sao"), view: 2, y: 269px, icon: @image-url("icons/star.svg"), size: 20px, tinted: true },
+                    { label: "23 Docs", view: 10, y: 346px, icon: @image-url("img/docs.png"), size: 26px, tinted: false },
+                    { label: "23 Sheets", view: 11, y: 394px, icon: @image-url("img/sheets.png"), size: 26px, tinted: false },
+                    { label: "23 Slides", view: 12, y: 442px, icon: @image-url("img/slides.png"), size: 26px, tinted: false },
+                    { label: "23 PDF", view: 13, y: 490px, icon: @image-url("img/pdf.png"), size: 26px, tinted: false },
+                    { label: Words.t("Chuyển định dạng"), view: 20, y: 538px, icon: @image-url("img/convert.svg"), size: 26px, tinted: false },
+                    { label: Words.t("Gộp và tách tệp"), view: 21, y: 586px, icon: @image-url("icons/files.svg"), size: 22px, tinted: true },
+                    { label: Words.t("Ôn thi MOS"), view: 22, y: 634px, icon: @image-url("icons/graduation-cap.svg"), size: 22px, tinted: true },
+                    { label: Words.t("Nhóm"), view: 23, y: 682px, icon: @image-url("icons/users.svg"), size: 22px, tinted: true },
+                    { label: Words.t("Thùng rác"), view: 3, y: 759px, icon: @image-url("icons/trash-2.svg"), size: 20px, tinted: true },
+                    { label: Words.t("Cài đặt"), view: 24, y: 807px, icon: @image-url("icons/settings.svg"), size: 20px, tinted: true },
+                ]: NavItem {
+                    x: 16px;
+                    y: item.y;
+                    label: item.label;
+                    icon: item.icon;
+                    icon-size: item.size;
+                    tinted: item.tinted;
+                    active: root.view == item.view && root.query == "";
+                    badge: item.view == 3 ? root.trash-count : 0;
+                    dot: item.view == 24 && Shell.update-label != "";
+                    clicked => { if (item.view >= 20) { Shell.request(["view:convert", "view:parts", "view:mos", "view:team", "view:settings"][item.view - 20]); } else { root.go(item.view); } }
+                }
+                Rectangle { x: 20px; y: 329px; width: 208px; height: 1px; background: Theme.nav-line; }
+                Rectangle { x: 20px; y: 742px; width: 208px; height: 1px; background: Theme.nav-line; }
+            }
+        }
+
+        if root.menu != OpenMenu.none: Rectangle {
+            TouchArea { clicked => { root.menu = OpenMenu.none; } scroll-event => { accept } }
+            if root.menu == OpenMenu.create: Menu {
+                x: 16px;
+                y: 157px;
+                width: 216px;
+                height: 234px;
+                for name[i] in Theme.products: MenuItem {
+                    label: name;
+                    icon: Theme.logos[i];
+                    icon-size: 24px;
+                    tinted: false;
+                    clicked => {
+                        root.menu = OpenMenu.none;
+                        if (i == 4) { Shell.pick-files(true); } else { Shell.request(["new:doc", "new:sheet", "new:slide", "new:pdf"][i]); }
+                    }
+                }
+            }
+            if root.menu == OpenMenu.filter: Menu {
+                x: root.menu-x - self.width;
+                y: root.menu-y - root.strip;
+                width: 224px;
+                height: 230px;
+                Label { height: 28px; text: "  " + Words.t("SẮP XẾP"); color: Theme.muted; font-size: 12px; font-weight: 600; letter-spacing: 0.4px; }
+                for name[i] in [Words.t("Mới cập nhật"), Words.t("Cũ nhất"), Words.t("Tên A → Z")]: MenuItem {
+                    label: name;
+                    icon: @image-url("icons/check.svg");
+                    tint: Theme.blue;
+                    show-icon: root.sort == i;
+                    clicked => { root.sort = i; root.refresh(); }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+                MenuItem {
+                    label: Words.t("Chỉ tài liệu gắn sao");
+                    icon: @image-url("icons/check.svg");
+                    tint: Theme.blue;
+                    show-icon: root.starred-only;
+                    clicked => { root.starred-only = !root.starred-only; root.refresh(); }
+                }
+            }
+            if root.menu == OpenMenu.row: Menu {
+                x: root.menu-x - self.width;
+                y: root.menu-y - root.strip;
+                width: 224px;
+                height: root.menu-file.trashed ? 102px : 195px;
+                if root.menu-file.trashed: MenuItem {
+                    label: Words.t("Khôi phục");
+                    icon: @image-url("icons/rotate-ccw.svg");
+                    clicked => { root.menu = OpenMenu.none; root.restore(root.menu-file.id); }
+                }
+                if root.menu-file.trashed: MenuItem {
+                    label: Words.t("Xoá vĩnh viễn");
+                    danger: true;
+                    icon: @image-url("icons/trash-2.svg");
+                    clicked => { root.menu = OpenMenu.none; root.remove(root.menu-file.id); }
+                }
+                if !root.menu-file.trashed: MenuItem {
+                    label: Words.t("Đổi tên");
+                    icon: @image-url("icons/pen.svg");
+                    clicked => { root.menu = OpenMenu.none; root.rename(root.menu-file.id); }
+                }
+                if !root.menu-file.trashed: MenuItem {
+                    label: Words.t("Nhân bản");
+                    icon: @image-url("icons/copy.svg");
+                    clicked => { root.menu = OpenMenu.none; root.duplicate(root.menu-file.id); }
+                }
+                if !root.menu-file.trashed: MenuItem {
+                    label: root.menu-file.starred ? Words.t("Bỏ gắn sao") : Words.t("Gắn sao");
+                    icon: @image-url("icons/star.svg");
+                    clicked => { root.menu = OpenMenu.none; root.toggle-star(root.menu-file.id); }
+                }
+                if !root.menu-file.trashed: Rectangle { height: 1px; background: Theme.line; }
+                if !root.menu-file.trashed: MenuItem {
+                    label: Words.t("Chuyển vào thùng rác");
+                    danger: true;
+                    icon: @image-url("icons/trash-2.svg");
+                    clicked => { root.menu = OpenMenu.none; root.trash(root.menu-file.id); }
+                }
+            }
+            if root.menu == OpenMenu.sync: SyncMenu { x: root.menu-x - self.width; y: root.menu-y - root.strip; done => { root.menu = OpenMenu.none; } }
+            if root.menu == OpenMenu.account: AccountMenu { x: root.menu-x - self.width; y: root.menu-y - root.strip; done => { root.menu = OpenMenu.none; } }
+        }
+
+    }
+
+    if Editor.open: EditorScreen { }
+    Dialogs { }
+    Toasts { }
+    if Shell.dropping: DropCard { }
+}

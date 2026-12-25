@@ -103,7 +103,7 @@ pub fn queue_paths(app: &tauri::AppHandle, paths: impl IntoIterator<Item = PathB
     let _ = app.emit("office-open-files-changed", ());
 }
 
-fn launch_paths(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<PathBuf> {
+pub fn launch_paths(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<PathBuf> {
     let args: Vec<_> = args.into_iter().skip(1).collect();
     #[cfg(windows)]
     if args.len() > 1
@@ -132,6 +132,10 @@ fn launch_paths(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<PathB
             }
         })
         .collect()
+}
+
+pub fn take_waiting(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    app.state::<OpenFiles>().0.lock().unwrap_or_else(|error| error.into_inner()).files.drain(..).collect()
 }
 
 pub fn queue_arguments(app: &tauri::AppHandle, args: impl IntoIterator<Item = String>, cwd: &Path) {

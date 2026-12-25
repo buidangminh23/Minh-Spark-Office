@@ -1,7 +1,9 @@
 import { suiteLogos } from './lib/suiteBranding';
 import { Authentication, useAccount } from './components/Authentication';
-import { createDraftWorkspaceStorage, WorkspaceContext, useWorkspace } from './lib/storage';
-import { accountWorkspace, syncedWorkspace } from './lib/workspaces';
+import { WorkspaceContext, useWorkspace } from './lib/storage';
+import { wasLaunchedByRequest, keepEditorDuring, requestHome, startReturningHome, takeLaunchRequests } from './lib/nativeHome';
+import { documentWindowId } from './lib/nativeLibrary';
+import { accountWorkspace, draftWorkspace, syncedWorkspace } from './lib/workspaces';
 import { WorkspaceStatus } from './components/WorkspaceStatus';
 import { DesktopUpdater } from './components/DesktopUpdater';
 import { WebUpdateNotice } from './components/WebUpdateNotice';
@@ -468,10 +470,10 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   };
 
   // Create new Word Doc
-  const handleCreateDoc = guarded(async (templateHtml?: string) => {
+  const handleCreateDoc = guarded(async (templateHtml?: string, templateName?: string) => {
     preloadEditor('doc');
     const id = newFileId('doc');
-    const name = templateHtml ? 'Báo cáo mẫu.docx' : 'Tài liệu mới.docx';
+    const name = withExtension(templateName || (templateHtml ? 'Báo cáo mẫu' : 'Tài liệu mới'), '.docx');
     const meta: FileMeta = {
       id,
       name,
@@ -1021,22 +1023,22 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   importFromDesktop.current = handleImportFile;
   const drainDesktopFiles = useRef<() => void>(() => {});
   useEffect(() => {
-    if (frameId || !ready || !isDesktop()) return;
+    if (frameId || documentWindowId() || !ready || !isDesktop()) return;
     let alive = true;
     let unlisten: (() => void) | undefined;
     const queue = createDesktopFileQueue({
       isEditing: () => workspaceLifecycle.isBlocked(),
       drain: async () => {
-        const batch = await invoke<DesktopFileBatch>('drain_open_files');
+        const batch = await keepEditorDuring(invoke<DesktopFileBatch>('drain_open_files'));
         launchFiles.current.resolve(batch.files.length > 0);
         return batch;
       },
       read: (file) => {
         const target = importTargetOf(file.name);
         if (target) preloadEditor(target.editor);
-        return invoke<ArrayBuffer>('take_open_file', { id: file.id });
+        return keepEditorDuring(invoke<ArrayBuffer>('take_open_file', { id: file.id }));
       },
-      open: (file) => importFromDesktop.current(file),
+      open: (file) => keepEditorDuring(importFromDesktop.current(file)),
       notify: toast,
     });
     drainDesktopFiles.current = () => { void queue.resume(); };
@@ -1053,12 +1055,23 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     return () => { alive = false; queue.stop(); stopLifecycle(); unlisten?.(); drainDesktopFiles.current = () => {}; };
   }, [frameId, ready, storage, toast]);
 
+  const waitForLaunchFiles = () => isDesktop()
+    ? Promise.race([launchFiles.current.promise, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), LAUNCH_FILE_WAIT_MS))])
+    : Promise.resolve(false);
+  const openSaved = async (meta: FileMeta) => {
+    if (meta.kind === 'doc') await handleOpenDoc(meta);
+    else if (meta.kind === 'sheet') await handleOpenSheet(meta);
+    else if (meta.kind === 'slide') await handleOpenSlide(meta);
+    else if (meta.kind === 'pdf') await handleOpenPdf(meta);
+    else if (meta.kind === 'image') await handleOpenImage(meta);
+  };
   const startupHandled = useRef(false);
   useEffect(() => {
     const mode = getSettings().startup;
     const hasRestoredTab = () => readTabSession(user?.uid).ids.some((id) => files.some((file) => file.id === id && !file.deletedAt));
     if (frameId || !ready || startupHandled.current || mode === 'home' || (!files.length && mode === 'lastDocument')) return;
     startupHandled.current = true;
+    if (wasLaunchedByRequest()) return;
     try {
       if (sessionStorage.getItem(STARTUP_KEY)) return;
       sessionStorage.setItem(STARTUP_KEY, '1');
@@ -1066,21 +1079,37 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     } catch {
       return;
     }
-    const launchWait = isDesktop()
-      ? Promise.race([launchFiles.current.promise, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), LAUNCH_FILE_WAIT_MS))])
-      : Promise.resolve(false);
-    void launchWait.then((hadLaunchFile) => {
+    void waitForLaunchFiles().then((hadLaunchFile) => {
       if (hadLaunchFile || (mode === 'lastDocument' && hasRestoredTab())) return;
       if (mode === 'newDoc') { void handleCreateDoc(); return; }
       const last = files.filter((file) => !file.deletedAt).sort((a, b) => b.openedAt - a.openedAt)[0];
       if (!last) return;
-      if (last.kind === 'doc') void handleOpenDoc(last);
-      else if (last.kind === 'sheet') void handleOpenSheet(last);
-      else if (last.kind === 'slide') void handleOpenSlide(last);
-      else if (last.kind === 'pdf') void handleOpenPdf(last);
-      else if (last.kind === 'image') void handleOpenImage(last);
+      void openSaved(last);
     });
   }, [ready, files]);
+
+  const showLaunchRequest = async (request: string) => {
+    const [kind, id] = request.split(':');
+    if (kind === 'open') {
+      const meta = (await listFiles()).find((file) => file.id === id && !file.deletedAt);
+      if (meta) await openSaved(meta);
+      else toast('Không tìm thấy tài liệu này trên máy. Hãy kiểm tra trong thùng rác.', true);
+    } else if (kind !== 'new') requestHome(request);
+    else if (id === 'doc') await handleCreateDoc();
+    else if (id === 'sheet') await handleCreateSheet();
+    else if (id === 'slide') await handleCreateSlide();
+    else if (id === 'pdf') await handleCreatePdf();
+  };
+  const launchHandled = useRef(false);
+  useEffect(() => {
+    if (frameId || !ready || launchHandled.current) return;
+    launchHandled.current = true;
+    const work = async () => {
+      for (const request of takeLaunchRequests()) await showLaunchRequest(request);
+      await waitForLaunchFiles();
+    };
+    void work().catch(actionFailed).finally(startReturningHome);
+  }, [ready]);
 
   // Save current active document or sheet
   const handleSaveActive = async (edited: FileMeta, content: FileContent, explicit = false, touched?: boolean) => {
@@ -1322,7 +1351,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
           startUnsaved={openedUnsaved}
           onSave={handleSaveActive}
           onRename={handleRenameActive}
-          onNewDocument={(html) => void handleCreateDoc(html)}
+          onNewDocument={(html, name) => void handleCreateDoc(html, name)}
           onOpenFile={(file) => void handleImportFile(file)}
           onOpenSaved={(meta, content) => { refreshFilesSoon(); showDocument(meta, content); }}
           onBack={handleCloseEditor}
@@ -1423,7 +1452,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
 const frameId = tabFrameId();
 
 function Workspace({ userId, onEditing, editing }: { userId: string | null; onEditing: (editing: boolean) => void; editing: boolean }) {
-  const workspace = useMemo(() => userId ? accountWorkspace(userId) : createDraftWorkspaceStorage(), [userId]);
+  const workspace = useMemo(() => userId ? accountWorkspace(userId) : draftWorkspace(), [userId]);
   useEffect(() => (frameId ? undefined : syncedWorkspace(workspace)?.start()), [workspace]);
   return (
     <WorkspaceContext value={workspace}>

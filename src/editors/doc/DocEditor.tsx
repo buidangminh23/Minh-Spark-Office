@@ -119,7 +119,7 @@ interface DocEditorProps {
   onSave: (meta: FileMeta, content: DocContent, explicit?: boolean) => Promise<boolean>;
   onRename: (name: string) => void;
   onBack: () => void;
-  onNewDocument?: (html?: string) => void;
+  onNewDocument?: (html?: string, name?: string) => void;
   onOpenFile?: (file: File) => void;
   onOpenSaved?: (meta: FileMeta, content: DocContent) => void;
   live?: DocLiveBinding;

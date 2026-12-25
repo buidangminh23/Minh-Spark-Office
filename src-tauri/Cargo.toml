@@ -4,7 +4,7 @@ version = "0.3.29"
 description = "Office 23 desktop workspace"
 authors = ["Minh Spark"]
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.89"
 
 [lib]
 name = "minh_spark_office_lib"
@@ -21,16 +21,29 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["time", "sync"] }
 
+[dev-dependencies]
+tempfile = "3"
+
+[workspace]
+members = ["crates/office-core", "crates/office-home"]
+
 [profile.release]
 strip = true
 lto = true
 codegen-units = 1
+
+[profile.release.package.office-home]
+opt-level = "s"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
 open = "5"
+dirs = "7"
+office-core = { path = "crates/office-core" }
+uuid = { version = "1", features = ["v4"] }
+office-home = { path = "crates/office-home" }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-opener = "2"
@@ -40,12 +53,14 @@ objc2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+windows = { version = "0.62", features = ["Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 # Tauri 2 Linux stack needs glib 0.18, which never received the fix for GHSA-wrw7-89jp-8q8g.
-# third_party/README.md explains the copy and when to remove it.
+# softbuffer 0.4 keeps three copies of the window picture on macOS.
+# third_party/README.md explains both copies and when to remove them.
 [patch.crates-io]
 glib = { path = "third_party/glib" }
+softbuffer = { path = "third_party/softbuffer" }

@@ -1,0 +1,128 @@
+import { Theme, Label, Icon, Press, MenuItem, Menu, Spinner } from "parts.slint";
+import { Shell, SyncMode, Words, Dialog } from "state.slint";
+
+component Head inherits VerticalLayout {
+    in property <string> title;
+    in property <string> detail;
+    in property <string> note;
+    padding: 8px;
+    padding-bottom: 12px;
+    spacing: 4px;
+    Label { text: root.title; font-weight: 700; }
+    Label { text: root.detail; color: Theme.muted; wrap: word-wrap; overflow: clip; }
+    if root.note != "": Label { text: root.note; color: Theme.muted; font-size: 12px; wrap: word-wrap; overflow: clip; }
+}
+
+component Avatar inherits Rectangle {
+    in property <length> size: 40px;
+    width: size;
+    height: size;
+    border-radius: size / 2;
+    background: #e3ecff;
+    Label { text: Shell.initial; color: Theme.blue; font-size: 16px; font-weight: 700; }
+}
+
+export component SyncMenu inherits Menu {
+    callback done;
+    height: self.preferred-height;
+    width: 300px;
+    Head { title: Shell.sync-title; detail: Shell.sync-detail; note: Shell.sync-note; }
+    Rectangle { height: 1px; background: Theme.line; }
+    if Shell.signed-in: MenuItem { icon: @image-url("icons/refresh-cw.svg"); label: Words.t("Đồng bộ ngay"); clicked => { root.done(); Shell.sync-now(); } }
+    if Shell.signed-in: MenuItem { icon: @image-url("icons/upload.svg"); label: Words.t("Thêm tài liệu trên máy"); clicked => { root.done(); Shell.show-drafts(); } }
+    if !Shell.signed-in: MenuItem { icon: @image-url("icons/cloud.svg"); label: Words.t("Đăng nhập để đồng bộ"); clicked => { root.done(); Shell.dialog = Dialog.sign-in; } }
+    MenuItem { icon: @image-url("icons/info.svg"); label: Words.t("Giới thiệu"); clicked => { root.done(); Shell.dialog = Dialog.about; } }
+}
+
+export component AccountMenu inherits Menu {
+    callback done;
+    height: self.preferred-height;
+    width: 280px;
+    HorizontalLayout {
+        padding: 8px;
+        padding-bottom: 12px;
+        spacing: 12px;
+        VerticalLayout { alignment: center; Avatar { size: 44px; } }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Label { text: Shell.account-name; font-weight: 700; }
+            Label { text: Shell.account-email; color: Theme.muted; }
+        }
+    }
+    Rectangle { height: 1px; background: Theme.line; }
+    if Shell.account-error != "": Label { text: Shell.account-error; color: #a32920; font-size: 12px; wrap: word-wrap; overflow: clip; }
+    MenuItem { icon: @image-url("icons/log-out.svg"); label: Words.t("Đăng xuất"); clicked => { root.done(); Shell.sign-out(); } }
+}
+
+export component SyncButton inherits Rectangle {
+    callback clicked;
+    property <bool> busy: Shell.sync == SyncMode.syncing || Shell.sync == SyncMode.connecting;
+    width: text.preferred-width + 45px;
+    height: 40px;
+    border-radius: 8px;
+    background: touch.has-hover ? #f1f4f9 : transparent;
+    if root.busy: Spinner { x: 9px; size: 18px; source: @image-url("icons/refresh-cw.svg"); }
+    if !root.busy: Icon {
+        x: 8px;
+        tint: Shell.sync == SyncMode.synced ? #16a34a : Shell.sync == SyncMode.error ? #d9480f : Theme.muted;
+        source: Shell.sync == SyncMode.draft ? @image-url("icons/cloud.svg") : Shell.sync == SyncMode.synced ? @image-url("icons/cloud-check.svg") : @image-url("icons/cloud-off.svg");
+    }
+    text := Label { x: 36.5px; text: Shell.sync-short; font-size: 15px; font-weight: 500; overflow: clip; }
+    touch := Press { label: Shell.sync-short; clicked => { root.clicked(); } }
+}
+
+export component AccountButton inherits Rectangle {
+    callback clicked;
+    width: Shell.signed-in ? 76px : sign-in-text.preferred-width + 60px;
+    height: Shell.signed-in ? 44px : 40px;
+    border-radius: Shell.signed-in ? 22px : 8px;
+    border-width: Shell.signed-in ? 0px : 1px;
+    border-color: #d5d9e2;
+    background: touch.has-hover ? (Shell.signed-in ? #f1f4f9 : #f8f9fc) : Shell.signed-in ? transparent : white;
+    if !Shell.signed-in: Image { x: 15px; width: 20px; height: 20px; source: @image-url("img/google.svg"); }
+    sign-in-text := Label { x: 43px; visible: !Shell.signed-in; text: Words.t("Đăng nhập"); font-size: 14px; font-weight: 500; overflow: clip; }
+    if Shell.signed-in: Avatar { x: 4px; }
+    if Shell.signed-in: Icon { x: 52px; size: 16px; tint: Theme.muted; source: @image-url("icons/chevron.svg"); }
+    touch := Press { label: Shell.signed-in ? Words.t("Tài khoản") : Words.t("Đăng nhập"); clicked => { root.clicked(); } }
+}
+
+export component Toasts inherits Rectangle {
+    VerticalLayout {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        alignment: end;
+        spacing: 8px;
+        padding-bottom: 24px;
+        for toast in Shell.toasts: HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: min(text.preferred-width + 60px, root.width - 48px);
+                height: max(40px, text.preferred-height + 20px);
+                border-radius: 8px;
+                background: toast.error ? #a82e24 : #242c3d;
+                accessible-role: AccessibleRole.text;
+                accessible-label: toast.text;
+                Icon { x: 18px; size: 16px; tint: white; source: toast.error ? @image-url("icons/triangle-alert.svg") : @image-url("icons/circle-check.svg"); }
+                text := Label { x: 42px; width: parent.width - 60px; text: toast.text; color: white; font-size: 13px; }
+            }
+        }
+    }
+}
+
+export component DropCard inherits Rectangle {
+    background: #0f172ab8;
+    Rectangle {
+        width: 440px;
+        height: 224px;
+        border-radius: 16px;
+        border-width: 2px;
+        border-color: Theme.blue;
+        background: white;
+        Icon { y: 40px; size: 40px; tint: Theme.blue; source: @image-url("icons/upload.svg"); }
+        Label { y: 96px; text: Words.t("Thả tệp vào đây để mở ngay"); font-size: 20px; font-weight: 700; }
+        Label { x: 48px; y: 130px; width: parent.width - 96px; text: Words.t("Hỗ trợ .docx, .xlsx, .pptx, .pdf và các định dạng ảnh (PNG, JPG, WebP, GIF, SVG, BMP, ICO, AVIF, TIFF...)"); color: Theme.muted; font-size: 14px; wrap: word-wrap; overflow: clip; horizontal-alignment: center; }
+    }
+}

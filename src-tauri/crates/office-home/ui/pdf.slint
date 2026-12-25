@@ -1,0 +1,122 @@
+import { ListView } from "std-widgets.slint";
+import { Label, Press } from "parts.slint";
+import { Words } from "state.slint";
+import { Editor, Act, Ask } from "editor-state.slint";
+import { Pdf, PageThumb } from "pdf-state.slint";
+import { Ink, IconButton, Scroller } from "editor-parts.slint";
+
+component ThumbCard inherits Rectangle {
+    in property <PageThumb> thumb;
+    width: 112px;
+    height: 138px;
+    border-radius: 4px;
+    border-width: thumb.active ? 2px : 1px;
+    border-color: thumb.active ? Ink.accent : touch.has-hover ? #94a3b8 : #cbd5e1;
+    background: #fafbfc;
+    Image { x: 6px; y: 6px; width: 100px; height: 108px; source: root.thumb.picture; image-fit: contain; }
+    Label { y: 118px; height: 14px; text: Words.t("Trang") + " " + root.thumb.number; font-size: 10px; font-weight: 600; color: Ink.soft; horizontal-alignment: center; }
+    touch := Press { label: Words.t("Trang") + " " + root.thumb.number; clicked => { Editor.act(Act.go-to-page, root.thumb.number); } }
+}
+
+component Thumbs inherits Rectangle {
+    private property <length> wanted: Pdf.thumbs-y;
+    background: white;
+    changed wanted => { list.content-y = -self.wanted; }
+    function report() { Pdf.thumbs-seen(-list.content-y, list.visible-height); }
+    init => { list.content-y = -Pdf.thumbs-y; root.report(); }
+    list := ListView {
+        width: parent.width - 15px;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+        changed content-y => { root.report(); }
+        changed visible-height => { root.report(); }
+        for thumb in Pdf.thumbs: Rectangle {
+            height: 150px;
+            ThumbCard { x: 13px; y: 12px; thumb: thumb; }
+        }
+    }
+    function slide(y: length) { list.content-y = clamp(y, min(0px, list.visible-height - list.content-height), 0px); }
+    Scroller {
+        x: root.width - 15px;
+        width: 14px;
+        upright: true;
+        at: list.content-height > list.visible-height ? -list.content-y / (list.content-height - list.visible-height) : 0;
+        page: list.content-height > 0px ? min(1, list.visible-height / list.content-height) : 1;
+        moved(at) => { root.slide((list.visible-height - list.content-height) * at); }
+        stepped(across, down) => { root.slide(list.content-y + down); }
+    }
+    Rectangle { x: root.width - 1px; width: 1px; background: Ink.line; }
+}
+
+component Dock inherits Rectangle {
+    width: buttons.preferred-width;
+    height: 44px;
+    border-radius: 22px;
+    background: #0f172ae0;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #0000004d;
+    TouchArea { }
+    buttons := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+        VerticalLayout { alignment: center; IconButton { dark: true; enabled: Pdf.page > 1; tint: white; label: Words.t("Trang trước"); icon: @image-url("icons/chevron-left.svg"); clicked => { Editor.act(Act.previous-page, ""); } } }
+        Label { text: Pdf.page + " / " + Pdf.pages; font-size: 12px; font-weight: 600; color: white; overflow: clip; }
+        VerticalLayout { alignment: center; IconButton { dark: true; enabled: Pdf.page < Pdf.pages; tint: white; label: Words.t("Trang sau"); icon: @image-url("icons/chevron-right.svg"); clicked => { Editor.act(Act.next-page, ""); } } }
+        VerticalLayout { alignment: center; Rectangle { width: 1px; height: 16px; background: #ffffff33; } }
+        VerticalLayout { alignment: center; IconButton { dark: true; tint: white; label: Words.t("Thu nhỏ (Ctrl+-)"); icon: @image-url("icons/zoom-out.svg"); clicked => { Editor.act(Act.zoom-out, ""); } } }
+        Label { width: 34px; text: Editor.zoom + "%"; font-size: 11px; color: white; horizontal-alignment: center; overflow: clip; }
+        VerticalLayout { alignment: center; IconButton { dark: true; tint: white; label: Words.t("Phóng to (Ctrl+=)"); icon: @image-url("icons/zoom-in.svg"); clicked => { Editor.act(Act.zoom-in, ""); } } }
+        VerticalLayout { alignment: center; IconButton { dark: true; tint: white; label: Words.t("Xoay hướng xem sang phải"); icon: @image-url("icons/rotate-cw.svg"); clicked => { Editor.act(Act.turn-right, ""); } } }
+    }
+}
+
+export component PdfBody inherits Rectangle {
+    private property <length> left: Pdf.thumbs-shown ? 152px : 0px;
+    private property <bool> wide: Pdf.page-x < 1;
+    private property <int> focus-turn: Editor.focus-turn;
+    background: #e2e8f0;
+    changed focus-turn => { keys.focus(); }
+    init => { keys.focus(); }
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (Editor.ask != Ask.none) { return reject; }
+            return Pdf.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt) ? accept : reject;
+        }
+        if Pdf.thumbs-shown: Thumbs { x: 0px; width: 152px; }
+        area := Rectangle {
+            x: root.left;
+            y: 0px;
+            width: root.width - root.left - 14px;
+            height: root.height - (root.wide ? 14px : 0px);
+            clip: true;
+            changed width => { Pdf.resized(self.width, self.height); }
+            changed height => { Pdf.resized(self.width, self.height); }
+            init => { Pdf.resized(self.width, self.height); }
+            settle := Timer {
+                interval: 1ms;
+                running: true;
+                triggered => { self.running = false; Pdf.resized(area.width, area.height); }
+            }
+            Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Pdf.picture; image-fit: fill; }
+            TouchArea {
+                private property <length> from-x;
+                private property <length> from-y;
+                mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.default;
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) { keys.focus(); self.from-x = self.mouse-x; self.from-y = self.mouse-y; }
+                }
+                moved => {
+                    Pdf.wheel(self.mouse-x - self.from-x, self.mouse-y - self.from-y, false);
+                    self.from-x = self.mouse-x;
+                    self.from-y = self.mouse-y;
+                }
+                scroll-event(event) => { Pdf.wheel(event.delta-x, event.delta-y, event.modifiers.control); return accept; }
+            }
+        }
+        Scroller { x: root.width - 14px; y: 0px; width: 14px; height: area.height; upright: true; at: Pdf.scroll-y; page: Pdf.page-y; moved(at) => { Pdf.scroll-to(-1, at); } stepped(across, down) => { Pdf.wheel(across, down, false); } }
+        if root.wide: Scroller { x: root.left; y: area.height; width: area.width; height: 14px; at: Pdf.scroll-x; page: Pdf.page-x; moved(at) => { Pdf.scroll-to(at, -1); } stepped(across, down) => { Pdf.wheel(across, down, false); } }
+        Dock { x: root.left + (area.width - self.width) / 2; y: root.height - 64px; }
+    }
+}

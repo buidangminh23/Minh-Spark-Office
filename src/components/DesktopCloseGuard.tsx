@@ -2,16 +2,19 @@ import { useEffect } from 'react';
 import { flushSync } from 'react-dom';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isDesktop } from '../lib/desktop';
 import { createDesktopCloseHandler } from '../lib/desktopClose';
 import { saveActiveDocumentForExit } from '../lib/documentCloser';
 import { useUi } from './ui';
 import { acquireWorkspaceExit } from '../lib/workspaceLifecycle';
 
+const MAIN_WINDOW = 'main';
+
 export function DesktopCloseGuard() {
   const { showBusy, toast } = useUi();
   useEffect(() => {
-    if (!isDesktop()) return;
+    if (!isDesktop() || getCurrentWindow().label !== MAIN_WINDOW) return;
     let alive = true;
     let unlisten: (() => void) | undefined;
     const reportFailure = () => {

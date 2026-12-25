@@ -1,0 +1,251 @@
+import { Label, Icon, Press } from "parts.slint";
+import { Words } from "state.slint";
+import { Editor, Act, Popup, Ask } from "editor-state.slint";
+import { Sheets, PointerStep, GridCursor } from "sheet-state.slint";
+import { Ink, Tap, IconButton, Field, FindCard, Scroller } from "editor-parts.slint";
+
+component SheetBar inherits Rectangle {
+    height: 32px;
+    background: #f6f8fa;
+    Rectangle { y: 0px; height: 1px; background: Ink.line; }
+    HorizontalLayout {
+        padding-left: 6px;
+        spacing: 2px;
+        alignment: start;
+        VerticalLayout { alignment: center; IconButton { size: 26px; icon-size: 15px; label: Words.t("Thêm Trang tính (Sheet) mới"); icon: @image-url("icons/plus.svg"); clicked => { Editor.act(Act.add-sheet, ""); } } }
+        VerticalLayout { alignment: center; IconButton { size: 26px; icon-size: 15px; label: Words.t("Mọi trang tính"); icon: @image-url("icons/list.svg"); clicked => { Editor.show-popup(Popup.sheets, self.absolute-position.x, self.absolute-position.y); } } }
+        for tab in Sheets.tabs: Rectangle {
+            width: tab-text.preferred-width + 28px;
+            background: tab.active ? white : tab-touch.has-hover ? #e8ecf2 : transparent;
+            tab-text := Label { text: tab.name; font-size: 12.5px; font-weight: tab.active ? 700 : 400; color: tab.active ? Ink.accent : #374151; overflow: clip; horizontal-alignment: center; }
+            Rectangle { y: parent.height - 3px; height: 3px; background: tab.color.alpha > 0 ? tab.color : tab.active ? Ink.accent : transparent; }
+            tab-touch := Press {
+                label: tab.name;
+                clicked => { Editor.act(Act.pick-sheet, tab.id); }
+                double-clicked => { Editor.act(Act.rename-sheet, tab.id); }
+                pointer-event(event) => {
+                    if (event.button == PointerEventButton.right && event.kind == PointerEventKind.down) {
+                        Editor.act(Act.pick-sheet, tab.id);
+                        Editor.show-popup(Popup.on-tab, self.absolute-position.x, self.absolute-position.y);
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Pill inherits Rectangle {
+    in property <string> name;
+    in property <string> value;
+    in property <color> tone: #1f2937;
+    width: name-text.preferred-width + value-text.preferred-width + 20px;
+    height: 20px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: #e2e8f0;
+    background: white;
+    name-text := Label { x: 9px; text: root.name; font-size: 11px; color: #4b5563; overflow: clip; }
+    value-text := Label { x: 11px + name-text.preferred-width; text: root.value; font-size: 11px; font-weight: 700; color: root.tone; overflow: clip; }
+}
+
+component StatusBar inherits Rectangle {
+    height: 28px;
+    background: #f6f8fa;
+    Rectangle { y: 0px; height: 1px; background: Ink.line; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        VerticalLayout { alignment: center; Rectangle {
+            width: place.preferred-width + 20px;
+            height: 20px;
+            border-radius: 10px;
+            border-width: 1px;
+            border-color: #a7f3d0;
+            background: #ecfdf5;
+            place := Label { text: Sheets.sheet-name + " · " + Sheets.range; font-size: 11px; font-weight: 700; color: #065f46; horizontal-alignment: center; overflow: clip; }
+        } }
+        if Editor.tools.frozen: VerticalLayout { alignment: center; Pill { name: Words.t("Cố định khung"); } }
+        Rectangle { horizontal-stretch: 1; }
+        if Sheets.stats.count != "": VerticalLayout { alignment: center; Pill { name: Words.t("Đếm:"); value: Sheets.stats.count; } }
+        if Sheets.stats.sum != "": VerticalLayout { alignment: center; Pill { name: Words.t("Tổng:"); value: Sheets.stats.sum; tone: Ink.accent; } }
+        if Sheets.stats.sum != "": VerticalLayout { alignment: center; Pill { name: Words.t("TB:"); value: Sheets.stats.average; } }
+        if Sheets.stats.range != "": VerticalLayout { alignment: center; Pill { name: "Min..Max:"; value: Sheets.stats.range; } }
+        VerticalLayout { alignment: center; HorizontalLayout {
+            spacing: 3px;
+            IconButton { size: 22px; icon-size: 13px; label: Words.t("Thu nhỏ"); icon: @image-url("icons/zoom-out.svg"); clicked => { Editor.act(Act.zoom-out, ""); } }
+            Rectangle {
+                width: 50px;
+                height: 22px;
+                border-radius: 11px;
+                background: zoom-touch.has-hover ? Ink.hover : transparent;
+                Label { text: Editor.zoom + "%"; font-size: 11px; font-weight: 600; horizontal-alignment: center; }
+                zoom-touch := Press { label: Words.t("Đặt lại 100%"); clicked => { Editor.act(Act.zoom-reset, ""); } }
+            }
+            IconButton { size: 22px; icon-size: 13px; label: Words.t("Phóng to"); icon: @image-url("icons/zoom-in.svg"); clicked => { Editor.act(Act.zoom-in, ""); } }
+        } }
+    }
+}
+
+export component SheetBody inherits Rectangle {
+    background: white;
+    private property <length> grid-top: Editor.formula-bar ? 32px : 0px;
+    private property <length> grid-bottom: 32px + (Editor.status-bar ? 28px : 0px);
+    private property <int> focus-turn: Editor.focus-turn;
+    private property <int> caret-turn: Sheets.caret-turn;
+    private property <bool> in-cells: cell.has-focus || bar.has-focus;
+    changed focus-turn => { cell.focus(); }
+    changed caret-turn => {
+        if (bar.has-focus) { bar.set-selection-offsets(Sheets.caret-at, Sheets.caret-at); } else { cell.set-selection-offsets(Sheets.caret-at, Sheets.caret-at); }
+    }
+    init => { cell.focus(); }
+
+    keys := FocusScope {
+        capture-key-pressed(event) => {
+            if (Editor.ask != Ask.none || !root.in-cells) { return reject; }
+            return Sheets.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt, bar.has-focus ? bar.cursor-position-byte-offset : cell.cursor-position-byte-offset) ? accept : reject;
+        }
+
+        if Editor.formula-bar: Rectangle { y: 0px; height: 32px; background: white; Rectangle { y: 31px; height: 1px; background: Ink.line; } }
+        Rectangle {
+            visible: Editor.formula-bar;
+            y: 0px;
+            height: 31px;
+            Rectangle {
+                x: 6px;
+                width: 98px;
+                height: 24px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: name.has-focus ? Ink.accent : #cbd5e1;
+                background: white;
+                name := TextInput {
+                    x: 6px;
+                    width: 86px;
+                    text: Sheets.address;
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: Ink.text;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    accessible-role: text-input;
+                    accessible-label: Words.t("Địa chỉ ô");
+                    accepted => { Sheets.go-to(self.text); Editor.focus-turn += 1; }
+                    changed has-focus => { if (self.has-focus) { self.select-all(); } else { self.text = Sheets.address; } }
+                }
+                Rectangle { private property <string> address: Sheets.address; visible: false; changed address => { name.text = self.address; } }
+            }
+            HorizontalLayout {
+                x: 110px;
+                width: 88px;
+                spacing: 2px;
+                VerticalLayout { alignment: center; IconButton { size: 26px; icon-size: 14px; enabled: Sheets.editing; tint: #b91c1c; label: Words.t("Huỷ (Esc)"); icon: @image-url("icons/x.svg"); clicked => { Sheets.cancel-entry(); } } }
+                VerticalLayout { alignment: center; IconButton { size: 26px; icon-size: 14px; enabled: Sheets.editing; tint: Ink.accent; label: Words.t("Xác nhận (Enter)"); icon: @image-url("icons/check.svg"); clicked => { Sheets.commit-entry(); } } }
+                VerticalLayout { alignment: center; Rectangle { width: 28px; height: 24px; border-radius: 4px; background: fx.has-hover ? Ink.hover : transparent; Label { text: "fx"; font-size: 13px; font-weight: 700; font-italic: true; color: Ink.accent; horizontal-alignment: center; } fx := Tap { label: Words.t("Chèn hàm"); clicked => { Editor.show-popup(Popup.total, self.absolute-position.x, self.absolute-position.y + 28px); } } } }
+            }
+            Rectangle {
+                x: 202px;
+                width: parent.width - 210px;
+                height: 24px;
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: bar.has-focus ? Ink.accent : #e2e8f0;
+                background: white;
+                clip: true;
+                if Sheets.entry == "" && !bar.has-focus: Label { x: 8px; text: Words.t("Nhập giá trị hoặc công thức bắt đầu bằng dấu = (VD: =SUM(F4:F9))"); font-size: 12.5px; color: #9ca3af; }
+                bar := TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    text <=> Sheets.entry;
+                    font-size: 13px;
+                    color: Ink.text;
+                    vertical-alignment: center;
+                    accessible-role: text-input;
+                    accessible-label: Words.t("Thanh công thức");
+                    changed has-focus => { if (self.has-focus) { Sheets.begin-entry(); } }
+                    edited => { Sheets.typed = self.text; Sheets.edited(); }
+                }
+            }
+        }
+
+        area := Rectangle {
+            x: 0px;
+            y: root.grid-top;
+            width: root.width - 14px;
+            height: root.height - root.grid-top - root.grid-bottom - 14px;
+            clip: true;
+            background: white;
+            changed width => { Sheets.resized(self.width, self.height); }
+            changed height => { Sheets.resized(self.width, self.height); }
+            init => { Sheets.resized(self.width, self.height); }
+            Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Sheets.picture; image-fit: fill; }
+            pad := TouchArea {
+                mouse-cursor: Sheets.cursor == GridCursor.column ? MouseCursor.col-resize : Sheets.cursor == GridCursor.row ? MouseCursor.row-resize : Sheets.cursor == GridCursor.handle ? MouseCursor.crosshair : MouseCursor.default;
+                changed mouse-x => { if (!self.pressed) { Sheets.hover(self.mouse-x, self.mouse-y); } }
+                changed mouse-y => { if (!self.pressed) { Sheets.hover(self.mouse-x, self.mouse-y); } }
+                moved => { Sheets.pointer(PointerStep.drag, self.mouse-x, self.mouse-y, false, false, 0); }
+                double-clicked => { Sheets.pointer(PointerStep.double, self.mouse-x, self.mouse-y, false, false, 0); }
+                pointer-event(event) => {
+                    if (event.kind == PointerEventKind.down) {
+                        if (!Sheets.editing) { cell.focus(); }
+                        if (event.button == PointerEventButton.right) {
+                            Editor.popup-x = self.absolute-position.x + self.mouse-x;
+                            Editor.popup-y = self.absolute-position.y + self.mouse-y;
+                        }
+                        Sheets.pointer(event.button == PointerEventButton.right ? PointerStep.context : PointerStep.press, self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control, bar.has-focus ? bar.cursor-position-byte-offset : cell.cursor-position-byte-offset);
+                    } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                        Sheets.pointer(PointerStep.release, self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control, 0);
+                    }
+                }
+                scroll-event(event) => { Sheets.wheel(event.delta-x, event.delta-y, event.modifiers.control); return accept; }
+            }
+            if Sheets.guide-x >= 0px: Rectangle { x: Sheets.guide-x; width: 1px; background: Ink.accent; }
+            if Sheets.guide-y >= 0px: Rectangle { y: Sheets.guide-y; height: 1px; background: Ink.accent; }
+            Rectangle {
+                property <bool> shown: (Sheets.editing || cell.preedit-text != "") && Sheets.spot.shown;
+                x: Sheets.spot.x;
+                y: Sheets.spot.y;
+                width: shown ? clamp(cell.preferred-width + 12px, Sheets.spot.width, max(Sheets.spot.width, area.width - Sheets.spot.x)) : Sheets.spot.width;
+                height: shown ? max(Sheets.spot.height, cell.preferred-height + 4px) : Sheets.spot.height;
+                border-width: shown ? 2px : 0px;
+                border-color: Ink.accent;
+                background: shown ? white : transparent;
+                cell := TextInput {
+                    x: 4px;
+                    y: 2px;
+                    width: parent.width - 6px;
+                    height: parent.height - 4px;
+                    text <=> Sheets.typed;
+                    single-line: false;
+                    wrap: no-wrap;
+                    font-size: Sheets.spot.size;
+                    font-family: Sheets.spot.font;
+                    font-weight: Sheets.spot.bold ? 700 : 400;
+                    font-italic: Sheets.spot.italic;
+                    color: parent.shown ? #0f172a : transparent;
+                    text-cursor-width: parent.shown ? 1.5px : 0px;
+                    vertical-alignment: center;
+                    accessible-role: text-input;
+                    accessible-label: Words.t("Ô đang chọn");
+                    edited => { Sheets.entry = self.text; Sheets.edited(); }
+                }
+            }
+        }
+        Scroller { x: root.width - 14px; y: root.grid-top; width: 14px; height: area.height; upright: true; at: Sheets.scroll-y; page: Sheets.page-y; stepped(across, down) => { Sheets.wheel(across, down, false); } moved(at) => { Sheets.scroll-to(-1, at); } }
+        Scroller { x: 0px; y: root.grid-top + area.height; width: root.width - 14px; height: 14px; at: Sheets.scroll-x; page: Sheets.page-x; stepped(across, down) => { Sheets.wheel(across, down, false); } moved(at) => { Sheets.scroll-to(at, -1); } }
+        SheetBar { y: root.height - root.grid-bottom; }
+        if Editor.status-bar: StatusBar { y: root.height - 28px; }
+
+        if Sheets.finding: FindCard {
+            x: root.width - self.width - 28px;
+            y: root.grid-top + 10px;
+            name: Words.t("Tìm trong trang tính");
+            found: Sheets.found;
+            wanted <=> Sheets.find-text;
+            swap <=> Sheets.replace-text;
+            find(backwards) => { Sheets.find-next(backwards); }
+            replace(all) => { Sheets.replace(all); }
+            closed => { Sheets.finding = false; Editor.focus-turn += 1; }
+        }
+    }
+}

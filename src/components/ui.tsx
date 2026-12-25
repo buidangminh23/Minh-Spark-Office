@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
+import { useKeepEditor } from '../lib/nativeHome';
 import { workspaceLifecycle } from '../lib/workspaceLifecycle';
 import { useDialogKeys } from './useDialogKeys';
 
@@ -118,6 +119,7 @@ export function UiProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const busyOwner = useRef(Symbol('workspace-ui'));
+  useKeepEditor(dialogs.length > 0 || toasts.length > 0 || busy !== null);
   const showBusy = useCallback((text: string | null) => {
     workspaceLifecycle.setBusy(busyOwner.current, text !== null);
     setBusy(text);

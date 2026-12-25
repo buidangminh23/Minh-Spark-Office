@@ -1,0 +1,290 @@
+import { AboutSlint } from "std-widgets.slint";
+import { Theme, Label, Icon, Press, Spinner } from "parts.slint";
+import { Shell, Dialog, Words } from "state.slint";
+
+component Button inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    in property <bool> pill;
+    in property <image> logo;
+    callback clicked;
+    property <bool> filled: primary || danger;
+    preferred-width: text.preferred-width + 32px;
+    height: pill ? 48px : 40px;
+    border-radius: pill ? 24px : 8px;
+    border-width: filled || (pill && logo.width == 0) ? 0px : 1px;
+    border-color: pill ? #747775 : #d5d9e2;
+    background: danger ? (touch.has-hover ? #a82e24 : #c2362b) : primary ? (touch.has-hover ? Theme.blue-hover : Theme.blue) : touch.has-hover ? #f2f5fa : white;
+    opacity: enabled ? 1 : 0.5;
+    HorizontalLayout {
+        alignment: center;
+        spacing: 12px;
+        if root.logo.width > 0: VerticalLayout { alignment: center; Image { width: 20px; height: 20px; source: root.logo; } }
+        text := Label { text: root.label; color: root.filled ? white : root.pill && root.logo.width == 0 ? Theme.ink-2 : Theme.ink; font-size: root.pill ? 15px : 14px; font-weight: 600; overflow: clip; }
+    }
+    touch := Press { label: root.label; enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+component Close inherits Rectangle {
+    callback clicked;
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: touch.has-hover ? #f1f3f8 : transparent;
+    Icon { size: 20px; tint: Theme.ink-2; source: @image-url("icons/x.svg"); }
+    touch := Press { label: Words.t("Đóng"); clicked => { root.clicked(); } }
+}
+
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <bool> closable;
+    callback dismissed;
+    callback accepted;
+    width: 460px;
+    height: content.preferred-height;
+    border-radius: 12px;
+    background: white;
+    drop-shadow-blur: 48px;
+    drop-shadow-offset-y: 20px;
+    drop-shadow-color: #18203340;
+    accessible-role: groupbox;
+    accessible-label: title;
+    init => { keys.focus(); }
+    TouchArea { }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { root.dismissed(); return accept; }
+            if (event.text == Key.Return) { root.accepted(); return accept; }
+            return reject;
+        }
+        content := VerticalLayout { padding: 24px; spacing: 12px; @children }
+    }
+    if root.closable: Close { x: root.width - 52px; y: 12px; clicked => { root.dismissed(); } }
+}
+
+component Paragraph inherits Label {
+    color: Theme.muted;
+    wrap: word-wrap;
+    overflow: clip;
+    vertical-alignment: top;
+}
+
+component Actions inherits HorizontalLayout {
+    alignment: end;
+    spacing: 8px;
+    padding-top: 8px;
+}
+
+component RenameCard inherits Card {
+    title: Words.t("Đổi tên tệp");
+    dismissed => { Shell.dialog = Dialog.none; }
+    accepted => { Shell.confirm-rename(); }
+    Label { text: root.title; font-size: 18px; font-weight: 700; }
+    Label { text: Words.t("Tên tệp mới"); font-size: 12px; font-weight: 600; color: Theme.ink-2; }
+    Rectangle {
+        height: 40px;
+        border-radius: 8px;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.blue : #d5d9e2;
+        input := TextInput {
+            x: 12px;
+            width: parent.width - 24px;
+            height: 24px;
+            single-line: true;
+            text <=> Shell.new-name;
+            color: Theme.ink;
+            font-size: 14px;
+            vertical-alignment: center;
+            accessible-role: text-input;
+            accessible-label: Words.t("Tên tệp mới");
+            accepted => { Shell.confirm-rename(); }
+            init => { self.focus(); self.select-all(); }
+        }
+    }
+    Actions {
+        Button { label: Words.t("Hủy"); clicked => { root.dismissed(); } }
+        Button { label: Words.t("Lưu tên"); primary: true; clicked => { root.accepted(); } }
+    }
+}
+
+component DeleteCard inherits Card {
+    title: Words.t("Xoá vĩnh viễn tệp");
+    dismissed => { Shell.dialog = Dialog.none; }
+    Label { text: root.title; font-size: 18px; font-weight: 700; }
+    Paragraph { text: Shell.target-name; }
+    Actions {
+        Button { label: Words.t("Hủy"); clicked => { root.dismissed(); } }
+        Button { label: Words.t("Xóa"); danger: true; clicked => { Shell.confirm-delete(); } }
+    }
+}
+
+component Benefit inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> text;
+    spacing: 12px;
+    VerticalLayout { alignment: start; padding-top: 1px; Icon { tint: Theme.blue; source: root.icon; } }
+    Label { text: root.text; wrap: word-wrap; overflow: clip; horizontal-stretch: 1; vertical-alignment: top; }
+}
+
+component SignInCard inherits Card {
+    title: Words.t("Đăng nhập Office 23");
+    closable: !Shell.signing-in;
+    width: 440px;
+    border-radius: 24px;
+    dismissed => { if (Shell.signing-in) { Shell.cancel-sign-in(); } Shell.dialog = Dialog.none; }
+    accepted => { if (!Shell.signing-in) { Shell.sign-in(); } }
+    VerticalLayout {
+        padding: 8px;
+        padding-top: 16px;
+        spacing: 24px;
+        HorizontalLayout { alignment: center; Image { width: 64px; height: 64px; source: @image-url("img/brand.png"); } }
+        VerticalLayout {
+            spacing: 8px;
+            Label { text: root.title; font-size: 24px; font-weight: 700; horizontal-alignment: center; }
+            Paragraph { text: Words.t("Nội dung đang soạn vẫn được giữ nguyên."); color: Theme.ink-2; horizontal-alignment: center; }
+        }
+        Rectangle {
+            border-radius: 16px;
+            background: #f6f8fc;
+            VerticalLayout {
+                if !Shell.signing-in: VerticalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+                    Benefit { icon: @image-url("icons/monitor-smartphone.svg"); text: Words.t("Mở cùng một kho tài liệu trên web, máy tính và máy tính bảng"); }
+                    Benefit { icon: @image-url("icons/cloud.svg"); text: Words.t("Tự lưu và đồng bộ ngay khi đăng nhập đúng tài khoản"); }
+                    Benefit { icon: @image-url("icons/circle-check.svg"); text: Words.t("Không mất nội dung đang soạn"); }
+                }
+                if Shell.signing-in: VerticalLayout {
+                    padding: 16px;
+                    padding-top: 24px;
+                    padding-bottom: 24px;
+                    spacing: 8px;
+                    HorizontalLayout { alignment: center; Spinner { size: 28px; } }
+                    Label { text: Words.t("Đang chờ đăng nhập trên trình duyệt"); font-size: 16px; font-weight: 700; horizontal-alignment: center; }
+                    if Shell.pairing-code != "": Paragraph { text: Words.t("Nhập mã này vào tab vừa mở trên trình duyệt:"); color: Theme.ink-2; horizontal-alignment: center; }
+                    if Shell.pairing-code != "": HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: code.preferred-width + 40px;
+                            height: 52px;
+                            border-radius: 12px;
+                            border-width: 1px;
+                            border-color: #c9d3e6;
+                            background: white;
+                            code := Label { text: Shell.pairing-code; font-size: 28px; font-weight: 700; letter-spacing: 3.4px; overflow: clip; accessible-label: Shell.pairing-code; }
+                        }
+                    }
+                    Paragraph { text: Words.t("Sau đó chọn tài khoản Google. Xong là ứng dụng tự đăng nhập và đồng bộ."); color: Theme.ink-2; horizontal-alignment: center; }
+                }
+            }
+        }
+        if Shell.sign-in-error != "": Rectangle {
+            border-radius: 8px;
+            background: #fff0ed;
+            VerticalLayout { padding: 12px; Paragraph { text: Shell.sign-in-error; color: #a32920; font-size: 12px; } }
+        }
+        VerticalLayout {
+            spacing: 12px;
+            if !Shell.signing-in: Button { pill: true; logo: @image-url("img/google.svg"); label: Words.t("Đăng nhập bằng Google"); clicked => { Shell.sign-in(); } }
+            Button {
+                pill: true;
+                label: Shell.signing-in ? Words.t("Hủy đăng nhập") : Words.t("Tiếp tục chỉnh sửa, đăng nhập sau");
+                clicked => { root.dismissed(); }
+            }
+        }
+        Paragraph { text: Words.t("Chỉ dùng tên, email và ảnh đại diện. Không đọc Gmail hay Google Drive."); color: Theme.ink-2; font-size: 12px; horizontal-alignment: center; }
+    }
+}
+
+component DraftsCard inherits Card {
+    title: Words.t("Thêm tài liệu vào tài khoản");
+    width: 480px;
+    dismissed => { if (!Shell.drafts-busy) { Shell.dialog = Dialog.none; } }
+    accepted => { if (Shell.drafts-selected && !Shell.drafts-busy) { Shell.import-drafts(); } }
+    HorizontalLayout { alignment: center; Image { width: 64px; height: 64px; source: @image-url("img/brand.png"); } }
+    Label { text: root.title; font-size: 22px; font-weight: 700; }
+    Paragraph { text: Shell.target-name; }
+    if Shell.drafts.length == 0: Paragraph { text: Words.t("Không có tài liệu nào"); }
+    if Shell.drafts.length > 0: Rectangle {
+        height: min(260px, Shell.drafts.length * 40px);
+        clip: true;
+        Flickable {
+            content-height: Shell.drafts.length * 40px;
+            for draft[i] in Shell.drafts: Rectangle {
+                y: i * 40px;
+                height: 40px;
+                Rectangle {
+                    x: 2px;
+                    width: 20px;
+                    height: 20px;
+                    border-radius: 4px;
+                    border-width: draft.selected ? 0px : 1.5px;
+                    border-color: #9aa3b5;
+                    background: draft.selected ? Theme.blue : white;
+                    if draft.selected: Icon { size: 14px; tint: white; source: @image-url("icons/check.svg"); }
+                }
+                Label { x: 34px; width: parent.width - 40px; text: draft.name; }
+                Press {
+                    label: draft.name;
+                    accessible-role: checkbox;
+                    accessible-checked: draft.selected;
+                    enabled: !Shell.drafts-busy;
+                    clicked => { Shell.toggle-draft(draft.id); }
+                }
+            }
+        }
+    }
+    Actions {
+        Button { label: Words.t("Đóng"); enabled: !Shell.drafts-busy; clicked => { root.dismissed(); } }
+        Button {
+            label: Shell.drafts-busy ? Words.t("Đang sao chép…") : Shell.drafts-label;
+            primary: true;
+            enabled: Shell.drafts-selected && !Shell.drafts-busy;
+            clicked => { Shell.import-drafts(); }
+        }
+    }
+}
+
+component AboutCard inherits Card {
+    title: "Office 23";
+    dismissed => { Shell.dialog = Dialog.none; }
+    accepted => { Shell.dialog = Dialog.none; }
+    HorizontalLayout { alignment: center; Image { width: 64px; height: 64px; source: @image-url("img/brand.png"); } }
+    Label { text: "Office 23 " + Shell.version; font-size: 18px; font-weight: 700; horizontal-alignment: center; }
+    Rectangle { height: 100px; AboutSlint { height: 100px; } }
+    Actions { Button { label: Words.t("Đóng"); primary: true; clicked => { root.dismissed(); } } }
+}
+
+component OpeningCard inherits Rectangle {
+    width: text.preferred-width + 96px;
+    height: 72px;
+    border-radius: 12px;
+    background: white;
+    drop-shadow-blur: 48px;
+    drop-shadow-offset-y: 20px;
+    drop-shadow-color: #18203340;
+    init => { keys.focus(); }
+    keys := FocusScope { key-pressed(event) => { accept } }
+    Spinner { x: 24px; size: 24px; }
+    text := Label { x: 64px; text: Words.t("Đang mở tài liệu…"); font-size: 15px; font-weight: 600; overflow: clip; }
+}
+
+export component Dialogs inherits Rectangle {
+    if Shell.dialog != Dialog.none: Rectangle {
+        background: #12182673;
+        TouchArea {
+            scroll-event => { accept }
+            clicked => {
+                if (Shell.dialog == Dialog.rename || Shell.dialog == Dialog.delete || Shell.dialog == Dialog.about) { Shell.dialog = Dialog.none; }
+            }
+        }
+        if Shell.dialog == Dialog.rename: RenameCard { }
+        if Shell.dialog == Dialog.delete: DeleteCard { }
+        if Shell.dialog == Dialog.sign-in: SignInCard { }
+        if Shell.dialog == Dialog.drafts: DraftsCard { }
+        if Shell.dialog == Dialog.about: AboutCard { }
+        if Shell.dialog == Dialog.opening: OpeningCard { }
+    }
+}

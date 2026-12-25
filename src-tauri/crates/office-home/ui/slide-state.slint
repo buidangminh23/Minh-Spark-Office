@@ -1,0 +1,125 @@
+import { PointerStep } from "sheet-state.slint";
+
+export enum SlideCursor { arrow, move, text, turn, falling, rising, tall, wide, pen }
+export enum SlideStep { next, back, first, last, leave }
+
+export struct SlideThumb {
+    number: int,
+    active: bool,
+    hidden: bool,
+    section: string,
+    remarks: int,
+    picture: image,
+}
+
+export struct SlideOutline {
+    number: int,
+    title: string,
+    body: string,
+    is-untitled: bool,
+    active: bool,
+    hidden: bool,
+}
+
+export struct PaneRow {
+    label: string,
+    detail: string,
+    value: string,
+    title: bool,
+    on: bool,
+    faded: bool,
+    depth: int,
+    picture: image,
+}
+
+export struct PaneTool {
+    label: string,
+    value: string,
+}
+
+export struct Caret {
+    x: length,
+    y: length,
+    size: length,
+}
+
+export global Slides {
+    in property <image> picture;
+    in property <[SlideThumb]> thumbs;
+    in property <int> slide: 1;
+    in property <int> count: 1;
+    in property <int> picked;
+    in property <float> ratio: 1.7778;
+    in property <string> theme;
+    in-out property <string> notes;
+    in property <bool> notes-shown: true;
+    in property <bool> sorting;
+    in property <bool> showing;
+    in property <bool> ended;
+    in property <bool> presenter;
+    in property <bool> over-link;
+    in property <bool> clock-running;
+    in property <int> blank;
+    in property <int> show-tool;
+    in property <color> laser-color: #ff0033;
+    in property <bool> show-tools;
+    in property <bool> show-pad;
+    in property <bool> show-prompter;
+    in property <image> spot-mask;
+    in property <image> lens;
+    in property <image> next-picture;
+    in property <string> show-place;
+    in property <string> show-steps;
+    in property <string> show-notes;
+    in property <string> show-clock;
+    in property <bool> comparing;
+    in property <bool> overlaid;
+    in property <bool> compared-known;
+    in property <string> compared-name;
+    in property <string> compared-old;
+    in property <string> compared-new;
+    in property <image> compared-before;
+    in property <image> compared-after;
+    in property <bool> outlining;
+    in property <[SlideOutline]> outline;
+    in property <bool> paging;
+    in property <image> page-picture;
+    in property <string> page-header;
+    in property <string> page-footer;
+    in property <string> page-number;
+    in property <bool> page-shows-slide;
+    in property <float> page-size: 13;
+    in property <bool> pane-shown;
+    in property <string> pane-title;
+    in property <string> pane-empty;
+    in property <[PaneRow]> pane-rows;
+    in property <[PaneTool]> pane-tools;
+    in property <Caret> caret;
+    in property <SlideCursor> cursor;
+    in property <float> scroll-x;
+    in property <float> scroll-y;
+    in property <float> page-x: 1;
+    in property <float> page-y: 1;
+
+    callback pointer(PointerStep, length, length, bool);
+    callback hover(length, length);
+    callback wheel(length, length, bool);
+    callback scroll-to(float, float);
+    callback resized(length, length);
+    callback thumbs-seen(int, int, length, length);
+    callback reorder(int, int);
+    callback note(string);
+    callback typed(string);
+    callback key(string, bool, bool, bool) -> bool;
+    callback show-key(string) -> bool;
+    callback step-show(SlideStep);
+    callback show-button(string);
+    callback show-pointer(PointerStep, length, length);
+    callback show-hover(length, length);
+    callback show-resized(length, length);
+    callback pane-pick(string, length, length);
+    callback pane-tool(string);
+    callback compare-resized(length, length);
+
+    public function open-link(address: string) { Platform.open-url(address); }
+}

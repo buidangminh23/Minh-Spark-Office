@@ -1,0 +1,66 @@
+import { SheetTab } from "editor-state.slint";
+
+export enum PointerStep { press, drag, release, context, double }
+export enum GridCursor { cell, column, row, handle }
+
+export struct Spot {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    shown: bool,
+    size: length,
+    bold: bool,
+    italic: bool,
+    font: string,
+}
+
+export struct Stats {
+    count: string,
+    sum: string,
+    average: string,
+    range: string,
+}
+
+export global Sheets {
+    in property <string> address;
+    in property <string> range;
+    in-out property <string> entry;
+    in property <bool> editing;
+    in property <Spot> spot;
+    in-out property <string> typed;
+    in-out property <int> caret-turn;
+    in property <int> caret-at;
+
+    in property <image> picture;
+    in property <GridCursor> cursor;
+    in property <length> guide-x: -1px;
+    in property <length> guide-y: -1px;
+    in property <float> scroll-x;
+    in property <float> scroll-y;
+    in property <float> page-x: 1;
+    in property <float> page-y: 1;
+
+    in property <[SheetTab]> tabs;
+    in property <string> sheet-name;
+    in property <Stats> stats;
+
+    in-out property <bool> finding;
+    in-out property <string> find-text;
+    in-out property <string> replace-text;
+    in property <string> found;
+
+    callback go-to(string);
+    callback commit-entry();
+    callback cancel-entry();
+    callback begin-entry();
+    callback edited();
+    callback key(string, bool, bool, bool, int) -> bool;
+    callback pointer(PointerStep, length, length, bool, bool, int);
+    callback hover(length, length);
+    callback wheel(length, length, bool);
+    callback scroll-to(float, float);
+    callback resized(length, length);
+    callback find-next(bool);
+    callback replace(bool);
+}

@@ -12,6 +12,8 @@ import { startInterfaceLanguage } from './lib/i18n/language'
 import { startChromeSettings } from './lib/appChrome'
 import { getSettings } from './lib/appSettings'
 import { tabFrameId } from './lib/documentTabs'
+import { supportsNativeLibrary } from './lib/nativeLibrary'
+import { LibraryError } from './components/LibraryError'
 import { trackUserActivity } from './lib/userActivity'
 
 window.addEventListener('vite:preloadError', (event) => {
@@ -24,16 +26,32 @@ startChromeSettings()
 trackUserActivity()
 if (!mirrorChannel && !tabFrameId() && getSettings().usageStats) countThisDeviceOnce()
 
-const renderApp = () =>
+const page = (libraryOpened: boolean) => {
+  if (mirrorChannel) return <Suspense fallback={null}><MirrorWindow channel={mirrorChannel} /></Suspense>
+  return libraryOpened ? <App /> : <LibraryError />
+}
+
+const renderApp = (libraryOpened: boolean) =>
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <DismissDesktopSplash />
       <AppErrorBoundary>
-        {mirrorChannel ? <Suspense fallback={null}><MirrorWindow channel={mirrorChannel} /></Suspense> : <App />}
+        {page(libraryOpened)}
       </AppErrorBoundary>
     </StrictMode>,
   )
 
-void startInterfaceLanguage()
-  .catch((error) => console.warn('Interface language could not start:', error))
-  .finally(renderApp)
+const openLibrary = async () => {
+  if (mirrorChannel || tabFrameId() || !supportsNativeLibrary()) return true
+  try {
+    const { startNativeLibrary } = await import('./lib/nativeBoot')
+    await startNativeLibrary()
+    return true
+  } catch (error) {
+    console.error('The document library could not be opened:', error)
+    return false
+  }
+}
+
+const language = startInterfaceLanguage().catch((error) => console.warn('Interface language could not start:', error))
+void Promise.all([openLibrary(), language]).then(([libraryOpened]) => renderApp(libraryOpened))

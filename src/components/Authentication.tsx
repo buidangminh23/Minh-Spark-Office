@@ -4,6 +4,8 @@ import { authenticationError, authConfigured, initializeAuthentication, isTouchB
 import { CheckCircle2, Cloud, Loader2, Lock, MonitorSmartphone, X } from 'lucide-react';
 import { isDesktop } from '../lib/desktop';
 import { beginDesktopLogin } from '../lib/desktopLogin';
+import { useKeepEditor } from '../lib/nativeHome';
+import { createSessionBridge } from '../lib/nativeSession';
 import { saveAllOpenDocuments } from '../lib/documentTabs';
 
 type Account = {
@@ -55,6 +57,7 @@ export function Authentication({ children }: { children: (user: User | null, ses
   const request = useRef<{ promise: Promise<User | null>; resolve: (user: User | null) => void } | null>(null);
   const modal = useRef<HTMLElement | null>(null);
   const desktopAbort = useRef<AbortController | null>(null);
+  useKeepEditor(showLogin || pending);
 
   useEffect(() => {
     let active = true;
@@ -62,11 +65,20 @@ export function Authentication({ children }: { children: (user: User | null, ses
     initializeAuthentication().then((auth) => {
       if (!active) return;
       authRef.current = auth;
-      unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      const show = (nextUser: User | null) => {
+        if (!active) return;
         if (previousUser.current && previousUser.current !== nextUser?.uid) setSession((value) => value + 1);
         previousUser.current = nextUser?.uid ?? null;
         setUser(nextUser);
         setReady(true);
+      };
+      const matchLibrary = createSessionBridge(auth);
+      let changes = Promise.resolve();
+      unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+        changes = changes.then(() => matchLibrary(nextUser)).then(show, (failure: unknown) => {
+          console.error('The library session could not be matched', failure);
+          show(nextUser);
+        });
       }, (failure) => {
         setError(authenticationError(failure));
         setUser(null);

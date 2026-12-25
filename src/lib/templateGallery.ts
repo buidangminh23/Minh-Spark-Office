@@ -74,7 +74,7 @@ export async function readTemplateAsset(asset: TemplateAsset, packaged: boolean)
 }
 
 type TemplateActions = {
-  onCreateDoc: (html?: string) => void;
+  onCreateDoc: (html?: string, name?: string) => void;
   onCreateSheet: (workbook?: WorkbookData) => void;
   onCreateSlide: (presentation?: PresentationData) => void;
   onImportFile: (file: File) => void;
@@ -100,7 +100,7 @@ export async function openGalleryTemplate(template: GalleryTemplate, bundled: Ga
   }
   const { format } = asset;
   await set(lastOpenedKey, asset).catch(() => undefined);
-  if (format === 'html') return actions.onCreateDoc(new TextDecoder().decode(bytes).replaceAll('{{today}}', new Date().toLocaleDateString('vi-VN')));
+  if (format === 'html') return actions.onCreateDoc(new TextDecoder().decode(bytes).replaceAll('{{today}}', new Date().toLocaleDateString('vi-VN')), template.title);
   if (format === 'workbook.json') {
     const workbook = JSON.parse(new TextDecoder().decode(bytes)) as WorkbookData;
     if (!Array.isArray(workbook?.sheetOrder) || !workbook.sheetOrder.length || !workbook.sheetOrder.every(id => workbook.sheets?.[id]?.cellData)) {

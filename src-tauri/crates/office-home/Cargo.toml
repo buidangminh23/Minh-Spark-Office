@@ -1,0 +1,38 @@
+[package]
+name = "office-home"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+encoding_rs = "0.8"
+office-core = { path = "../office-core" }
+office-pdf = { path = "../office-pdf" }
+office-print = { path = "../office-print" }
+office-paint = { path = "../office-paint" }
+office-sheet = { path = "../office-sheet" }
+office-speech = { path = "../office-speech" }
+office-slide = { path = "../office-slide" }
+office-doc = { path = "../office-doc" }
+office-word = { path = "../office-word" }
+office-deck = { path = "../office-deck" }
+open = "5"
+png = "0.18"
+qrcodegen = "1.8"
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
+unicode-normalization = "0.1"
+uuid = { version = "1", features = ["v4"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+i-slint-backend-testing = "=1.19.1"
+quick-xml = "0.42"
+tempfile = "3"
+
+[build-dependencies]
+slint-build = "1.19"

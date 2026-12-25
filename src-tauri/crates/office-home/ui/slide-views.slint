@@ -1,0 +1,160 @@
+import { ListView } from "std-widgets.slint";
+import { Label, Press } from "parts.slint";
+import { Words } from "state.slint";
+import { Editor, Act, Popup } from "editor-state.slint";
+import { Slides, SlideOutline } from "slide-state.slint";
+import { Ink, IconButton, PlainButton, Scroller } from "editor-parts.slint";
+
+component OutlineLine inherits Rectangle {
+    in property <SlideOutline> entry;
+    height: words.preferred-height;
+    border-radius: 6px;
+    background: entry.active ? Ink.on : touch.has-hover ? Ink.hover : transparent;
+    opacity: entry.hidden ? 0.55 : 1;
+    words := HorizontalLayout {
+        padding: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: start;
+            Label { width: 20px; text: root.entry.number; font-size: 12px; font-weight: 700; color: root.entry.active ? Ink.accent : Ink.soft; horizontal-alignment: right; overflow: clip; }
+        }
+        VerticalLayout {
+            alignment: start;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            Label { text: root.entry.is-untitled ? Words.t("(Không có tiêu đề)") : root.entry.title; font-size: 12.5px; font-weight: 600; color: root.entry.is-untitled ? Ink.soft : Ink.text; wrap: word-wrap; overflow: clip; }
+            if root.entry.body != "": Label { text: root.entry.body; font-size: 12px; color: Ink.soft; wrap: word-wrap; overflow: clip; }
+        }
+    }
+    touch := Press { label: Words.t("Trang chiếu") + " " + root.entry.number; clicked => { Editor.act(Act.pick-slide, root.entry.number - 1); } }
+}
+
+export component OutlineView inherits Rectangle {
+    background: #f8fafc;
+    Label { x: 12px; y: 0px; width: parent.width - 60px; height: 36px; text: Words.t("Dàn ý"); font-size: 11.5px; font-weight: 700; color: Ink.text; }
+    IconButton { x: parent.width - 34px; y: 6px; size: 24px; icon-size: 13px; label: Words.t("Đóng"); icon: @image-url("icons/x.svg"); clicked => { Editor.act(Act.slide-tool, "outline"); } }
+    list := ListView {
+        x: 6px;
+        y: 36px;
+        width: parent.width - 22px;
+        height: parent.height - 36px;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+        for row in Slides.outline: OutlineLine { entry: row; }
+    }
+    Scroller {
+        x: root.width - 15px;
+        y: 36px;
+        width: 14px;
+        height: parent.height - 36px;
+        upright: true;
+        at: list.content-height > list.visible-height ? -list.content-y / (list.content-height - list.visible-height) : 0;
+        page: list.content-height > 0px ? min(1, list.visible-height / list.content-height) : 1;
+        moved(at) => { list.content-y = min(0px, list.visible-height - list.content-height) * at; }
+        stepped(across, down) => { list.content-y = clamp(list.content-y + down, min(0px, list.visible-height - list.content-height), 0px); }
+    }
+    Rectangle { x: root.width - 1px; width: 1px; background: Ink.line; }
+}
+
+component NotesSheet inherits Rectangle {
+    callback seen(length, length);
+    background: white;
+    border-width: 1px;
+    border-color: #cbd5e1;
+    height: max(720px, content.preferred-height);
+    content := VerticalLayout {
+        padding: 40px;
+        spacing: 16px;
+        if Slides.page-header != "": Label { text: Slides.page-header; font-size: 12px; color: Ink.soft; wrap: word-wrap; }
+        if Slides.page-shows-slide: Rectangle {
+            height: 560px / Slides.ratio;
+            Image { width: parent.width; height: parent.height; source: Slides.page-picture; image-fit: fill; }
+            Rectangle { border-width: 1px; border-color: #cbd5e1; }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            min-height: max(200px, field.preferred-height);
+            field := TextInput {
+                width: parent.width;
+                height: parent.height;
+                text <=> Slides.notes;
+                single-line: false;
+                wrap: word-wrap;
+                font-size: Slides.page-size * 1px;
+                color: Ink.text;
+                accessible-role: text-input;
+                accessible-label: Words.t("Ghi chú của Diễn giả");
+                edited => { Slides.note(self.text); }
+                cursor-position-changed(place) => { root.seen(self.absolute-position.y - root.absolute-position.y + place.y, Slides.page-size * 1.6px); }
+            }
+            if Slides.notes == "" && !field.has-focus: Label { x: 0px; y: 0px; width: parent.width; height: Slides.page-size * 1.4px; text: Words.t("Bấm để thêm ghi chú"); font-size: Slides.page-size * 1px; color: Ink.soft; }
+        }
+        HorizontalLayout {
+            Label { horizontal-stretch: 1; text: Slides.page-footer; font-size: 12px; color: Ink.soft; wrap: word-wrap; }
+            Label { text: Slides.page-number; font-size: 12px; color: Ink.soft; horizontal-alignment: right; }
+        }
+    }
+}
+
+export component NotesPageView inherits Rectangle {
+    private property <int> focus-turn: Editor.focus-turn;
+    background: #e2e8f0;
+    changed focus-turn => { keys.focus(); }
+    init => { keys.focus(); }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape && Editor.popup == Popup.none) {
+                Editor.act(Act.slide-tool, "notes-page");
+                return accept;
+            }
+            if (event.text == Key.PageUp) { Editor.act(Act.previous-page, ""); return accept; }
+            if (event.text == Key.PageDown) { Editor.act(Act.next-page, ""); return accept; }
+            return reject;
+        }
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.width;
+            height: 48px;
+            background: #f8fafc;
+            Rectangle { y: 47px; height: 1px; background: Ink.line; }
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 8px;
+                Label { text: Words.t("Trang ghi chú") + " " + Slides.slide + " / " + Slides.count; font-size: 12.5px; font-weight: 600; color: Ink.text; }
+                Rectangle { horizontal-stretch: 1; }
+                VerticalLayout { alignment: center; PlainButton { label: Words.t("Trang trước"); clicked => { Editor.act(Act.previous-page, ""); } } }
+                VerticalLayout { alignment: center; PlainButton { label: Words.t("Trang sau"); clicked => { Editor.act(Act.next-page, ""); } } }
+                VerticalLayout { alignment: center; PlainButton { label: Words.t("Đóng"); clicked => { Editor.act(Act.slide-tool, "notes-page"); } } }
+            }
+        }
+        flick := Flickable {
+            x: 0px;
+            y: 48px;
+            width: root.width - 14px;
+            height: root.height - 48px;
+            interactive: false;
+            content-height: sheet.height + 48px;
+            sheet := NotesSheet {
+                x: max(0px, (flick.width - self.width) / 2);
+                y: 24px;
+                width: 640px;
+                seen(top, high) => {
+                    if (top + 24px + flick.content-y < 0px) { flick.content-y = -top; }
+                    else if (top + 24px + high + flick.content-y > flick.height) { flick.content-y = flick.height - top - high - 24px; }
+                }
+            }
+        }
+        Scroller {
+            x: root.width - 14px;
+            y: 48px;
+            width: 14px;
+            height: root.height - 48px;
+            upright: true;
+            at: flick.content-height > flick.height ? -flick.content-y / (flick.content-height - flick.height) : 0;
+            page: min(1, flick.height / max(1px, flick.content-height));
+            moved(at) => { flick.content-y = min(0px, flick.height - flick.content-height) * at; }
+            stepped(across, down) => { flick.content-y = clamp(flick.content-y + down, min(0px, flick.height - flick.content-height), 0px); }
+        }
+    }
+}

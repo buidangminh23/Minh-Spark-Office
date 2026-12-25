@@ -24,7 +24,8 @@ test('an older copy is still offered when it differs', () => {
 test('sameContent compares nested data and binary bytes, and treats unknown objects as different', () => {
   assert.equal(sameContent({ a: [1, { b: 'x' }] }, { a: [1, { b: 'x' }] }), true);
   assert.equal(sameContent({ a: [1, 2] }, { a: [1, 3] }), false);
-  assert.equal(sameContent({ a: 1 }, { a: 1, b: undefined }), false);
+  assert.equal(sameContent({ a: 1 }, { a: 1, b: undefined }), true);
+  assert.equal(sameContent({ a: 1, b: undefined }, { a: 1, c: 2 }), false);
   assert.equal(sameContent(new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 3])), true);
   assert.equal(sameContent(new Uint8Array([1, 2, 3]), new Uint8Array([1, 2, 4])), false);
   assert.equal(sameContent(new Uint8Array([1, 2]).buffer, new Uint8Array([1, 2]).buffer), true);

@@ -1,0 +1,400 @@
+import { Theme, Label, Icon, Press } from "parts.slint";
+import { Words } from "state.slint";
+import { Editor, Act, Popup, ItemKind, Kind, RibbonItem, RibbonGroup, PopupRow } from "editor-state.slint";
+
+export global Ink {
+    pure function by-kind(sheet: color, pdf: color, slide: color, doc: color) -> color {
+        return Editor.kind == Kind.sheet ? sheet : Editor.kind == Kind.pdf ? pdf : Editor.kind == Kind.slide ? slide : doc;
+    }
+    out property <color> accent: by-kind(#107c41, #dc2626, #ea580c, #2563eb);
+    out property <color> deep: by-kind(#0c6535, #b91c1c, #c2410c, #1d4ed8);
+    out property <color> on: by-kind(#d3ecdd, #fee2e2, #ffedd5, #dbeafe);
+    out property <color> text: #1f2937;
+    out property <color> soft: #64748b;
+    out property <color> line: #dce1e8;
+    out property <color> hover: #e8ecf2;
+}
+
+export component Tap inherits Press {
+    in property <string> hint: self.label;
+    changed has-hover => {
+        if (self.has-hover) {
+            Editor.tip = root.hint;
+            Editor.tip-x = root.absolute-position.x;
+            Editor.tip-y = root.absolute-position.y + root.height + 6px;
+        } else if (Editor.tip == root.hint) {
+            Editor.tip = "";
+        }
+    }
+}
+
+export component PlainButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> filled;
+    in property <bool> compact;
+    in property <bool> bare;
+    callback clicked;
+    width: content.preferred-width + (compact ? 14px : 22px);
+    height: 32px;
+    border-radius: 7px;
+    border-width: filled ? 0px : 1px;
+    border-color: #d5dae3;
+    background: filled ? (touch.has-hover ? Ink.deep : Ink.accent) : touch.has-hover ? #f3f5f9 : white;
+    content := HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        if root.icon.width > 0: VerticalLayout { alignment: center; Icon { size: 14px; tint: root.filled ? white : #374151; source: root.icon; } }
+        if root.label != "" && !root.bare: Label { text: root.label; font-size: 13px; font-weight: 500; color: root.filled ? white : #374151; overflow: clip; }
+    }
+    touch := Press { label: root.label; clicked => { root.clicked(); } }
+}
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <length> size: 32px;
+    in property <length> icon-size: 16px;
+    in property <color> tint: #374151;
+    in property <bool> enabled: true;
+    in property <bool> dark;
+    out property <bool> hovered: touch.has-hover;
+    callback clicked;
+    width: size;
+    height: size;
+    border-radius: 6px;
+    background: touch.has-hover && enabled ? (dark ? #ffffff26 : Ink.hover) : transparent;
+    opacity: enabled ? 1 : 0.35;
+    Icon { size: root.icon-size; tint: root.tint; source: root.icon; }
+    touch := Tap { label: root.label; enabled: root.enabled; clicked => { root.clicked(); } }
+}
+
+export component Tool inherits Rectangle {
+    in property <RibbonItem> item;
+    private property <bool> on: Editor.is-on(item.act);
+    private property <bool> large: item.kind == ItemKind.large || item.kind == ItemKind.sum;
+    width: item.width > 0px ? item.width : large ? max(44px, name.preferred-width + 10px) : item.kind == ItemKind.small ? 24px : 27px + name.preferred-width;
+    height: large ? 64px : item.kind == ItemKind.small ? 24px : 25px;
+    border-radius: large ? 4px : 3px;
+    border-width: item.kind == ItemKind.choice ? 1px : 0px;
+    border-color: #cbd5e1;
+    background: on ? Ink.on : touch.has-hover ? Ink.hover : item.kind == ItemKind.choice ? white : transparent;
+    if root.item.kind != ItemKind.choice && root.item.icon.width > 0: Icon {
+        x: root.large ? (root.width - self.width) / 2 : root.item.kind == ItemKind.small ? (root.width - self.width) / 2 : 6px;
+        y: root.large ? 12px : (root.height - self.height) / 2;
+        size: root.large ? 20px : 13px;
+        tint: root.item.tint;
+        source: root.item.icon;
+    }
+    if root.large && root.item.icon.width == 0: Label { x: (root.width - self.width) / 2; y: 8px; height: 26px; text: "∑"; color: root.item.tint; font-size: 20px; font-weight: 800; overflow: clip; }
+    if root.item.kind == ItemKind.small && root.item.icon.width == 0: Label { text: root.item.label; font-size: 10.5px; font-weight: 700; color: Ink.text; horizontal-alignment: center; overflow: clip; }
+    name := Label {
+        visible: root.item.kind != ItemKind.small;
+        x: root.large ? 0px : root.item.kind == ItemKind.choice ? 7px : root.item.icon.width > 0 ? 23px : 8px;
+        y: root.large ? 38px : 0px;
+        width: root.large ? root.width : root.item.kind == ItemKind.choice ? root.width - 24px : self.preferred-width;
+        height: root.large ? 18px : root.height;
+        text: root.item.kind == ItemKind.choice ? Editor.chosen(root.item.popup) : root.item.label;
+        font-size: root.item.kind == ItemKind.choice ? 11.5px : 11px;
+        color: Ink.text;
+        horizontal-alignment: root.large ? center : left;
+        overflow: root.item.kind == ItemKind.choice ? elide : clip;
+    }
+    if root.item.kind == ItemKind.choice: Icon { x: root.width - 16px; size: 10px; tint: Ink.soft; source: @image-url("icons/chevron-down.svg"); }
+    touch := Tap {
+        label: root.item.hint != "" ? root.item.hint : root.item.label;
+        hint: root.item.hint;
+        clicked => {
+            if (root.item.popup != Popup.none) {
+                Editor.show-popup(root.item.popup, self.absolute-position.x, self.absolute-position.y + root.height + 4px);
+            } else {
+                Editor.choose(root.item.act, root.item.value, self.focused);
+            }
+        }
+    }
+}
+
+component ToolRow inherits HorizontalLayout {
+    in property <[RibbonItem]> items;
+    height: 26px;
+    spacing: 2px;
+    alignment: start;
+    for item in root.items: VerticalLayout { alignment: center; Tool { item: item; } }
+}
+
+export component ToolGroup inherits Rectangle {
+    in property <RibbonGroup> group;
+    width: max(body.preferred-width, title.preferred-width) + 14px;
+    height: 90px;
+    body := HorizontalLayout {
+        x: 7px;
+        y: 4px;
+        height: 66px;
+        spacing: 2px;
+        for item in root.group.large: Tool { item: item; }
+        if root.group.upper.length > 0: VerticalLayout {
+            alignment: center;
+            spacing: 5px;
+            ToolRow { items: root.group.upper; }
+            ToolRow { items: root.group.lower; }
+        }
+        for item in root.group.after: Tool { item: item; }
+    }
+    title := Label { x: 0px; y: 72px; width: root.width; height: 14px; text: root.group.title; font-size: 10px; font-weight: 500; color: Ink.soft; horizontal-alignment: center; overflow: clip; }
+    Rectangle { x: root.width - 1px; y: 6px; width: 1px; height: root.height - 12px; background: #e2e8f0; }
+}
+
+export component PopupLine inherits Rectangle {
+    in property <PopupRow> line;
+    out property <length> wanted: line.title ? 20px : line.line ? 9px : 30px;
+    height: wanted;
+    if root.line.title: Label { x: 8px; width: root.width - 16px; text: root.line.label; font-size: 10.5px; font-weight: 700; color: Ink.soft; }
+    if root.line.line: Rectangle { x: 4px; y: 4px; width: root.width - 8px; height: 1px; background: #e2e8f0; }
+    if !root.line.title && !root.line.line: Rectangle {
+        border-radius: 5px;
+        background: root.line.back.alpha > 0 ? root.line.back : touch.has-hover ? #eef2f7 : transparent;
+        border-width: root.line.back.alpha > 0 && touch.has-hover ? 1px : 0px;
+        border-color: Ink.accent;
+        Label { x: 8px; width: root.width - 36px; text: root.line.label; font-size: 12.5px; font-weight: root.line.strong ? 700 : 400; color: root.line.ink.alpha > 0 ? root.line.ink : Ink.text; }
+        if root.line.on: Icon { x: root.width - 24px; size: 13px; tint: Ink.accent; source: @image-url("icons/check.svg"); }
+        touch := Press { label: root.line.label; clicked => { Editor.choose(root.line.act, root.line.value, self.focused); } }
+    }
+}
+
+export component Field inherits Rectangle {
+    in property <string> label;
+    in property <bool> secret;
+    in-out property <string> text <=> input.text;
+    callback edited(string);
+    callback accepted;
+    callback cancelled;
+    public function start() { input.focus(); input.select-all(); }
+    height: 34px;
+    border-radius: 6px;
+    border-width: input.has-focus ? 1.5px : 1px;
+    border-color: input.has-focus ? Ink.accent : #cbd5e1;
+    background: white;
+    clip: true;
+    if input.text == "": Label { x: 10px; text: root.label; font-size: 13px; color: #94a3b8; }
+    input := TextInput {
+        x: 10px;
+        width: root.width - 20px;
+        font-size: 13px;
+        color: Ink.text;
+        vertical-alignment: center;
+        input-type: root.secret ? InputType.password : InputType.text;
+        accessible-role: text-input;
+        accessible-label: root.label;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(); }
+        key-pressed(event) => {
+            if (event.text == Key.Escape) { root.cancelled(); return accept; }
+            return reject;
+        }
+    }
+}
+
+export component Scroller inherits Rectangle {
+    in property <bool> upright;
+    in property <float> at;
+    in property <float> page;
+    callback moved(float);
+    callback stepped(length, length);
+    private property <length> track: (upright ? root.height : root.width) - 28px;
+    private property <length> thumb: max(28px, track * page);
+    private property <length> offset: 14px + (track - thumb) * at;
+    background: #f1f3f7;
+    function place(position: length) { root.moved(track > thumb ? clamp((position - 14px) / (track - thumb), 0, 1) : 0); }
+    slide := TouchArea {
+        private property <length> grip;
+        private property <length> pointer: root.upright ? self.mouse-y : self.mouse-x;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                self.grip = pointer >= root.offset && pointer <= root.offset + root.thumb ? pointer - root.offset : root.thumb / 2;
+                root.place(pointer - self.grip);
+            }
+        }
+        moved => { root.place(pointer - self.grip); }
+    }
+    Rectangle {
+        x: root.upright ? 3px : root.offset;
+        y: root.upright ? root.offset : 3px;
+        width: root.upright ? root.width - 6px : root.thumb;
+        height: root.upright ? root.thumb : root.height - 6px;
+        border-radius: 4px;
+        background: slide.has-hover ? #8a94a6 : #aab2c0;
+    }
+    for end in 2: Rectangle {
+        x: root.upright || end == 0 ? 0px : root.width - 14px;
+        y: !root.upright || end == 0 ? 0px : root.height - 14px;
+        width: 14px;
+        height: 14px;
+        background: step.has-hover ? #dfe3ea : #f1f3f7;
+        Icon { size: 10px; tint: #5b6473; source: root.upright ? (end == 0 ? @image-url("icons/chevron-up.svg") : @image-url("icons/chevron-down.svg")) : (end == 0 ? @image-url("icons/chevron-left.svg") : @image-url("icons/chevron-right.svg")); }
+        step := TouchArea { clicked => { root.stepped(root.upright ? 0px : end == 0 ? 60px : -60px, root.upright ? (end == 0 ? 60px : -60px) : 0px); } }
+    }
+}
+
+export component Area inherits Rectangle {
+    in property <string> label;
+    in property <int> lines: 6;
+    in-out property <string> text <=> input.text;
+    callback edited(string);
+    callback cancelled;
+    public function start() { input.focus(); }
+    private property <length> spare: min(0px, flick.height - flick.content-height);
+    height: root.lines * 18px + 14px;
+    border-radius: 6px;
+    border-width: input.has-focus ? 1.5px : 1px;
+    border-color: input.has-focus ? Ink.accent : #cbd5e1;
+    background: white;
+    clip: true;
+    flick := Flickable {
+        x: 2px;
+        y: 2px;
+        width: root.width - 19px;
+        height: root.height - 4px;
+        interactive: false;
+        content-height: max(self.height, input.preferred-height + 10px);
+        input := TextInput {
+            x: 8px;
+            y: 5px;
+            width: flick.width - 16px;
+            height: max(flick.height - 10px, self.preferred-height);
+            single-line: false;
+            wrap: word-wrap;
+            font-size: 13px;
+            color: Ink.text;
+            accessible-role: text-input;
+            accessible-label: root.label;
+            edited => { root.edited(self.text); }
+            cursor-position-changed(at) => {
+                if (at.y + flick.content-y < 0px) { flick.content-y = min(0px, -at.y); }
+                if (at.y + 28px + flick.content-y > flick.height) { flick.content-y = max(root.spare, flick.height - at.y - 28px); }
+            }
+            key-pressed(event) => {
+                if (event.text == Key.Escape) { root.cancelled(); return accept; }
+                return reject;
+            }
+        }
+    }
+    Scroller {
+        x: root.width - 16px;
+        y: 2px;
+        width: 14px;
+        height: root.height - 4px;
+        upright: true;
+        at: root.spare < 0px ? flick.content-y / root.spare : 0;
+        page: flick.height / flick.content-height;
+        moved(at) => { flick.content-y = root.spare * at; }
+        stepped(across, down) => { flick.content-y = clamp(flick.content-y + down, root.spare, 0px); }
+    }
+}
+
+export component Typist inherits Rectangle {
+    in property <string> name;
+    in property <length> size: 14px;
+    callback key(string, bool, bool, bool) -> bool;
+    callback typed(string);
+    public function take() { input.focus(); }
+    out property <bool> focused: input.has-focus;
+    width: 1px;
+    height: 1px;
+    input := TextInput {
+        width: 600px;
+        height: max(root.size * 1.4, self.preferred-height);
+        single-line: false;
+        wrap: no-wrap;
+        font-size: root.size;
+        text-cursor-width: 0px;
+        color: #0f172a;
+        accessible-role: text-input;
+        accessible-label: root.name;
+        key-pressed(event) => { return root.key(event.text, event.modifiers.control, event.modifiers.shift, event.modifiers.alt) ? accept : reject; }
+        edited => {
+            if (self.text != "") { root.typed(self.text); self.text = ""; }
+        }
+    }
+}
+
+export component Toggle inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked;
+    width: words.preferred-width + 16px;
+    height: 22px;
+    border-radius: 11px;
+    background: on ? Ink.on : touch.has-hover ? Ink.hover : transparent;
+    words := Label { text: root.text; font-size: 11px; font-weight: 600; color: root.on ? Ink.deep : Ink.text; horizontal-alignment: center; overflow: clip; }
+    touch := Press { label: root.text; clicked => { root.clicked(); } }
+}
+
+component FindOption inherits Rectangle {
+    in property <string> letters;
+    in property <string> label;
+    in-out property <bool> on;
+    width: 28px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.on ? Ink.accent : touch.has-hover ? #cbd5e1 : transparent;
+    background: root.on ? #dbeafe : touch.has-hover ? #f1f5f9 : transparent;
+    Label { text: root.letters; font-size: 12px; font-weight: 600; color: root.on ? Ink.accent : Ink.soft; horizontal-alignment: center; }
+    touch := Press {
+        label: root.label;
+        accessible-role: checkbox;
+        accessible-checked: root.on;
+        clicked => { root.on = !root.on; }
+    }
+}
+
+export component FindCard inherits Rectangle {
+    in property <string> name;
+    in property <string> found;
+    in-out property <string> wanted;
+    in-out property <string> swap;
+    in property <bool> has-options;
+    in-out property <bool> match-case;
+    in-out property <bool> whole-words;
+    in-out property <bool> pattern;
+    callback find(bool);
+    callback replace(bool);
+    callback closed();
+    width: 380px;
+    height: 128px;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: #cbd5e1;
+    background: white;
+    drop-shadow-blur: 28px;
+    drop-shadow-offset-y: 10px;
+    drop-shadow-color: #0f172a2e;
+    init => { what.start(); }
+    TouchArea { }
+    function done() { root.closed(); }
+    what := Field { x: 12px; y: 12px; width: root.width - 24px - 102px; label: root.name; text <=> root.wanted; accepted => { root.find(false); } cancelled => { root.done(); } }
+    IconButton { x: root.width - 108px; y: 13px; label: Words.t("Kết quả trước"); icon: @image-url("icons/chevron-up.svg"); clicked => { root.find(true); } }
+    IconButton { x: root.width - 76px; y: 13px; label: Words.t("Kết quả sau"); icon: @image-url("icons/chevron-down.svg"); clicked => { root.find(false); } }
+    IconButton { x: root.width - 44px; y: 13px; label: Words.t("Đóng"); icon: @image-url("icons/x.svg"); clicked => { root.done(); } }
+    Field { x: 12px; y: 54px; width: root.width - 24px - 178px; label: Words.t("Thay bằng"); text <=> root.swap; accepted => { root.replace(false); } cancelled => { root.done(); } }
+    HorizontalLayout {
+        x: root.width - 184px;
+        y: 55px;
+        width: 172px;
+        height: 32px;
+        alignment: end;
+        spacing: 6px;
+        PlainButton { compact: true; label: Words.t("Thay"); clicked => { root.replace(false); } }
+        PlainButton { compact: true; label: Words.t("Thay tất cả"); clicked => { root.replace(true); } }
+    }
+    Label { x: 14px; y: 98px; width: root.width - (root.has-options ? 128px : 28px); height: 20px; text: root.found; font-size: 12px; color: Ink.soft; }
+    if root.has-options: HorizontalLayout {
+        x: root.width - 104px;
+        y: 95px;
+        width: 92px;
+        height: 26px;
+        spacing: 4px;
+        FindOption { letters: "Aa"; label: Words.t("Phân biệt hoa/thường"); on <=> root.match-case; changed on => { root.find(false); } }
+        FindOption { letters: "ab|"; label: Words.t("Khớp nguyên từ"); on <=> root.whole-words; changed on => { root.find(false); } }
+        FindOption { letters: ".*"; label: Words.t("Biểu thức chính quy"); on <=> root.pattern; changed on => { root.find(false); } }
+    }
+}

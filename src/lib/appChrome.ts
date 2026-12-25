@@ -39,7 +39,7 @@ function applyOfficeChrome(html: HTMLElement, settings: AppSettings) {
 
 const READABLE_ON_WHITE = 0.15;
 
-function accentColor(settings: AppSettings) {
+export function accentColor(settings: AppSettings) {
   if (settings.theme !== 'custom') return DEFAULT_ACCENT;
   const color = customColorOf(settings);
   let light = color.light;

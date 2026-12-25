@@ -71,10 +71,11 @@
         "section": "editors",
         "desktopTemplate": "src/linux.desktop",
         "depends": ["xdg-utils"],
-        "recommends": ["pkexec", "cups-client"]
+        "recommends": ["pkexec", "cups-client", "libxkbcommon-x11-0", "libx11-xcb1", "libxcursor1", "libxi6", "libwayland-client0"]
       },
       "rpm": {
         "depends": ["xdg-utils"],
+        "recommends": ["libxkbcommon-x11", "libX11-xcb", "libXcursor", "libXi", "libwayland-client"],
         "desktopTemplate": "src/linux.desktop"
       },
       "appimage": {

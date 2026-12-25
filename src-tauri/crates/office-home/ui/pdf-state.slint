@@ -1,0 +1,24 @@
+export struct PageThumb {
+    number: int,
+    active: bool,
+    picture: image,
+}
+
+export global Pdf {
+    in property <image> picture;
+    in property <[PageThumb]> thumbs;
+    in property <bool> thumbs-shown: true;
+    in property <length> thumbs-y;
+    in property <int> page: 1;
+    in property <int> pages: 1;
+    in property <float> scroll-x;
+    in property <float> scroll-y;
+    in property <float> page-x: 1;
+    in property <float> page-y: 1;
+
+    callback wheel(length, length, bool);
+    callback scroll-to(float, float);
+    callback resized(length, length);
+    callback thumbs-seen(length, length);
+    callback key(string, bool, bool, bool) -> bool;
+}

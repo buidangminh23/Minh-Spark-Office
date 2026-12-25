@@ -80,6 +80,7 @@ import {
   type Scenario,
   type SpellingIssue,
 } from './excelParity';
+import { newWindowUrl } from '../../lib/nativeLibrary';
 import { FUNCTION_CATEGORIES, MORE_CATEGORY_IDS, PRIMARY_CATEGORY_IDS, readRecentFunctions, rememberFunction } from './excelFunctionCatalog';
 import {
   ChartGalleryModal,
@@ -1347,7 +1348,7 @@ export function useSheetParity(host: SheetParityHost) {
       </RibbonSection>
       <RibbonSection label="Thu phóng & cửa sổ">
         <RibbonButton icon={<ZoomIn size={20} color="#0d9488" />} label="Vừa vùng chọn" onClick={zoomToSelection} />
-        <RibbonButton icon={<FileSpreadsheet size={20} color="#475569" />} label="Cửa sổ mới" title="Mở thêm một cửa sổ cùng tài liệu" onClick={() => window.open(window.location.href, '_blank', 'noopener')} />
+        <RibbonButton icon={<FileSpreadsheet size={20} color="#475569" />} label="Cửa sổ mới" title="Mở thêm một cửa sổ cùng tài liệu" onClick={() => window.open(newWindowUrl(), '_blank', 'noopener')} />
       </RibbonSection>
     </>
   );

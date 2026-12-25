@@ -1,4 +1,5 @@
 import type { FileMeta } from './storage';
+import { removeVietnameseAccents } from './vietnamUtils';
 
 export const renamePatch = (name: string): Partial<FileMeta> => ({ name });
 
@@ -25,11 +26,11 @@ export async function copyText(text: string, clipboard: Pick<Clipboard, 'writeTe
   return clipboard.writeText(text).then(() => true, () => false);
 }
 
-const searchable = (text: string) => text.normalize('NFC').toLowerCase();
+const searchable = (text: string) => removeVietnameseAccents(text).toLowerCase();
 
 export function textMatches(query: string, ...texts: Array<string | undefined>) {
-  const needle = searchable(query.trim());
-  return !needle || texts.some((text) => Boolean(text) && searchable(text!).includes(needle));
+  const haystack = texts.map((text) => searchable(text ?? '')).join('\n');
+  return searchable(query).split(/\s+/).every((word) => haystack.includes(word));
 }
 
 export const withExtension = (name: string, extension: string) => (name.toLowerCase().endsWith(extension) ? name : `${name}${extension}`);

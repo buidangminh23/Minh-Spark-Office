@@ -60,6 +60,11 @@ pub fn approved(app: &AppHandle) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(desktop)]
+pub fn approve(app: &AppHandle) {
+    app.state::<CloseGuard>().0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).approved = true;
+}
+
 pub fn request(app: &AppHandle) {
     if let Err(error) = request_save(app, false) {
         eprintln!("Unable to request document save before exit: {error}");

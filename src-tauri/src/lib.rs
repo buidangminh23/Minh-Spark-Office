@@ -8,6 +8,10 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, Wry};
 mod bundle_name;
 mod close_guard;
 mod desktop_auth;
+#[cfg(target_os = "macos")]
+mod large_blocks;
+#[cfg(desktop)]
+mod native;
 mod native_print;
 #[cfg(target_os = "macos")]
 mod native_quit;
@@ -17,6 +21,10 @@ mod printers;
 #[cfg(windows)]
 mod win_job;
 mod word_pages;
+
+#[cfg(target_os = "macos")]
+#[global_allocator]
+static ALLOCATOR: large_blocks::LargeBlocks = large_blocks::LargeBlocks;
 
 #[tauri::command]
 fn open_web_app() -> Result<(), String> {
@@ -148,10 +156,32 @@ fn open_app_window(app: &AppHandle, features: NewWindowFeatures) -> NewWindowRes
     }
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[cfg(desktop)]
+pub fn start() {
+    if let Some(editor) = native::start() {
+        run_app(with_editor(tauri::Builder::default(), editor));
+    }
+}
+
+#[cfg(mobile)]
+#[tauri::mobile_entry_point]
 pub fn run() {
-    let builder = tauri::Builder::default();
-    #[cfg(windows)]
+    run_app(tauri::Builder::default());
+}
+
+#[cfg(desktop)]
+fn with_editor(builder: tauri::Builder<Wry>, editor: native::Editor) -> tauri::Builder<Wry> {
+    if editor.owns_instance() {
+        return builder.manage(editor);
+    }
+    builder.manage(editor).plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+        open_files::queue_arguments(app, args, std::path::Path::new(&cwd));
+        native::editor::show_main(app);
+    }))
+}
+
+fn run_app(builder: tauri::Builder<Wry>) {
+    #[cfg(desktop)]
     let builder = {
         let mut restart_env = tauri::Env::default();
         restart_env.args_os.truncate(1);
@@ -159,14 +189,6 @@ pub fn run() {
     };
     #[cfg(desktop)]
     let builder = builder
-        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            open_files::queue_arguments(app, args, std::path::Path::new(&cwd));
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.show();
-                let _ = window.unminimize();
-                let _ = window.set_focus();
-            }
-        }))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init());
     #[cfg(mobile)]
@@ -188,7 +210,9 @@ pub fn run() {
             open_files::take_open_file,
             open_files::open_default_apps,
             close_guard::pending_close_request,
-            close_guard::finish_close_request
+            close_guard::finish_close_request,
+            #[cfg(desktop)]
+            native::calls::library
         ])
         .setup(|app| {
             #[cfg(mobile)]
@@ -204,6 +228,7 @@ pub fn run() {
             }
             #[cfg(desktop)]
             {
+                native::Editor::attach(app.handle());
                 let handle = app.handle().clone();
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                     .icon(
@@ -220,6 +245,11 @@ pub fn run() {
                     .disable_drag_drop_handler()
                     .on_web_resource_request(correct_asset_content_type)
                     .on_navigation(is_app_url)
+                    .on_page_load(|window, page| {
+                        if page.event() == tauri::webview::PageLoadEvent::Finished {
+                            native::Editor::page_loaded(window.app_handle());
+                        }
+                    })
                     .on_new_window(move |url, features| {
                         if is_app_url(&url) {
                             open_app_window(&handle, features)
@@ -253,6 +283,12 @@ pub fn run() {
                         }
                     }
                 }
+                #[cfg(desktop)]
+                tauri::RunEvent::WindowEvent {
+                    label,
+                    event: tauri::WindowEvent::Destroyed,
+                    ..
+                } => native::Editor::release(app, label),
                 tauri::RunEvent::WindowEvent {
                     label,
                     event: tauri::WindowEvent::CloseRequested { api, .. },
@@ -268,7 +304,7 @@ pub fn run() {
                     close_guard::request(app);
                 }
                 tauri::RunEvent::ExitRequested { code, .. } => {
-                    RESTARTING.store(*code == Some(tauri::RESTART_EXIT_CODE), Ordering::SeqCst);
+                    RESTARTING.fetch_or(*code == Some(tauri::RESTART_EXIT_CODE), Ordering::SeqCst);
                 }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Exit if !RESTARTING.load(Ordering::SeqCst) => {
@@ -282,11 +318,7 @@ pub fn run() {
                     app,
                     urls.into_iter().filter_map(|url| url.to_file_path().ok()),
                 );
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
+                native::editor::show_main(app);
             }
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);

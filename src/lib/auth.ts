@@ -24,6 +24,8 @@ const config = {
   appId: import.meta.env.VITE_FIREBASE_APP_ID,
 };
 
+export const firebaseProject = () => ({ apiKey: String(config.apiKey ?? ''), projectId: String(config.projectId ?? '') });
+
 export const authConfigured = Object.values(config).every((value) => typeof value === 'string' && value.trim());
 
 const AUTH_EMULATOR_FLAG = 'office-auth-emulator';

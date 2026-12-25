@@ -1,0 +1,70 @@
+import { PointerStep } from "sheet-state.slint";
+import { Caret, PaneRow, PaneTool } from "slide-state.slint";
+
+export enum DocCursor { arrow, text, hand, pen, wide }
+
+export struct OutlineRow { label: string, level: int, block: int, on: bool }
+export struct RulerLine { start: length, length: length, near: length, far: length }
+export struct RulerMarks { first: length, left: length, right: length, shown: bool }
+export enum RulerEdge { left, right, top, bottom, first, indent, indent-right }
+
+export global Docs {
+    in property <image> picture;
+    in property <int> page: 1;
+    in property <int> pages: 1;
+    in property <string> words;
+    in property <Caret> caret;
+    in property <int> caret-turn;
+    in property <bool> caret-shown;
+    in property <DocCursor> cursor;
+    in property <float> scroll-x;
+    in property <float> scroll-y;
+    in property <float> page-x: 1;
+    in property <float> page-y: 1;
+    in-out property <bool> finding;
+    in-out property <string> find-text;
+    in-out property <string> replace-text;
+    in property <string> found;
+    in-out property <bool> find-case;
+    in-out property <bool> find-words;
+    in-out property <bool> find-pattern;
+    in property <bool> pane-shown;
+    in property <string> pane-title;
+    in property <string> pane-empty;
+    in property <[PaneRow]> pane-rows;
+    in property <[PaneTool]> pane-tools;
+
+    in property <bool> panel;
+    in property <bool> outlining;
+    in property <bool> reading;
+    in property <bool> ruler;
+    in property <bool> paged: true;
+    in property <string> quick-title;
+    in property <[string]> quick-rows;
+    in-out property <int> quick-at;
+    in property <[OutlineRow]> outline;
+    in property <RulerLine> across;
+    in property <RulerLine> down;
+    in property <RulerMarks> marks;
+
+    callback go-to(int);
+    callback move-section(int, bool);
+    callback shift-section(int, bool);
+    callback pull(RulerEdge, length);
+
+    callback pointer(PointerStep, length, length, bool, bool);
+    callback hover(length, length, bool);
+    callback wheel(length, length, bool);
+    callback scroll-to(float, float);
+    callback resized(length, length);
+    callback typed(string);
+    callback key(string, bool, bool, bool) -> bool;
+    callback find-next(bool);
+    callback replace(bool);
+    callback close-find();
+    callback quick-pick(int);
+    callback pane-tool(string);
+    callback pane-pick(string, length, length);
+
+    public function open-link(address: string) { Platform.open-url(address); }
+}

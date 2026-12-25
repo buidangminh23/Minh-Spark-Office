@@ -1,0 +1,307 @@
+import { ListView } from "std-widgets.slint";
+import { Label, Press } from "parts.slint";
+import { Words } from "state.slint";
+import { Editor, Act, Ask, Popup } from "editor-state.slint";
+import { PointerStep } from "sheet-state.slint";
+import { Slides, SlideThumb, SlideCursor, SlideStep } from "slide-state.slint";
+import { SlidePane } from "slide-pane.slint";
+import { CompareView } from "slide-compare.slint";
+import { OutlineView, NotesPageView } from "slide-views.slint";
+import { ShowLayer } from "slide-show.slint";
+import { Ink, IconButton, Scroller, Toggle, Typist } from "editor-parts.slint";
+
+component ThumbCard inherits Rectangle {
+    in property <SlideThumb> thumb;
+    in property <length> step;
+    in property <length> column-step;
+    in property <int> per-row: 1;
+    in-out property <int> target;
+    private property <int> index: thumb.number - 1;
+    background: white;
+    Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: root.thumb.picture; image-fit: fill; opacity: root.thumb.hidden ? 0.45 : 1; }
+    Rectangle {
+        private property <length> thick: root.thumb.active ? 3px : 1px;
+        x: -self.thick;
+        y: -self.thick;
+        width: parent.width + 2 * self.thick;
+        height: parent.height + 2 * self.thick;
+        border-width: self.thick;
+        border-color: root.thumb.active ? Ink.accent : touch.has-hover ? #94a3b8 : #cbd5e1;
+    }
+    touch := Press {
+        label: Words.t("Trang chiếu") + " " + root.thumb.number;
+        moved => {
+            if (abs(self.mouse-y - self.pressed-y) > 8px || abs(self.mouse-x - self.pressed-x) > 8px) {
+                root.target = clamp(root.index + round((self.mouse-y - self.pressed-y) / root.step) * root.per-row + (root.per-row > 1 ? round((self.mouse-x - self.pressed-x) / root.column-step) : 0), 0, Slides.count - 1);
+            }
+        }
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down) {
+                Editor.act(Act.pick-slide, root.index);
+                if (event.button == PointerEventButton.right) {
+                    Editor.show-popup(Popup.on-thumb, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            } else if (event.kind == PointerEventKind.up) {
+                if (root.target >= 0 && root.target != root.index) { Slides.reorder(root.index, root.target); }
+                root.target = -1;
+            } else if (event.kind == PointerEventKind.cancel) { root.target = -1; }
+        }
+        double-clicked => { if (Slides.sorting) { Editor.act(Act.sorter, ""); } }
+    }
+    Rectangle {
+        visible: touch.has-hover || copy.hovered || bin.hovered;
+        x: root.width - self.width - 5px;
+        y: 5px;
+        width: 50px;
+        height: 24px;
+        border-radius: 6px;
+        background: #ffffffe6;
+        copy := IconButton { x: 1px; y: 1px; size: 22px; icon-size: 13px; label: Words.t("Nhân bản trang chiếu này"); icon: @image-url("icons/copy-plus.svg"); clicked => { Editor.act(Act.duplicate-slide, root.index); } }
+        bin := IconButton { x: 26px; y: 1px; size: 22px; icon-size: 13px; tint: #dc2626; label: Words.t("Xoá trang chiếu này"); icon: @image-url("icons/trash-2.svg"); clicked => { Editor.act(Act.delete-slide, root.index); } }
+    }
+}
+
+component Number inherits Rectangle {
+    in property <SlideThumb> thumb;
+    width: 20px;
+    height: 50px;
+    Label { y: 0px; height: 16px; text: root.thumb.number; font-size: 11px; font-weight: 700; color: root.thumb.active ? Ink.accent : Ink.soft; horizontal-alignment: right; overflow: clip; }
+    if root.thumb.remarks > 0: Image { x: parent.width - 13px; y: 34px; width: 13px; height: 13px; source: @image-url("icons/message-square.svg"); colorize: #b45309; }
+    if root.thumb.hidden: Image { x: parent.width - 13px; y: 18px; width: 13px; height: 13px; source: @image-url("icons/eye-off.svg"); colorize: #dc2626; }
+}
+
+component Thumbs inherits Rectangle {
+    private property <length> card-height: round(148px / Slides.ratio / 1px) * 1px;
+    private property <length> step: card-height + 12px;
+    private property <int> target: -1;
+    private property <int> current: Slides.slide;
+    background: #f8fafc;
+    function report() { if (!Slides.sorting) { Slides.thumbs-seen(floor(-list.content-y / root.step), floor((-list.content-y + list.visible-height) / root.step), 148px, root.card-height); } }
+    function slide(y: length) { list.content-y = clamp(y, min(0px, list.visible-height - list.content-height), 0px); }
+    function reveal() {
+        if ((Slides.slide - 1) * root.step < -list.content-y) { list.content-y = -(Slides.slide - 1) * root.step; }
+        else if (Slides.slide * root.step > -list.content-y + list.visible-height) { list.content-y = min(0px, list.visible-height - Slides.slide * root.step - 8px); }
+    }
+    changed current => { root.reveal(); }
+    init => { root.report(); root.reveal(); }
+    Label { x: 12px; y: 0px; width: 110px; height: 36px; text: Words.t("Trang chiếu") + " (" + Slides.count + ")"; font-size: 11.5px; font-weight: 700; color: Ink.text; }
+    Rectangle {
+        x: root.width - 74px;
+        y: 6px;
+        width: 60px;
+        height: 24px;
+        border-radius: 6px;
+        background: new-touch.has-hover ? Ink.deep : Ink.accent;
+        Label { text: Words.t("+ Mới"); font-size: 11.5px; font-weight: 700; color: white; horizontal-alignment: center; }
+        new-touch := Press { label: Words.t("Thêm trang chiếu mới"); clicked => { Editor.show-popup(Popup.layouts, self.absolute-position.x, self.absolute-position.y + 28px); } }
+    }
+    list := ListView {
+        x: 0px;
+        y: 36px;
+        width: parent.width - 15px;
+        height: parent.height - 36px;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+        changed content-y => { root.report(); }
+        changed visible-height => { root.report(); }
+        for thumb in Slides.thumbs: Rectangle {
+            height: root.step;
+            if thumb.section != "": Label { x: 30px; y: -8px; width: 148px; height: 14px; text: thumb.section; font-size: 10px; font-weight: 700; color: Ink.deep; }
+            Number { x: 4px; y: 6px; thumb: thumb; }
+            ThumbCard { x: 30px; y: 6px; width: 148px; height: root.card-height; thumb: thumb; step: root.step; target <=> root.target; }
+            if root.target == thumb.number - 1: Rectangle { x: 30px; y: root.target >= Slides.slide - 1 ? parent.height - 2px : 0px; width: 148px; height: 3px; border-radius: 1.5px; background: Ink.accent; }
+        }
+    }
+    Scroller {
+        x: root.width - 15px;
+        y: 36px;
+        width: 14px;
+        height: parent.height - 36px;
+        upright: true;
+        at: list.content-height > list.visible-height ? -list.content-y / (list.content-height - list.visible-height) : 0;
+        page: list.content-height > 0px ? min(1, list.visible-height / list.content-height) : 1;
+        moved(at) => { root.slide((list.visible-height - list.content-height) * at); }
+        stepped(across, down) => { root.slide(list.content-y + down); }
+    }
+    Rectangle { x: root.width - 1px; width: 1px; background: Ink.line; }
+}
+
+component Sorter inherits Rectangle {
+    private property <int> per-row: max(1, floor((root.width - 38px) / 300px));
+    private property <length> card-width: floor(((root.width - 38px) / per-row - 20px) / 1px) * 1px;
+    private property <length> card-height: round(card-width / Slides.ratio / 1px) * 1px;
+    changed card-width => { root.report(); }
+    private property <length> step: card-height + 44px;
+    private property <int> target: -1;
+    background: #e2e8f0;
+    function report() { if (Slides.sorting && root.card-width > 0px) { Slides.thumbs-seen(floor(-list.content-y / root.step) * root.per-row, (floor((-list.content-y + list.visible-height) / root.step) + 1) * root.per-row - 1, root.card-width, root.card-height); } }
+    function slide(y: length) { list.content-y = clamp(y, min(0px, list.visible-height - list.content-height), 0px); }
+    init => { root.report(); }
+    list := ListView {
+        x: 12px;
+        width: parent.width - 26px;
+        vertical-scrollbar-policy: ScrollBarPolicy.always-off;
+        changed content-y => { root.report(); }
+        changed visible-height => { root.report(); }
+        for row in ceil(Slides.count / root.per-row): Rectangle {
+            height: root.step;
+            for column in min(root.per-row, Slides.count - row * root.per-row): Rectangle {
+                private property <SlideThumb> thumb: Slides.thumbs[row * root.per-row + column];
+                x: 10px + column * (root.card-width + 20px);
+                y: 14px;
+                width: root.card-width;
+                height: root.card-height + 24px;
+                ThumbCard { x: 0px; y: 0px; width: parent.width; height: root.card-height; thumb: thumb; step: root.step; column-step: root.card-width + 20px; per-row: root.per-row; target <=> root.target; }
+                Label { y: root.card-height + 4px; height: 18px; text: thumb.hidden ? thumb.number + " · " + Words.t("Đang ẩn") : thumb.number; font-size: 12px; font-weight: 700; color: thumb.hidden ? #dc2626 : Ink.soft; horizontal-alignment: center; }
+                if root.target >= 0 && root.target == thumb.number - 1: Rectangle { x: root.target >= Slides.slide - 1 ? parent.width + 8px : -12px; y: 0px; width: 3px; height: root.card-height; border-radius: 1.5px; background: Ink.accent; }
+            }
+        }
+    }
+    Scroller {
+        x: root.width - 14px;
+        width: 14px;
+        upright: true;
+        at: list.content-height > list.visible-height ? -list.content-y / (list.content-height - list.visible-height) : 0;
+        page: list.content-height > 0px ? min(1, list.visible-height / list.content-height) : 1;
+        moved(at) => { root.slide((list.visible-height - list.content-height) * at); }
+        stepped(across, down) => { root.slide(list.content-y + down); }
+    }
+}
+
+component Notes inherits Rectangle {
+    background: white;
+    Rectangle { y: 0px; height: 1px; background: Ink.line; }
+    Label { x: 14px; y: 5px; width: parent.width - 28px; height: 18px; text: Words.t("Ghi chú của Diễn giả") + " (" + Words.t("Trang chiếu") + " " + Slides.slide + ")"; font-size: 11px; font-weight: 700; color: Ink.soft; }
+    flick := Flickable {
+        x: 14px;
+        y: 26px;
+        width: parent.width - 42px;
+        height: parent.height - 30px;
+        interactive: false;
+        content-height: max(self.height, field.preferred-height);
+        field := TextInput {
+            width: flick.width;
+            height: max(flick.height, self.preferred-height);
+            text <=> Slides.notes;
+            single-line: false;
+            wrap: word-wrap;
+            font-size: 13px;
+            color: Ink.text;
+            accessible-role: text-input;
+            accessible-label: Words.t("Ghi chú của Diễn giả");
+            edited => { Slides.note(self.text); }
+            cursor-position-changed(place) => {
+                if (place.y + flick.content-y < 0px) { flick.content-y = -place.y; }
+                else if (place.y + 20px + flick.content-y > flick.height) { flick.content-y = flick.height - place.y - 20px; }
+            }
+        }
+    }
+    if Slides.notes == "" && !field.has-focus: Label { x: 14px; y: 26px; width: parent.width - 28px; height: 18px; text: Words.t("Bấm vào đây để thêm ghi chú cho người thuyết trình..."); font-size: 13px; color: #94a3b8; }
+    Scroller {
+        x: root.width - 14px;
+        y: 1px;
+        width: 14px;
+        height: root.height - 1px;
+        upright: true;
+        at: flick.content-height > flick.height ? -flick.content-y / (flick.content-height - flick.height) : 0;
+        page: min(1, flick.height / max(1px, flick.content-height));
+        moved(at) => { flick.content-y = (flick.height - flick.content-height) * at; }
+        stepped(across, down) => { flick.content-y = clamp(flick.content-y + down, flick.height - flick.content-height, 0px); }
+    }
+}
+
+component StatusBar inherits Rectangle {
+    background: #f8fafc;
+    Rectangle { y: 0px; height: 1px; background: Ink.line; }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        spacing: 8px;
+        Label { text: Words.t("Trang chiếu") + " " + Slides.slide + " / " + Slides.count; font-size: 11px; font-weight: 600; color: Ink.text; }
+        VerticalLayout { alignment: center; Rectangle { width: 1px; height: 12px; background: #cbd5e1; } }
+        Label { text: Words.t("Bộ chủ đề") + ": " + Slides.theme; font-size: 11px; color: Ink.soft; }
+        if Slides.picked > 1: Label { text: Words.t("Đang chọn") + ": " + Slides.picked; font-size: 11px; color: Ink.soft; }
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; Toggle { text: Words.t("Ghi chú"); on: Slides.notes-shown; clicked => { Editor.act(Act.notes, ""); } } }
+        VerticalLayout { alignment: center; Toggle { text: Words.t("Bộ sắp xếp"); on: Slides.sorting; clicked => { Editor.act(Act.sorter, ""); } } }
+        VerticalLayout { alignment: center; Toggle { text: Words.t("Trình chiếu"); clicked => { Editor.act(Act.present-here, ""); } } }
+        VerticalLayout { alignment: center; Rectangle { width: 1px; height: 12px; background: #cbd5e1; } }
+        VerticalLayout { alignment: center; IconButton { size: 22px; icon-size: 13px; label: Words.t("Thu nhỏ"); icon: @image-url("icons/zoom-out.svg"); clicked => { Editor.act(Act.zoom-out, ""); } } }
+        VerticalLayout { alignment: center; Toggle { text: Editor.zoom + "%"; clicked => { Editor.act(Act.fit-width, ""); } } }
+        VerticalLayout { alignment: center; IconButton { size: 22px; icon-size: 13px; label: Words.t("Phóng to"); icon: @image-url("icons/zoom-in.svg"); clicked => { Editor.act(Act.zoom-in, ""); } } }
+    }
+}
+
+component Stage inherits Rectangle {
+    private property <bool> wide: Slides.page-x < 0.999;
+    private property <int> focus-turn: Editor.focus-turn;
+    changed focus-turn => { typist.take(); }
+    init => { typist.take(); }
+    area := Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width - 14px;
+        height: root.height - (root.wide ? 14px : 0px);
+        clip: true;
+        changed width => { Slides.resized(self.width, self.height); }
+        changed height => { Slides.resized(self.width, self.height); }
+        init => { Slides.resized(self.width, self.height); }
+        settle := Timer {
+            interval: 1ms;
+            running: true;
+            triggered => { self.running = false; Slides.resized(area.width, area.height); }
+        }
+        Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Slides.picture; image-fit: fill; }
+        typist := Typist {
+            x: clamp(Slides.caret.x, 0px, area.width - 1px);
+            y: clamp(Slides.caret.y, 0px, area.height - 1px);
+            size: Slides.caret.size;
+            name: Words.t("Nội dung trang chiếu");
+            key(text, control, shift, alt) => {
+                if (Editor.ask != Ask.none) { return false; }
+                return Slides.key(text, control, shift, alt);
+            }
+            typed(text) => { Slides.typed(text); }
+        }
+        TouchArea {
+            mouse-cursor: Slides.cursor == SlideCursor.move ? MouseCursor.move : Slides.cursor == SlideCursor.text ? MouseCursor.text : Slides.cursor == SlideCursor.turn ? MouseCursor.grab : Slides.cursor == SlideCursor.falling ? MouseCursor.nwse-resize : Slides.cursor == SlideCursor.rising ? MouseCursor.nesw-resize : Slides.cursor == SlideCursor.tall ? MouseCursor.ns-resize : Slides.cursor == SlideCursor.wide ? MouseCursor.ew-resize : Slides.cursor == SlideCursor.pen ? MouseCursor.crosshair : MouseCursor.default;
+            changed mouse-x => { if (!self.pressed) { Slides.hover(self.mouse-x, self.mouse-y); } }
+            changed mouse-y => { if (!self.pressed) { Slides.hover(self.mouse-x, self.mouse-y); } }
+            moved => { Slides.pointer(PointerStep.drag, self.mouse-x, self.mouse-y, false); }
+            double-clicked => { Slides.pointer(PointerStep.double, self.mouse-x, self.mouse-y, false); }
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.down) {
+                    typist.take();
+                    if (event.button == PointerEventButton.right) {
+                        Editor.popup-x = self.absolute-position.x + self.mouse-x;
+                        Editor.popup-y = self.absolute-position.y + self.mouse-y;
+                    }
+                    Slides.pointer(event.button == PointerEventButton.right ? PointerStep.context : PointerStep.press, self.mouse-x, self.mouse-y, event.modifiers.shift || event.modifiers.control);
+                } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                    Slides.pointer(PointerStep.release, self.mouse-x, self.mouse-y, event.modifiers.shift);
+                }
+            }
+            scroll-event(event) => { Slides.wheel(event.delta-x, event.delta-y, event.modifiers.control); return accept; }
+        }
+    }
+    Scroller { x: root.width - 14px; y: 0px; width: 14px; height: area.height; upright: true; at: Slides.scroll-y; page: Slides.page-y; moved(at) => { Slides.scroll-to(-1, at); } stepped(across, down) => { Slides.wheel(across, down, false); } }
+    if root.wide: Scroller { x: 0px; y: area.height; width: area.width; height: 14px; at: Slides.scroll-x; page: Slides.page-x; moved(at) => { Slides.scroll-to(at, -1); } stepped(across, down) => { Slides.wheel(across, down, false); } }
+}
+
+export component SlideBody inherits Rectangle {
+    private property <length> notes-height: Slides.notes-shown ? 96px : 0px;
+    private property <length> pane-width: Slides.pane-shown ? 300px : 0px;
+    private property <bool> covered: Slides.sorting || Slides.comparing || Slides.paging;
+    private property <length> side-width: Slides.outlining ? 280px : 200px;
+    background: #e2e8f0;
+    if !root.covered && !Slides.outlining: Thumbs { x: 0px; y: 0px; width: root.side-width; height: parent.height - 28px; }
+    if !root.covered && Slides.outlining: OutlineView { x: 0px; y: 0px; width: root.side-width; height: parent.height - 28px; }
+    if !root.covered: Stage { x: root.side-width; y: 0px; width: parent.width - root.side-width - root.pane-width; height: parent.height - 28px - root.notes-height; }
+    if !root.covered && Slides.pane-shown: SlidePane { x: parent.width - root.pane-width; y: 0px; width: root.pane-width; height: parent.height - 28px; }
+    if !root.covered && Slides.notes-shown: Notes { x: root.side-width; y: parent.height - 28px - root.notes-height; width: parent.width - root.side-width - root.pane-width; height: root.notes-height; }
+    if Slides.comparing: CompareView { x: 0px; y: 0px; width: parent.width; height: parent.height - 28px; }
+    if Slides.paging: NotesPageView { x: 0px; y: 0px; width: parent.width; height: parent.height - 28px; }
+    if Slides.sorting: Sorter { x: 0px; y: 0px; width: parent.width; height: parent.height - 28px; }
+    StatusBar { y: parent.height - 28px; height: 28px; }
+}
+
+export { ShowLayer }
