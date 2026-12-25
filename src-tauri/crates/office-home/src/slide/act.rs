@@ -1,4 +1,5 @@
 use super::menus::{ALIGNS, LAYOUTS, ORDERS};
+use super::view_tools::Cover;
 use crate::app::App;
 use crate::desk::wire;
 use crate::Act;
@@ -107,8 +108,7 @@ impl App {
             Act::Sorter => {
                 self.end_text();
                 self.slides_screen.painted.borrow_mut().clear();
-                slides.set_sorting(!slides.get_sorting());
-                slides.set_comparing(false);
+                self.cover_with(if slides.get_sorting() { Cover::Nothing } else { Cover::Sorter });
                 Some(())
             }
             Act::Present => return self.present(None),
@@ -203,6 +203,7 @@ pub(crate) fn connect(app: &Rc<App>) {
     slides.on_thumbs_seen(move |first, last, width, height| run(((first, last), (width, height))));
     let run = wire(app, |app, (from, to): (i32, i32)| app.move_slide(from.max(0) as usize, to.max(0) as usize));
     slides.on_reorder(move |from, to| run((from, to)));
+    slides.set_outline(ModelRc::from(app.slides_screen.outline.clone()));
     slides.on_note(wire(app, |app, text: slint::SharedString| app.note(&text)));
     slides.on_typed(wire(app, |app, text: slint::SharedString| app.type_on_slide(&text)));
     slides.set_pane_rows(ModelRc::from(app.slides_screen.pane.rows.clone()));

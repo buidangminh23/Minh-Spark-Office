@@ -43,12 +43,13 @@ impl App {
         self.slides().set_pane_shown(side != Side::Nothing);
         if side != Side::Nothing {
             self.slides().set_comparing(false);
+            self.slides().set_paging(false);
         }
         self.show_deck();
     }
 
     pub(super) fn toggle_pane(&self, side: Side) {
-        let is_seen = self.slides_screen.pane.side.get() == side && !self.slides().get_comparing();
+        let is_seen = self.slides_screen.pane.side.get() == side && !self.slides().get_comparing() && !self.slides().get_paging();
         self.open_pane(if is_seen { Side::Nothing } else { side });
     }
 

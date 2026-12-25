@@ -1,4 +1,5 @@
-use super::render::{deck_pdf, doc_pdf, doc_pictures, doc_plain, slide_picture, DeckPrint, Layout};
+use super::deck_paper::{deck_pdf, DeckPrint, Layout};
+use super::render::{doc_pdf, doc_pictures, doc_plain};
 use super::{choice_field, Form};
 use crate::app::App;
 use crate::{Act, FormField};
@@ -9,7 +10,7 @@ use std::sync::Arc;
 
 const EXPORTED: &str = "Đã xuất tệp {0}";
 const EXPORT_FAILED: &str = "Chưa xuất được tài liệu. Nội dung của bạn vẫn còn nguyên, hãy thử lại.";
-const BYTE_ORDER_MARK: &str = "\u{feff}";
+pub(super) const BYTE_ORDER_MARK: &str = "\u{feff}";
 const LAYOUTS: [(&str, Layout); 7] = [
     ("Mỗi trang 1 trang chiếu", Layout::Full),
     ("Trang chiếu kèm ghi chú", Layout::Notes),
@@ -20,9 +21,9 @@ const LAYOUTS: [(&str, Layout); 7] = [
     ("Tờ phát tay · 9 trang chiếu", Layout::Handout(3, 3)),
 ];
 
-type File = (String, Vec<u8>);
+pub(super) type File = (String, Vec<u8>);
 
-fn office_file(core: &Core, kind: FileKind, (id, stem): (&str, &str), content: &[u8]) -> Result<File, String> {
+pub(super) fn office_file(core: &Core, kind: FileKind, (id, stem): (&str, &str), content: &[u8]) -> Result<File, String> {
     let original = core.original(id).map_err(|error| error.code().to_owned())?.map(|original| original.bytes);
     if kind == FileKind::Slide {
         let file = office_deck::write(content, stem, original.as_deref()).map_err(|error| error.to_string())?;
@@ -38,6 +39,11 @@ fn plain_file(content: &[u8], stem: &str, ending: &str, plain: Plain) -> Result<
     Ok((format!("{stem}.{ending}"), file))
 }
 
+fn layout_for(per_page: u32) -> i32 {
+    let holds = |layout: &Layout| matches!(layout, Layout::Handout(columns, rows) if columns * rows == per_page as usize);
+    LAYOUTS.iter().position(|(_, layout)| holds(layout)).unwrap_or_default() as i32
+}
+
 impl App {
     pub(crate) fn export_act(&self, act: Act, value: &str) -> bool {
         let is_deck = self.kind() == Some(FileKind::Slide);
@@ -46,14 +52,14 @@ impl App {
             Act::ExportOffice => self.export_office(),
             Act::ExportPdf | Act::Print if is_deck => self.ask_deck_print(act == Act::Print),
             Act::ExportPdf | Act::Print => self.make_pdf(act == Act::Print, doc_pdf),
-            Act::ExportFile if is_deck => self.export_slide_picture(),
+            Act::ExportFile if is_deck => self.export_deck_as(value),
             Act::ExportFile => self.export_doc_as(value),
             _ => return false,
         }
         true
     }
 
-    fn make<T: Send + 'static>(&self, work: impl FnOnce(&Core, &[u8], &str) -> Result<T, String> + Send + 'static, done: impl FnOnce(&Self, T) + Send + 'static) {
+    pub(super) fn make<T: Send + 'static>(&self, work: impl FnOnce(&Core, &[u8], &str) -> Result<T, String> + Send + 'static, done: impl FnOnce(&Self, T) + Send + 'static) {
         self.commit_entry();
         let stem = self.stem();
         let content = match self.with_tab(|tab| tab.paper.bytes()) {
@@ -80,7 +86,7 @@ impl App {
         self.fail(EXPORT_FAILED);
     }
 
-    fn save_made(&self, (name, file): File) {
+    pub(super) fn save_made(&self, (name, file): File) {
         self.save_as(&name, file, EXPORTED);
     }
 
@@ -95,11 +101,6 @@ impl App {
             move |_, content, stem| Ok((format!("{stem}.pdf"), build(content, stem)?)),
             move |app, (name, file)| if prints { app.print_file(Arc::new(file)) } else { app.save_as(&name, file, EXPORTED) },
         );
-    }
-
-    fn export_slide_picture(&self) {
-        let index = self.with_deck(|deck| deck.view.slide()).unwrap_or_default();
-        self.make(move |_, content, stem| Ok((format!("{stem} - {}.png", index + 1), slide_picture(content, index)?)), Self::save_made);
     }
 
     fn export_doc_as(&self, ending: &str) {
@@ -121,7 +122,8 @@ impl App {
         let hidden = self.with_deck(|deck| (0..deck.document.slide_count()).filter(|index| deck.document.is_slide_hidden(*index)).count()).unwrap_or_default();
         let count = self.with_deck(|deck| deck.document.slide_count()).unwrap_or_default();
         let translated = |labels: &[&str]| labels.iter().map(|label| SharedString::from(self.text.t(label))).collect::<Vec<_>>();
-        let mut fields = vec![choice_field("Bố cục in", translated(&LAYOUTS.map(|entry| entry.0)))];
+        let usual = self.with_deck(|deck| deck.document.handout_master()).flatten().map_or(0, |master| layout_for(master.per_page));
+        let mut fields = vec![FormField { picked: usual, ..choice_field("Bố cục in", translated(&LAYOUTS.map(|entry| entry.0))) }];
         if hidden > 0 {
             fields.push(FormField { picked: i32::from(hidden == count), ..choice_field("In cả trang chiếu ẩn", translated(&["Không", "Có"])) });
         }
@@ -145,6 +147,7 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    use super::super::render::slide_picture;
     use super::*;
     use office_pdf::page_texts;
     use serde_json::json;

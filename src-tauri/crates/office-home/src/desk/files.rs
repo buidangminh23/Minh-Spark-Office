@@ -22,6 +22,8 @@ fn write_over(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     written
 }
 
+const IS_QUIET: bool = cfg!(test);
+
 impl App {
     fn picker(&self, kind: &str, endings: &[&str]) -> rfd::AsyncFileDialog {
         let picker = || {
@@ -32,6 +34,11 @@ impl App {
     }
 
     pub(crate) fn save_as(&self, name: &str, bytes: Vec<u8>, done: &'static str) {
+        #[cfg(test)]
+        self.desk.handed.borrow_mut().push((name.to_owned(), bytes.clone()));
+        if IS_QUIET {
+            return;
+        }
         let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
         let picker = self.picker(&ending.to_uppercase(), &[ending]).set_file_name(name);
         let started = slint::spawn_local(async move {

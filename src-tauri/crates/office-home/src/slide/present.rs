@@ -1,4 +1,4 @@
-use super::show_marks::{Marks, NO_TOOL};
+use super::show_marks::Marks;
 use crate::app::App;
 use crate::SlideStep;
 use office_paint::{Color, Fonts, Rect, Surface};
@@ -117,6 +117,7 @@ impl App {
         let slides = self.slides();
         slides.set_laser_color(slint::Color::from_rgb_u8(laser.red, laser.green, laser.blue));
         slides.set_presenter(is_presenter);
+        slides.set_show_tools(!self.is_kiosk());
         slides.set_showing(true);
         self.show_step();
     }
@@ -209,6 +210,9 @@ impl App {
     }
 
     pub(super) fn show_button(&self, value: &str) {
+        if self.show_extra(value) {
+            return;
+        }
         match value {
             "leave" => return self.leave_show(),
             "full" => {
@@ -240,7 +244,7 @@ impl App {
         slides.set_showing(false);
         slides.set_presenter(false);
         slides.set_blank(0);
-        slides.set_show_tool(NO_TOOL);
+        self.rest_extras();
         slides.set_next_picture(Image::default());
         self.home.window().set_fullscreen(show.was_full);
         let editor = self.editor();
@@ -292,6 +296,7 @@ impl App {
                 eprintln!("slide: {error}");
             }
         });
+        self.show_lens();
         self.hear_show();
         self.wake_show(is_moving, begun.elapsed());
     }

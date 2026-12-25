@@ -108,6 +108,7 @@ impl App {
         self.show_slides();
         self.show_pane();
         self.show_compared();
+        self.show_views();
         self.thumbs_soon(THUMB_WAIT);
     }
 
@@ -176,7 +177,7 @@ impl App {
         if self.is_showing() {
             return self.paint_show();
         }
-        if self.slides().get_sorting() || self.slides().get_comparing() {
+        if self.slides().get_sorting() || self.slides().get_comparing() || self.slides().get_paging() {
             return;
         }
         let show = |picture| self.slides().set_picture(picture);

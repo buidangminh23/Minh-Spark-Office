@@ -7,6 +7,7 @@ use crate::error::SlideError;
 use crate::gestures::{Gesture, Guides};
 use crate::slide::Slide;
 use crate::text::Page;
+use crate::tone::Tone;
 use office_paint::{Bitmap, Rect};
 
 pub const PADDING: f32 = 32.0;
@@ -23,6 +24,7 @@ pub(crate) struct Seen {
     pub offset: (i32, i32),
     pub size: (u32, u32),
     pub editing: Option<ElementId>,
+    pub tone: Tone,
 }
 
 pub struct View {
@@ -37,6 +39,7 @@ pub struct View {
     pub(crate) gesture: Option<Gesture>,
     pub(crate) guides: Guides,
     pub(crate) shown: Option<(Seen, Bitmap)>,
+    tone: Tone,
 }
 
 impl View {
@@ -53,7 +56,16 @@ impl View {
             gesture: None,
             guides: Guides::default(),
             shown: None,
+            tone: Tone::default(),
         }
+    }
+
+    pub fn tone(&self) -> Tone {
+        self.tone
+    }
+
+    pub fn set_tone(&mut self, tone: Tone) {
+        self.tone = tone;
     }
 
     pub fn resize(&mut self, width: f32, height: f32, display_scale: f32) {

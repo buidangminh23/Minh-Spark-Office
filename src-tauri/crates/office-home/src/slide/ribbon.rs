@@ -31,7 +31,7 @@ const PLACE: Group = group("Kích thước", &[large("Kích thước…", "move-
 const FILE: &[Group] = &[
     group("Khởi tạo & Nhập", &[opens("Kho mẫu ▾", "sparkles", ORANGE, Popup::SlideTemplates), large("Tạo trắng", "file-plus", SKY, Act::Blank), large("Nhập tệp", "upload", INDIGO, Act::ImportFile)]),
     group("Lưu trữ", &[large("Lưu ngay", "save", GREEN, Act::Save), large("Lịch sử", "history", BLUE, Act::History)]),
-    group("Kết xuất đa định dạng", &[large("PowerPoint .pptx", "download", ORANGE, Act::ExportOffice), large("PDF", "file-text", RED, Act::ExportPdf), Item { value: "png", ..large("Ảnh .png", "image", VIOLET, Act::ExportFile) }, large("In", "printer", SLATE, Act::Print)]),
+    group("Kết xuất đa định dạng", &[large("PowerPoint .pptx", "download", ORANGE, Act::ExportOffice), large("PDF", "file-text", RED, Act::ExportPdf), Item { value: "png", ..large("Ảnh .png", "image", VIOLET, Act::ExportFile) }, opens("Định dạng khác ▾", "file-code", TEAL, Popup::SlideExports), large("In", "printer", SLATE, Act::Print)]),
     group("Đóng", &[large("Đóng", "x", SLATE, Act::Close)]),
 ];
 
@@ -130,7 +130,7 @@ const SHOW: &[Group] = &[
     group("Thiết lập", &[large("Ẩn trang chiếu", "eye-off", SLATE, Act::HideSlide), opens("Bài chiếu tuỳ biến ▾", "list-filter", TEAL, Popup::SlideShows), opens("Thiết lập trình chiếu ▾", "sliders-horizontal", SLATE, Popup::SlideSetup), tool("Diễn tập thời gian", "timer", AMBER, "rehearse")]),
 ];
 
-const RECORD: &[Group] = &[group("Ghi", &[web("Ghi bài thuyết trình", "circle", RED), web("Camera", "camera", BLUE), web("Quay màn hình", "tv", VIOLET)]), group("Xuất", &[web("Xuất video", "download", ORANGE)])];
+const RECORD: &[Group] = &[group("Ghi", &[web("Ghi bài thuyết trình", "circle", RED), web("Camera", "camera", BLUE), web("Quay màn hình", "tv", VIOLET)]), group("Xuất", &[web("Xuất video", "download", ORANGE), with(large("Lưu dạng trình chiếu", "tv", TEAL, Act::ExportFile), "ppsx")])];
 
 const REVIEW: &[Group] = &[
     group("Soát lỗi", &[tool("Chính tả", "square-check", GREEN, "spelling"), web("Dịch", "languages", BLUE), tool("Trợ năng", "accessibility", TEAL, "access")]),
@@ -140,6 +140,9 @@ const REVIEW: &[Group] = &[
 
 const VIEW: &[Group] = &[
     group("Dạng xem", &[large("Bộ sắp xếp", "layout-grid", ORANGE, Act::Sorter), large("Ghi chú", "sticky-note", AMBER, Act::Notes), large("Toàn màn hình", "maximize-2", BLUE, Act::FullScreen)]),
+    group("Dạng xem khác", &[tool("Dàn ý", "list", GREEN, "outline"), tool("Trang ghi chú", "file-text", GOLD, "notes-page"), tool("Dạng xem Đọc", "scan-text", SLATE, "reading")]),
+    group("Dạng xem cái", &[tool("Bản cái phát tay", "layout-template", INDIGO, "handout-master"), tool("Bản cái ghi chú", "book-open", TEAL, "notes-master")]),
+    group("Màu/Thang xám", &[opens("Màu/Thang xám ▾", "blend", SLATE, Popup::SlideTone)]),
     Group {
         title: "Thu phóng",
         large: &[large("Vừa khung", "maximize", SLATE, Act::FitWidth), large("100%", "search", SLATE, Act::ZoomReset)],

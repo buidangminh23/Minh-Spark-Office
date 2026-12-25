@@ -2,9 +2,11 @@ import { Label } from "parts.slint";
 import { Words } from "state.slint";
 import { PointerStep } from "sheet-state.slint";
 import { Slides, SlideStep } from "slide-state.slint";
+import { ShowPointer, ShowTools, SoundPad, Prompter } from "slide-extras.slint";
 import { Ink, PlainButton, Scroller } from "editor-parts.slint";
 
 component ShowStage inherits Rectangle {
+    out property <bool> near-edge: touch.has-hover && touch.mouse-y > root.height - 96px;
     background: black;
     clip: true;
     init => { Slides.show-resized(self.width, self.height); }
@@ -15,7 +17,7 @@ component ShowStage inherits Rectangle {
     if Slides.blank == 2: Rectangle { background: white; }
     if Slides.ended && Slides.blank == 0: Label { text: Words.t("Kết thúc trình chiếu. Bấm để thoát."); color: white; font-size: 18px; horizontal-alignment: center; }
     touch := TouchArea {
-        mouse-cursor: Slides.show-tool == 4 ? MouseCursor.none : Slides.show-tool > 0 ? MouseCursor.crosshair : Slides.over-link ? MouseCursor.pointer : MouseCursor.default;
+        mouse-cursor: Slides.show-tool >= 4 ? MouseCursor.none : Slides.show-tool > 0 ? MouseCursor.crosshair : Slides.over-link ? MouseCursor.pointer : MouseCursor.default;
         changed mouse-x => { if (!self.pressed) { Slides.show-hover(self.mouse-x, self.mouse-y); } }
         changed mouse-y => { if (!self.pressed) { Slides.show-hover(self.mouse-x, self.mouse-y); } }
         moved => { Slides.show-pointer(PointerStep.drag, self.mouse-x, self.mouse-y); }
@@ -39,6 +41,7 @@ component ShowStage inherits Rectangle {
         drop-shadow-blur: 14px;
         drop-shadow-color: Slides.laser-color;
     }
+    if touch.has-hover && Slides.blank == 0 && !Slides.ended: ShowPointer { width: parent.width; height: parent.height; at-x: touch.mouse-x; at-y: touch.mouse-y; }
 }
 
 component SpeakerNotes inherits Rectangle {
@@ -126,6 +129,7 @@ component SpeakerView inherits Rectangle {
         padding-right: 16px;
         spacing: 10px;
         Label { text: Slides.show-place + " " + Slides.show-steps; color: white; font-size: 14px; font-weight: 600; }
+        ShowTools { taken => { root.taken(); } }
         Rectangle { horizontal-stretch: 1; }
         VerticalLayout { alignment: center; PlainButton { label: Words.t("Lùi lại (Mũi tên trái)"); clicked => { root.taken(); Slides.step-show(SlideStep.back); } } }
         VerticalLayout { alignment: center; PlainButton { filled: true; label: Words.t("Tiến tới (Mũi tên phải / Phím cách)"); clicked => { root.taken(); Slides.step-show(SlideStep.next); } } }
@@ -133,12 +137,35 @@ component SpeakerView inherits Rectangle {
     Timer { interval: 1s; running: true; triggered => { Slides.show-button("tick"); } }
 }
 
+component PlainShow inherits Rectangle {
+    callback taken;
+    stage := ShowStage { width: parent.width; height: parent.height; taken => { root.taken(); } }
+    if Slides.show-tools: Rectangle {
+        visible: stage.near-edge || zone.has-hover;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 20px;
+        width: strip.preferred-width;
+        height: 48px;
+        border-radius: 12px;
+        background: #0f172ae6;
+        zone := TouchArea {
+            strip := HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                ShowTools { taken => { root.taken(); } }
+            }
+        }
+    }
+}
+
 export component ShowLayer inherits Rectangle {
     background: black;
     init => { keys.focus(); }
     keys := FocusScope {
         key-pressed(event) => { return Slides.show-key(event.text) ? accept : reject; }
-        if !Slides.presenter: ShowStage { width: parent.width; height: parent.height; taken => { keys.focus(); } }
+        if !Slides.presenter: PlainShow { width: parent.width; height: parent.height; taken => { keys.focus(); } }
         if Slides.presenter: SpeakerView { width: parent.width; height: parent.height; taken => { keys.focus(); } }
+        if Slides.show-pad: SoundPad { x: Slides.presenter ? 16px : (parent.width - self.width) / 2; y: parent.height - self.height - (Slides.presenter ? 68px : 80px); taken => { keys.focus(); } }
+        if Slides.show-prompter: Prompter { x: parent.width - self.width - 20px; y: Slides.presenter ? 64px : 20px; taken => { keys.focus(); } }
     }
 }

@@ -79,6 +79,8 @@ fn tones(sound: &str) -> Vec<Tone> {
         "bomb" => vec![swept(Saw, 0.5, (120.0, 20.0, Curved(0.5)), (0.6, 0.01, Curved(0.5)))],
         "typewriter" => vec![steady(Square, 0.0, 2200.0, (0.2, 0.001, 0.04))],
         "voltage" => vec![swept(Saw, 0.2, (150.0, 600.0, Straight(0.15)), (0.25, 0.01, Curved(0.2)))],
+        "ding" => vec![steady(Sine, 0.0, 1760.0, (0.35, 0.001, 0.8))],
+        "fanfare" => [261.63, 329.63, 392.0, 523.25].iter().enumerate().map(|(index, pitch)| steady(Saw, index as f64 * 0.12, *pitch, (0.2, 0.001, 0.5))).collect(),
         _ => Vec::new(),
     }
 }
@@ -180,6 +182,12 @@ mod tests {
             assert!((500..32_767).contains(&loudest), "{sound}: {loudest}");
         }
         assert!(sound_wave("none", false).is_none() && sound_wave("unknown", true).is_none());
+    }
+
+    #[test]
+    fn the_sounds_of_the_speaker_last_as_long_as_on_the_web() {
+        assert_eq!((samples("ding", false).len(), samples("fanfare", false).len()), (35_280, 37_926));
+        assert!((2_815..=2_817).contains(&crossings(&samples("ding", false))));
     }
 
     #[test]

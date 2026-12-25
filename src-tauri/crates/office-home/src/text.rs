@@ -23,6 +23,10 @@ impl Translator {
         Self { dictionary }
     }
 
+    pub fn code(&self) -> &'static str {
+        if self.dictionary.is_empty() { "vi" } else { "en" }
+    }
+
     pub fn t(&self, text: &str) -> String {
         self.dictionary.get(text).map_or_else(|| text.to_owned(), Clone::clone)
     }
@@ -201,6 +205,13 @@ mod tests {
             include_str!("slide/object_tools.rs"),
             include_str!("slide/insert_tools.rs"),
             include_str!("slide/brand_tools.rs"),
+            include_str!("slide/view_tools.rs"),
+            include_str!("desk/export.rs"),
+            include_str!("desk/deck_export.rs"),
+            include_str!("slide/show_extras.rs"),
+            include_str!("../ui/slide-extras.slint"),
+            include_str!("../ui/slide-views.slint"),
+            include_str!("../../office-slide/src/tone.rs"),
         ];
         let english = Translator::new(Language::English);
         let missing: Vec<String> = sources.into_iter().flat_map(quoted).filter(|text| is_vietnamese(text) && !english.dictionary.contains_key(text)).collect();

@@ -16,7 +16,9 @@ pub(super) const NO_TOOL: i32 = 0;
 pub(super) const PEN: i32 = 1;
 pub(super) const MARKER: i32 = 2;
 pub(super) const ERASER: i32 = 3;
-const LASER: i32 = 4;
+pub(super) const LASER: i32 = 4;
+pub(super) const SPOTLIGHT: i32 = 5;
+pub(super) const MAGNIFIER: i32 = 6;
 const BLACK: i32 = 1;
 const WHITE: i32 = 2;
 
@@ -95,20 +97,22 @@ impl App {
             return true;
         }
         let slides = self.slides();
-        let use_tool = |tool: i32| slides.set_show_tool(if slides.get_show_tool() == tool { NO_TOOL } else { tool });
         let use_blank = |blank: i32| self.blank_show(if slides.get_blank() == blank { 0 } else { blank });
         match text.to_lowercase().as_str() {
-            "p" => use_tool(PEN),
-            "i" => use_tool(MARKER),
-            "e" => use_tool(ERASER),
-            "l" => use_tool(LASER),
+            "p" => self.use_show_tool(PEN),
+            "i" => self.use_show_tool(MARKER),
+            "e" => self.use_show_tool(ERASER),
+            "l" => self.use_show_tool(LASER),
+            "s" => self.use_show_tool(SPOTLIGHT),
+            "z" => self.use_show_tool(MAGNIFIER),
+            "t" => return self.show_extra("prompter"),
             "b" => use_blank(BLACK),
             "w" => use_blank(WHITE),
             "c" => {
                 self.with_show(|show, _, _| show.marks.lines.clear());
                 self.paint_soon();
             }
-            _ => return false,
+            key => return self.play_pad(key),
         }
         true
     }
@@ -127,6 +131,7 @@ impl App {
     pub(super) fn show_pointer(&self, step: PointerStep, at: (f32, f32)) {
         let slides = self.slides();
         let tool = slides.get_show_tool();
+        self.point_lens(at);
         if (PEN..=ERASER).contains(&tool) && slides.get_blank() == 0 && !slides.get_ended() {
             let Some(place) = self.show_point(at) else { return };
             self.with_show(|show, _, _| show.marks.draw(tool, step, place));
@@ -159,6 +164,7 @@ impl App {
     }
 
     pub(super) fn hover_show(&self, at: (f32, f32)) {
+        self.point_lens(at);
         let slides = self.slides();
         if slides.get_show_tool() != NO_TOOL || slides.get_blank() != 0 {
             return;

@@ -1,7 +1,7 @@
 use crate::app::App;
 use crate::SlideThumb;
 use office_paint::{Bitmap, Fonts, Rect};
-use office_slide::{paint_slide, Document, Painter, Pictures, Slide, SlideError};
+use office_slide::{paint_slide, Document, Painter, Pictures, Slide, SlideError, Tone};
 use slint::{ComponentHandle, Image, Model, Rgba8Pixel, SharedPixelBuffer, TimerMode};
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,10 +21,11 @@ fn keep_near(painted: &mut Vec<Painted>, document: &Document, (first, last): (us
     painted.retain(|(known, _)| kept.iter().any(|slide| Arc::ptr_eq(known, slide)));
 }
 
-fn paint_thumb((document, index): (&Document, usize), ((width, height), scale): ((f32, f32), f32), fonts: &mut Fonts, pictures: &mut Pictures) -> Result<Painted, SlideError> {
+fn paint_thumb((document, index, tone): (&Document, usize, Tone), ((width, height), scale): ((f32, f32), f32), fonts: &mut Fonts, pictures: &mut Pictures) -> Result<Painted, SlideError> {
     let mut bitmap = Bitmap::new((width * scale).round() as u32, (height * scale).round() as u32);
     let mut surface = bitmap.surface(scale);
     paint_slide(&mut Painter { document, fonts, pictures, surface: &mut surface }, index, Rect::new(0.0, 0.0, width, height))?;
+    let bitmap = tone.applied(bitmap);
     let picture = Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(bitmap.pixels(), bitmap.width(), bitmap.height()));
     Ok((document.slide(index)?.clone(), picture))
 }
@@ -78,7 +79,7 @@ impl App {
             keep_near(&mut painted, &deck.document, seen);
             let last = seen.1.min(deck.document.slide_count().saturating_sub(1));
             let index = (seen.0..=last).find(|index| fresh(&painted, &deck.document, *index).is_none())?;
-            Some(paint_thumb((&deck.document, index), size, fonts, &mut pictures))
+            Some(paint_thumb((&deck.document, index, deck.view.tone()), size, fonts, &mut pictures))
         });
         drop(pictures);
         match outcome.flatten() {

@@ -1,5 +1,7 @@
 mod ask;
 mod clipboard;
+mod deck_export;
+mod deck_paper;
 mod moves;
 mod export;
 mod files;
@@ -17,6 +19,7 @@ pub(crate) mod render;
 mod ribbon;
 mod save;
 mod show;
+mod web_show;
 
 pub(crate) use ask::{choice_field, text_field, Deed, Form};
 pub use import::opens_here;
@@ -88,6 +91,8 @@ pub(crate) struct Desk {
     copy_failed: Cell<bool>,
     leaving: Cell<bool>,
     given_up: RefCell<Vec<String>>,
+    #[cfg(test)]
+    pub handed: RefCell<Vec<(String, Vec<u8>)>>,
 }
 
 impl Default for Desk {
@@ -112,6 +117,8 @@ impl Default for Desk {
             copy_failed: Cell::default(),
             leaving: Cell::default(),
             given_up: RefCell::default(),
+            #[cfg(test)]
+            handed: RefCell::default(),
         }
     }
 }
