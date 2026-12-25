@@ -75,7 +75,7 @@ impl App {
         if name.is_empty() { self.text.t("Tôi") } else { name }
     }
 
-    fn ask_words(&self, (title, agree): (&'static str, &'static str), now: &str, done: impl Fn(&App, &str) + Clone + 'static) {
+    pub(super) fn ask_words(&self, (title, agree): (&'static str, &'static str), now: &str, done: impl Fn(&App, &str) + Clone + 'static) {
         self.ask_form(Form {
             title: title.into(),
             text: String::new(),

@@ -1,4 +1,5 @@
 const ROMAN: [(u32, &str); 13] = [(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")];
+pub const NUMBERINGS: [(&str, &str); 6] = [("1.", "1. 2. 3."), ("1)", "1) 2) 3)"), ("I.", "I. II. III."), ("A.", "A. B. C."), ("a)", "a) b) c)"), ("i.", "i. ii. iii.")];
 const LETTERS: u32 = 26;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

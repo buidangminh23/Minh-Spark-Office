@@ -192,6 +192,9 @@ mod tests {
             include_str!("slide/review_tools.rs"),
             include_str!("slide/sounds.rs"),
             include_str!("slide/thumbs.rs"),
+            include_str!("slide/object_tools.rs"),
+            include_str!("slide/insert_tools.rs"),
+            include_str!("slide/brand_tools.rs"),
         ];
         let english = Translator::new(Language::English);
         let missing: Vec<String> = sources.into_iter().flat_map(quoted).filter(|text| is_vietnamese(text) && !english.dictionary.contains_key(text)).collect();

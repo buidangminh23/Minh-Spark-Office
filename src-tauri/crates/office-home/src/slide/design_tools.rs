@@ -21,7 +21,7 @@ fn blend(index: usize) -> Option<String> {
     GRADIENTS.get(index).map(|(_, from, to)| format!("linear-gradient(135deg, {from} 0%, {to} 100%)"))
 }
 
-fn swatch(row: PopupRow, back: &str, ink: &str) -> PopupRow {
+pub(super) fn swatch(row: PopupRow, back: &str, ink: &str) -> PopupRow {
     PopupRow { back: color(back), ink: color(ink), ..row }
 }
 
@@ -73,9 +73,10 @@ impl App {
     }
 
     fn palette_rows(&self, current: &str) -> Vec<PopupRow> {
+        let from_logo = tool_row(&self.text.t("Lấy màu từ logo…"), "logo-colors", false);
         let schemes = COLOR_SCHEMES.iter().map(|scheme| swatch(tool_row(&self.text.t(scheme.label), &format!("colors:{}", scheme.id), scheme.id == current), scheme.colors[0], WHITE));
         let brands = BRANDS.iter().enumerate().map(|(index, (label, colors))| swatch(tool_row(&self.text.t(label), &format!("brand:{index}"), false), colors[0], WHITE));
-        [tool_row(&self.text.t("Khôi phục màu của chủ đề"), "colors:", current.is_empty()), heading(self.text.t("Bảng màu"))].into_iter().chain(schemes).chain([heading(self.text.t("Bảng màu thương hiệu"))]).chain(brands).collect()
+        [tool_row(&self.text.t("Khôi phục màu của chủ đề"), "colors:", current.is_empty()), heading(self.text.t("Bảng màu"))].into_iter().chain(schemes).chain([heading(self.text.t("Bảng màu thương hiệu"))]).chain(brands).chain([from_logo]).collect()
     }
 
     pub(super) fn design_rows(&self, popup: Popup) -> Vec<PopupRow> {

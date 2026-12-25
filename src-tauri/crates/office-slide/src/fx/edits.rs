@@ -74,7 +74,7 @@ pub(super) fn transition_fields(slide: &Fields) -> Result<Fields, SlideError> {
     Ok(fields)
 }
 
-fn mirrored(fields: &mut Fields, list: &[Fields]) -> Result<(), SlideError> {
+pub(super) fn mirrored(fields: &mut Fields, list: &[Fields]) -> Result<(), SlideError> {
     fields.set(LIST, list)?;
     let mut mirror = Fields::default();
     match list.iter().find(|one| one.text("type").is_some_and(|kind| kind != NONE)).or(list.first()) {
@@ -94,7 +94,7 @@ fn mirrored(fields: &mut Fields, list: &[Fields]) -> Result<(), SlideError> {
     fields.set(SINGLE, &mirror)
 }
 
-fn listed(element: &Element) -> Vec<Fields> {
+pub(super) fn listed(element: &Element) -> Vec<Fields> {
     element.fields.get::<Vec<Fields>>(LIST).filter(|list| !list.is_empty()).unwrap_or_else(|| animations_of(element))
 }
 

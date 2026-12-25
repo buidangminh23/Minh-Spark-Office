@@ -15,11 +15,11 @@ const VIDEOS: [(&str, &str); 4] = [("mp4", "video/mp4"), ("webm", "video/webm"),
 const SOUNDS: [(&str, &str); 5] = [("mp3", "audio/mpeg"), ("wav", "audio/wav"), ("ogg", "audio/ogg"), ("m4a", "audio/mp4"), ("aac", "audio/aac")];
 const NUMBER: &[Line] = &[tool("Số trang chiếu", "number")];
 
-fn kind_of(element: &Element) -> String {
+pub(super) fn kind_of(element: &Element) -> String {
     element.fields.text("type").unwrap_or_default()
 }
 
-fn values(fields: &[FormField]) -> Vec<String> {
+pub(super) fn values(fields: &[FormField]) -> Vec<String> {
     fields.iter().map(|field| field.value.trim().to_owned()).collect()
 }
 
@@ -110,12 +110,13 @@ impl App {
     }
 
     pub(super) fn edit_picked_drawing(&self) -> bool {
-        let kind = self.with_deck(|deck| deck.picked().first().map(|element| kind_of(element))).flatten();
-        let name = match kind.as_deref() {
-            Some("chart") => "chart-data",
-            Some("smartart") => "smart-items",
-            Some("math") => "formula",
-            _ => return false,
+        let picked = self.with_deck(|deck| deck.picked().first().map(|element| (deck.view.slide(), element.clone()))).flatten();
+        let Some((slide, element)) = picked else { return false };
+        let name = match kind_of(&element).as_str() {
+            "chart" => "chart-data",
+            "smartart" => "smart-items",
+            "math" => "formula",
+            _ => return self.edit_card(slide, &element),
         };
         self.edit_drawing(name);
         true

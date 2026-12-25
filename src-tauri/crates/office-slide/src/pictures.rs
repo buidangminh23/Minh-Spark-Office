@@ -2,6 +2,7 @@ use crate::fields::{Fields, Raw};
 use crate::filters::{filters_of, Filter};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader};
 use office_paint::Bitmap;
 use std::io::Cursor;
@@ -56,7 +57,18 @@ pub fn is_readable(url: &str) -> bool {
     size().is_some_and(|(width, height)| width > 0 && height > 0)
 }
 
-fn decoded(url: &str) -> Option<DynamicImage> {
+pub fn mime_of(url: &str) -> Option<&str> {
+    url.strip_prefix("data:")?.split_once(';').map(|(kind, _)| kind)
+}
+
+pub fn size_of(url: &str) -> Option<(u32, u32)> {
+    let mut decoder = ImageReader::new(Cursor::new(bytes_of(url)?)).with_guessed_format().ok()?.into_decoder().ok()?;
+    let (width, height) = decoder.dimensions();
+    let is_turned = matches!(decoder.orientation().ok(), Some(Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH));
+    Some(if is_turned { (height, width) } else { (width, height) }).filter(|(width, height)| *width > 0 && *height > 0)
+}
+
+pub fn decoded(url: &str) -> Option<DynamicImage> {
     let mut decoder = ImageReader::new(Cursor::new(bytes_of(url)?)).with_guessed_format().ok()?.into_decoder().ok()?;
     let orientation = decoder.orientation().ok();
     let mut image = DynamicImage::from_decoder(decoder).ok()?;

@@ -1,3 +1,4 @@
+use super::object_tools::font_names;
 use super::tools::tool;
 use crate::app::App;
 use crate::desk::menus::{choice, Line, Menu, COLORS};
@@ -5,7 +6,6 @@ use crate::{Act, Popup, PopupRow};
 use office_slide::{Align, Element, Layout, Order, ShapeGroup, TextAlign, SHAPES};
 use Line::{Do, Rule, Title};
 
-const FONTS: [&str; 8] = ["Segoe UI", "Calibri", "Arial", "Roboto", "Be Vietnam Pro", "Montserrat", "Playfair Display", "Times New Roman"];
 pub(super) const SIZES: [&str; 17] = ["12", "14", "16", "18", "20", "24", "28", "32", "36", "40", "44", "48", "56", "64", "72", "80", "96"];
 const LINE_HEIGHTS: [&str; 6] = ["1", "1.15", "1.5", "2", "2.5", "3"];
 const OUTLINE_WIDTHS: [&str; 7] = ["0.5", "1", "1.5", "2", "3", "4", "6"];
@@ -80,6 +80,7 @@ const ON_OBJECT: &[Line] = &[
     Do("Bỏ nhóm", Act::Ungroup, ""),
     Do("Khoá hoặc mở khoá", Act::Lock, ""),
     Do("Kích thước và vị trí…", Act::Placement, ""),
+    tool("Ngăn chọn…", "objects"),
     Rule,
     Do("Xoá", Act::Delete, ""),
 ];
@@ -124,7 +125,7 @@ impl App {
     fn slide_choices(&self, popup: Popup) -> Vec<PopupRow> {
         let tools = self.editor().get_tools();
         match popup {
-            Popup::Font => FONTS.iter().map(|name| choice(name, Act::Font, name, tools.font == *name)).collect(),
+            Popup::Font => font_names().into_iter().map(|name| choice(name, Act::Font, name, tools.font == name)).collect(),
             Popup::Size => self.size_rows(),
             Popup::LineHeight => LINE_HEIGHTS.iter().map(|height| choice(height, Act::LineHeight, height, tools.spacing == *height)).chain(self.lines(&[Rule, tool("Tùy chọn giãn dòng…", "paragraph")])).collect(),
             Popup::Layouts => indexed(&LAYOUTS, Act::NewSlide, self),
@@ -136,7 +137,7 @@ impl App {
             Popup::OutlineStyle => self.lines(STYLES),
             Popup::Rotation => self.lines(ROTATIONS),
             Popup::OnObject => self.lines(ON_OBJECT),
-            Popup::OnThumb => self.lines(ON_SLIDE),
+            Popup::OnThumb => [self.lines(ON_SLIDE), self.layout_rows()].concat(),
             Popup::Zoom => self.slide_zooms(),
             Popup::OutlineWidth => self.line_width_rows(Act::OutlineWidth, &OUTLINE_WIDTHS, " pt", self.picked_number(|element| element.fields.number("strokeWidth"))),
             Popup::Opacity => self.line_width_rows(Act::Opacity, &OPACITIES, "%", self.picked_number(|element| Some(element.opacity() * HUNDREDTHS))),
@@ -155,6 +156,7 @@ impl App {
             Popup::Highlight => Some(("Màu tô sáng", Act::Highlight)),
             Popup::Fill => Some(("Màu tô hình", Act::Fill)),
             Popup::Outline => Some(("Màu viền", Act::Outline)),
+            Popup::SlideTextOutline => Some(("Viền chữ", Act::SlideTextOutline)),
             Popup::Background => Some(("Màu nền trang chiếu", Act::Background)),
             Popup::SlidePen => {
                 let (title, act, shown) = self.pen_colors();

@@ -1,4 +1,5 @@
 mod catalog;
+mod copying;
 mod edits;
 mod effect_table;
 mod emphasis;
@@ -19,6 +20,7 @@ mod veil;
 mod warp;
 
 pub use catalog::{animation, transition, Animation, Category, Transition, TransitionGroup, AFTER_CHOICES, ANIMATION_WAYS, MORPH_MODES, REPEATS, SOUNDS, STARTS, TEXT_MODES, TRANSITION_WAYS};
+pub use copying::AnimationBrush;
 pub use edits::{AnimationRow, Passing, PassingChange, Timing};
 pub use effect_table::{ANIMATIONS, TRANSITIONS};
 pub use show::{Answer, Cue, Showing, Spot};

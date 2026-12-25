@@ -123,7 +123,7 @@ fn overridden(change: &TextChange) -> (&'static [&'static str], &'static [&'stat
         TextChange::Align(_) => (&[], &["textAlign"]),
         TextChange::LineHeight(_) => (&[], &["lineHeight"]),
         TextChange::Indent(_) => (&[], &["indentLevel"]),
-        TextChange::Bullets(_) => (&[], &["bullet", "number"]),
+        TextChange::Bullets(_) | TextChange::Numbering(_) => (&[], &["bullet", "number"]),
         _ => (&[], &[]),
     }
 }

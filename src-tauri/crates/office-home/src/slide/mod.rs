@@ -1,4 +1,5 @@
 mod act;
+mod brand_tools;
 mod clip;
 mod comment_tools;
 mod compare_tools;
@@ -9,9 +10,11 @@ mod effect_tools;
 mod forms;
 mod format;
 mod idea_tools;
+mod insert_tools;
 mod keys;
 mod list_tools;
 mod menus;
+mod object_tools;
 mod pane;
 mod pen_tools;
 mod picture_tools;
@@ -41,7 +44,7 @@ use crate::{Act, Kind, SlideThumb, Slides};
 use clip::Copied;
 use office_core::FileKind;
 use office_paint::Fonts;
-use office_slide::{Aspect, Brush, Document, Element, ElementId, Opened, Pictures, Slide, SlideError, View};
+use office_slide::{AnimationBrush, Aspect, Brush, Document, Element, ElementId, Opened, Pictures, Slide, SlideError, View};
 use pane::Pane;
 use pen_tools::Pen;
 use present::Show;
@@ -133,6 +136,7 @@ pub(crate) struct Screen {
     painting: Timer,
     copied: RefCell<Option<Copied>>,
     brush: RefCell<Option<Brush>>,
+    motion: RefCell<Option<AnimationBrush>>,
     show: RefCell<Option<Show>>,
     stage: Cell<(f32, f32)>,
     playing: Timer,
@@ -192,6 +196,8 @@ impl App {
 
 #[cfg(test)]
 mod list_tests;
+#[cfg(test)]
+mod object_tests;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]

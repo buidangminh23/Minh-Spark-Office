@@ -10,6 +10,7 @@ pub(crate) mod lists;
 pub(crate) mod menus;
 mod paper;
 mod print;
+pub(crate) mod qr;
 mod recovery;
 pub(crate) mod render;
 mod ribbon;
