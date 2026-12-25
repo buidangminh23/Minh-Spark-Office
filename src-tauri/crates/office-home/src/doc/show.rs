@@ -86,6 +86,7 @@ impl App {
         self.editor().set_zoom((zoom * FULL).round() as i32);
         self.editor().set_tools(tools);
         self.put_context(context);
+        self.show_doc_pane();
         self.show_doc_place();
         self.count_words_soon();
     }

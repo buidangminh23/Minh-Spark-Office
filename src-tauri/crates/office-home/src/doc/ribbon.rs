@@ -94,7 +94,7 @@ const INSERT: &[Group] = &[
     group("Trang", &[web("Trang bìa", "book-open", INDIGO), large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), large("Đường kẻ", "minus", SLATE, Act::Rule)]),
     group("Bảng", &[TABLE]),
     group("Minh hoạ", &[PICTURE, opens("Hình ▾", "shapes", ORANGE, Popup::Shapes), web("Biểu đồ", "chart-column", BLUE), web("SmartArt", "workflow", VIOLET)]),
-    group("Liên kết", &[LINK, with(large("Dấu trang", "bookmark", AMBER, Act::DocForm), "bookmark"), with(large("Tham chiếu chéo", "link-2", BLUE, Act::DocForm), "refer"), web("Bình luận", "message-square", GOLD)]),
+    group("Liên kết", &[LINK, with(large("Dấu trang", "bookmark", AMBER, Act::DocForm), "bookmark"), with(large("Tham chiếu chéo", "link-2", BLUE, Act::DocForm), "refer"), with(large("Bình luận", "message-square", GOLD, Act::DocReview), "comment-new")]),
     group("Đầu & chân trang", &[opens("Đầu và chân trang ▾", "panel-top", SLATE, Popup::PageHeaders), opens("Số trang ▾", "hash", SLATE, Popup::PageNumber)]),
     group("Văn bản", &[opens("Hộp chữ ▾", "text-cursor-input", INDIGO, Popup::TextBoxes), opens("Chữ cái lớn ▾", "type", TEAL, Popup::DropCap), opens("WordArt ▾", "type", ORANGE, Popup::WordArt), opens("Dòng chữ ký ▾", "signature", BLUE, Popup::Signatures), opens("Ngày & giờ ▾", "calendar", TEAL, Popup::Dates), opens("Chip thông minh ▾", "layout-template", GREEN, Popup::Chips)]),
     group("Ký hiệu", &[web("Công thức", "sigma", INDIGO), opens("Ký hiệu ▾", "omega", DEEP_TEAL, Popup::Symbols)]),
@@ -134,8 +134,8 @@ const MAILINGS: &[Group] = &[
 const REVIEW: &[Group] = &[
     group("Soát lỗi", &[web("Chính tả & ngữ pháp", "square-check", GREEN), large("Đếm từ", "hash", SLATE, Act::WordCount)]),
     group("Ngôn ngữ", &[web("Dịch", "languages", BLUE), web("Trợ năng", "accessibility", TEAL)]),
-    group("Bình luận & theo dõi", &[web("Bình luận", "message-square", GOLD), web("Theo dõi thay đổi", "file-pen", ORANGE), web("So sánh", "columns-3", VIOLET)]),
-    group("Bảo vệ", &[web("Đặt mật khẩu", "lock", RED)]),
+    group("Bình luận & theo dõi", &[opens("Bình luận ▾", "message-square", GOLD, Popup::Comments), opens("Theo dõi thay đổi ▾", "file-pen", ORANGE, Popup::Tracking), opens("Chấp nhận ▾", "file-check", GREEN, Popup::Accepting), opens("Từ chối ▾", "x", RED, Popup::Rejecting), web("So sánh", "columns-3", VIOLET)]),
+    group("Bảo vệ", &[opens("Hạn chế sửa ▾", "eye", AMBER, Popup::Guarding), web("Đặt mật khẩu", "lock", RED)]),
 ];
 
 const VIEW: &[Group] = &[

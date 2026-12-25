@@ -4,6 +4,7 @@ mod drawing;
 mod find;
 mod format;
 mod forms;
+mod guardforms;
 mod keys;
 mod menus;
 mod page;
@@ -15,6 +16,8 @@ mod pointer;
 mod refforms;
 mod refmenus;
 mod refs;
+mod review;
+mod reviewpane;
 mod ribbon;
 mod show;
 mod templates;
@@ -52,6 +55,7 @@ pub(crate) struct Writing {
     pub document: Document,
     pub view: View,
     fitted: bool,
+    tracked: bool,
 }
 
 fn told(error: DocError) -> String {
@@ -61,7 +65,7 @@ fn told(error: DocError) -> String {
 impl Writing {
     fn new(document: Document) -> Self {
         let view = View::unlaid(&document, "");
-        Self { document, view, fitted: false }
+        Self { document, view, fitted: false, tracked: false }
     }
 
     pub fn blank() -> Result<Self, String> {
@@ -97,6 +101,7 @@ pub(crate) struct Screen {
     counting: Timer,
     copied: RefCell<Option<Copied>>,
     brush: RefCell<Option<Format>>,
+    pane: reviewpane::Pane,
 }
 
 impl App {
@@ -115,7 +120,10 @@ impl App {
     }
 
     fn change_doc(&self, work: impl FnOnce(&mut Document)) {
+        let author = self.doc_author();
         self.with_page(|writing, fonts| {
+            let tracked = writing.is_tracked();
+            writing.document.set_tracking(tracked.then_some(&author));
             work(&mut writing.document);
             writing.view.reveal(&writing.document, fonts);
         });
@@ -136,3 +144,5 @@ mod page_tests;
 mod refs_tests;
 #[cfg(test)]
 mod picture_tests;
+#[cfg(test)]
+mod review_tests;

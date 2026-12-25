@@ -3,6 +3,7 @@ import { Words } from "state.slint";
 import { Editor, Act, Ask } from "editor-state.slint";
 import { PointerStep } from "sheet-state.slint";
 import { Docs, DocCursor } from "doc-state.slint";
+import { DocPane } from "doc-pane.slint";
 import { Ink, FindCard, IconButton, Scroller, Toggle, Typist } from "editor-parts.slint";
 
 component Page inherits Rectangle {
@@ -96,9 +97,11 @@ component StatusBar inherits Rectangle {
 
 export component DocBody inherits Rectangle {
     background: #e9edf3;
-    Page { x: 0px; y: 0px; width: parent.width; height: parent.height - 28px; }
+    private property <length> pane-width: Docs.pane-shown ? 300px : 0px;
+    Page { x: 0px; y: 0px; width: parent.width - root.pane-width; height: parent.height - 28px; }
+    if Docs.pane-shown: DocPane { x: parent.width - root.pane-width; y: 0px; width: root.pane-width; height: parent.height - 28px; }
     if Docs.finding: FindCard {
-        x: root.width - self.width - 28px;
+        x: root.width - root.pane-width - self.width - 28px;
         y: 10px;
         name: Words.t("Tìm trong tài liệu");
         found: Docs.found;

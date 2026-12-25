@@ -259,6 +259,7 @@ component AskCard inherits Rectangle {
                         init => { if (i == 0) { self.start(); } }
                         label: field.label != "" ? field.label : Editor.ask-title;
                         text: field.value;
+                        secret: field.secret;
                         edited(text) => { field.value = text; }
                         accepted => { Editor.answer(true); }
                         cancelled => { Editor.cancel-ask(); }

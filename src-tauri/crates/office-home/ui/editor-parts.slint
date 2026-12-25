@@ -163,6 +163,7 @@ export component PopupLine inherits Rectangle {
 
 export component Field inherits Rectangle {
     in property <string> label;
+    in property <bool> secret;
     in-out property <string> text <=> input.text;
     callback edited(string);
     callback accepted;
@@ -181,6 +182,7 @@ export component Field inherits Rectangle {
         font-size: 13px;
         color: Ink.text;
         vertical-alignment: center;
+        input-type: root.secret ? InputType.password : InputType.text;
         accessible-role: text-input;
         accessible-label: root.label;
         edited => { root.edited(self.text); }
