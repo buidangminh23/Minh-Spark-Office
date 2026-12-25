@@ -24,7 +24,10 @@ fn write_over(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 impl App {
     fn picker(&self, kind: &str, endings: &[&str]) -> rfd::AsyncFileDialog {
-        let picker = || rfd::AsyncFileDialog::new().add_filter(kind, endings);
+        let picker = || {
+            let picker = rfd::AsyncFileDialog::new();
+            if endings.is_empty() { picker } else { picker.add_filter(kind, endings) }
+        };
         self.home.window().with_winit_window(|window| picker().set_parent(window)).unwrap_or_else(picker)
     }
 

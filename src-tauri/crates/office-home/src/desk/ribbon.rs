@@ -42,7 +42,7 @@ icons!(
     "arrow-left", "file-plus", "play", "file-pen", "signature", "folder-open", "camera", "info", "x", "chevrons-left", "chevrons-right", "move-horizontal", "rectangle-horizontal", "rotate-ccw", "image-plus", "hash", "panel-left", "maximize", "file-minus", "file-output", "keyboard", "book-open", "scan-text", "crop", "share", "share-2",
     "align-center-horizontal", "blend", "box", "calendar", "copy-plus", "droplets", "highlighter", "languages", "layout-grid", "layout-template", "list", "list-indent-decrease", "list-indent-increase", "list-ordered", "move-diagonal", "paint-bucket", "panel-top", "pen", "proportions", "replace", "square", "square-round-corner", "square-stack", "swatch-book", "text-align-justify", "timer", "users", "video", "volume-2", "workflow",
     "arrow-right", "file", "list-checks", "mail", "mic", "minus", "quote", "subscript", "superscript",
-    "a-large-small",
+    "a-large-small", "qr-code",
     "triangles-centerline-dashed-horizontal", "triangles-centerline-dashed-vertical",
 );
 
