@@ -90,6 +90,7 @@ impl App {
             deck.document.revision()
         });
         self.apply_brush();
+        self.apply_animation();
         if now == Some(before) { self.show_deck() } else { self.touched() }
     }
 

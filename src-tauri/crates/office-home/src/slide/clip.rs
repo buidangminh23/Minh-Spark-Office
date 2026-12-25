@@ -3,6 +3,7 @@ use crate::Act;
 use office_slide::{Clip, SlideError};
 
 const PASTED_WIDTH: f64 = 60.0;
+const UNREADABLE_PICTURE: &str = "Không đọc được ảnh vừa dán. Hãy thử sao chép lại.";
 
 pub(super) struct Copied {
     clip: Clip,
@@ -63,6 +64,9 @@ impl App {
             Some(Err(error)) => return self.report(Some(Err(error))),
             None => return,
         };
+        if text.is_empty() {
+            self.desk.board.borrow_mut().clear(self.threaded);
+        }
         self.put_text(&text);
         if let Some(clip) = clip.filter(|clip| !clip.is_empty()) {
             let mark = self.board_text();
@@ -75,8 +79,27 @@ impl App {
         self.change_deck(|deck, fonts| if deck.view.is_editing() { deck.view.cut_text(&mut deck.document, fonts).map(|_| ()) } else { deck.view.delete(&mut deck.document) });
     }
 
+    fn paste_picture(&self) -> bool {
+        let picture = match self.desk.board.borrow_mut().take_picture(self.threaded) {
+            Ok(Some(picture)) => office_slide::data_url("image/png", &picture),
+            Ok(None) => return false,
+            Err(error) => {
+                eprintln!("clipboard: {error}");
+                self.fail(UNREADABLE_PICTURE);
+                return true;
+            }
+        };
+        self.end_text();
+        let name = self.text.t("Ảnh dán");
+        self.add_part(|deck| deck.document.paste_picture(deck.view.slide(), (&name, &picture)));
+        true
+    }
+
     fn paste_on_slide(&self) {
         let text = self.board_text();
+        if text.is_none() && self.paste_picture() {
+            return;
+        }
         let editing = self.with_deck(|deck| deck.view.is_editing()).unwrap_or_default();
         let copied = self.slides_screen.copied.borrow();
         match (&*copied, text) {

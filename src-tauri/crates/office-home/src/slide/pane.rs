@@ -15,6 +15,7 @@ pub(super) enum Side {
     Access,
     Spelling,
     Ideas,
+    Objects,
 }
 
 #[derive(Default)]
@@ -61,6 +62,7 @@ impl App {
             Side::Access => self.access_pane(),
             Side::Spelling => self.spelling_pane(),
             Side::Ideas => self.idea_pane(),
+            Side::Objects => self.object_pane(),
         };
         let slides = self.slides();
         slides.set_pane_title(shown.title.into());
@@ -84,6 +86,10 @@ impl App {
             Side::Ideas => return self.use_idea(value),
             Side::Access => return self.go_to_object(value),
             Side::Spelling => return self.go_to_object(value.rsplit_once(':').map_or(value, |(place, _)| place)),
+            Side::Objects => {
+                self.select_object(value);
+                self.show_popup(Popup::SlideObjects, x, y);
+            }
             Side::Comments => self.show_popup(Popup::SlideComments, x, y),
             Side::Effects => {
                 self.select_effect(value);
