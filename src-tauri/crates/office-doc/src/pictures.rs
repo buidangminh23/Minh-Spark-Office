@@ -51,7 +51,7 @@ fn turned(bytes: &[u8]) -> Option<(impl ImageDecoder + '_, Orientation)> {
     Some((decoder, orientation))
 }
 
-fn dimensions(picture: &Picture) -> Option<(f32, f32)> {
+pub(crate) fn dimensions(picture: &Picture) -> Option<(f32, f32)> {
     if let Some(source) = drawing(picture) {
         return vector::size(source);
     }

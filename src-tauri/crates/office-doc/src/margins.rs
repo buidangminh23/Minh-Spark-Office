@@ -12,6 +12,8 @@ const LIFT: f32 = 10.0;
 const ZONE_GAP: f32 = 12.0;
 const INK: Color = Color::rgb(0x6b, 0x72, 0x80);
 const DEFAULT_PLACE: &str = "bottom-right";
+const PAGE_TOKEN: &str = "{page}";
+const ROMAN_TOKEN: &str = "{roman}";
 const DEFAULT_FORMAT: &str = "page-of";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,23 +81,25 @@ impl PageLines<'_> {
         self.number(self.pages - 1)
     }
 
-    fn source(&self, index: usize, header: bool) -> String {
-        let [top, bottom] = MarginOf::page(self.page, self.sheet, index).keys();
-        self.page.text(if header { top } else { bottom }).unwrap_or_default()
-    }
-
-    fn fill_in(&self, text: &str, index: usize) -> String {
-        if !text.contains('{') {
-            return text.to_owned();
-        }
+    fn source(&self, margin: MarginOf, header: bool) -> String {
+        let [top, bottom] = margin.keys();
+        let text = self.page.text(if header { top } else { bottom }).unwrap_or_default();
         let title = self.title.rsplit_once('.').map_or(self.title, |parts| parts.0);
-        let date = Local::now().format("%-d/%-m/%Y").to_string();
-        text.replace("{page}", &self.number(index).to_string()).replace("{pages}", &self.total().to_string()).replace("{title}", title).replace("{date}", &date)
+        text.replace("{title}", title).replace("{date}", &Local::now().format("%-d/%-m/%Y").to_string())
     }
 
-    fn page_number(&self, index: usize, header: bool) -> Option<(usize, String)> {
-        let hidden = index == 0 && self.page.flag("differentFirstPage");
-        if hidden || !self.page.flag("pageNumbers") {
+    fn number_pattern(&self) -> String {
+        match self.page.text("pageNumberFormat").as_deref().unwrap_or(DEFAULT_FORMAT) {
+            "plain" => PAGE_TOKEN.to_owned(),
+            "page" => format!("Trang {PAGE_TOKEN}"),
+            "dash" => format!("\u{2013} {PAGE_TOKEN} \u{2013}"),
+            "roman" => ROMAN_TOKEN.to_owned(),
+            _ => format!("Trang {PAGE_TOKEN} / {{pages}}"),
+        }
+    }
+
+    fn page_number(&self, margin: MarginOf, header: bool) -> Option<(usize, String)> {
+        if margin == MarginOf::First || !self.page.flag("pageNumbers") {
             return None;
         }
         let place = self.page.text("pageNumberPosition").unwrap_or_else(|| DEFAULT_PLACE.to_owned());
@@ -108,24 +112,26 @@ impl PageLines<'_> {
             "center" => 1,
             _ => 2,
         };
-        let number = self.number(index);
-        let text = match self.page.text("pageNumberFormat").as_deref().unwrap_or(DEFAULT_FORMAT) {
-            "plain" => number.to_string(),
-            "page" => format!("Trang {number}"),
-            "dash" => format!("\u{2013} {number} \u{2013}"),
-            "roman" => roman(number).to_uppercase(),
-            _ => format!("Trang {number} / {}", self.total()),
-        };
-        Some((zone, text))
+        Some((zone, self.number_pattern()))
     }
 
-    pub fn texts(&self, index: usize, header: bool) -> [String; 3] {
-        let mut texts = zones(&self.fill_in(&self.source(index, header), index));
-        if let Some((zone, number)) = self.page_number(index, header) {
+    pub(crate) fn has_roman_numbers(&self) -> bool {
+        self.page.flag("pageNumbers") && self.number_pattern() == ROMAN_TOKEN
+    }
+
+    pub(crate) fn patterns(&self, margin: MarginOf, header: bool) -> [String; 3] {
+        let mut texts = zones(&self.source(margin, header));
+        if let Some((zone, number)) = self.page_number(margin, header) {
             let text = &mut texts[zone];
             *text = if text.is_empty() { number } else { format!("{text}  {number}") };
         }
         texts
+    }
+
+    pub fn texts(&self, index: usize, header: bool) -> [String; 3] {
+        let number = self.number(index);
+        let (page, roman, total) = (number.to_string(), roman(number).to_uppercase(), self.total().to_string());
+        self.patterns(MarginOf::page(self.page, self.sheet, index), header).map(|text| text.replace(PAGE_TOKEN, &page).replace("{pages}", &total).replace(ROMAN_TOKEN, &roman))
     }
 
     pub fn paint(&self, fonts: &mut Fonts, surface: &mut Surface, index: usize, (x, y): (f32, f32)) {

@@ -1,4 +1,4 @@
-use office_doc::{Opened as OpenedDoc, Plain, Printout};
+use office_doc::{encoded, xps, FileFormat, Made, Opened as OpenedDoc, PagePicture, PictureKind, Plain, Printout};
 use office_paint::{Bitmap, Color, Fonts, Rect, Surface, Tape};
 use office_print::{PdfWriter, PRINT_SCALE};
 use office_slide::{print_slide, slide_size, Opened as OpenedDeck, Painter, Pictures};
@@ -7,6 +7,7 @@ use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
 const PICTURE_SCALE: f32 = 2.0;
+const XPS_SCALE: f32 = 2.5;
 
 pub(super) type Named = (String, Vec<u8>);
 
@@ -47,9 +48,9 @@ pub(crate) fn png_of(bitmap: &Bitmap) -> Result<Vec<u8>, String> {
     Ok(file)
 }
 
-fn sheet_of(size: (f32, f32)) -> Bitmap {
-    let mut sheet = Bitmap::new((size.0 * PICTURE_SCALE).round() as u32, (size.1 * PICTURE_SCALE).round() as u32);
-    sheet.surface(PICTURE_SCALE).fill(Rect::new(0.0, 0.0, size.0, size.1), Color::WHITE);
+fn sheet_of(size: (f32, f32), scale: f32) -> Bitmap {
+    let mut sheet = Bitmap::new((size.0 * scale).round() as u32, (size.1 * scale).round() as u32);
+    sheet.surface(scale).fill(Rect::new(0.0, 0.0, size.0, size.1), Color::WHITE);
     sheet
 }
 
@@ -73,16 +74,58 @@ pub(crate) fn doc_pdf(content: &[u8], title: &str) -> Result<Vec<u8>, String> {
     writer.finish().map_err(told)
 }
 
-pub(crate) fn doc_pictures(content: &[u8], title: &str) -> Result<Named, String> {
-    let (document, mut fonts) = (opened_doc(content)?, Fonts::new());
-    let mut printout = Printout::new(&document, &mut fonts, title, PICTURE_SCALE);
-    let mut pages = Vec::new();
-    for page in 0..printout.pages() {
-        let mut sheet = sheet_of(printout.size());
-        printout.paint(&mut fonts, &mut sheet.surface(PICTURE_SCALE), page);
-        pages.push((format!("{title} - {}.png", page + 1), png_of(&sheet)?));
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PageKind {
+    Png,
+    Jpeg,
+    Webp,
+}
+
+impl PageKind {
+    pub fn ending(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+            Self::Webp => "webp",
+        }
     }
-    bundled(pages, title)
+
+    fn encode(self, page: &Bitmap) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Png => png_of(page),
+            Self::Jpeg => encoded(page, PictureKind::Jpeg),
+            Self::Webp => encoded(page, PictureKind::Webp),
+        }
+    }
+}
+
+fn each_page<T>(content: &[u8], (title, scale): (&str, f32), mut done: impl FnMut(&Bitmap, (f32, f32)) -> Result<T, String>) -> Result<Vec<T>, String> {
+    let (document, mut fonts) = (opened_doc(content)?, Fonts::new());
+    let mut printout = Printout::new(&document, &mut fonts, title, scale);
+    let (size, pages) = (printout.size(), printout.pages());
+    let paint = |page: usize| {
+        let mut sheet = sheet_of(size, scale);
+        printout.paint(&mut fonts, &mut sheet.surface(scale), page);
+        done(&sheet, size)
+    };
+    (0..pages).map(paint).collect()
+}
+
+pub(super) fn doc_pages(content: &[u8], title: &str, kind: PageKind) -> Result<Vec<Vec<u8>>, String> {
+    each_page(content, (title, PICTURE_SCALE), |page, _| kind.encode(page))
+}
+
+pub(super) fn doc_xps(content: &[u8], title: &str) -> Result<Vec<Named>, String> {
+    let mut paper = (0.0, 0.0);
+    let pages = each_page(content, (title, XPS_SCALE), |page, size| {
+        paper = size;
+        Ok(PagePicture { jpeg: encoded(page, PictureKind::Jpeg)?, pixels: (page.width(), page.height()) })
+    })?;
+    Ok(xps(pages, paper))
+}
+
+pub(super) fn doc_made(content: &[u8], title: &str, format: FileFormat) -> Result<Made, String> {
+    Ok(format.write(opened_doc(content)?.as_ref(), &mut Fonts::new(), title))
 }
 
 fn bundled(mut pages: Vec<Named>, title: &str) -> Result<Named, String> {
@@ -102,7 +145,7 @@ pub(crate) fn doc_plain(content: &[u8], title: &str, plain: Plain) -> Result<Vec
 
 pub(super) fn painted_slide(painter: (&office_slide::Document, &mut Fonts, &mut Pictures), index: usize) -> Result<Vec<u8>, String> {
     let (document, fonts, pictures) = painter;
-    let mut sheet = sheet_of(slide_size(document));
+    let mut sheet = sheet_of(slide_size(document), PICTURE_SCALE);
     print_slide(&mut Painter { document, fonts, pictures, surface: &mut sheet.surface(PICTURE_SCALE) }, index).map_err(told)?;
     png_of(&sheet)
 }

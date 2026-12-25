@@ -1,10 +1,10 @@
 use super::deck_paper::{deck_pdf, DeckPrint, Layout};
-use super::render::{doc_pdf, doc_pictures, doc_plain};
+use super::doc_export::known;
+use super::render::doc_pdf;
 use super::{choice_field, Form};
 use crate::app::App;
 use crate::{Act, FormField};
 use office_core::{Core, FileKind};
-use office_doc::Plain;
 use slint::SharedString;
 use std::sync::Arc;
 
@@ -31,12 +31,6 @@ pub(super) fn office_file(core: &Core, kind: FileKind, (id, stem): (&str, &str),
     }
     let file = office_word::write(content, stem, original.as_deref()).map_err(|error| error.to_string())?;
     Ok((format!("{stem}.docx"), file))
-}
-
-fn plain_file(content: &[u8], stem: &str, ending: &str, plain: Plain) -> Result<File, String> {
-    let mut file = if plain == Plain::Text { BYTE_ORDER_MARK.as_bytes().to_vec() } else { Vec::new() };
-    file.extend(doc_plain(content, stem, plain)?);
-    Ok((format!("{stem}.{ending}"), file))
 }
 
 fn layout_for(per_page: u32) -> i32 {
@@ -83,7 +77,7 @@ impl App {
 
     fn export_broke(&self, error: &str) {
         eprintln!("export: {error}");
-        self.fail(EXPORT_FAILED);
+        self.fail(known(error).unwrap_or(EXPORT_FAILED));
     }
 
     pub(super) fn save_made(&self, (name, file): File) {
@@ -101,20 +95,6 @@ impl App {
             move |_, content, stem| Ok((format!("{stem}.pdf"), build(content, stem)?)),
             move |app, (name, file)| if prints { app.print_file(Arc::new(file)) } else { app.save_as(&name, file, EXPORTED) },
         );
-    }
-
-    fn export_doc_as(&self, ending: &str) {
-        let plain = match ending {
-            "html" => Plain::Web,
-            "md" => Plain::Markdown,
-            "txt" => Plain::Text,
-            _ => return self.make(|_, content, stem| doc_pictures(content, stem), Self::save_made),
-        };
-        if !plain.keeps_equations() && self.with_writing(|writing| writing.document.has_equations()) == Some(true) {
-            return self.offer_web("Trang web (.html)");
-        }
-        let ending = ending.to_owned();
-        self.make(move |_, content, stem| plain_file(content, stem, &ending, plain), Self::save_made);
     }
 
     fn ask_deck_print(&self, prints: bool) {
@@ -196,9 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn pages_and_slides_become_pictures() {
-        let (name, file) = doc_pictures(&letter(), "Hợp đồng").unwrap();
-        assert_eq!((name.as_str(), &file[1..4]), ("Hợp đồng.png", &b"PNG"[..]));
+    fn slides_become_pictures() {
         assert_eq!(&slide_picture(&deck(2), 1).unwrap()[1..4], b"PNG");
     }
 
