@@ -73,7 +73,7 @@ fn paddings(body: Option<&Element>, upward: bool, inner: [f64; 4]) -> [f64; 4] {
     if upward { [bottom, left, top, right] } else { [top, right, bottom, left] }
 }
 
-fn area(node: &Element, matrix: Matrix, frame: Frame, member: usize, theme: &Theme) -> Value {
+fn area(node: &Element, matrix: Matrix, frame: Frame, theme: &Theme) -> Value {
     let body = node.child("bodyPr");
     let direction = body.and_then(|body| body.get("vert"));
     let (vertical, upward) = (is_vertical(direction), direction == Some("vert270"));
@@ -84,7 +84,7 @@ fn area(node: &Element, matrix: Matrix, frame: Frame, member: usize, theme: &The
     let angle = if mirrored { 0.0 } else { matrix[1].atan2(matrix[0]).to_degrees() } + if upward { 180.0 } else { 0.0 };
     let font = color(node.child("style").and_then(|style| style.child("fontRef")), theme).map_or_else(|| "#000000".to_owned(), |color| color.css());
     let mut out = json!({
-        "member": member, "left": number(round(x - width / 2.0)), "top": number(round(y - height / 2.0)), "width": number(round(width)), "height": number(round(height)),
+        "left": number(round(x - width / 2.0)), "top": number(round(y - height / 2.0)), "width": number(round(width)), "height": number(round(height)),
         "angle": number(round(if angle > 180.0 { angle - 360.0 } else { angle })), "padding": paddings(body, upward, text_insets(node, width, height)).map(number), "anchor": body.and_then(|body| body.get("anchor")).unwrap_or("t"),
         "grows": body.is_some_and(|body| body.child("spAutoFit").is_some()) && !vertical, "color": font,
     });
@@ -121,7 +121,9 @@ impl Walk<'_> {
                 self.group(child, placed, frame);
             } else if is_shape(child) && text_of(child).is_some() {
                 let member = self.found.len() + 1;
-                self.found.push(area(child, placed, frame, member, self.theme));
+                let mut found = area(child, placed, frame, self.theme);
+                found["member"] = member.into();
+                self.found.push(found);
             }
         }
     }

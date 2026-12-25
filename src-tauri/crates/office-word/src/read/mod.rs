@@ -138,12 +138,10 @@ pub fn read(bytes: &[u8]) -> Result<Reading, WordError> {
     let section_kinds = found.iter().map(section_kind).collect();
     let mut context = Context {
         package: source.package,
-        styles,
-        numbering,
+        styles, numbering,
         relations: source.relations,
         bookmarks: bookmarks(&root),
-        notes,
-        comments,
+        notes, comments,
         room: Room { content_width, margin_left },
         jumps: Vec::new(), boxes: Vec::new(),
         section_kinds,
