@@ -16,7 +16,7 @@ pub enum Filter {
     Blur(f32),
 }
 
-fn brightness(amount: f64) -> Filter {
+pub fn brightness(amount: f64) -> Filter {
     Filter::Linear { slope: amount.max(0.0) as f32, offset: 0.0 }
 }
 
@@ -41,7 +41,7 @@ fn blend(from: Matrix, amount: f32) -> Filter {
     Filter::Mix(matrix)
 }
 
-fn saturate(amount: f64) -> Filter {
+pub fn saturate(amount: f64) -> Filter {
     blend([[RED, GREEN, BLUE]; 3], 1.0 - amount.max(0.0) as f32)
 }
 
@@ -49,7 +49,7 @@ fn sepia(amount: f64) -> Filter {
     blend([[0.393, 0.769, 0.189], [0.349, 0.686, 0.168], [0.272, 0.534, 0.131]], amount.clamp(0.0, 1.0) as f32)
 }
 
-fn hue(degrees: f64) -> Filter {
+pub fn hue(degrees: f64) -> Filter {
     let (sin, cos) = (degrees as f32).to_radians().sin_cos();
     Filter::Mix([
         [0.213 + cos * 0.787 - sin * 0.213, 0.715 - cos * 0.715 - sin * 0.715, 0.072 - cos * 0.072 + sin * 0.928],

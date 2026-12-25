@@ -4,8 +4,8 @@ use office_paint::{Fonts, Rect, Surface};
 use std::time::Instant;
 
 pub struct Shot {
-    pixels: Vec<u8>,
-    width: usize,
+    pub pixels: Vec<u8>,
+    pub width: usize,
 }
 
 impl Shot {

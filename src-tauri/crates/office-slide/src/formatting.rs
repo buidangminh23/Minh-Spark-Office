@@ -160,7 +160,7 @@ fn put_case(fields: &mut Fields, text: &str, range: &Range<usize>, change: &Text
     Ok(true)
 }
 
-fn format_whole(fields: &mut Fields, text: &str, change: &TextChange) -> Result<(), SlideError> {
+pub(crate) fn format_whole(fields: &mut Fields, text: &str, change: &TextChange) -> Result<(), SlideError> {
     if put_case(fields, text, &(0..text.len()), change)? {
         return Ok(());
     }

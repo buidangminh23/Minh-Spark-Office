@@ -89,7 +89,7 @@ impl Document {
         self.put_sections(slide, &sections, self.slides.clone())
     }
 
-    fn slide_id(&self, slide: usize) -> Option<String> {
+    pub(crate) fn slide_id(&self, slide: usize) -> Option<String> {
         self.slides.get(slide)?.fields.text("id")
     }
 

@@ -3,6 +3,7 @@ use tiny_skia::{FilterQuality, PixmapPaint, PixmapRef, Transform};
 
 const BYTES_PER_PIXEL: usize = 4;
 
+#[derive(Clone)]
 pub struct Bitmap {
     width: u32,
     height: u32,
