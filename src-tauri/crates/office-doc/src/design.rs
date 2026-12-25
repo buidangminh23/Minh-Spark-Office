@@ -62,7 +62,7 @@ struct Catalog {
     sets: Vec<Map<String, Json>>,
 }
 
-type Styles = Map<String, Json>;
+pub(crate) type Styles = Map<String, Json>;
 type Settings = Vec<(&'static str, Json)>;
 
 fn put(styles: &mut Styles, style: &str, (key, value): (&str, &Json)) {
@@ -71,11 +71,11 @@ fn put(styles: &mut Styles, style: &str, (key, value): (&str, &Json)) {
     }
 }
 
-fn paint(styles: &mut Styles, colors: &Map<String, Json>) {
+pub(crate) fn paint(styles: &mut Styles, colors: &Map<String, Json>) {
     PAINTED.iter().for_each(|(style, from)| put(styles, style, ("color", &colors[*from])));
 }
 
-fn dress(styles: &mut Styles, fonts: &Map<String, Json>) {
+pub(crate) fn dress(styles: &mut Styles, fonts: &Map<String, Json>) {
     HEADINGS.iter().for_each(|style| put(styles, style, ("font", &fonts["heading"])));
 }
 
@@ -113,7 +113,7 @@ fn settings(design: Design, id: &str, styles: &mut Styles) -> Option<Settings> {
 }
 
 impl Document {
-    fn all_styles(&self) -> Styles {
+    pub(crate) fn all_styles(&self) -> Styles {
         let mut styles: Styles = Design::Set.entry(FIRST).and_then(|set| set["styles"].as_object().cloned()).unwrap_or_default();
         if let Some(Json::Object(own)) = self.page().json("styles") {
             styles.extend(own);
@@ -121,7 +121,7 @@ impl Document {
         styles
     }
 
-    fn put_design(&mut self, styles: Option<Styles>, settings: &[(&'static str, Json)]) {
+    pub(crate) fn put_design(&mut self, styles: Option<Styles>, settings: &[(&'static str, Json)]) {
         let gone: Vec<&str> = settings.iter().filter(|setting| setting.1.is_null()).map(|setting| setting.0).collect();
         self.change_page(|page| {
             *page = page.without(&gone);

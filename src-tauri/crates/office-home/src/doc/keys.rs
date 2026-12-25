@@ -5,8 +5,16 @@ use slint::platform::Key;
 use slint::SharedString;
 
 const READING_ACTS: [Act; 7] = [Act::Copy, Act::SelectAll, Act::Find, Act::ZoomIn, Act::ZoomOut, Act::ZoomReset, Act::Print];
+const ALT_KEYS: [(&str, Act, &str); 6] = [
+    ("m", Act::DocReview, "comment-new"),
+    ("f", Act::DocForm, "foot"),
+    ("d", Act::DocForm, "end"),
+    ("n", Act::DocView, "draft"),
+    ("p", Act::DocView, "pages"),
+    ("o", Act::DocPanel, "outline"),
+];
 
-fn is(text: &str, key: Key) -> bool {
+pub(super) fn is(text: &str, key: Key) -> bool {
     text == SharedString::from(key).as_str()
 }
 
@@ -77,6 +85,7 @@ fn plain_act(text: &str) -> Option<(Act, &'static str)> {
         "-" | "_" => (Act::ZoomOut, ""),
         "0" => (Act::ZoomReset, ""),
         "p" => (Act::Print, ""),
+        "/" => (Act::DocText, "shortcuts"),
         _ => return None,
     })
 }
@@ -98,6 +107,9 @@ impl App {
     }
 
     pub(super) fn doc_key(&self, text: &str, control: bool, shift: bool, alt: bool) -> bool {
+        if self.quick_key(text) {
+            return true;
+        }
         if let Some(motion) = motion(text, control, alt) {
             self.look_at_doc(|writing, fonts| {
                 writing.view.move_caret(&mut writing.document, fonts, motion, shift);
@@ -116,24 +128,25 @@ impl App {
             self.act(Act::DocForm, "synonyms");
             return true;
         }
+        if shift && is(text, Key::F3) {
+            self.act(Act::DocText, "case=turn");
+            return true;
+        }
         if !control {
             return false;
         }
         let lower = text.to_lowercase();
         if alt {
-            if lower == "m" {
-                self.act(Act::DocReview, "comment-new");
-                return true;
-            }
-            if let Some(form) = [("f", "foot"), ("d", "end")].iter().find(|note| note.0 == lower) {
-                self.act(Act::DocForm, form.1);
-                return true;
-            }
-            let Some(style) = style_key(&lower) else { return false };
-            self.act(Act::BlockStyle, style);
-            return true;
+            return self.alt_key(&lower);
         }
         let Some((act, value)) = (if shift { shifted_act(&lower) } else { plain_act(&lower) }) else { return false };
+        self.act(act, value);
+        true
+    }
+
+    fn alt_key(&self, letter: &str) -> bool {
+        let style = || style_key(letter).map(|style| (Act::BlockStyle, style));
+        let Some((act, value)) = ALT_KEYS.iter().find(|key| key.0 == letter).map(|key| (key.1, key.2)).or_else(style) else { return false };
         self.act(act, value);
         true
     }
@@ -173,12 +186,14 @@ impl App {
     }
 
     pub(super) fn type_in_doc(&self, text: &str) {
+        let rules = self.doc_screen.rules.borrow().clone();
         self.change_doc(|document| {
             if text.contains(['\n', '\r']) {
-                document.paste_text(text);
-            } else {
-                document.type_text(text);
+                return document.paste_text(text);
             }
+            document.type_text(text);
+            document.autocorrect(&rules);
         });
+        self.open_quick();
     }
 }

@@ -10,12 +10,14 @@ use crate::pictures::Pictures;
 use crate::sheet::{PageBorder, Sheet};
 use crate::tree::{self, Path, Position};
 use crate::units::{CellBox, Layer, RowUnit, Unit, UnitBody};
+use crate::viewmode::ViewMode;
 use crate::view::{View, PAGE_GAP};
 use office_paint::tiny_skia::{Stroke, Transform};
 use office_paint::{Alignment, Color, Fonts, Rect, Surface, TextOptions, TextStyle};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
+const DRAFT_EDGE: Color = Color::rgb(0xd5, 0xda, 0xe4);
 const CANVAS: Color = Color::rgb(0xe9, 0xed, 0xf3);
 const SHADOW: Color = Color::rgb(15, 23, 42);
 const SHADOW_RINGS: u8 = 6;
@@ -70,20 +72,21 @@ impl View {
         if !self.is_plain {
             painter.surface.fill(Rect::new(0.0, 0.0, width as f32, height as f32), CANVAS);
         }
-        let (first, last) = (self.page_at(self.scrolled().1), self.page_at(self.scrolled().1 + height));
-        for page in first..=last {
+        let pages = self.pages_seen();
+        for page in pages.clone() {
             self.paint_page(painter, page);
         }
-        let places = self.shown_places(first..last + 1, height);
+        let places = self.shown_places(pages.clone(), height);
         let slots = self.slots_in(&places);
         self.ensure(slots.clone(), painter.fonts);
         self.forget(slots);
         self.paint_line_numbers(painter, &places);
-        for page in first..=last {
-            self.paint_notes(painter, page, self.on_screen(self.page_left(), self.page_top(page)));
+        for page in pages.filter(|_| !self.mode.is_endless()) {
+            self.paint_notes(painter, page, self.on_screen(self.page_left(page), self.page_top(page)));
         }
         self.paint_ink(painter.surface, true);
-        self.paint_units(painter, places);
+        self.paint_units(painter, places.clone());
+        self.paint_signs(painter, places);
         self.paint_ink(painter.surface, false);
         self.paint_grips(painter.document, painter.surface);
         self.pictures.trim();
@@ -99,7 +102,7 @@ impl View {
         let bottom = self.scrolled().1 + height + f64::from(PAGE_GAP);
         let start = self.places.partition_point(|place| place.page < pages.start);
         let end = self.places.partition_point(|place| place.page < pages.end);
-        if self.sheet.columns > 1 {
+        if self.sheet.columns > 1 || self.mode == ViewMode::Side {
             return start..end;
         }
         let shown = &self.places[start..end];
@@ -121,9 +124,9 @@ impl View {
     }
 
     fn paint_page(&mut self, painter: &mut Painter, page: usize) {
-        let (x, y) = self.on_screen(self.page_left(), self.page_top(page));
-        let area = Rect::new(x, y, self.sheet.width, self.sheet.height);
-        for ring in 0..if self.is_plain { 0 } else { SHADOW_RINGS } {
+        let (x, y) = self.on_screen(self.page_left(page), self.page_top(page));
+        let area = Rect::new(x, y, self.sheet.width, self.paper_height());
+        for ring in 0..if self.is_plain || self.mode == ViewMode::Draft { 0 } else { SHADOW_RINGS } {
             let spread = f32::from(ring) + 0.5;
             let shadow = Rect::new(area.x - spread, area.y - spread + 2.0, area.width + 2.0 * spread, area.height + 2.0 * spread);
             painter.surface.frame(shadow, 1, SHADOW.with_alpha((SHADOW_RINGS - ring) * 4));
@@ -131,7 +134,10 @@ impl View {
         painter.surface.fill(area, self.sheet.color);
         self.sheet.backdrop.paint_pattern(painter.surface, area);
         paint_page_border(painter.surface, &self.sheet, area);
-        self.sheet.backdrop.paint_watermark(painter.fonts, painter.surface, &mut self.pictures, area);
+        self.sheet.backdrop.paint_watermark(painter.fonts, painter.surface, &mut self.pictures, Rect { height: area.height.min(self.sheet.height), ..area });
+        if self.mode.is_endless() {
+            return paint_draft_edges(painter.surface, area, self.mode);
+        }
         self.paint_column_lines(painter.surface, page, (x, y));
         let lines = PageLines { page: painter.document.page(), sheet: &self.sheet, title: &self.title, pages: self.page_count() };
         lines.paint(painter.fonts, painter.surface, page, (x, y));
@@ -182,6 +188,13 @@ impl View {
         let origin = self.origin(place);
         let (x, y) = self.on_screen(origin.0, origin.1);
         Some(Shown { unit, path: tree::joined(&[place.slot], &unit.path), x: x + unit.x, y, lines: place.lines.clone(), room: place.y - self.sheet.top })
+    }
+}
+
+fn paint_draft_edges(surface: &mut Surface, area: Rect, mode: ViewMode) {
+    if mode == ViewMode::Draft {
+        let width = (surface.scale().round() as i32).max(1);
+        [area.x, area.right()].into_iter().for_each(|x| surface.vertical(x, area.y, area.height, width, DRAFT_EDGE));
     }
 }
 

@@ -9,11 +9,12 @@ use crate::ledger::{Labels, MergeLook, MergeSight};
 use crate::look::POINT;
 use crate::node::Node;
 use crate::notable::Notable;
-use crate::paginate::{paginate, Frame, Place};
+use crate::paginate::{paginate, Place};
 use crate::pictures::Pictures;
 use crate::sheet::Sheet;
 use crate::tree::Path;
 use crate::units::{Laid, Measure};
+use crate::viewmode::ViewMode;
 use office_paint::{Fonts, Rect};
 use std::ops::Range;
 use std::sync::Arc;
@@ -21,9 +22,9 @@ use std::sync::Arc;
 pub const MIN_ZOOM: f32 = 0.25;
 pub const MAX_ZOOM: f32 = 4.0;
 pub const PAGE_GAP: f32 = 24.0;
-const CANVAS_SIDE: f32 = 24.0;
-const CANVAS_TOP: f32 = 24.0;
-const CANVAS_BOTTOM: f32 = 32.0;
+pub(crate) const CANVAS_SIDE: f32 = 24.0;
+pub(crate) const CANVAS_TOP: f32 = 24.0;
+pub(crate) const CANVAS_BOTTOM: f32 = 32.0;
 const REVEAL_ROOM: f64 = 32.0;
 const KEPT_AROUND: usize = 12;
 const BODY_FONT: &str = "Arial";
@@ -61,6 +62,8 @@ pub struct View {
     pub(crate) upstream: bool,
     pub(crate) goal: Option<f32>,
     pub(crate) is_plain: bool,
+    pub(crate) mode: ViewMode,
+    pub(crate) signs: bool,
     pub(crate) sketch: Sketch,
     pub(crate) ghost: Option<Rect>,
     pub(crate) merge: MergeSight,
@@ -95,6 +98,8 @@ impl View {
             upstream: false,
             goal: None,
             is_plain: false,
+            mode: ViewMode::default(),
+            signs: false,
             sketch: Sketch::default(),
             ghost: None,
             merge: MergeSight::default(),
@@ -118,6 +123,7 @@ impl View {
         }
         if !same_look || self.laid_scale != scale {
             self.sheet = Sheet::read(document.page());
+            self.mode.fit(&mut self.sheet, self.size.0 / self.zoom);
             self.laid_scale = scale;
             self.slots.clear();
         }
@@ -133,9 +139,8 @@ impl View {
     }
 
     pub(crate) fn place_units(&mut self) {
-        let sheet = &self.sheet;
+        let (sheet, frame) = (&self.sheet, self.frame());
         let measures: Vec<&Measure> = self.slots.iter().map(|slot| &slot.measure).collect();
-        let frame = Frame { top: sheet.top, bottom: sheet.content_bottom(), columns: sheet.columns, first_number: sheet.first_number };
         (self.places, self.pages, self.reserves) = paginate(&measures, frame);
         arrange(&mut self.places, &measures, (frame, &self.reserves), (sheet.vertical, sheet.height));
         self.line_starts = sheet.numbers.map(|numbers| numbers.count(&self.places, &measures)).unwrap_or_default();
@@ -202,8 +207,19 @@ impl View {
     }
 
     pub fn resize(&mut self, width: f32, height: f32) {
+        if self.mode.is_endless() && self.size.0 != width {
+            self.lay_again();
+        }
         self.size = (width, height);
         self.settle();
+    }
+
+    pub(crate) fn lay_again(&mut self) {
+        self.page = None;
+    }
+
+    pub(crate) fn fitting(&self, width: f32, height: f32) -> f32 {
+        (self.size.0 / width).min(if height.is_finite() { self.size.1 / height } else { MAX_ZOOM }).clamp(MIN_ZOOM, MAX_ZOOM)
     }
 
     pub fn set_device_scale(&mut self, scale: f32) {
@@ -245,16 +261,6 @@ impl View {
         self.set_scroll(self.scroll.0, middle * self.extent().1 - height / 2.0);
     }
 
-    pub fn page_width_zoom(&self) -> f32 {
-        (self.size.0 / (self.sheet.width + 2.0 * CANVAS_SIDE)).clamp(MIN_ZOOM, MAX_ZOOM)
-    }
-
-    pub fn extent(&self) -> (f64, f64) {
-        let pages = self.pages as f64;
-        let height = pages * f64::from(self.sheet.height) + (pages - 1.0) * f64::from(PAGE_GAP);
-        (f64::from(self.sheet.width + 2.0 * CANVAS_SIDE), height + f64::from(CANVAS_TOP + CANVAS_BOTTOM))
-    }
-
     pub fn visible(&self) -> (f64, f64) {
         (f64::from(self.size.0 / self.zoom), f64::from(self.size.1 / self.zoom))
     }
@@ -288,30 +294,6 @@ impl View {
 
     pub fn page_count(&self) -> usize {
         self.pages
-    }
-
-    pub fn current_page(&self) -> usize {
-        self.page_at(self.scroll.1 + self.visible().1 / 2.0)
-    }
-
-    pub fn show_page(&mut self, page: usize) {
-        self.set_scroll(self.scroll.0, self.page_top(page.min(self.pages - 1)) - f64::from(CANVAS_TOP));
-    }
-
-    pub(crate) fn page_at(&self, y: f64) -> usize {
-        (((y - f64::from(CANVAS_TOP)) / f64::from(self.sheet.height + PAGE_GAP)).max(0.0) as usize).min(self.pages - 1)
-    }
-
-    pub(crate) fn page_top(&self, page: usize) -> f64 {
-        f64::from(CANVAS_TOP) + page as f64 * f64::from(self.sheet.height + PAGE_GAP)
-    }
-
-    pub(crate) fn page_left(&self) -> f64 {
-        (self.visible().0.max(self.extent().0) - f64::from(self.sheet.width)) / 2.0
-    }
-
-    pub(crate) fn content_left(&self, page: usize) -> f64 {
-        self.page_left() + f64::from(self.sheet.left_of(page))
     }
 
     pub(crate) fn on_screen(&self, x: f64, y: f64) -> (f32, f32) {

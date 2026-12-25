@@ -156,7 +156,7 @@ impl View {
             let (Some(now), Some(picture)) = (self.fresh_seat(document, fonts), document.picked_picture()) else { return };
             let before = before.unwrap_or(now);
             let sheet = &self.sheet;
-            let left = self.page_left() + f64::from(sheet.left_of(now.page));
+            let left = self.content_left(now.page);
             let across = (left, f64::from(sheet.width - sheet.left - sheet.right));
             let down = (self.page_top(before.page) + f64::from(sheet.top), f64::from(sheet.content_bottom() - sheet.top));
             let x = target.across.map_or(before.x, |rest| rested(rest, across, f64::from(now.width)));

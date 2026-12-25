@@ -75,6 +75,10 @@ fn date_of(text: &str) -> Option<f64> {
     Some(f64::from(number(year, 4).filter(|_| year.len() == 4)? * 10_000 + month * 100 + day))
 }
 
+pub fn compare_words(left: &str, right: &str) -> Ordering {
+    parts(left).partial_cmp(&parts(right)).unwrap_or(Ordering::Equal)
+}
+
 pub fn compare(left: &str, right: &str) -> Ordering {
     let rank = |text: &str| match number_of(text).or_else(|| date_of(text)) {
         _ if text.trim().is_empty() => (0, 0.0),
@@ -82,7 +86,7 @@ pub fn compare(left: &str, right: &str) -> Ordering {
         None => (2, 0.0),
     };
     let (first, second) = (rank(left), rank(right));
-    first.0.cmp(&second.0).then_with(|| first.1.total_cmp(&second.1)).then_with(|| if first.0 == 2 { parts(left).partial_cmp(&parts(right)).unwrap_or(Ordering::Equal) } else { Ordering::Equal })
+    first.0.cmp(&second.0).then_with(|| first.1.total_cmp(&second.1)).then_with(|| if first.0 == 2 { compare_words(left, right) } else { Ordering::Equal })
 }
 
 #[cfg(test)]

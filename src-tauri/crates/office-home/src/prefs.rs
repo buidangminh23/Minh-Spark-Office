@@ -1,4 +1,5 @@
 use crate::text::Language;
+use office_doc::Autocorrect;
 use serde_json::Value;
 use std::path::Path;
 
@@ -15,11 +16,12 @@ pub struct Preferences {
     pub accent: Option<(u8, u8, u8)>,
     pub auto_update: bool,
     pub auto_save: bool,
+    pub autocorrect: Autocorrect,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
-        Self { recent_count: DEFAULT_RECENT, home_apps: [true; APP_CARDS], language: Language::default(), accent: None, auto_update: true, auto_save: false }
+        Self { recent_count: DEFAULT_RECENT, home_apps: [true; APP_CARDS], language: Language::default(), accent: None, auto_update: true, auto_save: false, autocorrect: Autocorrect::default() }
     }
 }
 
@@ -27,6 +29,21 @@ fn parse_color(text: &str) -> Option<(u8, u8, u8)> {
     let digits = text.strip_prefix('#').filter(|digits| digits.len() == 6)?;
     let value = u32::from_str_radix(digits, 16).ok()?;
     Some(((value >> 16) as u8, (value >> 8) as u8, value as u8))
+}
+
+fn read_autocorrect(settings: &Value) -> Autocorrect {
+    let usual = Autocorrect::default();
+    let flag = |key: &str, plain: bool| settings[key].as_bool().unwrap_or(plain);
+    Autocorrect {
+        enabled: flag("acEnabled", usual.enabled),
+        capitals: flag("acCapitalize", usual.capitals),
+        symbols: flag("acSymbols", usual.symbols),
+        math: flag("acMath", usual.math),
+        powers: flag("acSuperscript", usual.powers),
+        quotes: flag("acSmartQuotes", usual.quotes),
+        shorthand: flag("acCustomList", usual.shorthand),
+        words: usual.words,
+    }
 }
 
 impl Preferences {
@@ -40,6 +57,7 @@ impl Preferences {
             accent: value["accent"].as_str().and_then(parse_color),
             auto_update: value["autoUpdate"].as_bool().unwrap_or(true),
             auto_save: value["autoSave"].as_bool().unwrap_or(false),
+            autocorrect: read_autocorrect(&value),
         }
     }
 
@@ -51,6 +69,12 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autocorrect_follows_the_settings_of_the_web_app() {
+        let read = Preferences::parse(br#"{"acEnabled":true,"acSymbols":false,"acSmartQuotes":true}"#).autocorrect;
+        assert_eq!(read, Autocorrect { symbols: false, quotes: true, ..Autocorrect::default() });
+    }
 
     #[test]
     fn broken_or_partial_settings_fall_back_to_defaults() {

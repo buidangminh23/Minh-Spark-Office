@@ -107,7 +107,7 @@ impl App {
             ("all", rest) => self.change_list(|list| list.include_all(rest == "on")),
             ("repeated", _) => self.change_list(Recipients::exclude_repeated),
             ("filter", _) => self.ask_filter(),
-            ("sort", _) => self.ask_sort(),
+            ("sort", _) => self.ask_list_sort(),
             ("person", "new") => self.ask_person(None, 0),
             _ => return false,
         }
@@ -243,7 +243,7 @@ impl App {
         });
     }
 
-    fn ask_sort(&self) {
+    fn ask_list_sort(&self) {
         let Some(headers) = self.merge_headers() else { return };
         self.ask_form(Form {
             title: "Sắp xếp danh sách".into(),

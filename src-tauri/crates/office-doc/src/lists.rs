@@ -140,7 +140,7 @@ impl Document {
         self.covered_leaves().into_iter().filter(|(_, node, _)| node.kind.is_text()).map(|leaf| leaf.0).collect()
     }
 
-    fn item_of(&self, path: &[usize]) -> Option<Path> {
+    pub(crate) fn item_of(&self, path: &[usize]) -> Option<Path> {
         let holder = tree::enclosing(&self.blocks, path, |kind| kind.is_item() || kind.holds_group())?;
         kind_at(&self.blocks, &holder)?.is_item().then_some(holder)
     }

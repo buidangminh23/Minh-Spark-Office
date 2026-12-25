@@ -5,6 +5,7 @@ import { PointerStep } from "sheet-state.slint";
 import { Docs, DocCursor } from "doc-state.slint";
 import { DocPane } from "doc-pane.slint";
 import { OutlinePane, Ruler } from "doc-tools.slint";
+import { QuickMenu } from "doc-quick.slint";
 import { Ink, PlainButton, FindCard, IconButton, Scroller, Toggle, Typist } from "editor-parts.slint";
 
 component Page inherits Rectangle {
@@ -74,6 +75,10 @@ component Page inherits Rectangle {
             }
             scroll-event(event) => { Docs.wheel(event.delta-x, event.delta-y, event.modifiers.control); return accept; }
         }
+        if Docs.quick-rows.length > 0 && !Docs.reading: QuickMenu {
+            x: clamp(Docs.caret.x, 4px, max(4px, area.width - self.width - 4px));
+            y: Docs.caret.y + Docs.caret.size + 6px + self.height > area.height ? max(4px, Docs.caret.y - self.height - 6px) : Docs.caret.y + Docs.caret.size + 6px;
+        }
     }
     Scroller { x: root.width - 14px; y: 0px; width: 14px; height: area.height; upright: true; at: Docs.scroll-y; page: Docs.page-y; moved(at) => { Docs.scroll-to(-1, at); } stepped(across, down) => { Docs.wheel(across, down, false); } }
     if root.wide: Scroller { x: 0px; y: area.height; width: area.width; height: 14px; at: Docs.scroll-x; page: Docs.page-x; moved(at) => { Docs.scroll-to(at, -1); } stepped(across, down) => { Docs.wheel(across, down, false); } }
@@ -98,7 +103,7 @@ component StatusBar inherits Rectangle {
 
 export component DocBody inherits Rectangle {
     private property <bool> paned: Docs.panel && !Docs.reading;
-    private property <bool> ruled: Docs.ruler && !Docs.reading;
+    private property <bool> ruled: Docs.ruler && Docs.paged && !Docs.reading;
     private property <length> left: (root.paned ? 260px : 0px) + (root.ruled ? 18px : 0px);
     private property <length> above: root.ruled ? 18px : 0px;
     background: #e9edf3;

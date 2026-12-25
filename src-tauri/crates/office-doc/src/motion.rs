@@ -150,29 +150,31 @@ impl View {
 
     fn next_line(&mut self, document: &Document, head: &Position, fonts: &mut Fonts, (goal, upstream): (Option<f32>, bool), down: bool) -> Position {
         let Some((x, y, height)) = self.caret_area(head, upstream, fonts) else { return head.clone() };
-        let x = goal.map_or(x, f64::from);
+        let start = x;
+        let mut x = goal.map_or(x, |goal| self.beside(goal.into(), x));
         self.goal = Some(x as f32);
         let mut at = if down { y + f64::from(height) + LINE_NUDGE } else { y - LINE_NUDGE };
         let limit = self.extent().1;
         while at > 0.0 && at < limit {
             let Some((found, upstream)) = self.position_at(x, at, fonts) else { break };
-            let Some((_, top, tall)) = self.caret_area(&found, upstream, fonts) else { break };
+            let Some((left, top, tall)) = self.caret_area(&found, upstream, fonts) else { break };
             let moved = if down { top > y + f64::from(height) / 2.0 } else { top + f64::from(tall) < y + f64::from(height) / 2.0 };
-            if moved && found != *head {
+            if (moved || self.is_beside(left, start)) && found != *head {
                 self.upstream = upstream;
                 return found;
             }
             at += if down { f64::from(height) / 2.0 } else { -f64::from(height) / 2.0 };
+            (x, at) = self.past_edge((x, at));
         }
         if down { document.end_of(&head.path) } else { Position::new(head.path.clone(), 0) }
     }
 
     fn jump(&mut self, head: &Position, fonts: &mut Fonts, (goal, upstream): (Option<f32>, bool), distance: f64) -> Position {
         let Some((x, y, _)) = self.caret_area(head, upstream, fonts) else { return head.clone() };
-        let x = goal.map_or(x, f64::from);
+        let x = goal.map_or(x, |goal| self.beside(goal.into(), x));
         self.goal = Some(x as f32);
         self.scroll_by(0.0, distance);
-        let at = (y + distance).clamp(0.0, self.extent().1);
+        let (x, at) = self.past_edge((x, (y + distance).clamp(0.0, self.extent().1)));
         let Some((found, upstream)) = self.position_at(x, at, fonts) else { return head.clone() };
         self.upstream = upstream;
         found

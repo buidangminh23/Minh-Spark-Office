@@ -34,8 +34,9 @@ impl View {
     pub fn page_edges(&self) -> (Edge, Edge) {
         let zoom = f64::from(self.zoom());
         let (across, down) = self.scrolled();
-        let across = Edge { start: (self.page_left() - across) * zoom, length: f64::from(self.sheet.width) * zoom };
-        let down = Edge { start: (self.page_top(self.current_page()) - down) * zoom, length: f64::from(self.sheet.height) * zoom };
+        let page = self.current_page();
+        let across = Edge { start: (self.page_left(page) - across) * zoom, length: f64::from(self.sheet.width) * zoom };
+        let down = Edge { start: (self.page_top(page) - down) * zoom, length: f64::from(self.paper_height()) * zoom };
         (across, down)
     }
 }

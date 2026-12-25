@@ -129,7 +129,7 @@ fn same(now: &Value, wanted: &Value) -> bool {
 }
 
 impl App {
-    fn is_set(&self, act: Act, value: &str) -> bool {
+    pub(super) fn is_set(&self, act: Act, value: &str) -> bool {
         let now = |key: &str| {
             let read = self.with_writing(|writing| if act == Act::ParagraphSetting { writing.document.paragraph_setting(key) } else { writing.document.page().json(key).unwrap_or_default() });
             read.unwrap_or_default()
@@ -137,7 +137,7 @@ impl App {
         settings(value, |_| json!(false)).iter().all(|(key, wanted)| if value.ends_with('!') { now(key) == json!(true) } else { same(&now(key), wanted) })
     }
 
-    fn setting_rows(&self, lines: &[Line]) -> Vec<PopupRow> {
+    pub(super) fn setting_rows(&self, lines: &[Line]) -> Vec<PopupRow> {
         let mut rows = self.doc_lines(lines);
         for row in rows.iter_mut().filter(|row| matches!(row.act, Act::PageSetting | Act::ParagraphSetting) && !row.value.contains("=;")) {
             row.on = self.is_set(row.act, &row.value);

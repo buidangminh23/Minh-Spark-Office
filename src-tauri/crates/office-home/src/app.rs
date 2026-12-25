@@ -125,6 +125,7 @@ impl App {
     fn apply(&self, preferences: &Preferences) {
         let translator = Translator::new(preferences.language);
         self.home.global::<Words>().on_t(move |text| translator.t(&text).into());
+        self.use_autocorrect(preferences.autocorrect.clone());
         let shell = self.shell();
         shell.set_recent_count(preferences.recent_count);
         shell.set_home_apps(ModelRc::new(VecModel::from(preferences.home_apps.to_vec())));

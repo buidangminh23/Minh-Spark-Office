@@ -83,6 +83,7 @@ pub struct Document {
     pub(crate) heading_series: Vec<Series>,
     pub(crate) tracking: Option<String>,
     pub(crate) unguarded: bool,
+    pub(crate) capital: Option<Position>,
 }
 
 const BLANK: &str = r#"{"kind":"doc","json":{"type":"doc","content":[{"type":"paragraph"}]},"page":{"size":"A4","orientation":"portrait","margins":{"top":96,"right":96,"bottom":96,"left":96},"header":"","footer":"","pageNumbers":true}}"#;
@@ -132,7 +133,7 @@ impl Document {
     }
 
     pub(crate) fn from_parts(file: Fields, root: Fields, page: Fields, blocks: Blocks) -> Self {
-        let mut document = Self { file, root, page: Arc::new(page), blocks, selection: Selection::default(), pending: None, open: None, undo: Vec::new(), redo: Vec::new(), revision: 0, saved: 0, heading_series: Vec::new(), tracking: None, unguarded: false };
+        let mut document = Self { file, root, page: Arc::new(page), blocks, selection: Selection::default(), pending: None, open: None, undo: Vec::new(), redo: Vec::new(), revision: 0, saved: 0, heading_series: Vec::new(), tracking: None, unguarded: false, capital: None };
         document.select(Selection::default());
         document
     }
@@ -293,6 +294,17 @@ impl Document {
         if self.undo.len() > UNDO_STEPS {
             self.undo.remove(0);
         }
+    }
+
+    pub fn fuse_since(&mut self, revision: u64) {
+        let steps = usize::try_from(self.revision.saturating_sub(revision)).unwrap_or_default().min(self.undo.len());
+        let mut fused = self.undo.split_off(self.undo.len() - steps).into_iter();
+        let Some(first) = fused.next() else { return };
+        let whole = fused.fold(first, |mut whole, step| {
+            whole.changes.extend(step.changes);
+            Step { after: step.after, kind: StepKind::Other, ..whole }
+        });
+        self.undo.push(whole);
     }
 
     pub(crate) fn rework<R>(&mut self, range: Range<usize>, work: impl FnOnce(&mut Blocks) -> R) -> R {

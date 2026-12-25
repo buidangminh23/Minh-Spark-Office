@@ -70,7 +70,7 @@ impl App {
             writing.view.set_title(&name);
             writing.show_merge();
             writing.view.refresh(&writing.document, fonts);
-            let mut tools = Tools { fitted: writing.fitted, actual: !writing.fitted && writing.view.zoom() == 1.0, ..Tools::default() };
+            let mut tools = Tools { fitted: writing.fitted, actual: !writing.fitted && writing.view.zoom() == 1.0, signs: writing.view.shows_signs(), ..Tools::default() };
             let format = writing.document.format();
             let style = format.as_ref().map(style_id).unwrap_or_default();
             if let Some(format) = &format {
@@ -91,6 +91,7 @@ impl App {
         self.show_doc_pane();
         self.show_doc_place();
         self.show_doc_tools();
+        self.show_quick();
         self.count_words_soon();
     }
 
@@ -135,7 +136,7 @@ impl App {
         }
         self.with_writing(|writing| {
             let zoom = writing.view.zoom();
-            writing.view.scroll_by(f64::from(-across / zoom), f64::from(-down / zoom));
+            writing.view.wheel(f64::from(-across / zoom), f64::from(-down / zoom));
         });
         self.show_doc_place();
     }

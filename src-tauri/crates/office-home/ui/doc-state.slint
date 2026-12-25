@@ -38,6 +38,10 @@ export global Docs {
     in property <bool> outlining;
     in property <bool> reading;
     in property <bool> ruler;
+    in property <bool> paged: true;
+    in property <string> quick-title;
+    in property <[string]> quick-rows;
+    in-out property <int> quick-at;
     in property <[OutlineRow]> outline;
     in property <RulerLine> across;
     in property <RulerLine> down;
@@ -58,6 +62,7 @@ export global Docs {
     callback find-next(bool);
     callback replace(bool);
     callback close-find();
+    callback quick-pick(int);
     callback pane-tool(string);
     callback pane-pick(string, length, length);
 

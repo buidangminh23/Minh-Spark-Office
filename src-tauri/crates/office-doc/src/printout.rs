@@ -35,7 +35,7 @@ impl<'a> Printout<'a> {
     }
 
     fn turn_to(&mut self, page: usize) {
-        self.view.set_scroll(self.view.page_left(), self.view.page_top(page));
+        self.view.set_scroll(self.view.page_left(page), self.view.page_top(page));
     }
 
     pub fn paint(&mut self, fonts: &mut Fonts, surface: &mut Surface, page: usize) {
