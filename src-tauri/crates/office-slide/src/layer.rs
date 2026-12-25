@@ -1,6 +1,7 @@
 use crate::background::paint_of;
 use crate::color::faded;
-use office_paint::tiny_skia::{BlendMode, Color as SkiaColor, FillRule, Paint, Path, Shader, Transform};
+use crate::filters::Filter;
+use office_paint::tiny_skia::{BlendMode, Color as SkiaColor, FillRule, FilterQuality, Paint, Path, Pattern, PixmapRef, Shader, SpreadMode, Transform};
 use office_paint::{Bitmap, Color, Rect, Surface};
 
 const MOST_PIXELS: f32 = 9_000_000.0;
@@ -8,6 +9,7 @@ const SHARP_BLUR: f32 = 8.0;
 const BYTES: usize = 4;
 const SNAP: f32 = 0.01;
 
+#[derive(Clone)]
 pub struct Layer {
     bitmap: Bitmap,
     pub area: Rect,
@@ -41,6 +43,57 @@ impl Layer {
     pub fn put(&self, surface: &mut Surface, at: (f32, f32), transform: Transform, opacity: f32) {
         let target = Rect::new(self.area.x + at.0, self.area.y + at.1, self.area.width, self.area.height);
         surface.image(&self.bitmap, target, transform, opacity);
+    }
+
+    pub fn part(&self, area: Rect) -> Self {
+        let device = |value: f32, start: f32| ((value - start) * self.scale).round().max(0.0) as usize;
+        let (width, height) = (self.bitmap.width() as usize, self.bitmap.height() as usize);
+        let (left, right) = (device(area.x, self.area.x).min(width - 1), device(area.right(), self.area.x).min(width));
+        let (top, bottom) = (device(area.y, self.area.y).min(height - 1), device(area.bottom(), self.area.y).min(height));
+        let place = |at: usize, start: f32| start + at as f32 / self.scale;
+        let (across, down) = (right.max(left + 1) - left, bottom.max(top + 1) - top);
+        let rows = self.bitmap.pixels().chunks_exact(width * BYTES).skip(top).take(down);
+        let pixels = rows.flat_map(|row| &row[left * BYTES..(left + across) * BYTES]).copied().collect();
+        let bitmap = Bitmap::from_premultiplied(across as u32, down as u32, pixels).unwrap_or_else(|| Bitmap::new(across as u32, down as u32));
+        Self { bitmap, area: Rect::new(place(left, self.area.x), place(top, self.area.y), across as f32 / self.scale, down as f32 / self.scale), scale: self.scale }
+    }
+
+    pub fn put_cut(&self, surface: &mut Surface, path: &Path, transform: Transform, opacity: f32) {
+        let Some(source) = PixmapRef::from_bytes(self.bitmap.pixels(), self.bitmap.width(), self.bitmap.height()) else { return };
+        let place = Transform::from_scale(1.0 / self.scale, 1.0 / self.scale).post_translate(self.area.x, self.area.y);
+        let pattern = Pattern::new(source, SpreadMode::Pad, FilterQuality::Bilinear, opacity, place);
+        surface.paint_path(path, transform, &paint_of(pattern), FillRule::Winding);
+    }
+
+    pub fn bitmap(&self) -> &Bitmap {
+        &self.bitmap
+    }
+
+    pub fn shade(&mut self, share: impl Fn(f32, f32) -> f32) {
+        let (width, area, scale) = (self.bitmap.width() as usize, self.area, self.scale);
+        let mut pixels = self.bitmap.pixels().to_vec();
+        for (index, pixel) in pixels.as_chunks_mut::<BYTES>().0.iter_mut().enumerate().filter(|(_, pixel)| pixel[3] > 0) {
+            let share = share(area.x + ((index % width) as f32 + 0.5) / scale, area.y + ((index / width) as f32 + 0.5) / scale);
+            if share < 1.0 {
+                *pixel = pixel.map(|channel| (f32::from(channel) * share) as u8);
+            }
+        }
+        self.replace(pixels);
+    }
+
+    pub fn filter(&mut self, filters: &[Filter]) {
+        let mut pixels = self.bitmap.pixels().to_vec();
+        for filter in filters {
+            filter.apply(&mut pixels, self.bitmap.width() as usize, self.scale);
+        }
+        for pixel in pixels.as_chunks_mut::<BYTES>().0 {
+            *pixel = pixel.map(|channel| channel.min(pixel[3]));
+        }
+        self.replace(pixels);
+    }
+
+    pub fn scale(&self) -> f32 {
+        self.scale
     }
 
     pub fn erase(&mut self, path: &Path) {
