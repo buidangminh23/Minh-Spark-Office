@@ -1,15 +1,19 @@
+use crate::breaks::Turn;
+use crate::footnotes::RULE_ROOM;
 use crate::units::{Measure, UnitSize};
 use std::ops::Range;
 
 const HEADING_ROOM: f32 = 40.0;
 const LEAST_LINES: usize = 2;
 const BREAK_SLACK: f32 = 2.0;
+const NOTE_PASSES: usize = 3;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Place {
     pub slot: usize,
     pub unit: usize,
     pub page: usize,
+    pub column: usize,
     pub y: f32,
     pub height: f32,
     pub skip: f32,
@@ -21,6 +25,8 @@ pub struct Place {
 pub struct Frame {
     pub top: f32,
     pub bottom: f32,
+    pub columns: usize,
+    pub first_number: usize,
 }
 
 struct Next<'a> {
@@ -36,8 +42,11 @@ struct Paginator<'a> {
     measures: &'a [&'a Measure],
     places: Vec<Place>,
     page: usize,
+    column: usize,
     y: f32,
     fresh: bool,
+    reserves: Vec<f32>,
+    known: &'a [f32],
 }
 
 fn sequence<'a>(measures: &'a [&'a Measure]) -> Vec<Next<'a>> {
@@ -59,17 +68,31 @@ fn sequence<'a>(measures: &'a [&'a Measure]) -> Vec<Next<'a>> {
     items
 }
 
-pub fn paginate(measures: &[&Measure], frame: Frame) -> (Vec<Place>, usize) {
+pub fn paginate(measures: &[&Measure], frame: Frame) -> (Vec<Place>, usize, Vec<f32>) {
     let items = sequence(measures);
-    let mut paginator = Paginator { frame, measures, places: Vec::with_capacity(items.len() + items.len() / 8), page: 0, y: frame.top, fresh: true };
+    let mut known = Vec::new();
+    for _ in 0..NOTE_PASSES {
+        let (places, pages, reserves) = fill(&items, measures, frame, &known);
+        let enough = reserves.iter().zip(known.iter().chain(std::iter::repeat(&0.0))).all(|(own, known)| own <= known);
+        if frame.columns == 1 || enough {
+            return (places, pages, reserves);
+        }
+        known = reserves.iter().zip(known.iter().chain(std::iter::repeat(&0.0))).map(|(own, known)| own.max(*known)).collect();
+    }
+    fill(&items, measures, frame, &known)
+}
+
+fn fill(items: &[Next], measures: &[&Measure], frame: Frame, known: &[f32]) -> (Vec<Place>, usize, Vec<f32>) {
+    let mut paginator = Paginator { frame, measures, places: Vec::with_capacity(items.len() + items.len() / 8), page: 0, column: 0, y: frame.top, fresh: true, reserves: vec![0.0], known };
     for (at, item) in items.iter().enumerate() {
         paginator.put(item, items.get(at + 1));
     }
-    (paginator.places, paginator.page + 1)
+    paginator.reserves.resize(paginator.page + 1, 0.0);
+    (paginator.places, paginator.page + 1, paginator.reserves)
 }
 
-fn fitting(lines: &[f32], from: usize, skip: f32, room: f32, strict: bool) -> usize {
-    let count = lines[from..].iter().take_while(|bottom| **bottom - skip <= room).count();
+fn fitting(lines: &[f32], from: usize, fits: impl Fn(usize) -> bool, strict: bool) -> usize {
+    let count = (from..lines.len()).take_while(|line| fits(*line)).count();
     let left = lines.len() - from;
     if count == left {
         return left;
@@ -81,15 +104,60 @@ fn fitting(lines: &[f32], from: usize, skip: f32, room: f32, strict: bool) -> us
     if count < LEAST_LINES { 0 } else { count }
 }
 
+impl UnitSize {
+    fn note_room(&self, lines: Range<usize>) -> f32 {
+        self.notes.iter().filter(|note| lines.contains(&note.0) || self.lines.is_empty()).map(|note| note.1).sum()
+    }
+}
+
 impl Paginator<'_> {
+    fn reserved(&self, notes: f32) -> f32 {
+        let own = self.reserves.get(self.page).copied().unwrap_or(0.0);
+        let own = if notes > 0.0 { own + notes + if own > 0.0 { 0.0 } else { RULE_ROOM } } else { own };
+        own.max(self.known.get(self.page).copied().unwrap_or(0.0))
+    }
+
+    fn bottom(&self, notes: f32) -> f32 {
+        self.frame.bottom - self.reserved(notes)
+    }
+
+    fn reserve(&mut self, notes: f32) {
+        if notes > 0.0 {
+            self.reserves.resize(self.page + 1, 0.0);
+            let own = self.reserves[self.page];
+            self.reserves[self.page] = own + notes + if own > 0.0 { 0.0 } else { RULE_ROOM };
+        }
+    }
+
     fn turn(&mut self) {
-        self.page += 1;
+        if self.column + 1 < self.frame.columns {
+            self.column += 1;
+        } else {
+            (self.page, self.column) = (self.page + 1, 0);
+        }
         self.y = self.frame.top;
         self.fresh = true;
     }
 
+    fn turn_page(&mut self) {
+        self.column = self.frame.columns;
+        self.turn();
+    }
+
+    fn turn_after(&mut self, turn: Turn) {
+        if turn == Turn::Column {
+            return self.turn();
+        }
+        self.turn_page();
+        let even = (self.frame.first_number + self.page).is_multiple_of(2);
+        if (turn == Turn::Even && !even) || (turn == Turn::Odd && even) {
+            self.turn_page();
+        }
+    }
+
     fn push(&mut self, item: &Next, height: f32, skip: f32, lines: Range<usize>) {
-        self.places.push(Place { slot: item.slot, unit: item.index, page: self.page, y: self.y, height, skip, lines, repeated: false });
+        self.reserve(item.size.note_room(lines.clone()));
+        self.places.push(Place { slot: item.slot, unit: item.index, page: self.page, column: self.column, y: self.y, height, skip, lines, repeated: false });
         self.y += height;
         self.fresh = false;
     }
@@ -98,20 +166,24 @@ impl Paginator<'_> {
         let gap = if self.fresh { item.kept } else { item.gap };
         let top = self.y + gap;
         if item.size.break_before && top > self.frame.top + BREAK_SLACK && !self.fresh {
-            self.turn();
+            self.turn_page();
         }
         self.y += if self.fresh { item.kept } else { item.gap };
+        if item.size.reach > item.size.height && !self.fresh && self.y + item.size.reach > self.bottom(0.0) {
+            self.turn();
+        }
         let after = next.filter(|_| item.size.keep_next).map_or(0.0, |next| next.gap + next.size.height.min(HEADING_ROOM));
         let whole = item.size.lines.len().max(1);
-        if self.fresh && self.y + item.size.height <= self.frame.bottom || self.y + item.size.height + after <= self.frame.bottom {
+        let bottom = self.bottom(item.size.note_room(0..whole));
+        if self.fresh && self.y + item.size.height <= bottom || self.y + item.size.height + after <= bottom {
             self.push(item, item.size.height, 0.0, 0..whole);
         } else if item.size.lines.is_empty() {
             self.move_whole(item);
         } else {
             self.split(item);
         }
-        if item.size.breaks_after {
-            self.turn();
+        if let Some(turn) = item.size.turn {
+            self.turn_after(turn);
         }
     }
 
@@ -129,7 +201,7 @@ impl Paginator<'_> {
         let (mut from, mut skip) = (0, 0.0);
         while from < lines.len() {
             let strict = !self.fresh;
-            let count = if strict && item.size.keep_next { 0 } else { fitting(lines, from, skip, self.frame.bottom - self.y, strict) };
+            let count = if strict && item.size.keep_next { 0 } else { fitting(lines, from, |line| self.y + lines[line] - skip <= self.bottom(item.size.note_room(from..line + 1)), strict) };
             if count == 0 {
                 self.turn();
                 continue;
@@ -152,11 +224,11 @@ impl Paginator<'_> {
         let first = item.size.table;
         let count = units[first..].iter().take_while(|unit| unit.repeats == Some(true) && unit.table == first).count();
         let height: f32 = units[first..first + count].iter().map(|unit| unit.height).sum();
-        if item.index < first + count || self.y + height + item.size.height > self.frame.bottom {
+        if item.index < first + count || self.y + height + item.size.height > self.bottom(item.size.note_room(0..1)) {
             return;
         }
         for (offset, unit) in units[first..first + count].iter().enumerate() {
-            self.places.push(Place { slot: item.slot, unit: first + offset, page: self.page, y: self.y, height: unit.height, skip: 0.0, lines: 0..1, repeated: true });
+            self.places.push(Place { slot: item.slot, unit: first + offset, page: self.page, column: self.column, y: self.y, height: unit.height, skip: 0.0, lines: 0..1, repeated: true });
             self.y += unit.height;
         }
     }

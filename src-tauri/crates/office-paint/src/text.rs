@@ -1,7 +1,8 @@
 use crate::flow::{height_of, width_of, Placement};
 use crate::glyphs::GlyphCache;
+use crate::rich::Rich;
 use crate::surface::{Color, Surface};
-use parley::{Alignment, AlignmentOptions, BoundingBox, Cursor, FontContext, FontFamily, FontStyle, FontWeight, GlyphRun, Layout, LayoutContext, LineHeight, OverflowWrap, PositionedLayoutItem, Selection, StyleProperty, TextWrapMode};
+use parley::{Alignment, BoundingBox, Cursor, FontContext, FontFamily, FontStyle, FontWeight, GlyphRun, Layout, LayoutContext, PositionedLayoutItem, Selection, StyleProperty};
 use parley::fontique::Blob;
 use parley::FontWidth;
 use std::borrow::Cow;
@@ -86,13 +87,14 @@ impl TextDetail {
 
 pub struct TextBlock {
     layout: Layout<Color>,
+    text: Box<str>,
     scale: f32,
     placement: Option<Box<Placement>>,
 }
 
 pub struct Fonts {
-    fonts: FontContext,
-    layouts: LayoutContext<Color>,
+    pub(crate) fonts: FontContext,
+    pub(crate) layouts: LayoutContext<Color>,
     glyphs: GlyphCache,
 }
 
@@ -125,30 +127,7 @@ impl Fonts {
     }
 
     pub fn layout_with(&mut self, text: &str, base: &TextStyle, spans: &[Span], options: TextOptions, detail: TextDetail, scale: f32) -> TextBlock {
-        let mut builder = self.layouts.ranged_builder(&mut self.fonts, text, scale, false);
-        for property in base.properties() {
-            builder.push_default(property);
-        }
-        if let Some(height) = options.line_height {
-            builder.push_default(LineHeight::FontSizeRelative(height));
-        }
-        if options.width.is_some() {
-            builder.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
-        } else {
-            builder.push_default(StyleProperty::TextWrapMode(TextWrapMode::NoWrap));
-        }
-        for span in spans.iter().filter(|span| is_inside(text, &span.range)) {
-            for property in span.style.properties() {
-                builder.push(property, span.range.clone());
-            }
-        }
-        for property in detail.properties() {
-            builder.push(property, ..);
-        }
-        let mut layout = builder.build(text);
-        layout.break_all_lines(options.width.map(|width| width * scale));
-        layout.align(options.align, AlignmentOptions::default());
-        TextBlock { layout, scale, placement: None }
+        self.layout_rich(text, base, spans, Rich { options, detail, ..Rich::default() }, scale)
     }
 
     pub fn draw(&mut self, surface: &mut Surface, block: &TextBlock, x: f32, y: f32) {
@@ -156,16 +135,24 @@ impl Fonts {
         for (index, line) in block.layout.lines().enumerate() {
             let shift = block.placement().map_or((0.0, 0.0), |placement| placement.shift(index));
             let (x, y) = (x + shift.0, y + shift.1);
+            let mut passed = (usize::MAX, 0);
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else { continue };
-                self.glyphs.draw(surface, &run, x, y);
+                let scale = surface.scale();
+                if let Some(tape) = &mut surface.tape {
+                    let first = if passed.0 == run.run().index() { passed.1 } else { 0 };
+                    tape.glyphs(&run, (&block.text, first), (x, y), scale);
+                    passed = (run.run().index(), first + run.glyphs().count());
+                } else {
+                    self.glyphs.draw(surface, &run, x, y);
+                }
                 draw_decorations(surface, &run, x, y);
             }
         }
     }
 }
 
-fn is_inside(text: &str, range: &Range<usize>) -> bool {
+pub(crate) fn is_inside(text: &str, range: &Range<usize>) -> bool {
     range.start < range.end && text.is_char_boundary(range.start) && text.is_char_boundary(range.end)
 }
 
@@ -181,12 +168,17 @@ fn draw_decorations(surface: &mut Surface, run: &GlyphRun<Color>, x: f32, y: f32
 }
 
 impl TextBlock {
-    pub(crate) fn placed(layout: Layout<Color>, scale: f32, placement: Placement) -> Self {
-        Self { layout, scale, placement: Some(Box::new(placement)) }
+    pub(crate) fn new(layout: Layout<Color>, text: &str, scale: f32) -> Self {
+        Self { layout, text: text.into(), scale, placement: None }
     }
 
-    pub(crate) fn parts(self) -> (Layout<Color>, f32, Option<Placement>) {
-        (self.layout, self.scale, self.placement.map(|placement| *placement))
+    pub(crate) fn placed(self, placement: Placement) -> Self {
+        Self { placement: Some(Box::new(placement)), ..self }
+    }
+
+    pub(crate) fn rearranged(self, change: impl FnOnce(Placement, &Layout<Color>, f32) -> Placement) -> Self {
+        let placement = self.placement.map(|placement| *placement).unwrap_or_default();
+        Self { placement: Some(Box::new(change(placement, &self.layout, self.scale))), ..self }
     }
 
     pub(crate) fn placement(&self) -> Option<&Placement> {
@@ -219,8 +211,11 @@ impl TextBlock {
     }
 
     pub fn caret(&self, cursor: &Cursor) -> BoundingBox {
-        let area = cursor.geometry(&self.layout, self.scale);
-        self.unscaled(area, self.line_of(&area))
+        let mut area = cursor.geometry(&self.layout, self.scale);
+        let line = self.line_of(&area);
+        let shift = self.layout.get(line).map_or(0.0, |line| f64::from(line.metrics().inline_min_coord));
+        (area.x0, area.x1) = (area.x0 + shift, area.x1 + shift);
+        self.unscaled(area, line)
     }
 
     pub fn selected(&self, selection: &Selection) -> Vec<BoundingBox> {

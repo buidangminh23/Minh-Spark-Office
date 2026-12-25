@@ -5,10 +5,16 @@ mod format;
 mod forms;
 mod keys;
 mod menus;
+mod page;
+mod pagemenus;
 mod painter;
 mod pointer;
+mod refforms;
+mod refmenus;
+mod refs;
 mod ribbon;
 mod show;
+mod templates;
 
 pub(crate) use act::connect;
 pub(crate) use ribbon::{CONTEXTS, RIBBON};
@@ -32,7 +38,7 @@ pub(crate) static FACTS: Facts = Facts {
     ending: ".docx",
     preview: "",
     saved: "Đã lưu tài liệu",
-    buttons: &[header("Lịch sử", "history"), Button { act: Act::Save, ..header("Lưu", "save") }, header("In / PDF", "printer"), Button { filled: true, ..header("Xuất .docx", "download") }],
+    buttons: &[Button { act: Act::History, ..header("Lịch sử", "history") }, Button { act: Act::Save, ..header("Lưu", "save") }, Button { act: Act::Print, ..header("In", "printer") }, Button { act: Act::ExportOffice, filled: true, ..header("Xuất .docx", "download") }],
     ribbons: &["Tệp", "Trang đầu", "Chèn", "Vẽ", "Thiết kế", "Bố cục", "Tham chiếu", "Gửi thư", "Xem lại", "Xem"],
     contexts: CONTEXTS,
     first_ribbon: 1,
@@ -120,3 +126,7 @@ impl App {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod page_tests;
+#[cfg(test)]
+mod refs_tests;

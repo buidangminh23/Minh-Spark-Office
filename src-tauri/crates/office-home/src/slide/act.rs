@@ -26,7 +26,7 @@ pub(crate) fn image_type(bytes: &[u8]) -> Option<&'static str> {
 
 impl App {
     pub(crate) fn act_on_slides(&self, act: Act, value: &str) -> bool {
-        self.clip_act(act) || self.slide_act(act, value) || self.look_act(act, value) || self.add_act(act, value) || self.arrange_act(act, value) || self.format_act(act, value) || self.form_act(act) || self.tool_act(act, value)
+        self.export_act(act, value) || self.clip_act(act) || self.slide_act(act, value) || self.look_act(act, value) || self.add_act(act, value) || self.arrange_act(act, value) || self.format_act(act, value) || self.form_act(act) || self.tool_act(act, value)
     }
 
     fn slide_act(&self, act: Act, value: &str) -> bool {

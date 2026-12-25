@@ -23,9 +23,18 @@ pub enum Kind {
     Row,
     Cell,
     HeaderCell,
+    Contents,
+    Figures,
+    Sources,
+    Index,
+    EndNotes,
+    Authorities,
+    Video,
+    TextBox,
+    Columns,
 }
 
-const NAMES: [(Kind, &str); 15] = [
+const NAMES: [(Kind, &str); 24] = [
     (Kind::Paragraph, "paragraph"),
     (Kind::Heading, "heading"),
     (Kind::CodeBlock, "codeBlock"),
@@ -41,6 +50,15 @@ const NAMES: [(Kind, &str); 15] = [
     (Kind::Row, "tableRow"),
     (Kind::Cell, "tableCell"),
     (Kind::HeaderCell, "tableHeader"),
+    (Kind::Contents, "tableOfContents"),
+    (Kind::Figures, "figureList"),
+    (Kind::Sources, "bibliography"),
+    (Kind::Index, "docIndex"),
+    (Kind::EndNotes, "endnoteList"),
+    (Kind::Authorities, "authorityList"),
+    (Kind::Video, "videoEmbed"),
+    (Kind::TextBox, "textBox"),
+    (Kind::Columns, "columnSection"),
 ];
 
 impl Kind {
@@ -57,7 +75,11 @@ impl Kind {
     }
 
     pub fn is_leaf(self) -> bool {
-        matches!(self, Self::Rule | Self::PageBreak)
+        matches!(self, Self::Rule | Self::PageBreak | Self::Video) || self.is_generated()
+    }
+
+    pub fn is_generated(self) -> bool {
+        matches!(self, Self::Contents | Self::Figures | Self::Sources | Self::Index | Self::EndNotes | Self::Authorities)
     }
 
     pub fn is_list(self) -> bool {
@@ -70,6 +92,18 @@ impl Kind {
 
     pub fn is_cell(self) -> bool {
         matches!(self, Self::Cell | Self::HeaderCell)
+    }
+
+    pub fn is_box(self) -> bool {
+        matches!(self, Self::TextBox | Self::Columns)
+    }
+
+    pub fn isolates(self) -> bool {
+        self.is_cell() || self == Self::TextBox
+    }
+
+    pub fn holds_group(self) -> bool {
+        self.is_cell() || self.is_box() || self == Self::Quote
     }
 
     pub fn item(self) -> Self {

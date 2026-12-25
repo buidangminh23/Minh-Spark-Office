@@ -109,13 +109,14 @@ pub(crate) fn suited(inline: Inline, kind: Kind) -> Inline {
 
 pub(crate) fn restyled(node: &mut Node, style: &BlockStyle) {
     let Body::Text(inline) = &mut node.body else { return };
-    let has_image = inline.runs.iter().any(|run| matches!(run.piece, Piece::Image(_)));
+    let has_image = inline.runs.iter().any(|run| matches!(run.piece, Piece::Image(_) | Piece::Atom(_)));
     match (node.kind == Kind::CodeBlock, *style == BlockStyle::Code) {
         (false, true) if has_image => return,
         (false, true) => *inline = as_code(inline),
         (true, false) => *inline = from_code(inline),
         _ => {}
     }
+    let label = node.word("numberLabel");
     become_paragraph(node);
     node.set("styleId", &Json::Null);
     match style {
@@ -128,6 +129,7 @@ pub(crate) fn restyled(node: &mut Node, style: &BlockStyle) {
         BlockStyle::Heading(level) => {
             node.kind = Kind::Heading;
             node.set("level", &Json::from(*level));
+            node.set("numberLabel", &label.map_or(Json::Null, Json::from));
         }
     }
 }
@@ -174,7 +176,7 @@ impl Document {
         self.restyle(|marks| if on { marks.with(kind, None) } else { marks.without(kind) });
     }
 
-    fn set_text_style(&mut self, key: &str, value: Option<&str>) {
+    pub(crate) fn set_text_style(&mut self, key: &str, value: Option<&str>) {
         let value = value.map_or(Json::Null, Json::from);
         self.restyle(|marks| marks.styled(key, &value));
     }

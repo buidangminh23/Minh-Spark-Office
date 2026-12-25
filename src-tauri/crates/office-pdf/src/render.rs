@@ -194,6 +194,31 @@ fn paint<'a>(pdf: &'a Pdf, cache: &RenderCache<'a>, settings: &InterpreterSettin
     Some(Picture { request, pixels: pixmap.data_as_u8_slice().to_vec() })
 }
 
+pub struct PageSource<'a> {
+    pdf: &'a Pdf,
+    cache: RenderCache<'a>,
+    settings: InterpreterSettings,
+}
+
+impl PageSource<'_> {
+    pub fn count(&self) -> usize {
+        self.pdf.pages().len()
+    }
+
+    pub fn size(&self, page: usize) -> Option<(f32, f32)> {
+        self.pdf.pages().get(page).map(|page| page.render_dimensions())
+    }
+
+    pub fn paint(&self, request: Request) -> Option<Picture> {
+        catch_unwind(AssertUnwindSafe(|| paint(self.pdf, &self.cache, &self.settings, request))).ok().flatten()
+    }
+}
+
+pub fn with_pages<T>(file: Arc<Vec<u8>>, work: impl FnOnce(&PageSource) -> T) -> Result<T, crate::PdfError> {
+    let pdf = Pdf::new(file).map_err(|_| crate::PdfError::Unreadable)?;
+    Ok(work(&PageSource { pdf: &pdf, cache: RenderCache::new(), settings: settings() }))
+}
+
 pub fn page_texts(file: Arc<Vec<u8>>, pages: &[usize]) -> Result<Vec<String>, crate::PdfError> {
     let pdf = Pdf::new(file).map_err(|_| crate::PdfError::Unreadable)?;
     let settings = settings();

@@ -1,3 +1,5 @@
+use super::rules::dressed;
+use crate::atom::Atom;
 use crate::inline::{Inline, Piece};
 use crate::marks::{MarkKind, Marks};
 use crate::node::{Body, Kind, Node};
@@ -5,7 +7,7 @@ use std::sync::Arc;
 
 const CELL_STYLE: &str = "border:1px solid #94a3b8;padding:4px 8px;vertical-align:top";
 
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -31,10 +33,16 @@ fn marked(text: String, marks: &Marks) -> String {
     }
 }
 
+fn write_atom(atom: &Atom, marks: &Marks) -> String {
+    let Some((tag, attrs)) = dressed(atom.kind.name(), &atom.attrs) else { return String::new() };
+    marked(format!("<{tag}{attrs}>{}</{tag}>", escaped(&atom.label())), marks)
+}
+
 pub(crate) fn write_inline(inline: &Inline) -> String {
     let run = |(range, run): (std::ops::Range<usize>, &crate::inline::Run)| match &run.piece {
         Piece::Text => marked(escaped(&inline.text[range]), &run.marks),
         Piece::Break => "<br>".to_owned(),
+        Piece::Atom(atom) => write_atom(atom, &run.marks),
         Piece::Image(picture) => {
             let width = picture.attrs.number("width").map_or_else(String::new, |width| format!(" width=\"{width}\""));
             format!("<img src=\"{}\" alt=\"{}\"{width}>", escaped(picture.source().unwrap_or_default()), escaped(&picture.attrs.text("alt").unwrap_or_default()))
@@ -57,6 +65,7 @@ fn tag_of(node: &Node) -> String {
         Kind::Row => "tr".to_owned(),
         Kind::Cell => "td".to_owned(),
         Kind::HeaderCell => "th".to_owned(),
+        _ => "div".to_owned(),
     }
 }
 
@@ -77,16 +86,25 @@ fn attrs_of(node: &Node) -> String {
                 }
             }
         }
+        kind if kind.is_box() => attrs = node.attrs.as_ref().and_then(|own| dressed(kind.name(), own)).map_or_else(String::new, |own| own.1),
         _ => {}
     }
     if style.is_empty() { attrs } else { format!("{attrs} style=\"{}\"", escaped(&style)) }
+}
+
+fn write_leaf(node: &Node) -> String {
+    let attrs = node.attrs.clone().unwrap_or_default();
+    match dressed(node.kind.name(), &attrs).filter(|_| node.kind != Kind::PageBreak) {
+        Some((tag, attrs)) => format!("<{tag}{attrs}></{tag}>"),
+        None => format!("<{}>", tag_of(node)),
+    }
 }
 
 pub(crate) fn write(blocks: &[Arc<Node>]) -> String {
     let block = |node: &Arc<Node>| {
         let (tag, attrs) = (tag_of(node), attrs_of(node));
         let inside = match &node.body {
-            Body::Leaf => return format!("<{tag}>"),
+            Body::Leaf => return write_leaf(node),
             Body::Text(inline) if inline.is_empty() => "<br>".to_owned(),
             Body::Text(inline) if node.kind == Kind::CodeBlock => escaped(&inline.text),
             Body::Text(inline) => write_inline(inline),

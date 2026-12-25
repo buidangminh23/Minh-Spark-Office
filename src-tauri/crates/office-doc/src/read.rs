@@ -1,3 +1,4 @@
+use crate::atom::{Atom, AtomKind};
 use crate::error::DocError;
 use crate::fields::Fields;
 use crate::inline::{Inline, Picture, Piece, BREAK, OBJECT};
@@ -47,8 +48,8 @@ impl Reader {
             return Ok(Some(known.clone()));
         }
         let fields = Arc::new(Fields::parse(raw)?);
-        if let Some(kind) = kind {
-            support::check_block(kind, &fields, &mut self.found);
+        if kind.is_some() {
+            support::check_block(&fields, &mut self.found);
         }
         self.attrs.insert(key, fields.clone());
         Ok(Some(fields))
@@ -75,7 +76,11 @@ impl Reader {
         };
         let attrs = self.attrs(Some(kind), fields.raw("attrs"))?;
         let body = self.body(kind, fields.raw("content"), depth)?;
-        Ok(Some(Arc::new(Node { kind, attrs, rest: others(&fields, &NODE_KEYS[..3]), body })))
+        let node = Node { kind, attrs, rest: others(&fields, &NODE_KEYS[..3]), body };
+        if kind.is_box() {
+            support::check_box(&node, &mut self.found);
+        }
+        Ok(Some(Arc::new(node)))
     }
 
     fn body(&mut self, kind: Kind, content: Option<&str>, depth: usize) -> Result<Body, DocError> {
@@ -119,6 +124,12 @@ impl Reader {
                 inline.push(OBJECT.encode_utf8(&mut [0; 4]), Piece::Image(Arc::new(picture)), marks, others(fields, &["type", "marks", "attrs"]));
             }
             _ => {
+                if let Some(kind) = AtomKind::parse(&name) {
+                    support::check_atom(kind, &mut self.found);
+                    let atom = Atom::new(kind, Fields::parse(fields.raw("attrs").filter(|raw| *raw != "null").unwrap_or("{}"))?);
+                    inline.push(OBJECT.encode_utf8(&mut [0; 4]), Piece::Atom(Arc::new(atom)), marks, others(fields, &["type", "marks", "attrs"]));
+                    return Ok(());
+                }
                 self.found.insert(if Kind::parse(&name).is_some() { Missing::Structure } else { support::unknown_node(&name) });
             }
         }
@@ -146,9 +157,6 @@ impl Reader {
             return Ok(None);
         };
         let attrs = self.attrs(None, fields.raw("attrs"))?;
-        if let Some(attrs) = &attrs {
-            support::check_mark(kind, attrs, &mut self.found);
-        }
         Ok(Some(Mark { kind, attrs, rest: others(fields, &["type", "attrs"]) }))
     }
 }

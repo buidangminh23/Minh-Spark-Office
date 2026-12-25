@@ -95,6 +95,11 @@ impl Writer {
         match &run.piece {
             Piece::Text => self.open("text")?,
             Piece::Break => self.open("hardBreak")?,
+            Piece::Atom(atom) => {
+                self.open(atom.kind.name())?;
+                self.key(false, "attrs")?;
+                self.fields(&atom.attrs, |_, _| Ok(false))?;
+            }
             Piece::Image(picture) => {
                 self.open("image")?;
                 self.key(false, "attrs")?;

@@ -178,7 +178,7 @@ impl Document {
         self.place(path.to_vec(), offset);
     }
 
-    fn drop_leaf(&mut self, path: &[usize]) {
+    pub(crate) fn drop_leaf(&mut self, path: &[usize]) {
         self.rework_at(path, tree::remove);
         self.place(path.to_vec(), 0);
     }
@@ -187,10 +187,23 @@ impl Document {
         if self.lift_first(path) {
             return;
         }
+        if self.drop_empty_box(path) {
+            return;
+        }
         let Some(before) = tree::step_leaf(&self.blocks, path, false) else {
             return self.edit_leaf(path, become_paragraph);
         };
         self.join(&before, path);
+    }
+
+    fn drop_empty_box(&mut self, path: &[usize]) -> bool {
+        let Some((0, holder)) = path.split_last() else { return false };
+        let empty = |node: &Node| node.kind == Kind::TextBox && node.children().len() == 1 && node.children()[0].inline().is_some_and(Inline::is_empty);
+        if !tree::node_at(&self.blocks, holder).is_some_and(|node| empty(node)) {
+            return false;
+        }
+        self.drop_leaf(holder);
+        true
     }
 
     fn join_after(&mut self, head: &Position) {
@@ -200,7 +213,7 @@ impl Document {
     }
 
     fn join(&mut self, first: &[usize], second: &[usize]) {
-        let cell = |path: &[usize]| tree::enclosing(&self.blocks, path, |kind| kind.is_cell());
+        let cell = |path: &[usize]| tree::enclosing(&self.blocks, path, Kind::isolates);
         if cell(first) != cell(second) {
             return;
         }
@@ -291,6 +304,6 @@ pub(crate) fn become_paragraph(node: &mut Node) {
     }
     node.kind = Kind::Paragraph;
     if let Some(attrs) = node.attrs.take() {
-        node.attrs = Some(Arc::new(attrs.without(&["level", "language"])));
+        node.attrs = Some(Arc::new(attrs.without(&["level", "language", "numberLabel", "numberSlot"])));
     }
 }

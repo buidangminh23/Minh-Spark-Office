@@ -82,7 +82,7 @@ impl Fonts {
         let owners = break_lines(&mut layout, flow, scale);
         layout.align(flow.alignment(), AlignmentOptions::default());
         let placement = Placement::of(&layout, flow, owners, scale);
-        TextBlock::placed(layout, scale, placement)
+        TextBlock::new(layout, flow.text, scale).placed(placement)
     }
 
     fn shaped(&mut self, flow: &Flow, scale: f32) -> Layout<Color> {
@@ -242,16 +242,11 @@ impl TextBlock {
         if count < 2 {
             return self;
         }
-        let (layout, scale, placement) = self.parts();
-        let step = layout.layout_max_advance() + gap * scale;
-        let placement = placement.unwrap_or_default().into_columns(&layout, count, step, height * scale);
-        Self::placed(layout, scale, placement)
+        self.rearranged(|placement, layout, scale| placement.into_columns(layout, count, layout.layout_max_advance() + gap * scale, height * scale))
     }
 
     pub fn into_stack(self, stack: &Stack) -> Self {
-        let (layout, scale, placement) = self.parts();
-        let placement = placement.unwrap_or_default().into_stack(&layout, stack, scale);
-        Self::placed(layout, scale, placement)
+        self.rearranged(|placement, layout, scale| placement.into_stack(layout, stack, scale))
     }
 
     pub fn column_left(&self, line: usize) -> f32 {

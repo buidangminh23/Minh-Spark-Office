@@ -3,7 +3,9 @@ use crate::document::{Document, StepKind};
 use crate::format::suited;
 use crate::inline::{Inline, OBJECT};
 use crate::node::{Blocks, Body, Kind, Node};
+use crate::read::Reader;
 use crate::tree::{self, children_at, children_mut, node_at, Position};
+use serde_json::Value as Json;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -36,6 +38,13 @@ impl Clip {
         Some((Self { content, text }, skipped))
     }
 
+    pub fn from_json(content: &Json) -> Option<Self> {
+        let mut reader = Reader::default();
+        let blocks = reader.blocks(None, Some(&content.to_string()), 0).ok()?;
+        let text = text_of(&blocks, "\n");
+        (reader.found.is_empty() && !blocks.is_empty()).then_some(Self { content: Content::Blocks(blocks), text })
+    }
+
     pub fn html(&self) -> String {
         match &self.content {
             Content::Inline(inline) => crate::html::write_inline(inline),
@@ -50,6 +59,9 @@ impl Clip {
 
 fn fresh(node: &Arc<Node>) -> Arc<Node> {
     let mut copy = Node::clone(node);
+    if copy.word("series").is_some() {
+        copy.set("series", &Json::Null);
+    }
     if let Body::Blocks(children) = &mut copy.body {
         *children = children.iter().map(fresh).collect();
     }
@@ -118,6 +130,7 @@ impl Document {
             }
             document.delete_selection();
             match &clip.content {
+                Content::Blocks(blocks) if matches!(&blocks[..], [only] if only.kind.is_box()) => document.insert_block(fresh(&blocks[0])),
                 Content::Inline(inline) => document.insert_inline(inline.clone()),
                 Content::Blocks(_) if document.in_code() => document.insert_inline(Inline::plain(&clip.text, Default::default())),
                 Content::Blocks(blocks) => document.paste_blocks(blocks.iter().map(fresh).collect()),

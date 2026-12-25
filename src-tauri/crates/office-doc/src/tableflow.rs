@@ -1,9 +1,11 @@
+use crate::boxes::stacked;
 use crate::flow::{Flow, Room};
 use crate::format::TextAlign;
 use crate::look::color;
 use crate::node::{Kind, Node};
 use crate::tables::{widths, Grid, Spot};
 use crate::tree::Path;
+use crate::turned::{widest, Turned, ENDLESS};
 use crate::units::{CellBox, RowUnit, Unit, UnitBody};
 use crate::view::Slot;
 use office_paint::Color;
@@ -39,7 +41,7 @@ impl From<Slot> for KeptCells {
         let mut cells = HashMap::new();
         for unit in slot.laid.into_iter().flat_map(|laid| laid.units) {
             let UnitBody::Row(row) = unit.body else { continue };
-            cells.extend(row.cells.into_iter().map(|cell| (Arc::as_ptr(&cell.node) as usize, cell)));
+            cells.extend(row.cells.into_iter().filter_map(|cell| Some((Arc::as_ptr(cell.node.as_ref()?) as usize, cell))));
         }
         Self { table: Some(slot.node).filter(|node| node.kind == Kind::Table), cells }
     }
@@ -172,7 +174,9 @@ fn row_heights(table: &Node, grid: &Grid, cells: &[Filled]) -> Vec<f32> {
 impl Flow<'_> {
     pub fn table(&mut self, table: &Node, room: &Room) {
         let grid = Grid::of(table);
-        let sizes = columns(table, &grid, room.width);
+        let own_width = table.number("tableWidth").is_some_and(|percent| percent > 0.0);
+        let by_content = table.word("autofit").as_deref() == Some("contents") && !own_width;
+        let sizes = if by_content { self.content_columns(table, &grid, room.width) } else { columns(table, &grid, room.width) };
         let total: f32 = sizes.iter().sum();
         let spare = (room.width - total).max(0.0);
         let shift = match table.word("tableAlign").as_deref() {
@@ -196,8 +200,10 @@ impl Flow<'_> {
         for (spot, cell) in grid.spots.iter().zip(cells) {
             let height: f32 = heights[spot.row..spot.row + spot.rows].iter().sum();
             let shift = (height - cell.height).max(0.0) * cell.low;
+            let turn = Turned::of(&cell.node).map(|turn| Turned { offset: shift, ..turn });
+            let shift = if turn.is_some() { 0.0 } else { shift };
             let units = cell.units.into_iter().map(|(y, unit)| (y + shift, unit)).collect();
-            lines[spot.row].push(CellBox { x: edges[spot.column], width: edges[spot.column + spot.columns] - edges[spot.column], height, fill: cell.look.fill, borders: cell.look.borders, units, node: cell.node, natural: cell.height, shift });
+            lines[spot.row].push(CellBox { x: edges[spot.column], width: edges[spot.column + spot.columns] - edges[spot.column], height, fill: cell.look.fill, borders: cell.look.borders, radius: 0.0, units, node: Some(cell.node), natural: cell.height, shift, turn });
         }
         for (index, boxes) in lines.into_iter().enumerate() {
             let repeats = table.children()[index].flag("repeatHeader");
@@ -214,7 +220,10 @@ impl Flow<'_> {
         let mut path = self.path.clone();
         path.extend([spot.row, spot.index]);
         let kept = if self.path.is_empty() { self.kept.take(table, cell, width, &path) } else { None };
-        let (units, height) = kept.unwrap_or_else(|| self.lay_cell(table, cell, (width, look.ink), path));
+        let (units, height) = kept.unwrap_or_else(|| match Turned::of(cell) {
+            Some(_) => self.turned_cell(table, cell, look.ink, path),
+            None => self.lay_cell(cell, (width, self.cell_pad(table), look.ink), path),
+        });
         let low = match cell.word("vAlign").as_deref() {
             Some("middle") => 0.5,
             Some("bottom") => 1.0,
@@ -223,21 +232,27 @@ impl Flow<'_> {
         Filled { units, height, look, low, node: cell.clone() }
     }
 
-    fn lay_cell(&mut self, table: &Node, cell: &Node, (width, ink): (f32, Option<Color>), path: Path) -> (Vec<(f32, Unit)>, f32) {
-        let pad = table.number("cellPadding").map_or(CELL_PAD, |pad| (pad.max(0.0) as f32, pad.max(0.0) as f32));
+    pub fn cell_pad(&self, table: &Node) -> (f32, f32) {
+        table.number("cellPadding").map_or(CELL_PAD, |pad| (pad.max(0.0) as f32, pad.max(0.0) as f32))
+    }
+
+    fn turned_cell(&mut self, table: &Node, cell: &Node, ink: Option<Color>, path: Path) -> (Vec<(f32, Unit)>, f32) {
+        let pad = self.cell_pad(table);
+        let mut probe = Flow::new(self.tools.again(), path.clone());
+        probe.children(cell, &Room::cell(0.0, ENDLESS, cell.kind == Kind::HeaderCell, ink, None));
+        let length = widest(&probe.finish().units).ceil() + 1.0;
+        let (units, _) = self.lay_cell(cell, (length + 2.0 * pad.1 + LINE, (pad.1, pad.0), ink), path);
+        (units, length + 2.0 * pad.1 + LINE)
+    }
+
+    fn lay_cell(&mut self, cell: &Node, (width, pad, ink): (f32, (f32, f32), Option<Color>), path: Path) -> (Vec<(f32, Unit)>, f32) {
         let align = cell.word("align").and_then(|name| TextAlign::parse(&name));
         let room = Room::cell(pad.0 + LINE / 2.0, (width - 2.0 * pad.0 - LINE).max(1.0), cell.kind == Kind::HeaderCell, ink, align);
         let mut inner = Flow::new(self.tools.again(), path);
         inner.children(cell, &room);
         let laid = inner.finish();
-        let mut y = pad.1 + LINE / 2.0;
-        let mut units = Vec::with_capacity(laid.units.len());
-        for unit in laid.units {
-            y += unit.gap;
-            let height = unit.height;
-            units.push((y, unit));
-            y += height;
-        }
-        (units, y + laid.trail.loose + laid.trail.fixed + pad.1 + LINE / 2.0)
+        let loose = laid.trail.loose;
+        let (units, bottom) = stacked(laid, pad.1 + LINE / 2.0);
+        (units, bottom + loose + pad.1 + LINE / 2.0)
     }
 }

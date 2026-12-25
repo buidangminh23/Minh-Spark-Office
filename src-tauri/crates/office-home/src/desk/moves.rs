@@ -1,56 +1,10 @@
-use super::Paper;
 use crate::app::App;
-use crate::pdf::Reader;
 use crate::{drafts, Dialog};
-use office_core::{now_ms, Core, FileKind, FileMeta, Result, Scope};
-use std::path::{Path, PathBuf};
+use office_core::{FileMeta, Result, Scope};
 
 const MOVE_FAILED: &str = "Chưa sao chép được tài liệu. Hãy thử lại.";
 
-pub(super) fn first_meta(name: String, kind: FileKind, preview: &str, size: usize) -> FileMeta {
-    let now = now_ms();
-    let meta = FileMeta { id: String::new(), name, kind, created_at: now, updated_at: now, opened_at: now, starred: false, deleted_at: None, size: size as f64, preview: preview.to_owned() };
-    FileMeta { id: drafts::new_file_id(&meta), ..meta }
-}
-
-fn read_pdf(path: &Path) -> Option<(String, Vec<u8>, Paper)> {
-    let name = path.file_name()?.to_string_lossy().into_owned();
-    let file = std::fs::read(path).map_err(|error| eprintln!("desk: {error}")).ok()?;
-    let reader = Reader::from_file(file).map_err(|error| eprintln!("desk: {error}")).ok()?;
-    let paper = Paper::Pdf(Box::new(reader));
-    Some((name, paper.bytes().ok()?, paper))
-}
-
-fn import_pdf(core: &Core, scope: &Scope, path: &Path) -> Option<(FileMeta, Paper)> {
-    let (name, bytes, paper) = read_pdf(path)?;
-    let facts = paper.facts();
-    let meta = first_meta(name, facts.kind, facts.preview, bytes.len());
-    core.save_file(scope, meta.clone(), Some(&bytes)).map_err(|error| eprintln!("desk: {}", error.code())).ok()?;
-    Some((meta, paper))
-}
-
 impl App {
-    pub(crate) fn import_pdfs(&self, paths: Vec<PathBuf>) {
-        self.shell().set_dialog(Dialog::Opening);
-        let scope = self.scope.borrow().clone();
-        let target = scope.clone();
-        self.in_background(
-            move |core| paths.into_iter().map(|path| import_pdf(core, &target, &path).ok_or(path)).collect::<Vec<_>>(),
-            move |app, files| {
-                app.shell().set_dialog(Dialog::None);
-                let mut refused = Vec::new();
-                for file in files {
-                    match file {
-                        Ok((meta, paper)) => app.show_document(meta, scope.clone(), paper),
-                        Err(path) => refused.push(path),
-                    }
-                }
-                app.request(refused.iter().filter_map(|path| Some(format!("import:{}", path.to_str()?))).collect());
-                app.open_waiting();
-            },
-        );
-    }
-
     pub(crate) fn put_away(&self, id: &str, then: impl FnOnce(&Self) + 'static) {
         let close = |app: &Self, id: &str| {
             app.forget_copy(id);

@@ -5,7 +5,7 @@ use crate::format::TextAlign;
 use crate::inline::{Inline, Picture};
 use crate::marks::Marks;
 use crate::node::{Blocks, Kind, Node};
-use crate::support::PICTURE_TYPES;
+use crate::support::is_embedded;
 use html5ever::tendril::TendrilSink;
 use html5ever::{parse_document, ParseOpts};
 use markup5ever_rcdom::{Handle, NodeData, RcDom};
@@ -213,7 +213,7 @@ impl Reading {
 
     fn image(&mut self, node: &Handle, flow: &mut Flow) {
         let source = attr(node, "src").unwrap_or_default();
-        if !PICTURE_TYPES.iter().any(|kind| source.starts_with(kind)) {
+        if !is_embedded(&source) {
             self.skipped += 1;
             return;
         }

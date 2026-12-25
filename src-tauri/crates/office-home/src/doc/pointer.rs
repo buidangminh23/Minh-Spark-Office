@@ -1,7 +1,7 @@
 use super::Dragging;
 use crate::app::App;
 use crate::{DocCursor, PointerStep, Popup};
-use office_doc::{Grain, Hit, Selection};
+use office_doc::{Grain, Hit, MarginOf, Selection};
 use slint::TimerMode;
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,8 @@ impl App {
         self.doc_screen.pointer.set((x, y));
         let (x, y) = self.place_in_doc();
         let cursor = self.with_page(|writing, fonts| {
-            if control && writing.view.link_at(&writing.document, fonts, x, y).is_some() {
+            let leads = control && writing.view.link_at(&writing.document, fonts, x, y).is_some();
+            if leads || writing.view.target_at(&writing.document, fonts, (x, y)).is_some() {
                 return DocCursor::Hand;
             }
             match writing.view.hit(&writing.document, fonts, x, y) {
@@ -44,10 +45,12 @@ impl App {
         self.doc_screen.pointer.set(at);
         match step {
             PointerStep::Press if control && self.open_link_here() => {}
+            PointerStep::Press if !shift && self.follow_list_here() => {}
             PointerStep::Press => {
                 let again = self.doc_screen.doubled.take().is_some_and(|moment| moment.elapsed() < TRIPLE_WITHIN);
                 self.press_doc(if again { TRIPLE } else { SINGLE }, shift);
             }
+            PointerStep::Double if self.open_margin_here() || self.open_atom_here() => {}
             PointerStep::Double => {
                 self.press_doc(DOUBLE, false);
                 self.release_doc();
@@ -57,6 +60,30 @@ impl App {
             PointerStep::Release => self.release_doc(),
             PointerStep::Context => self.context_doc(),
         }
+    }
+
+    fn open_margin_here(&self) -> bool {
+        let (x, y) = self.place_in_doc();
+        let Some(margin) = self.with_writing(|writing| writing.view.margin_at(x, y)).flatten() else { return false };
+        self.ask_page_form(match margin {
+            MarginOf::First => "header-first",
+            MarginOf::Even => "header-even",
+            MarginOf::Every => "header",
+        });
+        true
+    }
+
+    fn open_atom_here(&self) -> bool {
+        let at = self.place_in_doc();
+        let Some(place) = self.with_page(|writing, fonts| writing.view.atom_at(&writing.document, fonts, at)).flatten() else { return false };
+        self.edit_atom(&place)
+    }
+
+    fn follow_list_here(&self) -> bool {
+        let at = self.place_in_doc();
+        let Some(target) = self.with_page(|writing, fonts| writing.view.target_at(&writing.document, fonts, at)).flatten() else { return false };
+        self.go_to_place(target);
+        true
     }
 
     fn open_link_here(&self) -> bool {

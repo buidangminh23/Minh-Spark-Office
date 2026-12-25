@@ -1,7 +1,9 @@
 use crate::error::DocError;
 use crate::fields::Fields;
+use crate::headings::Series;
+use crate::html;
 use crate::marks::Marks;
-use crate::node::{Blocks, Node};
+use crate::node::{Blocks, Kind, Node};
 use crate::read::Reader;
 use crate::repair::repair;
 use crate::support::{self, Missing};
@@ -76,9 +78,18 @@ pub struct Document {
     redo: Vec<Step>,
     revision: u64,
     saved: u64,
+    pub(crate) heading_series: Vec<Series>,
 }
 
 const BLANK: &str = r#"{"kind":"doc","json":{"type":"doc","content":[{"type":"paragraph"}]},"page":{"size":"A4","orientation":"portrait","margins":{"top":96,"right":96,"bottom":96,"left":96},"header":"","footer":"","pageNumbers":true}}"#;
+
+fn root_of(tree: &str) -> Result<Option<Fields>, DocError> {
+    if !tree.starts_with('"') {
+        return Ok(Some(Fields::parse(tree)?));
+    }
+    let read = html::document_of(&serde_json::from_str::<String>(tree)?);
+    Ok(read.map(|read| Fields::parse(&read.to_string())).transpose()?)
+}
 
 impl Document {
     pub fn new() -> Result<Self, DocError> {
@@ -94,10 +105,9 @@ impl Document {
             return Err(DocError::NotADocument);
         }
         let tree = file.raw("json").ok_or(DocError::NotADocument)?;
-        if tree.starts_with('"') {
+        let Some(root) = root_of(tree)? else {
             return Ok(Opened::NeedsFullEditor(vec![Missing::Html]));
-        }
-        let root = Fields::parse(tree)?;
+        };
         if root.text("type").as_deref() != Some("doc") {
             return Err(DocError::NotADocument);
         }
@@ -118,7 +128,7 @@ impl Document {
     }
 
     fn from_parts(file: Fields, root: Fields, page: Fields, blocks: Blocks) -> Self {
-        let mut document = Self { file, root, page: Arc::new(page), blocks, selection: Selection::default(), pending: None, open: None, undo: Vec::new(), redo: Vec::new(), revision: 0, saved: 0 };
+        let mut document = Self { file, root, page: Arc::new(page), blocks, selection: Selection::default(), pending: None, open: None, undo: Vec::new(), redo: Vec::new(), revision: 0, saved: 0, heading_series: Vec::new() };
         document.select(Selection::default());
         document
     }
@@ -222,8 +232,12 @@ impl Document {
             return work(self);
         }
         let before = self.selection.clone();
+        let blocks = self.blocks.clone();
         self.open = Some(Vec::new());
         let result = work(self);
+        if holds_numbers(&blocks, &self.blocks) {
+            self.renumber(&blocks);
+        }
         let changes = self.open.take().unwrap_or_default();
         if !changes.is_empty() {
             self.close(kind, before, changes);
@@ -342,6 +356,18 @@ impl Document {
         let offset = tree::node_at(&self.blocks, &path).and_then(|leaf| leaf.inline()).map_or(0, |inline| inline.len());
         Position::new(path, offset)
     }
+}
+
+fn is_numbered(node: &Node) -> bool {
+    matches!(node.kind, Kind::Heading | Kind::OrderedList) || node.children().iter().any(|child| is_numbered(child))
+}
+
+fn holds_numbers(old: &[Arc<Node>], new: &[Arc<Node>]) -> bool {
+    let same = |pair: &(&Arc<Node>, &Arc<Node>)| Arc::ptr_eq(pair.0, pair.1);
+    let head = old.iter().zip(new).take_while(same).count();
+    let most = old.len().min(new.len()) - head;
+    let tail = old.iter().rev().zip(new.iter().rev()).take(most).take_while(same).count();
+    old[head..old.len() - tail].iter().chain(&new[head..new.len() - tail]).any(|node| is_numbered(node))
 }
 
 fn slim(mut fields: Fields, held: &[&str]) -> Fields {

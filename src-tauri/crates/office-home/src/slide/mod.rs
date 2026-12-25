@@ -57,10 +57,10 @@ pub(crate) static FACTS: Facts = Facts {
     preview: "23 Slides — Bài thuyết trình phong cách Microsoft PowerPoint",
     saved: "Đã lưu bài thuyết trình",
     buttons: &[
-        header("Lịch sử", "history"),
+        Button { act: Act::History, ..header("Lịch sử", "history") },
         Button { act: Act::Save, ..header("Lưu", "save") },
-        header("Xuất .pptx", "download"),
-        header("In / PDF", "printer"),
+        Button { act: Act::ExportOffice, ..header("Xuất .pptx", "download") },
+        Button { act: Act::Print, ..header("In", "printer") },
         Button { act: Act::Present, filled: true, ..header("Trình chiếu (F5)", "play") },
     ],
     ribbons: &["Tệp", "Trang đầu", "Chèn", "Vẽ", "Thiết kế", "Chuyển tiếp", "Hoạt hình", "Trình chiếu", "Ghi", "Xem lại", "Xem"],

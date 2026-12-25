@@ -7,7 +7,7 @@ use slint::{Model, SharedString};
 
 const SIZE: (f32, f32) = (1000.0, 600.0);
 
-fn writing() -> (Bench, String) {
+pub(super) fn writing() -> (Bench, String) {
     let bench = bench();
     bench.app.request(vec!["new:doc".to_owned()]);
     let id = bench.app.desk.current.borrow().clone();
@@ -15,15 +15,15 @@ fn writing() -> (Bench, String) {
     (bench, id)
 }
 
-fn write(bench: &Bench, text: &str) {
+pub(super) fn write(bench: &Bench, text: &str) {
     bench.app.docs().invoke_typed(text.into());
 }
 
-fn key(bench: &Bench, key: Key, control: bool, shift: bool) -> bool {
+pub(super) fn key(bench: &Bench, key: Key, control: bool, shift: bool) -> bool {
     bench.app.docs().invoke_key(SharedString::from(key), control, shift, false)
 }
 
-fn words(bench: &Bench) -> String {
+pub(super) fn words(bench: &Bench) -> String {
     bench
         .app
         .with_writing(|writing| {
@@ -36,13 +36,13 @@ fn words(bench: &Bench) -> String {
         .unwrap()
 }
 
-fn stored(bench: &Bench, id: &str) -> Document {
+pub(super) fn stored(bench: &Bench, id: &str) -> Document {
     let bytes = bench.core.load_content(&Scope::Drafts, id).unwrap().unwrap();
     let Ok(Opened::Ready(document)) = Document::open(&bytes) else { panic!("the saved document must open again") };
     *document
 }
 
-fn submit(bench: &Bench, values: &[&str]) {
+pub(super) fn submit(bench: &Bench, values: &[&str]) {
     let editor = bench.app.editor();
     assert_eq!(editor.get_ask(), Ask::Form);
     let fields = editor.get_fields();

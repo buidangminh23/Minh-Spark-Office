@@ -2,6 +2,7 @@ use super::format::{style_id, style_name};
 use crate::app::App;
 use crate::desk::menus::Line::{Do, Rule};
 use crate::desk::menus::{choice, Line, Menu, COLORS};
+use super::templates::TEMPLATES;
 use crate::sheet::FONTS;
 use crate::{Act, Popup, PopupRow};
 
@@ -62,10 +63,18 @@ const ON_TABLE: &[Line] = &[
     Do("Xoá cột", Act::DeleteColumn, ""),
     Do("Xoá bảng", Act::DeleteTable, ""),
 ];
+const EXPORTS: &[Line] = &[
+    Do("Trang web (.html)", Act::ExportFile, "html"),
+    Do("Markdown (.md)", Act::ExportFile, "md"),
+    Do("Văn bản thuần (.txt)", Act::ExportFile, "txt"),
+    Do("Ảnh từng trang (.png)", Act::ExportFile, "png"),
+    Rule,
+    Do("Định dạng khác…", Act::Full, "Xuất định dạng khác"),
+];
 const PASTES: &[Line] = &[Do("Dán giữ định dạng", Act::Paste, ""), Do("Dán chỉ lấy chữ", Act::PasteValues, "")];
 
 impl App {
-    fn doc_lines(&self, lines: &[Line]) -> Vec<PopupRow> {
+    pub(super) fn doc_lines(&self, lines: &[Line]) -> Vec<PopupRow> {
         lines.iter().map(|line| self.line_row(line, "")).collect()
     }
 
@@ -97,6 +106,8 @@ impl App {
         let zoom = self.editor().get_zoom().to_string();
         let picked = |values: &[&str], act: Act, unit: &str, now: &str| values.iter().map(|value| choice(&format!("{value}{unit}"), act, value, now == *value)).collect::<Vec<_>>();
         match popup {
+            Popup::DocTemplates => TEMPLATES.iter().map(|template| choice(&self.text.t(template.name), Act::Blank, template.id, false)).collect(),
+            Popup::Exports => self.doc_lines(EXPORTS),
             Popup::Paste => self.doc_lines(PASTES),
             Popup::Font => picked(&FONTS, Act::Font, "", &tools.font),
             Popup::Size => picked(&SIZES, Act::Size, "", &tools.size),
@@ -111,7 +122,8 @@ impl App {
             Popup::Highlight => self.doc_lines(&[Do("Bỏ tô sáng", Act::Highlight, "")]),
             Popup::Ink => self.doc_lines(&[Do("Màu chữ mặc định", Act::Ink, "")]),
             Popup::Fill => self.doc_lines(&[Do("Không tô nền", Act::Fill, "")]),
-            _ => Vec::new(),
+            Popup::Contents | Popup::Notes | Popup::Citations | Popup::Sources | Popup::Captions | Popup::IndexMarks | Popup::Dates | Popup::Symbols | Popup::Signatures | Popup::Chips => self.refs_rows(popup),
+            _ => self.page_rows(popup),
         }
     }
 
@@ -124,6 +136,7 @@ impl App {
             Popup::Ink => Some(("Màu chữ", Act::Ink)),
             Popup::Highlight => Some(("Màu tô sáng", Act::Highlight)),
             Popup::Fill => Some(("Màu nền ô", Act::Fill)),
+            Popup::PageColor => Some(("Màu trang", Act::PageColor)),
             _ => None,
         };
         Menu { rows: self.doc_choices(popup), colors: colors.map(|(title, act)| (self.text.t(title), act, &COLORS[..])) }

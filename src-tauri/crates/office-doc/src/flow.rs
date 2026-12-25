@@ -1,4 +1,7 @@
+use crate::breaks::BreakKind;
+use crate::floats::Float;
 use crate::format::TextAlign;
+use crate::ledger::Labels;
 use crate::look::{Surroundings, INK};
 use crate::markers::{Bullet, ListPlace};
 use crate::node::{Kind, Node};
@@ -8,7 +11,7 @@ use crate::tableflow::KeptCells;
 use crate::tree::Path;
 use crate::units::{Band, Laid, Margin, Marker, MarkerShape, Unit, UnitBody};
 use crate::view::Slot;
-use office_paint::{Color, Fonts, TextOptions, TextStyle};
+use office_paint::{Color, Fonts, Shape, TextOptions, TextStyle};
 
 const LIST_INDENT: f32 = 24.0;
 const LIST_AFTER: f32 = 8.0;
@@ -20,18 +23,18 @@ const QUOTE_PAD: (f32, f32) = (16.0, 6.0);
 pub const QUOTE_BAR: f32 = 3.0;
 const RULE_MARGIN: f32 = 24.0;
 const RULE_HEIGHT: f32 = 1.0;
-const BREAK_HEIGHT: f32 = 2.0;
 
 pub struct Tools<'a> {
     pub sheet: &'a Sheet,
     pub fonts: &'a mut Fonts,
     pub pictures: &'a mut Pictures,
+    pub labels: &'a Labels,
     pub scale: f32,
 }
 
 impl Tools<'_> {
     pub fn again(&mut self) -> Tools<'_> {
-        Tools { sheet: self.sheet, fonts: self.fonts, pictures: self.pictures, scale: self.scale }
+        Tools { sheet: self.sheet, fonts: self.fonts, pictures: self.pictures, labels: self.labels, scale: self.scale }
     }
 }
 
@@ -67,19 +70,24 @@ pub struct Flow<'a> {
     pub tools: Tools<'a>,
     pub units: Vec<Unit>,
     pub path: Path,
-    loose: f32,
-    fixed: f32,
+    pub loose: f32,
+    pub fixed: f32,
+    pub y: f32,
+    pub floats: Vec<Float>,
+    pub seat: (f32, f32, f32),
     lead: Option<f32>,
     lead_gap: f32,
     quotes: Vec<OpenQuote>,
     lists: Vec<ListPlace>,
     marker: Option<Marker>,
+    pub prefix: Option<String>,
     pub kept: KeptCells,
+    pub around: Vec<Shape>,
 }
 
 impl<'a> Flow<'a> {
     pub fn new(tools: Tools<'a>, path: Path) -> Self {
-        Self { tools, units: Vec::new(), path, loose: 0.0, fixed: 0.0, lead: None, lead_gap: 0.0, quotes: Vec::new(), lists: Vec::new(), marker: None, kept: KeptCells::default() }
+        Self { tools, units: Vec::new(), path, loose: 0.0, fixed: 0.0, y: 0.0, floats: Vec::new(), seat: (0.0, 0.0, 0.0), lead: None, lead_gap: 0.0, quotes: Vec::new(), lists: Vec::new(), marker: None, prefix: None, kept: KeptCells::default(), around: Vec::new() }
     }
 
     pub fn reuse(&mut self, old: Option<Slot>) {
@@ -88,7 +96,13 @@ impl<'a> Flow<'a> {
 
     pub fn finish(self) -> Laid {
         let lead = self.lead.unwrap_or(0.0);
-        Laid { lead: Margin { loose: lead, fixed: self.lead_gap - lead }, trail: Margin { loose: self.loose, fixed: self.fixed }, units: self.units }
+        let end = self.y + self.fixed;
+        let floats = self.floats.iter().map(|float| Float { until: float.until - end, ..*float }).filter(|float| float.until > 0.0).collect();
+        Laid { lead: Margin { loose: lead, fixed: self.lead_gap - lead }, trail: Margin { loose: self.loose, fixed: self.fixed }, units: self.units, floats }
+    }
+
+    pub fn top(&self) -> f32 {
+        self.y + self.fixed + self.loose
     }
 
     pub fn margin(&mut self, size: f32) {
@@ -115,22 +129,34 @@ impl<'a> Flow<'a> {
         self.lead.get_or_insert(self.loose);
         let gap = self.fixed + self.loose;
         (self.fixed, self.loose) = (0.0, 0.0);
+        self.y += gap + height;
         if self.units.is_empty() {
             self.lead_gap = gap;
         }
         let bands = self.bands(gap);
         let marker = if matches!(body, UnitBody::Text(_)) { self.marker.take() } else { None };
         let at = self.units.len();
-        self.units.push(Unit { path: self.path.clone(), gap, x, width, height, bands, marker, keep_next: false, break_before: false, body });
+        self.units.push(Unit { path: self.path.clone(), gap, x, width, height, bands, marker, keep_next: false, break_before: false, numbered: false, reach: 0.0, part: None, body });
         &mut self.units[at]
     }
 
     pub fn node(&mut self, node: &Node, room: &Room) {
         match node.kind {
-            Kind::Rule => self.line(room, RULE_HEIGHT, UnitBody::Rule),
-            Kind::PageBreak => self.line(room, BREAK_HEIGHT, UnitBody::PageBreak),
+            Kind::TextBox => self.text_box(node, room),
+            Kind::Columns => self.column_section(node, room),
+            Kind::Rule => self.line(room, (RULE_MARGIN, RULE_HEIGHT), UnitBody::Rule),
+            Kind::PageBreak => {
+                let kind = BreakKind::of(node);
+                self.leave_floats(kind);
+                self.line(room, (kind.margin(), kind.height()), UnitBody::PageBreak(kind));
+            }
+            Kind::Video => self.video(node, room),
             Kind::Quote => self.quote(node, room),
-            Kind::Table => self.table(node, room),
+            Kind::Table => {
+                self.clear();
+                self.table(node, room);
+            }
+            kind if kind.is_generated() => self.generated(node, room),
             kind if kind.is_list() => self.list(node, room),
             kind if kind.is_text() => self.text(node, room),
             _ => self.children(node, room),
@@ -145,10 +171,14 @@ impl<'a> Flow<'a> {
         }
     }
 
-    fn line(&mut self, room: &Room, height: f32, body: UnitBody) {
-        self.margin(RULE_MARGIN);
+    fn leave_floats(&mut self, kind: BreakKind) {
+        if kind == BreakKind::Wrap { self.clear() } else { self.floats.clear() }
+    }
+
+    fn line(&mut self, room: &Room, (margin, height): (f32, f32), body: UnitBody) {
+        self.margin(margin);
         self.emit(room.x, room.width, height, body);
-        self.margin(RULE_MARGIN);
+        self.margin(margin);
     }
 
     fn quote(&mut self, node: &Node, room: &Room) {
@@ -180,6 +210,7 @@ impl<'a> Flow<'a> {
             self.mark(item, index, inner.x);
             self.children(item, &inner);
             self.marker = None;
+            self.prefix = None;
             self.path.pop();
             if task {
                 self.margin(TASK_AFTER);
@@ -196,6 +227,10 @@ impl<'a> Flow<'a> {
         let style = self.tools.sheet.text.clone();
         let shape = match bullet {
             Bullet::Shape(shape) => shape,
+            Bullet::Prefix(words) => {
+                self.prefix = Some(words);
+                return;
+            }
             Bullet::Words(words) => MarkerShape::Text(Box::new(self.tools.fonts.layout(&words, &TextStyle { color: INK, ..style.clone() }, &[], TextOptions::default(), self.tools.scale))),
         };
         self.marker = Some(Marker { shape, color: style.color, size: style.size, edge, item: self.path.clone() });

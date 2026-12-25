@@ -1,15 +1,21 @@
 mod ask;
 mod clipboard;
 mod moves;
+mod export;
 mod files;
+mod history;
+mod import;
 pub(crate) mod menus;
 mod paper;
+mod print;
 mod recovery;
+pub(crate) mod render;
 mod ribbon;
 mod save;
 mod show;
 
 pub(crate) use ask::{choice_field, text_field, Deed, Form};
+pub use import::opens_here;
 pub(crate) use paper::{Button, Facts, Paper};
 pub use recovery::Recovery;
 pub(crate) use ribbon::{Group, Item};
@@ -176,7 +182,7 @@ impl App {
         let facts = paper.facts();
         let scope = self.scope.borrow().clone();
         let Ok(bytes) = paper.bytes() else { return self.fail(EDIT_FAILED) };
-        let stored = moves::first_meta(name, facts.kind, facts.preview, bytes.len());
+        let stored = import::first_meta(name, facts.kind, facts.preview, bytes.len());
         let written = stored.clone();
         let target = scope.clone();
         self.in_background(
@@ -325,12 +331,13 @@ impl App {
     }
 
     fn common_act(&self, act: Act, value: &str) -> bool {
-        if !matches!(act, Act::Full | Act::Blank | Act::Home | Act::PickTab | Act::Close | Act::Save | Act::AutoSave | Act::FullScreen) {
+        if !matches!(act, Act::Full | Act::Blank | Act::Home | Act::PickTab | Act::Close | Act::Save | Act::AutoSave | Act::FullScreen | Act::History) {
             return false;
         }
         self.commit_entry();
         match act {
             Act::Full => self.offer_web(value),
+            Act::Blank if !value.is_empty() => self.new_doc_from(value),
             Act::Blank => {
                 if let Some(facts) = self.with_tab(|tab| tab.paper.facts()) {
                     self.request(vec![facts.request.to_owned()]);
@@ -343,6 +350,7 @@ impl App {
                 self.reach(Goal::Drop(id));
             }
             Act::Save => self.save_now(),
+            Act::History => self.show_history(),
             Act::AutoSave => self.toggle_auto_save(),
             _ => self.home.window().set_fullscreen(!self.home.window().is_fullscreen()),
         }
