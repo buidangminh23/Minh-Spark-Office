@@ -17,8 +17,8 @@ impl App {
     pub(super) fn doc_design_rows(&self, popup: Popup) -> Vec<PopupRow> {
         let title = |label: &'static str| self.doc_lines(&[Title(label)]);
         match popup {
-            Popup::ThemeColors => self.doc_design_choices(Design::Colors),
-            Popup::ThemeFonts => self.doc_design_choices(Design::Fonts),
+            Popup::ThemeColors => [self.doc_design_choices(Design::Colors), self.doc_lines(&[Rule, Do("Tuỳ chỉnh màu…", Act::DocText, "colors")])].concat(),
+            Popup::ThemeFonts => [self.doc_design_choices(Design::Fonts), self.doc_lines(&[Rule, Do("Tuỳ chỉnh phông…", Act::DocText, "fonts")])].concat(),
             Popup::Gaps => self.doc_design_choices(Design::Gap),
             _ => [
                 title("Chủ đề"),

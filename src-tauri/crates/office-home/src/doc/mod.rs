@@ -21,6 +21,8 @@ mod painter;
 mod picmenus;
 mod pictures;
 mod pointer;
+mod quickitems;
+mod quickmenu;
 mod refforms;
 mod refmenus;
 mod refs;
@@ -28,11 +30,15 @@ mod retouchform;
 mod review;
 mod reviewpane;
 mod ribbon;
+mod shortcuts;
 mod show;
 mod speech;
+mod styleforms;
 mod tabletools;
 mod templates;
 mod viewtools;
+mod wordforms;
+mod wordtools;
 mod wordart;
 
 pub(crate) use act::connect;
@@ -44,7 +50,7 @@ use crate::desk::{header, Button, Facts, Paper};
 use crate::{Act, Docs, Kind};
 use clip::Copied;
 use office_core::FileKind;
-use office_doc::{DocError, Document, Format, Grain, Opened, Selection, View};
+use office_doc::{Autocorrect, DocError, Document, Format, Grain, Opened, Selection, View};
 use office_paint::Fonts;
 use slint::{ComponentHandle, Timer};
 use std::cell::{Cell, RefCell};
@@ -118,6 +124,9 @@ pub(crate) struct Screen {
     aloud: RefCell<Option<speech::Aloud>>,
     turn: Cell<u64>,
     inking: inking::Inking,
+    case_turn: Cell<usize>,
+    quick: RefCell<Option<quickmenu::Quick>>,
+    rules: RefCell<Autocorrect>,
 }
 
 impl App {
@@ -169,3 +178,7 @@ mod viewtools_tests;
 mod review_tests;
 #[cfg(test)]
 mod checks_tests;
+#[cfg(test)]
+mod wordtools_tests;
+#[cfg(test)]
+mod quickmenu_tests;

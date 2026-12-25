@@ -1,0 +1,227 @@
+[
+ {
+  "type": "table",
+  "content": [
+   {
+    "type": "tableRow",
+    "content": [
+     {
+      "type": "tableCell",
+      "attrs": {
+       "colspan": 1,
+       "rowspan": 1,
+       "colwidth": [
+        270
+       ],
+       "cellBorders": "none"
+      },
+      "content": [
+       {
+        "type": "paragraph",
+        "attrs": {
+         "textAlign": "center"
+        },
+        "content": [
+         {
+          "type": "text",
+          "marks": [
+           {
+            "type": "textStyle",
+            "attrs": {
+             "fontFamily": "Times New Roman",
+             "fontSize": "13pt"
+            }
+           }
+          ],
+          "text": "CƠ QUAN CHỦ QUẢN"
+         }
+        ]
+       },
+       {
+        "type": "paragraph",
+        "attrs": {
+         "textAlign": "center"
+        },
+        "content": [
+         {
+          "type": "text",
+          "marks": [
+           {
+            "type": "textStyle",
+            "attrs": {
+             "fontFamily": "Times New Roman",
+             "fontSize": "13pt"
+            }
+           },
+           {
+            "type": "bold"
+           }
+          ],
+          "text": "TÊN ĐƠN VỊ SOẠN THẢO"
+         }
+        ]
+       },
+       {
+        "type": "paragraph",
+        "attrs": {
+         "textAlign": "center"
+        },
+        "content": [
+         {
+          "type": "text",
+          "marks": [
+           {
+            "type": "textStyle",
+            "attrs": {
+             "fontFamily": "Times New Roman",
+             "fontSize": "13pt"
+            }
+           }
+          ],
+          "text": "Số: ...../QĐ-...."
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "type": "tableCell",
+      "attrs": {
+       "colspan": 1,
+       "rowspan": 1,
+       "colwidth": [
+        330
+       ],
+       "cellBorders": "none"
+      },
+      "content": [
+       {
+        "type": "paragraph",
+        "attrs": {
+         "textAlign": "center"
+        },
+        "content": [
+         {
+          "type": "text",
+          "marks": [
+           {
+            "type": "textStyle",
+            "attrs": {
+             "fontFamily": "Times New Roman",
+             "fontSize": "13pt"
+            }
+           },
+           {
+            "type": "bold"
+           }
+          ],
+          "text": "CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM"
+         }
+        ]
+       },
+       {
+        "type": "paragraph",
+        "attrs": {
+         "textAlign": "center"
+        },
+        "content": [
+         {
+          "type": "text",
+          "marks": [
+           {
+            "type": "textStyle",
+            "attrs": {
+             "fontFamily": "Times New Roman",
+             "fontSize": "14pt"
+            }
+           },
+           {
+            "type": "bold"
+           },
+           {
+            "type": "underline"
+           }
+          ],
+          "text": "Độc lập - Tự do - Hạnh phúc"
+         }
+        ]
+       },
+       {
+        "type": "paragraph",
+        "attrs": {
+         "textAlign": "center"
+        },
+        "content": [
+         {
+          "type": "text",
+          "marks": [
+           {
+            "type": "textStyle",
+            "attrs": {
+             "fontFamily": "Times New Roman",
+             "fontSize": "13pt"
+            }
+           },
+           {
+            "type": "italic"
+           }
+          ],
+          "text": "......., ngày ... tháng ... năm 20..."
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "type": "paragraph",
+  "attrs": {
+   "textAlign": "center"
+  },
+  "content": [
+   {
+    "type": "text",
+    "marks": [
+     {
+      "type": "textStyle",
+      "attrs": {
+       "fontFamily": "Times New Roman",
+       "fontSize": "14pt"
+      }
+     },
+     {
+      "type": "bold"
+     }
+    ],
+    "text": "TÊN VĂN BẢN"
+   }
+  ]
+ },
+ {
+  "type": "paragraph",
+  "attrs": {
+   "textAlign": "center"
+  },
+  "content": [
+   {
+    "type": "text",
+    "marks": [
+     {
+      "type": "textStyle",
+      "attrs": {
+       "fontFamily": "Times New Roman",
+       "fontSize": "13pt"
+      }
+     },
+     {
+      "type": "italic"
+     }
+    ],
+    "text": "(Về việc: .....................................................)"
+   }
+  ]
+ }
+]

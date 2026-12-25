@@ -25,7 +25,7 @@ const FILE: &[Group] = &[
 const FONT: Group = Group {
     title: "Phông chữ",
     large: &[],
-    upper: &[choice("Phông chữ", Popup::Font, 130.0), choice("Cỡ chữ", Popup::Size, 54.0), letters("A▲", "Tăng cỡ chữ", Act::Bigger, ""), letters("A▼", "Giảm cỡ chữ", Act::Smaller, ""), small("Xoá định dạng (Ctrl+\\)", "eraser", INK, Act::ClearFormat)],
+    upper: &[choice("Phông chữ", Popup::Font, 130.0), choice("Cỡ chữ", Popup::Size, 54.0), letters("A▲", "Tăng cỡ chữ", Act::Bigger, ""), letters("A▼", "Giảm cỡ chữ", Act::Smaller, ""), menu("Đổi kiểu chữ hoa/thường (Shift+F3)", "a-large-small", INK, Popup::DocCase), small("Xoá định dạng (Ctrl+\\)", "eraser", INK, Act::ClearFormat)],
     lower: &[
         small("Đậm (Ctrl+B)", "bold", INK, Act::Bold),
         small("Nghiêng (Ctrl+I)", "italic", INK, Act::Italic),
@@ -35,6 +35,7 @@ const FONT: Group = Group {
         small("Chỉ số trên (Ctrl+.)", "superscript", INK, Act::Superscript),
         menu("Màu chữ", "type", RED, Popup::Ink),
         menu("Tô sáng chữ", "highlighter", GOLD, Popup::Highlight),
+        menu("Tô nền đoạn chọn", "paint-bucket", AMBER, Popup::DocShade),
         menu("Kiểu gạch chân", "chevron-down", INK, Popup::UnderlineStyle),
         menu("Hiệu ứng chữ", "sparkles", VIOLET, Popup::TextEffect),
     ],
@@ -46,7 +47,10 @@ const PARAGRAPH: Group = Group {
     large: &[],
     upper: &[
         small("Dấu đầu dòng", "list", INK, Act::Bullets),
+        menu("Kiểu dấu đầu dòng", "chevron-down", INK, Popup::Bullets),
         small("Đánh số", "list-ordered", INK, Act::Numbers),
+        menu("Kiểu đánh số", "chevron-down", INK, Popup::Numbers),
+        menu("Danh sách nhiều cấp", "layers", INK, Popup::DocLevels),
         small("Danh sách việc cần làm", "list-checks", INK, Act::Checklist),
         small("Bớt thụt lề", "list-indent-decrease", INK, Act::Outdent),
         small("Thêm thụt lề", "list-indent-increase", INK, Act::Indent),
@@ -58,6 +62,9 @@ const PARAGRAPH: Group = Group {
         small("Căn phải", "text-align-end", INK, Act::Right),
         small("Căn đều hai bên", "text-align-justify", INK, Act::Justify),
         menu("Giãn dòng và đoạn", "unfold-vertical", INK, Popup::LineHeight),
+        menu("Viền đoạn văn", "square", INK, Popup::DocBorders),
+        with(small("Sắp xếp A→Z", "arrow-down-up", INK, Act::DocText), "sort"),
+        small("Hiện ký hiệu định dạng", "corner-down-right", INK, Act::DocSigns),
     ],
     after: &[],
 };
@@ -65,7 +72,7 @@ const PARAGRAPH: Group = Group {
 const STYLES: Group = Group {
     title: "Kiểu",
     large: &[],
-    upper: &[choice("Kiểu đoạn văn", Popup::BlockStyle, 150.0)],
+    upper: &[choice("Kiểu đoạn văn", Popup::BlockStyle, 120.0), menu("Quản lý kiểu", "swatch-book", VIOLET, Popup::DocStyles)],
     lower: &[
         with(letters("H1", "Đề mục 1 (Ctrl+Alt+1)", Act::BlockStyle, ""), "h1"),
         with(letters("H2", "Đề mục 2 (Ctrl+Alt+2)", Act::BlockStyle, ""), "h2"),
@@ -109,11 +116,11 @@ const DESIGN: &[Group] = &[
 
 const LAYOUT: &[Group] = &[
     group("Thiết lập trang", &[opens("Lề ▾", "proportions", BLUE, Popup::Margins), large("Xoay giấy", "rotate-cw", TEAL, Act::Orientation), opens("Khổ giấy ▾", "file", INDIGO, Popup::PaperSize), opens("Cột ▾", "columns-3", VIOLET, Popup::PageColumns), opens("Căn dọc ▾", "unfold-vertical", SLATE, Popup::PageAlign)]),
-    group("Ngắt", &[large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), opens("Ngắt phần ▾", "split", SLATE, Popup::PageBreaks), opens("Số dòng ▾", "hash", SLATE, Popup::LineNumbers)]),
+    group("Ngắt", &[large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), opens("Ngắt phần ▾", "split", SLATE, Popup::PageBreaks), opens("Số dòng ▾", "hash", SLATE, Popup::LineNumbers), opens("Ngắt từ ▾", "scissors", TEAL, Popup::DocHyphens)]),
     Group {
         title: "Đoạn văn",
         large: &[],
-        upper: &[compact("Thêm thụt lề", "list-indent-increase", INK, Act::Indent)],
+        upper: &[compact("Thêm thụt lề", "list-indent-increase", INK, Act::Indent), compact_opens("Ngắt dòng và trang ▾", "square-stack", INK, Popup::DocKeep)],
         lower: &[compact("Bớt thụt lề", "list-indent-decrease", INK, Act::Outdent), compact_opens("Giãn dòng ▾", "unfold-vertical", INK, Popup::LineHeight)],
         after: &[],
     },
@@ -132,23 +139,23 @@ const MAILINGS: &[Group] = &[
 ];
 
 const REVIEW: &[Group] = &[
-    group("Soát lỗi", &[with(large("Chính tả & ngữ pháp", "square-check", GREEN, Act::DocReview), "faults"), large("Đếm từ", "hash", SLATE, Act::WordCount)]),
-    group("Ngôn ngữ", &[web("Dịch", "languages", BLUE), with(large("Trợ năng", "accessibility", TEAL, Act::DocReview), "barriers")]),
+    group("Soát lỗi", &[with(large("Chính tả & ngữ pháp", "square-check", GREEN, Act::DocReview), "faults"), large("Đếm từ", "hash", SLATE, Act::WordCount), with(large("Tự sửa", "zap", AMBER, Act::DocText), "autocorrect")]),
+    group("Ngôn ngữ", &[web("Dịch", "languages", BLUE), opens("Ngôn ngữ ▾", "book-open", SKY, Popup::DocLanguages), with(large("Trợ năng", "accessibility", TEAL, Act::DocReview), "barriers")]),
     group("Bình luận & theo dõi", &[opens("Bình luận ▾", "message-square", GOLD, Popup::Comments), opens("Theo dõi thay đổi ▾", "file-pen", ORANGE, Popup::Tracking), opens("Chấp nhận ▾", "file-check", GREEN, Popup::Accepting), opens("Từ chối ▾", "x", RED, Popup::Rejecting), with(large("So sánh", "columns-3", VIOLET, Act::DocReview), "compare")]),
     group("Bảo vệ", &[opens("Hạn chế sửa ▾", "eye", AMBER, Popup::Guarding), with(large("Đặt mật khẩu", "lock", RED, Act::DocReview), "password")]),
 ];
 
 const VIEW: &[Group] = &[
-    group("Dạng xem", &[large("Chế độ đọc", "book-open", INDIGO, Act::DocReading), with(large("Dàn ý", "list", TEAL, Act::DocPanel), "outline"), large("Toàn màn hình", "maximize-2", BLUE, Act::FullScreen)]),
+    group("Dạng xem", &[opens("Bố cục ▾", "file-text", BLUE, Popup::DocViews), large("Chế độ đọc", "book-open", INDIGO, Act::DocReading), with(large("Dàn ý", "list", TEAL, Act::DocPanel), "outline"), large("Toàn màn hình", "maximize-2", BLUE, Act::FullScreen)]),
     Group {
         title: "Thu phóng",
         large: &[large("Vừa bề rộng", "move-horizontal", SLATE, Act::FitWidth), large("100%", "search", SLATE, Act::ZoomReset)],
         upper: &[small("Thu nhỏ (Ctrl+-)", "zoom-out", INK, Act::ZoomOut), choice("Mức thu phóng", Popup::Zoom, 96.0), small("Phóng to (Ctrl+=)", "zoom-in", INK, Act::ZoomIn)],
-        lower: &[],
+        lower: &[with(compact("Một trang", "file", INK, Act::DocView), "one"), with(compact("Nhiều trang", "square-stack", INK, Act::DocView), "many")],
         after: &[],
     },
     group("Di chuyển", &[large("Đến trang", "corner-down-right", SLATE, Act::GoToPage)]),
-    group("Hiển thị", &[large("Thước kẻ", "pencil-ruler", SLATE, Act::DocRuler), large("Ngăn điều hướng", "panel-left", TEAL, Act::DocPanel), web("Macro", "play", GREEN)]),
+    group("Hiển thị", &[large("Thước kẻ", "pencil-ruler", SLATE, Act::DocRuler), large("Ngăn điều hướng", "panel-left", TEAL, Act::DocPanel), large("Ký hiệu ¶", "type", INK, Act::DocSigns), with(large("Phím tắt", "keyboard", VIOLET, Act::DocText), "shortcuts"), web("Macro", "play", GREEN)]),
 ];
 
 pub(crate) const RIBBON: [&[Group]; 10] = [FILE, HOME, INSERT, DRAW, DESIGN, LAYOUT, REFERENCES, MAILINGS, REVIEW, VIEW];

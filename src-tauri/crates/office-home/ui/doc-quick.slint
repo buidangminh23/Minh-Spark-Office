@@ -1,0 +1,38 @@
+import { Label, Press } from "parts.slint";
+import { Words } from "state.slint";
+import { Docs } from "doc-state.slint";
+import { Ink } from "editor-parts.slint";
+
+export component QuickMenu inherits Rectangle {
+    private property <length> line: 30px;
+    private property <length> full: Docs.quick-rows.length * root.line;
+    private property <length> shown: min(root.full, 8 * root.line);
+    private property <int> at: Docs.quick-at;
+    width: 270px;
+    height: root.shown + 38px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: #cbd5e1;
+    background: white;
+    drop-shadow-blur: 24px;
+    drop-shadow-offset-y: 8px;
+    drop-shadow-color: #0f172a2e;
+    changed at => { flick.content-y = clamp(flick.content-y, root.shown - (root.at + 1) * root.line, -root.at * root.line); }
+    TouchArea { }
+    Label { x: 14px; y: 6px; width: root.width - 28px; height: 20px; text: Docs.quick-title; font-size: 10.5px; font-weight: 700; color: Ink.soft; }
+    flick := Flickable {
+        x: 6px;
+        y: 30px;
+        width: root.width - 12px;
+        height: root.shown;
+        content-height: root.full;
+        for label[i] in Docs.quick-rows: Rectangle {
+            y: i * root.line;
+            height: root.line;
+            border-radius: 6px;
+            background: Docs.quick-at == i ? Ink.on : pick.has-hover ? #f3f5f9 : white;
+            Label { x: 10px; width: parent.width - 20px; text: label; font-size: 13px; font-weight: 500; color: Docs.quick-at == i ? Ink.deep : #374151; }
+            pick := Press { label: label; clicked => { Docs.quick-pick(i); } }
+        }
+    }
+}

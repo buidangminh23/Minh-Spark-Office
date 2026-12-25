@@ -12,7 +12,7 @@ const PORTRAIT: &str = "portrait";
 
 impl App {
     pub(crate) fn act_on_doc(&self, act: Act, value: &str) -> bool {
-        self.export_act(act, value) || self.doc_clip_act(act) || self.doc_format_act(act, value) || self.doc_insert_act(act, value) || self.doc_table_act(act, value) || self.doc_page_act(act, value) || self.doc_refs_act(act, value) || self.doc_picture_act(act, value) || self.doc_review_act(act, value) || self.doc_ink_act(act, value) || self.doc_view_act(act, value) || self.doc_zoom_act(act, value)
+        self.export_act(act, value) || self.doc_clip_act(act) || self.doc_format_act(act, value) || self.doc_insert_act(act, value) || self.doc_table_act(act, value) || self.doc_page_act(act, value) || self.doc_refs_act(act, value) || self.doc_picture_act(act, value) || self.doc_review_act(act, value) || self.doc_ink_act(act, value) || self.doc_view_act(act, value) || self.doc_zoom_act(act, value) || self.doc_words_act(act, value)
     }
 
     fn doc_insert_act(&self, act: Act, value: &str) -> bool {
@@ -114,6 +114,7 @@ pub(crate) fn connect(app: &Rc<App>) {
     docs.on_pane_tool(wire(app, |app, value: SharedString| app.doc_pane_tool(&value)));
     let run = wire(app, |app, (value, x, y): (SharedString, f32, f32)| app.doc_pane_pick(&value, (x, y)));
     docs.on_pane_pick(move |value, x, y| run((value, x, y)));
+    docs.on_quick_pick(wire(app, App::pick_quick));
     docs.on_find_next(wire(app, App::find_in_doc));
     docs.on_replace(wire(app, App::replace_in_doc));
     let run = wire(app, |app, ()| app.close_find());

@@ -1,6 +1,6 @@
 use crate::app::App;
 use crate::{Act, OutlineRow, RulerEdge, RulerLine, RulerMarks};
-use office_doc::{Edge, Margins, Position, INDENT_STEP};
+use office_doc::{Edge, Margins, Position, INDENT_STEP, ViewMode};
 use serde_json::{json, Map};
 use slint::{ModelRc, VecModel};
 
@@ -49,6 +49,7 @@ impl App {
 
     pub(super) fn show_ruler(&self) {
         let docs = self.docs();
+        docs.set_paged(self.with_writing(|writing| writing.view.mode() == ViewMode::Pages) != Some(false));
         if !docs.get_ruler() {
             return;
         }

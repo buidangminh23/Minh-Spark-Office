@@ -1,4 +1,4 @@
-use super::menus::MARGINS;
+use super::menus::{MARGINS, MIRRORED, MIRRORED_MARGINS};
 use crate::app::App;
 use crate::desk::{text_field, Form};
 use office_doc::MarkKind;
@@ -110,9 +110,16 @@ impl App {
         self.change_doc(|document| document.set_page("margins", &json!({ "top": top, "right": right, "bottom": bottom, "left": left })));
     }
 
+    fn put_ready_margins(&self, [top, right, bottom, left]: [f64; 4], mirrored: bool) {
+        self.put_page(json!({ "margins": { "top": top, "right": right, "bottom": bottom, "left": left }, "gutter": 0, "mirrorMargins": mirrored }));
+    }
+
     pub(super) fn pick_margins(&self, value: &str) {
+        if value == MIRRORED {
+            return self.put_ready_margins(MIRRORED_MARGINS, true);
+        }
         if let Some((_, margins)) = value.parse::<usize>().ok().and_then(|index| MARGINS.get(index)) {
-            return self.put_margins(*margins);
+            return self.put_ready_margins(*margins, false);
         }
         let now = self.with_writing(|writing| writing.document.page().json("margins")).flatten().unwrap_or_default();
         let field = |label: &str, side: &str| text_field(label, &shown_cm(now[side].as_f64().unwrap_or(96.0)));

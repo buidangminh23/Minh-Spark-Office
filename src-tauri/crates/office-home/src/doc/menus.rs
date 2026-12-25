@@ -4,6 +4,7 @@ use crate::desk::menus::Line::{Do, Rule};
 use crate::desk::menus::{choice, Line, Menu, COLORS};
 use super::covers::COVERS;
 use super::templates::TEMPLATES;
+use super::wordtools::WORD_POPUPS;
 use crate::sheet::FONTS;
 use crate::{Act, Popup, PopupRow};
 
@@ -43,6 +44,8 @@ pub(super) const MARGINS: [(&str, [f64; 4]); 5] = [
     ("Vừa: trái phải 1,91 cm", [96.0, 72.0, 96.0, 72.0]),
     ("Rộng: trái phải 5,08 cm", [96.0, 192.0, 96.0, 192.0]),
 ];
+pub(super) const MIRRORED: &str = "mirrored";
+pub(super) const MIRRORED_MARGINS: [f64; 4] = [96.0, 96.0, 96.0, 120.0];
 
 const SPACINGS: &[Line] = &[
     Rule,
@@ -84,7 +87,9 @@ impl App {
 
     fn style_rows(&self) -> Vec<PopupRow> {
         let now = self.with_writing(|writing| writing.document.format().map(|format| style_id(&format))).flatten().unwrap_or_default();
-        STYLES.iter().map(|(id, name)| choice(&self.text.t(name), Act::BlockStyle, id, now == *id)).collect()
+        let own = self.with_writing(|writing| writing.document.own_styles()).unwrap_or_default();
+        let ready = STYLES.iter().map(|(id, name)| choice(&self.text.t(name), Act::BlockStyle, id, now == *id));
+        ready.chain(own.iter().map(|(id, name)| choice(name, Act::BlockStyle, id, now == *id))).collect()
     }
 
     fn paper_rows(&self) -> Vec<PopupRow> {
@@ -102,7 +107,8 @@ impl App {
 
     fn margin_rows(&self) -> Vec<PopupRow> {
         let ready = MARGINS.iter().zip(0..).map(|((label, _), index)| choice(&self.text.t(label), Act::Margins, &index.to_string(), false));
-        ready.chain(std::iter::once(choice(&self.text.t("Lề tuỳ chỉnh…"), Act::Margins, "", false))).collect()
+        let mirrored = self.page_setting("mirrorMargins") == true;
+        ready.chain([choice(&self.text.t("Đối xứng: trong 3,18, ngoài 2,54 cm"), Act::Margins, MIRRORED, mirrored), choice(&self.text.t("Lề tuỳ chỉnh…"), Act::Margins, "", false)]).collect()
     }
 
     fn doc_choices(&self, popup: Popup) -> Vec<PopupRow> {
@@ -136,12 +142,14 @@ impl App {
             Popup::Contents | Popup::Notes | Popup::Citations | Popup::Sources | Popup::Captions | Popup::IndexMarks | Popup::Dates | Popup::Symbols | Popup::Signatures | Popup::Chips => self.refs_rows(popup),
             Popup::Shapes | Popup::TextBoxes | Popup::WordArt | Popup::PictureWrap | Popup::PictureFrame | Popup::PictureSize | Popup::PictureTurn => self.doc_picture_rows(popup),
             Popup::Comments | Popup::Tracking | Popup::Accepting | Popup::Rejecting | Popup::Guarding | Popup::OnComment | Popup::OnChange | Popup::OnFault => self.review_rows(popup),
+            _ if WORD_POPUPS.contains(&popup) => self.words_rows(popup),
             _ => self.page_rows(popup),
         }
     }
 
     pub(super) fn shown_style(&self, id: &str) -> String {
-        self.text.t(style_name(id))
+        let own = self.with_writing(|writing| writing.document.own_styles()).unwrap_or_default();
+        own.into_iter().find(|style| style.0 == id).map_or_else(|| self.text.t(style_name(id)), |style| style.1)
     }
 
     pub(crate) fn doc_menu(&self, popup: Popup) -> Menu {
@@ -150,6 +158,7 @@ impl App {
             Popup::Highlight => Some(("Màu tô sáng", Act::Highlight)),
             Popup::Fill => Some(("Màu nền ô", Act::Fill)),
             Popup::Pens => Some(("Màu bút", Act::DocPen)),
+            Popup::DocShade => Some(("Màu nền chữ", Act::DocShade)),
             Popup::PageColor => Some(("Màu trang", Act::PageColor)),
             _ => None,
         };
