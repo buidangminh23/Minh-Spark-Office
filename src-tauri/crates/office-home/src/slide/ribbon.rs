@@ -15,7 +15,7 @@ const fn tool(label: &'static str, icon: &'static str, tint: u32, value: &'stati
     with(large(label, icon, tint, Act::SlideTool), value)
 }
 
-const NEW_SLIDE: Group = group("Trang chiếu", &[with(large("Trang mới", "file-plus", ORANGE, Act::NewSlide), "1"), opens("Bố cục ▾", "layout-template", BLUE, Popup::Layouts), opens("Phần ▾", "bookmark", SLATE, Popup::SlideSections)]);
+const NEW_SLIDE: Group = group("Trang chiếu", &[with(large("Trang mới", "file-plus", ORANGE, Act::NewSlide), "1"), opens("Bố cục ▾", "layout-template", BLUE, Popup::Layouts), tool("Đặt lại", "rotate-ccw", TEAL, "reset-slide"), opens("Phần ▾", "bookmark", SLATE, Popup::SlideSections)]);
 const PICTURE: Item = large("Hình ảnh", "image", GREEN, Act::InsertImage);
 const TEXT_BOX: Item = large("Hộp chữ", "text-cursor-input", INDIGO, Act::InsertText);
 const SHAPES: Item = opens("Hình dạng ▾", "shapes", ORANGE, Popup::Shapes);

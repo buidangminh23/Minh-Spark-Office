@@ -128,8 +128,7 @@ fn overridden(change: &TextChange) -> (&'static [&'static str], &'static [&'stat
     }
 }
 
-fn strip(fields: &mut Fields, text: &str, change: &TextChange) -> Result<(), SlideError> {
-    let (run_keys, line_keys) = overridden(change);
+pub(crate) fn strip_keys(fields: &mut Fields, text: &str, (run_keys, line_keys): (&[&str], &[&str])) -> Result<(), SlideError> {
     if fields.raw(MARKS).is_some() && !run_keys.is_empty() {
         let mut marks = marks_of(fields, text);
         marks.iter_mut().for_each(|mark| run_keys.iter().for_each(|key| mark.fields.remove(key)));
@@ -168,7 +167,7 @@ pub(crate) fn format_whole(fields: &mut Fields, text: &str, change: &TextChange)
         let marks = marked(marks_of(fields, text), &(0..text.len()), &entry);
         return write_marks(fields, text, marks);
     }
-    strip(fields, text, change)?;
+    strip_keys(fields, text, overridden(change))?;
     change.write(fields)
 }
 

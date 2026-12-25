@@ -47,6 +47,7 @@ mod picture_edits;
 mod pictures;
 mod printout;
 mod ranges;
+mod reset;
 mod runs;
 mod scene;
 mod sections;

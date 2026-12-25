@@ -2184,7 +2184,6 @@
   "Hình bầu dục": "Oval",
   "Hình vuông": "Square",
   "Tam giác đều": "Equal Triangle",
-  "Trăng khuyết": "Moon",
   "Quả bóng bầu dục": "Football",
   "Số 8 ngang": "Horizontal Figure 8",
   "Số 8 dọc": "Vertical Figure 8",
@@ -2220,7 +2219,6 @@
   "Máy bay giấy": "Airplane",
   "Tan biến": "Dissolve",
   "Đồng hồ": "Clock",
-  "Gợn sóng": "Wave",
   "Tổ ong": "Honeycomb",
   "Kim tuyến": "Glitter",
   "Xoáy nước": "Vortex",
@@ -2390,5 +2388,6 @@
   "Lề phải": "Right margin",
   "Thụt dòng đầu": "First line indent",
   "Thụt lề trái": "Left indent",
-  "Thụt lề phải": "Right indent"
+  "Thụt lề phải": "Right indent",
+  "Đã đặt lại vị trí, kích cỡ và định dạng của các ô chữ theo bố cục": "Reset the position, size and formatting of text boxes to the layout"
 }

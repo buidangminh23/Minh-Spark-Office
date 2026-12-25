@@ -21,6 +21,16 @@ struct Timed {
     timing: Timing,
 }
 
+fn turn(timing: &mut Timing, name: &str) {
+    let on = match name {
+        "smooth-start" => &mut timing.smooth.0,
+        "smooth-end" => &mut timing.smooth.1,
+        "bounces" => &mut timing.bounces,
+        _ => &mut timing.reverses,
+    };
+    *on = !*on;
+}
+
 impl App {
     fn effects(&self) -> Vec<AnimationRow> {
         self.with_deck(|deck| deck.document.animation_rows(deck.view.slide())).unwrap_or_default()
@@ -64,12 +74,7 @@ impl App {
             "effect-after" => self.retime(|timing| timing.after = given),
             "effect-repeat" => self.retime(|timing| timing.repeat = given),
             "effect-trigger" => self.retime(|timing| timing.trigger = Some(given).filter(|id| !id.is_empty())),
-            "effect-is" => self.retime(|timing| match given.as_str() {
-                "smooth-start" => timing.smooth.0 = !timing.smooth.0,
-                "smooth-end" => timing.smooth.1 = !timing.smooth.1,
-                "bounces" => timing.bounces = !timing.bounces,
-                _ => timing.reverses = !timing.reverses,
-            }),
+            "effect-is" => self.retime(|timing| turn(timing, &given)),
             "effect-time" => self.ask_timing(),
             _ => return false,
         }

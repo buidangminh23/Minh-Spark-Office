@@ -74,6 +74,18 @@ fn joined(one: Rect, two: Rect) -> Rect {
     Rect::new(x, y, one.right().max(two.right()) - x, one.bottom().max(two.bottom()) - y)
 }
 
+fn drawn(scene: &mut Scene, element: &Element, (place, text): (Rect, Option<&TextBody>)) -> Layer {
+    let mut layer = Layer::new(scene.reach(element, place, text), scene.page.scale);
+    let scale = layer.scale();
+    layer.draw(|surface, origin| {
+        scene.at_scale(scale, |scene| {
+            let text = TextBody::of(element, scene.fonts, scene.page, false);
+            scene.content(surface, origin, element, place, text.as_ref());
+        });
+    });
+    layer
+}
+
 impl Actor {
     fn new(scene: &mut Scene, source: &Arc<Element>, (mode, dimmed): (Option<UnitMode>, Option<Color>)) -> Result<Self, SlideError> {
         let element = match dimmed {
@@ -82,14 +94,7 @@ impl Actor {
         };
         let place = box_of(&element, scene.page.width);
         let text = TextBody::of(&element, scene.fonts, scene.page, false);
-        let mut layer = Layer::new(scene.reach(&element, place, text.as_ref()), scene.page.scale);
-        let scale = layer.scale();
-        layer.draw(|surface, origin| {
-            scene.at_scale(scale, |scene| {
-                let text = TextBody::of(&element, scene.fonts, scene.page, false);
-                scene.content(surface, origin, &element, place, text.as_ref());
-            });
-        });
+        let mut layer = drawn(scene, &element, (place, text.as_ref()));
         let places = text.as_ref().zip(mode).map_or_else(Vec::new, |(text, mode)| unit_places(text, mode));
         let units: Vec<_> = places.into_iter().map(|place| (layer.part(place), place)).collect();
         for (part, _) in &units {

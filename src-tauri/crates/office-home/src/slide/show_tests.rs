@@ -224,10 +224,7 @@ fn animations_are_added_ordered_and_removed_in_the_pane() {
     let first = details()[0].clone();
     bench.app.slides().invoke_pane_pick("1".into(), 10.0, 10.0);
     assert_eq!(bench.app.editor().get_popup(), Popup::SlideAnimations);
-    tool(&bench, "effect-start:after-previous");
-    tool(&bench, "effect-repeat:2");
-    tool(&bench, "effect-is:reverses");
-    tool(&bench, "effect-time");
+    ["effect-start:after-previous", "effect-repeat:2", "effect-is:reverses", "effect-time"].iter().for_each(|value| tool(&bench, value));
     fill(&bench, &[(0, "0,5"), (1, "3")]);
     tool(&bench, "effect-earlier");
     assert!(details()[0].contains("3s") && !details()[0].contains(&first[3..]), "{:?}", details());
@@ -285,4 +282,17 @@ fn rulers_and_grid_lines_are_shown_over_the_slide() {
     tool(&bench, "guide:grid");
     tool(&bench, "guide:ruler");
     assert!(bytes() == plain);
+}
+
+#[test]
+fn a_slide_is_put_back_to_its_layout() {
+    let (bench, id) = deck();
+    bench.act(Act::NewSlide, "1");
+    let color = || bench.app.with_deck(|deck| deck.document.background(1).unwrap()).unwrap();
+    let before = color();
+    bench.act(Act::Background, "#fee2e2");
+    assert!(color() != before);
+    tool(&bench, "reset-slide");
+    bench.act(Act::Save, "");
+    assert_eq!(stored(&bench, &id).background(1).unwrap(), before);
 }
