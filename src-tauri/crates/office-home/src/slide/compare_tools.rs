@@ -1,4 +1,5 @@
 use super::tools::tool_row;
+use super::view_tools::Cover;
 use crate::app::App;
 use crate::{Popup, PopupRow};
 use office_paint::{Color, Fonts, Rect, Surface};
@@ -28,8 +29,7 @@ impl App {
         match (name, given) {
             ("compare", "") => {
                 self.end_text();
-                slides.set_sorting(false);
-                slides.set_comparing(!slides.get_comparing());
+                self.cover_with(if slides.get_comparing() { Cover::Nothing } else { Cover::Compare });
                 self.show_deck();
             }
             ("compare", "over" | "beside") => {

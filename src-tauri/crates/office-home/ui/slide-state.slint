@@ -12,6 +12,15 @@ export struct SlideThumb {
     picture: image,
 }
 
+export struct SlideOutline {
+    number: int,
+    title: string,
+    body: string,
+    is-untitled: bool,
+    active: bool,
+    hidden: bool,
+}
+
 export struct PaneRow {
     label: string,
     detail: string,
@@ -66,6 +75,15 @@ export global Slides {
     in property <string> compared-new;
     in property <image> compared-before;
     in property <image> compared-after;
+    in property <bool> outlining;
+    in property <[SlideOutline]> outline;
+    in property <bool> paging;
+    in property <image> page-picture;
+    in property <string> page-header;
+    in property <string> page-footer;
+    in property <string> page-number;
+    in property <bool> page-shows-slide;
+    in property <float> page-size: 13;
     in property <bool> pane-shown;
     in property <string> pane-title;
     in property <string> pane-empty;

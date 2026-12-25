@@ -31,13 +31,14 @@ mod text_tools;
 mod thumbs;
 mod timing_tools;
 mod tools;
+mod view_tools;
 
 pub(crate) use act::{connect, image_type};
 pub(crate) use ribbon::{CONTEXTS, RIBBON};
 
 use crate::app::App;
 use crate::desk::{header, Button, Facts, Paper, EDIT_FAILED};
-use crate::{Act, Kind, SlideThumb, Slides};
+use crate::{Act, Kind, SlideOutline, SlideThumb, Slides};
 use clip::Copied;
 use office_core::FileKind;
 use office_paint::Fonts;
@@ -102,9 +103,10 @@ impl Deck {
     }
 
     pub fn swap(&mut self, document: Document) {
-        let slide = self.view.slide().min(document.slide_count().saturating_sub(1));
+        let (slide, tone) = (self.view.slide().min(document.slide_count().saturating_sub(1)), self.view.tone());
         self.document = document;
         self.view = View::new(&self.document);
+        self.view.set_tone(tone);
         self.view.show_slide(&mut self.document, slide);
     }
 
@@ -129,6 +131,7 @@ pub(crate) struct Screen {
     doubled: Cell<Option<Instant>>,
     painted: RefCell<Vec<(Arc<Slide>, Image)>>,
     thumbs: Rc<VecModel<SlideThumb>>,
+    outline: Rc<VecModel<SlideOutline>>,
     pictures: RefCell<Pictures>,
     painting: Timer,
     copied: RefCell<Option<Copied>>,
@@ -179,6 +182,7 @@ impl App {
 
     pub(crate) fn rest_decks(&self) {
         self.slides_screen.thumbs.set_vec(Vec::new());
+        self.slides_screen.outline.set_vec(Vec::new());
         self.slides_screen.pictures.borrow_mut().clear();
         self.slides_screen.painted.borrow_mut().clear();
         self.slides_screen.pane.ideas.take();
@@ -200,3 +204,5 @@ mod show_tests;
 mod tests;
 #[cfg(test)]
 mod tool_tests;
+#[cfg(test)]
+mod view_tests;
