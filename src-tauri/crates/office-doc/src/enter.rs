@@ -83,7 +83,7 @@ impl Document {
         if holder.kind.is_item() && only {
             return self.lift();
         }
-        if holder.kind != Kind::Quote {
+        if !matches!(holder.kind, Kind::Quote | Kind::Columns) {
             return false;
         }
         self.on_group(&Group { holder: holder_path.to_vec(), range: *at..at + 1 }, unquote);
@@ -120,7 +120,7 @@ impl Document {
                 siblings.splice(*at..at + 1, parts);
             }
         });
-        let inside = tree::node_at(&self.blocks, &joined(holder, &[at + target])).filter(|node| node.kind == Kind::Table).and_then(|node| tree::edge_leaf(node, true));
+        let inside = tree::node_at(&self.blocks, &joined(holder, &[at + target])).filter(|node| node.kind == Kind::Table || node.kind.is_box()).and_then(|node| tree::edge_leaf(node, true));
         self.place(match inside {
             Some(tail) => joined(&joined(holder, &[at + target]), &tail),
             None => joined(holder, &[at + target + 1]),

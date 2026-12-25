@@ -1,3 +1,4 @@
+use crate::boxes::stacked;
 use crate::flow::{Flow, Room};
 use crate::format::TextAlign;
 use crate::look::color;
@@ -40,7 +41,7 @@ impl From<Slot> for KeptCells {
         let mut cells = HashMap::new();
         for unit in slot.laid.into_iter().flat_map(|laid| laid.units) {
             let UnitBody::Row(row) = unit.body else { continue };
-            cells.extend(row.cells.into_iter().map(|cell| (Arc::as_ptr(&cell.node) as usize, cell)));
+            cells.extend(row.cells.into_iter().filter_map(|cell| Some((Arc::as_ptr(cell.node.as_ref()?) as usize, cell))));
         }
         Self { table: Some(slot.node).filter(|node| node.kind == Kind::Table), cells }
     }
@@ -202,7 +203,7 @@ impl Flow<'_> {
             let turn = Turned::of(&cell.node).map(|turn| Turned { offset: shift, ..turn });
             let shift = if turn.is_some() { 0.0 } else { shift };
             let units = cell.units.into_iter().map(|(y, unit)| (y + shift, unit)).collect();
-            lines[spot.row].push(CellBox { x: edges[spot.column], width: edges[spot.column + spot.columns] - edges[spot.column], height, fill: cell.look.fill, borders: cell.look.borders, units, node: cell.node, natural: cell.height, shift, turn });
+            lines[spot.row].push(CellBox { x: edges[spot.column], width: edges[spot.column + spot.columns] - edges[spot.column], height, fill: cell.look.fill, borders: cell.look.borders, radius: 0.0, units, node: Some(cell.node), natural: cell.height, shift, turn });
         }
         for (index, boxes) in lines.into_iter().enumerate() {
             let repeats = table.children()[index].flag("repeatHeader");
@@ -250,14 +251,8 @@ impl Flow<'_> {
         let mut inner = Flow::new(self.tools.again(), path);
         inner.children(cell, &room);
         let laid = inner.finish();
-        let mut y = pad.1 + LINE / 2.0;
-        let mut units = Vec::with_capacity(laid.units.len());
-        for unit in laid.units {
-            y += unit.gap;
-            let height = unit.height;
-            units.push((y, unit));
-            y += height;
-        }
-        (units, y + laid.trail.loose + laid.trail.fixed + pad.1 + LINE / 2.0)
+        let loose = laid.trail.loose;
+        let (units, bottom) = stacked(laid, pad.1 + LINE / 2.0);
+        (units, bottom + loose + pad.1 + LINE / 2.0)
     }
 }

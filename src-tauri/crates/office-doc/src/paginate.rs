@@ -169,6 +169,9 @@ impl Paginator<'_> {
             self.turn_page();
         }
         self.y += if self.fresh { item.kept } else { item.gap };
+        if item.size.reach > item.size.height && !self.fresh && self.y + item.size.reach > self.bottom(0.0) {
+            self.turn();
+        }
         let after = next.filter(|_| item.size.keep_next).map_or(0.0, |next| next.gap + next.size.height.min(HEADING_ROOM));
         let whole = item.size.lines.len().max(1);
         let bottom = self.bottom(item.size.note_room(0..whole));

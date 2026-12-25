@@ -49,7 +49,7 @@ pub(crate) fn collect<'a>(unit: &'a Unit, around: &Around, lines: Range<usize>, 
             let (left, above) = if own.is_some() { (0.0, 0.0) } else { (x + f64::from(cell.x), y) };
             for (top, inner) in &cell.units {
                 let around = Around { slot: around.slot, at: (left, above + f64::from(*top)), turn: own.or(around.turn) };
-                collect(inner, &around, 0..inner.text().map_or(1, |text| text.lines.len()), spots);
+                collect(inner, &around, inner.lines(), spots);
             }
         }
         return;

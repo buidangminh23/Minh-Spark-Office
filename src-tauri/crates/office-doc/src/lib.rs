@@ -4,11 +4,14 @@ mod atom;
 mod atomart;
 mod autowidth;
 mod backdrop;
+mod boxedit;
+mod boxes;
 mod breaks;
 mod cells;
 mod citations;
 mod clip;
 mod collate;
+mod columns;
 mod cut;
 mod dates;
 mod doclists;
@@ -20,6 +23,7 @@ mod enter;
 mod error;
 mod fields;
 mod find;
+mod floats;
 mod flow;
 mod footnotes;
 mod format;
@@ -87,6 +91,8 @@ pub use tree::{Path, Position};
 pub use typing::Unit;
 pub use view::{View, MAX_ZOOM, MIN_ZOOM};
 
+#[cfg(test)]
+mod boxes_tests;
 #[cfg(test)]
 mod fuzz_tests;
 #[cfg(test)]

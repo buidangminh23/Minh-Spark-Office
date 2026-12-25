@@ -17,6 +17,7 @@ pub struct Frame {
     pub width: f32,
     pub first: f32,
     pub shapes: Vec<Shape>,
+    pub least: f32,
 }
 
 fn alignment(align: TextAlign) -> Alignment {
@@ -54,6 +55,7 @@ impl Flow<'_> {
         }
         self.margin(look.before);
         let width = (room.width - look.left - look.right).max(1.0);
+        self.around = self.shapes_at(room.x + look.left + look.pad.0, (width - 2.0 * look.pad.0).max(1.0));
         let unit = self.text_unit(inline, &look, width);
         let height = unit.pieces.last().map_or(0.0, |piece| piece.y + piece.height) + look.pad.1;
         let placed = self.emit(room.x + look.left, width, height, UnitBody::Text(unit));
@@ -88,8 +90,9 @@ impl Flow<'_> {
 
     fn lines(&mut self, unit: &mut TextUnit, inline: &Inline, look: &BlockLook, range: Range<usize>, width: f32) {
         let mut ready = self.prepare(inline, look, &range);
-        let mut frame = Frame { width, first: if range.start == 0 { look.first } else { 0.0 }, shapes: Vec::new() };
         let y = unit.pieces.last().map_or(look.pad.1, |piece| piece.y + piece.height);
+        let shapes = self.around.iter().filter(|shape| shape.until > y).map(|shape| Shape { until: shape.until - y, ..*shape }).collect();
+        let mut frame = Frame { width, first: if range.start == 0 { look.first } else { 0.0 }, shapes, least: 0.0 };
         if let Some(drop) = look.drop.as_ref().filter(|_| range.start == 0) {
             self.drop_cap(unit, &mut ready, (look, drop), &mut frame);
         }
@@ -115,9 +118,19 @@ impl Flow<'_> {
             unit.lines.push(LineSpot { piece, line, top, bottom });
             top = bottom;
         }
-        let least = frame.shapes.iter().map(|shape| y + shape.until).fold(top, f32::max);
+        let least = top.max(y + frame.least);
         let words = Words { block, x: look.pad.0, scripts, shadows, washes: ready.washes, underlines: ready.underlines, swaps: ready.swaps };
         unit.pieces.push(TextPiece { range, y, height: least - y, body: PieceBody::Text(Box::new(words)) });
+    }
+
+    fn beside(&self, width: f32, room: f32, mut y: f32) -> (f32, f32, f32) {
+        for shape in &self.around {
+            if y < shape.until && width <= shape.width {
+                return (shape.x, shape.width, y);
+            }
+            y = y.max(shape.until);
+        }
+        (0.0, room, y)
     }
 
     fn image(&mut self, unit: &mut TextUnit, range: Range<usize>, picture: &Arc<Picture>, room: f32) {
@@ -132,8 +145,9 @@ impl Flow<'_> {
         let width = wanted.min(room);
         let height = width * ratio;
         let centered = picture.attrs.text("align").as_deref() == Some("center");
-        let x = unit.pad.0 + if centered { (room - width) / 2.0 } else { 0.0 };
         let y = unit.pieces.last().map_or(unit.pad.1, |piece| piece.y + piece.height);
+        let (left, room, y) = self.beside(width, room, y);
+        let x = unit.pad.0 + left + if centered { (room - width) / 2.0 } else { 0.0 };
         let total = height + 2.0 * IMAGE_MARGIN;
         unit.lines.push(LineSpot { piece: unit.pieces.len(), line: 0, top: y, bottom: y + total });
         unit.pieces.push(TextPiece { range, y, height: total, body: PieceBody::Image { picture: picture.clone(), x, width, height } });

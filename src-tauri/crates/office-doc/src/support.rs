@@ -2,15 +2,14 @@ use crate::atom::AtomKind;
 use crate::backdrop::is_unreadable;
 use crate::fields::Fields;
 use crate::inline::Picture;
+use crate::node::{Kind, Node};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Missing {
     Html,
     Structure,
-    TextBox,
     Shape,
-    Columns,
     Equation,
     TrackedChanges,
     Comments,
@@ -31,9 +30,7 @@ pub(crate) const PICTURE_TYPES: [&str; 4] = ["data:image/png;base64,", "data:ima
 
 pub fn unknown_node(name: &str) -> Missing {
     match name {
-        "textBox" => Missing::TextBox,
         "shapeGroup" => Missing::Shape,
-        "columnSection" => Missing::Columns,
         _ => Missing::Unknown,
     }
 }
@@ -62,6 +59,13 @@ pub fn check_block(attrs: &Fields, found: &mut Found) {
     note(found, &[
         (attrs.has("insertedBreak") || attrs.has("deletedBreak"), Missing::TrackedChanges),
         (attrs.has("locked"), Missing::Protection),
+    ]);
+}
+
+pub fn check_box(node: &Node, found: &mut Found) {
+    note(found, &[
+        (node.word("wordShape").is_some(), Missing::Shape),
+        (node.kind == Kind::TextBox && node.flag("hidden"), Missing::Shape),
     ]);
 }
 

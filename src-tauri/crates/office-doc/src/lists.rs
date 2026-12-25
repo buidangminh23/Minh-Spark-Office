@@ -141,7 +141,7 @@ impl Document {
     }
 
     fn item_of(&self, path: &[usize]) -> Option<Path> {
-        let holder = tree::enclosing(&self.blocks, path, |kind| kind.is_item() || kind.is_cell() || kind == Kind::Quote)?;
+        let holder = tree::enclosing(&self.blocks, path, |kind| kind.is_item() || kind.holds_group())?;
         kind_at(&self.blocks, &holder)?.is_item().then_some(holder)
     }
 
@@ -155,7 +155,7 @@ impl Document {
     pub(crate) fn groups(&self) -> Vec<Group> {
         let mut groups: Vec<Group> = Vec::new();
         for path in self.covered() {
-            let holder = tree::enclosing(&self.blocks, &path, |kind| kind.is_cell() || kind == Kind::Quote).unwrap_or_default();
+            let holder = tree::enclosing(&self.blocks, &path, Kind::holds_group).unwrap_or_default();
             let at = path[holder.len()];
             match groups.iter_mut().find(|group| group.holder == holder) {
                 Some(group) => group.range.end = at + 1,

@@ -126,7 +126,7 @@ impl Ink<'_, '_> {
         }
     }
 
-    fn rounded(&mut self, area: Rect, radius: f32, draw: impl FnOnce(&mut Self, &office_paint::tiny_skia::Path)) {
+    pub fn rounded(&mut self, area: Rect, radius: f32, draw: impl FnOnce(&mut Self, &office_paint::tiny_skia::Path)) {
         if let Some(path) = round_rect(area, radius) {
             draw(self, &path);
         }
@@ -139,8 +139,7 @@ impl Ink<'_, '_> {
         let mut surface = sheet.surface(scale);
         let mut ink = Ink { fonts: self.fonts, surface: &mut surface, pictures: self.pictures, selection: self.selection, cells: self.cells.clone(), marks: self.marks, current: self.current };
         for (top, unit) in &cell.units {
-            let lines = 0..unit.text().map_or(1, |text| text.lines.len());
-            let inner = Shown { unit, path: crate::tree::joined(&shown.path[..1], &unit.path), x: unit.x, y: *top, lines, room: f32::MAX };
+            let inner = Shown { unit, path: crate::tree::joined(&shown.path[..1], &unit.path), x: unit.x, y: *top, lines: unit.lines(), room: f32::MAX };
             ink.background(&inner);
             ink.foreground(&inner);
         }

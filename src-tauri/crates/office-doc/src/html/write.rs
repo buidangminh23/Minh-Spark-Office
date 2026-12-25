@@ -86,6 +86,7 @@ fn attrs_of(node: &Node) -> String {
                 }
             }
         }
+        kind if kind.is_box() => attrs = node.attrs.as_ref().and_then(|own| dressed(kind.name(), own)).map_or_else(String::new, |own| own.1),
         _ => {}
     }
     if style.is_empty() { attrs } else { format!("{attrs} style=\"{}\"", escaped(&style)) }
