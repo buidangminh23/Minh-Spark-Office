@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 const OUTSIDE: f32 = 12.0;
 const INSIDE: f32 = 16.0;
+const FLUSH: &str = "flush";
 const CELL_PAD: (f32, f32) = (8.0, 4.0);
 const LEAST_COLUMN: f32 = 25.0;
 const LEAST_ROW: f32 = 12.0;
@@ -187,11 +188,12 @@ impl Flow<'_> {
         let edges: Vec<f32> = std::iter::once(0.0).chain(sizes.iter().scan(0.0, |at, size| { *at += size; Some(*at) })).collect();
         let cells: Vec<Filled> = grid.spots.iter().map(|spot| self.fill(table, &grid, spot, &edges)).collect();
         let heights = row_heights(table, &grid, &cells);
-        self.margin(OUTSIDE);
-        self.barrier(INSIDE);
+        let (outside, inside) = if table.flag(FLUSH) { (0.0, 0.0) } else { (OUTSIDE, INSIDE) };
+        self.margin(outside);
+        self.barrier(inside);
         self.rows(table, &grid, cells, &heights, (room.x + shift, total), &edges);
-        self.barrier(INSIDE);
-        self.margin(OUTSIDE);
+        self.barrier(inside);
+        self.margin(outside);
     }
 
     fn rows(&mut self, table: &Node, grid: &Grid, cells: Vec<Filled>, heights: &[f32], (x, total): (f32, f32), edges: &[f32]) {

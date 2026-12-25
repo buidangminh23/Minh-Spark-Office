@@ -87,6 +87,7 @@ impl App {
         self.editor().set_tools(tools);
         self.put_context(context);
         self.show_doc_place();
+        self.show_doc_tools();
         self.count_words_soon();
     }
 
@@ -110,6 +111,7 @@ impl App {
         if let Some((caret, _)) = caret {
             docs.set_caret(caret);
         }
+        self.show_ruler();
         docs.set_caret_turn(docs.get_caret_turn().wrapping_add(1));
         self.paint_soon();
     }

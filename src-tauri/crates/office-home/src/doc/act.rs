@@ -12,7 +12,7 @@ const PORTRAIT: &str = "portrait";
 
 impl App {
     pub(crate) fn act_on_doc(&self, act: Act, value: &str) -> bool {
-        self.export_act(act, value) || self.doc_clip_act(act) || self.doc_format_act(act, value) || self.doc_insert_act(act, value) || self.doc_table_act(act, value) || self.doc_page_act(act, value) || self.doc_refs_act(act, value) || self.doc_picture_act(act, value) || self.doc_zoom_act(act, value)
+        self.export_act(act, value) || self.doc_clip_act(act) || self.doc_format_act(act, value) || self.doc_insert_act(act, value) || self.doc_table_act(act, value) || self.doc_page_act(act, value) || self.doc_refs_act(act, value) || self.doc_picture_act(act, value) || self.doc_view_act(act, value) || self.doc_zoom_act(act, value)
     }
 
     fn doc_insert_act(&self, act: Act, value: &str) -> bool {
@@ -21,6 +21,8 @@ impl App {
             Act::Unlink => self.change_doc(Document::remove_link),
             Act::InsertTable => self.put_table(value),
             Act::PageBreak => self.change_doc(Document::insert_page_break),
+            Act::DocCover => self.change_cover(value),
+            Act::DocMail => self.ask_mail(value),
             Act::Rule => self.change_doc(Document::insert_rule),
             Act::InsertImage => self.pick_then("PNG, JPG, WebP", &IMAGE_ENDINGS, true, |app, files| {
                 for (name, bytes) in files {
@@ -97,6 +99,13 @@ pub(crate) fn connect(app: &Rc<App>) {
     docs.on_scroll_to(move |across, down| run((across, down)));
     let run = wire(app, |app, (width, height)| app.resize_doc(width, height));
     docs.on_resized(move |width, height| run((width, height)));
+    docs.on_go_to(wire(app, App::go_to_section));
+    let run = wire(app, |app, (block, up)| app.change_section(block, |document, block| document.move_section(block, up)));
+    docs.on_move_section(move |block, up| run((block, up)));
+    let run = wire(app, |app, (block, deeper)| app.change_section(block, |document, block| document.shift_section(block, deeper)));
+    docs.on_shift_section(move |block, deeper| run((block, deeper)));
+    let run = wire(app, |app, (edge, to)| app.pull_ruler(edge, to));
+    docs.on_pull(move |edge, to| run((edge, to)));
     docs.on_typed(wire(app, |app, text: SharedString| app.type_in_doc(&text)));
     docs.on_find_next(wire(app, App::find_in_doc));
     docs.on_replace(wire(app, App::replace_in_doc));

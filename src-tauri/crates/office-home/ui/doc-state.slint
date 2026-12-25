@@ -3,6 +3,11 @@ import { Caret } from "slide-state.slint";
 
 export enum DocCursor { arrow, text, hand }
 
+export struct OutlineRow { label: string, level: int, block: int, on: bool }
+export struct RulerLine { start: length, length: length, near: length, far: length }
+export struct RulerMarks { first: length, left: length, right: length, shown: bool }
+export enum RulerEdge { left, right, top, bottom, first, indent, indent-right }
+
 export global Docs {
     in property <image> picture;
     in property <int> page: 1;
@@ -20,6 +25,20 @@ export global Docs {
     in-out property <string> find-text;
     in-out property <string> replace-text;
     in property <string> found;
+
+    in property <bool> panel;
+    in property <bool> outlining;
+    in property <bool> reading;
+    in property <bool> ruler;
+    in property <[OutlineRow]> outline;
+    in property <RulerLine> across;
+    in property <RulerLine> down;
+    in property <RulerMarks> marks;
+
+    callback go-to(int);
+    callback move-section(int, bool);
+    callback shift-section(int, bool);
+    callback pull(RulerEdge, length);
 
     callback pointer(PointerStep, length, length, bool, bool);
     callback hover(length, length, bool);

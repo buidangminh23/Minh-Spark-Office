@@ -1,10 +1,12 @@
 mod act;
 mod clip;
+mod covers;
 mod drawing;
 mod find;
 mod format;
 mod forms;
 mod keys;
+mod mailforms;
 mod menus;
 mod page;
 mod pagemenus;
@@ -18,6 +20,7 @@ mod refs;
 mod ribbon;
 mod show;
 mod templates;
+mod viewtools;
 mod wordart;
 
 pub(crate) use act::connect;
@@ -115,6 +118,9 @@ impl App {
     }
 
     fn change_doc(&self, work: impl FnOnce(&mut Document)) {
+        if self.docs().get_reading() {
+            return;
+        }
         self.with_page(|writing, fonts| {
             work(&mut writing.document);
             writing.view.reveal(&writing.document, fonts);
@@ -136,3 +142,5 @@ mod page_tests;
 mod refs_tests;
 #[cfg(test)]
 mod picture_tests;
+#[cfg(test)]
+mod viewtools_tests;

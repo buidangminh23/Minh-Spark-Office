@@ -2,6 +2,7 @@ use super::format::{style_id, style_name};
 use crate::app::App;
 use crate::desk::menus::Line::{Do, Rule};
 use crate::desk::menus::{choice, Line, Menu, COLORS};
+use super::covers::COVERS;
 use super::templates::TEMPLATES;
 use crate::sheet::FONTS;
 use crate::{Act, Popup, PopupRow};
@@ -107,6 +108,7 @@ impl App {
         let picked = |values: &[&str], act: Act, unit: &str, now: &str| values.iter().map(|value| choice(&format!("{value}{unit}"), act, value, now == *value)).collect::<Vec<_>>();
         match popup {
             Popup::DocTemplates => TEMPLATES.iter().map(|template| choice(&self.text.t(template.name), Act::Blank, template.id, false)).collect(),
+            Popup::Covers => COVERS.iter().map(|cover| choice(&self.text.t(cover.name), Act::DocCover, cover.id, false)).chain(self.doc_lines(&[Rule, Do("Xoá trang bìa hiện tại", Act::DocCover, "remove")])).collect(),
             Popup::Exports => self.doc_lines(EXPORTS),
             Popup::Paste => self.doc_lines(PASTES),
             Popup::Font => picked(&FONTS, Act::Font, "", &tools.font),

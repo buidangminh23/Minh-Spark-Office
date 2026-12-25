@@ -6,6 +6,7 @@ import { SheetBody } from "sheet.slint";
 import { SlideBody, ShowLayer } from "slide.slint";
 import { Slides } from "slide-state.slint";
 import { DocBody } from "doc.slint";
+import { Docs } from "doc-state.slint";
 import { PdfBody } from "pdf.slint";
 
 export component DocumentStrip inherits Rectangle {
@@ -333,6 +334,7 @@ component AskCard inherits Rectangle {
 
 export component EditorScreen inherits Rectangle {
     background: white;
+    private property <bool> reading: Editor.kind == Kind.doc && Docs.reading;
     private property <string> tip: Editor.tip;
     private property <bool> tip-ready;
     changed tip => { root.tip-ready = false; }
@@ -350,13 +352,13 @@ export component EditorScreen inherits Rectangle {
         }
 
         DocumentStrip { y: 0px; }
-        Header { y: 38px; }
-        RibbonBar { y: 86px; }
-        Ribbon { y: 120px; }
+        if !root.reading: Header { y: 38px; }
+        if !root.reading: RibbonBar { y: 86px; }
+        if !root.reading: Ribbon { y: 120px; }
         if Editor.kind == Kind.sheet: SheetBody { y: 214px; height: parent.height - 214px; }
         if Editor.kind == Kind.pdf: PdfBody { y: 214px; height: parent.height - 214px; }
         if Editor.kind == Kind.slide: SlideBody { y: 214px; height: parent.height - 214px; }
-        if Editor.kind == Kind.doc: DocBody { y: 214px; height: parent.height - 214px; }
+        if Editor.kind == Kind.doc: DocBody { y: root.reading ? 38px : 214px; height: parent.height - self.y; }
 
         if Editor.popup != Popup.none: TouchArea {
             pointer-event(event) => { if (event.kind == PointerEventKind.down) { Editor.popup = Popup.none; } }
