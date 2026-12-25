@@ -8,7 +8,7 @@ use crate::tree::{self, children_mut, joined, node_at, Position};
 use std::sync::Arc;
 
 const CODE_EXIT: &str = "\n\n";
-const NOT_KEPT: [&str; 4] = ["level", "pageBreakBefore", "insertedBreak", "deletedBreak"];
+const NOT_KEPT: [&str; 6] = ["level", "pageBreakBefore", "insertedBreak", "deletedBreak", "numberLabel", "numberSlot"];
 
 fn second_half(node: &Node, tail: Inline) -> Arc<Node> {
     let leaves_heading = node.kind == Kind::Heading && tail.is_empty();

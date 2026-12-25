@@ -1,3 +1,5 @@
+use crate::dropcap::DropCap;
+use crate::effects::{length, shadows, LineStyle, Shadow};
 use crate::fields::Fields;
 use crate::format::TextAlign;
 use crate::marks::{Mark, MarkKind, Marks};
@@ -17,6 +19,7 @@ const CODE_SCALE: f32 = 0.92;
 const BLOCK_CODE_SCALE: f32 = 0.9;
 const CAPTION_SCALE: f32 = 0.92;
 const SCRIPT_SCALE: f32 = 1.0 / 1.2;
+pub const SMALL_CAPS: f32 = 0.7;
 const INDENT_STEP: f32 = 48.0;
 const BODY_LINE: f32 = 1.5;
 const PLAIN_AFTER: f32 = 8.0;
@@ -120,6 +123,8 @@ pub struct BlockLook {
     pub fill: Option<Color>,
     pub border: Option<Border>,
     pub pad: (f32, f32),
+    pub label: Option<String>,
+    pub drop: Option<DropCap>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -178,6 +183,8 @@ fn code_look(sheet: &Sheet) -> BlockLook {
         fill: Some(Color::rgb(0xf6, 0xf8, 0xfa)),
         border: Some(line),
         pad: (17.0, 13.0),
+        label: None,
+        drop: None,
     }
 }
 
@@ -223,6 +230,8 @@ pub fn block_look(node: &Node, sheet: &Sheet, around: &Surroundings) -> BlockLoo
         pad: if border.is_some() { (8.0, 4.0) } else if fill.is_some() { (4.0, 2.0) } else { (0.0, 0.0) },
         fill,
         border,
+        label: node.word("numberLabel").filter(|_| node.kind == Kind::Heading).map(|label| format!("{label} ")),
+        drop: DropCap::of(node),
     }
 }
 
@@ -233,11 +242,24 @@ pub enum Script {
     Lowered,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Letters {
+    Typed,
+    Lower,
+    Title,
+}
+
+#[derive(Clone)]
 pub struct RunLook {
     pub text: TextStyle,
     pub wash: Option<Color>,
     pub script: Script,
     pub caps: bool,
+    pub small: bool,
+    pub letters: Letters,
+    pub spacing: f32,
+    pub shadows: Vec<Shadow>,
+    pub underline: Option<(LineStyle, Option<Color>)>,
 }
 
 fn apply_style(text: &mut TextStyle, attrs: &Fields) {
@@ -253,7 +275,7 @@ fn apply_style(text: &mut TextStyle, attrs: &Fields) {
 }
 
 pub fn run_look(base: &TextStyle, marks: &Marks) -> RunLook {
-    let mut look = RunLook { text: base.clone(), wash: None, script: Script::Plain, caps: false };
+    let mut look = RunLook::plain(base);
     for mark in marks.iter() {
         look.apply(mark);
     }
@@ -264,6 +286,27 @@ pub fn run_look(base: &TextStyle, marks: &Marks) -> RunLook {
 }
 
 impl RunLook {
+    pub fn plain(text: &TextStyle) -> Self {
+        Self { text: text.clone(), wash: None, script: Script::Plain, caps: false, small: false, letters: Letters::Typed, spacing: 0.0, shadows: Vec::new(), underline: None }
+    }
+
+    fn effects(&mut self, attrs: &Fields) {
+        self.letters = match attrs.text("textTransform").as_deref() {
+            Some("lowercase") => Letters::Lower,
+            Some("capitalize") => Letters::Title,
+            _ => Letters::Typed,
+        };
+        self.small = attrs.text("fontVariant").as_deref() == Some("small-caps");
+        self.spacing = attrs.text("letterSpacing").and_then(|text| length(&text, self.text.size)).unwrap_or(0.0);
+        self.shadows = attrs.text("textShadow").map(|text| shadows(&text)).unwrap_or_default();
+        let color = attrs.text("underlineColor").and_then(|text| color(&text));
+        match attrs.text("underlineStyle") {
+            Some(name) if name == "solid" => self.text.underline = true,
+            Some(name) => self.underline = LineStyle::parse(&name).map(|style| (style, color)),
+            None => {}
+        }
+    }
+
     fn apply(&mut self, mark: &Mark) {
         let look = self;
         let attr = |key: &str| mark.attrs.as_ref().and_then(|attrs| attrs.text(key));
@@ -284,6 +327,7 @@ impl RunLook {
             MarkKind::TextStyle => {
                 if let Some(attrs) = &mark.attrs {
                     apply_style(&mut look.text, attrs);
+                    look.effects(attrs);
                 }
                 look.caps = attr("textTransform").as_deref() == Some("uppercase");
                 look.wash = attr("backgroundColor").and_then(|text| color(&text)).or(look.wash);

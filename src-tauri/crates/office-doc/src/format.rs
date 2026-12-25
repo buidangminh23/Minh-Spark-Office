@@ -116,6 +116,7 @@ pub(crate) fn restyled(node: &mut Node, style: &BlockStyle) {
         (true, false) => *inline = from_code(inline),
         _ => {}
     }
+    let label = node.word("numberLabel");
     become_paragraph(node);
     node.set("styleId", &Json::Null);
     match style {
@@ -128,6 +129,7 @@ pub(crate) fn restyled(node: &mut Node, style: &BlockStyle) {
         BlockStyle::Heading(level) => {
             node.kind = Kind::Heading;
             node.set("level", &Json::from(*level));
+            node.set("numberLabel", &label.map_or(Json::Null, Json::from));
         }
     }
 }

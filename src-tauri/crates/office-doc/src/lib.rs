@@ -1,16 +1,21 @@
 mod arrange;
+mod art;
+mod autowidth;
 mod backdrop;
 mod breaks;
 mod cells;
 mod clip;
 mod cut;
 mod document;
+mod dropcap;
+mod effects;
 mod enter;
 mod error;
 mod fields;
 mod find;
 mod flow;
 mod format;
+mod headings;
 mod html;
 mod inline;
 mod linenumbers;
@@ -22,17 +27,25 @@ mod markers;
 mod marks;
 mod motion;
 mod node;
+mod numbering;
 mod paginate;
 mod paint;
+mod painttext;
 mod pictures;
+mod prepare;
 mod read;
+mod renumber;
 mod repair;
+mod series;
 mod sheet;
+mod shown;
 mod support;
 mod tableflow;
 mod tables;
 mod textflow;
 mod tree;
+mod turned;
+mod typednumber;
 mod typing;
 mod units;
 mod view;
@@ -60,7 +73,11 @@ pub use view::{View, MAX_ZOOM, MIN_ZOOM};
 #[cfg(test)]
 mod fuzz_tests;
 #[cfg(test)]
+mod numbering_tests;
+#[cfg(test)]
 mod page_tests;
+#[cfg(test)]
+mod look_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

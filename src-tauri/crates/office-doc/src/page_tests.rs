@@ -158,7 +158,7 @@ fn lines_are_numbered_in_the_margin() {
     let document = sheet(json!(lines(12)), json!({"lineNumbers": true, "lineNumberStep": 5}));
     let mut screen = Screen::new(&document);
     screen.paint(&document);
-    let mut numbered = |line: f32| screen.count(Rect::new(PAGE_X + 50.0, TEXT_Y + line * 32.0, 34.0, 26.0), |pixel| pixel[0] < 200);
+    let numbered = |line: f32| screen.count(Rect::new(PAGE_X + 50.0, TEXT_Y + line * 32.0, 34.0, 26.0), |pixel| pixel[0] < 200);
     assert_eq!((numbered(0.0), numbered(3.0)), (0, 0));
     assert!(numbered(4.0) > 10 && numbered(9.0) > 10);
 }

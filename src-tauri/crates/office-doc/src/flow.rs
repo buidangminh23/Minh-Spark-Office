@@ -74,12 +74,13 @@ pub struct Flow<'a> {
     quotes: Vec<OpenQuote>,
     lists: Vec<ListPlace>,
     marker: Option<Marker>,
+    pub prefix: Option<String>,
     pub kept: KeptCells,
 }
 
 impl<'a> Flow<'a> {
     pub fn new(tools: Tools<'a>, path: Path) -> Self {
-        Self { tools, units: Vec::new(), path, loose: 0.0, fixed: 0.0, lead: None, lead_gap: 0.0, quotes: Vec::new(), lists: Vec::new(), marker: None, kept: KeptCells::default() }
+        Self { tools, units: Vec::new(), path, loose: 0.0, fixed: 0.0, lead: None, lead_gap: 0.0, quotes: Vec::new(), lists: Vec::new(), marker: None, prefix: None, kept: KeptCells::default() }
     }
 
     pub fn reuse(&mut self, old: Option<Slot>) {
@@ -183,6 +184,7 @@ impl<'a> Flow<'a> {
             self.mark(item, index, inner.x);
             self.children(item, &inner);
             self.marker = None;
+            self.prefix = None;
             self.path.pop();
             if task {
                 self.margin(TASK_AFTER);
@@ -199,6 +201,10 @@ impl<'a> Flow<'a> {
         let style = self.tools.sheet.text.clone();
         let shape = match bullet {
             Bullet::Shape(shape) => shape,
+            Bullet::Prefix(words) => {
+                self.prefix = Some(words);
+                return;
+            }
             Bullet::Words(words) => MarkerShape::Text(Box::new(self.tools.fonts.layout(&words, &TextStyle { color: INK, ..style.clone() }, &[], TextOptions::default(), self.tools.scale))),
         };
         self.marker = Some(Marker { shape, color: style.color, size: style.size, edge, item: self.path.clone() });

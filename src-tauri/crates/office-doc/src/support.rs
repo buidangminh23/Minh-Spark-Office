@@ -1,8 +1,6 @@
 use crate::backdrop::is_unreadable;
 use crate::fields::Fields;
 use crate::inline::Picture;
-use crate::marks::MarkKind;
-use crate::node::Kind;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -26,18 +24,11 @@ pub enum Missing {
     Protection,
     Ink,
     Watermark,
-    Hyphenation,
-    HeadingNumbers,
     PageEffect,
-    DropCap,
-    VerticalText,
     FloatingImage,
     EditedImage,
     Drawing,
     LinkedImage,
-    AutomaticTable,
-    ListNumbering,
-    TextEffect,
     Unknown,
 }
 
@@ -79,27 +70,11 @@ fn note(found: &mut Found, checks: &[(bool, Missing)]) {
     found.extend(checks.iter().filter(|check| check.0).map(|check| check.1));
 }
 
-const LABELLED_STYLE: &str = "label:";
-
-fn is_numbered_by_label(attrs: &Fields) -> bool {
-    ["levelIndent", "numberLabel", "series"].iter().any(|key| attrs.has(key)) || attrs.text("listStyle").is_some_and(|style| style.starts_with(LABELLED_STYLE))
-}
-
-pub fn check_block(kind: Kind, attrs: &Fields, found: &mut Found) {
+pub fn check_block(attrs: &Fields, found: &mut Found) {
     note(found, &[
         (attrs.has("insertedBreak") || attrs.has("deletedBreak"), Missing::TrackedChanges),
         (attrs.has("locked"), Missing::Protection),
-        (attrs.has("dropCap"), Missing::DropCap),
-        (kind.is_cell() && attrs.has("textDirection"), Missing::VerticalText),
-        (is_numbered_by_label(attrs), Missing::ListNumbering),
-        (kind == Kind::Table && is_not(attrs, "autofit", &["window", "fixed"]), Missing::AutomaticTable),
     ]);
-}
-
-pub fn check_mark(kind: MarkKind, attrs: &Fields, found: &mut Found) {
-    let styled = kind == MarkKind::TextStyle;
-    let effect = attrs.has("textShadow") || is_not(attrs, "fontVariant", &["normal"]) || is_not(attrs, "letterSpacing", &["normal", "0px", "0pt"]) || attrs.has("underlineStyle") || attrs.has("underlineColor") || is_not(attrs, "textTransform", &["uppercase", "none"]);
-    note(found, &[(styled && effect, Missing::TextEffect)]);
 }
 
 pub fn check_picture(picture: &Picture, found: &mut Found) {
@@ -120,8 +95,6 @@ pub fn check_page(page: &Fields, found: &mut Found) {
         (page.has("ink"), Missing::Ink),
         (page.has("protectHash") || page.has("protectMode") || page.has("trackLock"), Missing::Protection),
         (is_unreadable(page), Missing::Watermark),
-        (page.has("hyphenate") || is_not(page, "hyphenMode", &["none", "manual"]), Missing::Hyphenation),
-        (is_not(page, "headingNumbers", &["none"]), Missing::HeadingNumbers),
         (is_not(page, "effect", &["none"]), Missing::PageEffect),
     ]);
 }

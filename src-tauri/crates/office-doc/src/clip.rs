@@ -4,6 +4,7 @@ use crate::format::suited;
 use crate::inline::{Inline, OBJECT};
 use crate::node::{Blocks, Body, Kind, Node};
 use crate::tree::{self, children_at, children_mut, node_at, Position};
+use serde_json::Value as Json;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -50,6 +51,9 @@ impl Clip {
 
 fn fresh(node: &Arc<Node>) -> Arc<Node> {
     let mut copy = Node::clone(node);
+    if copy.word("series").is_some() {
+        copy.set("series", &Json::Null);
+    }
     if let Body::Blocks(children) = &mut copy.body {
         *children = children.iter().map(fresh).collect();
     }

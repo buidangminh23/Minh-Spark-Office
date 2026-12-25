@@ -291,6 +291,6 @@ pub(crate) fn become_paragraph(node: &mut Node) {
     }
     node.kind = Kind::Paragraph;
     if let Some(attrs) = node.attrs.take() {
-        node.attrs = Some(Arc::new(attrs.without(&["level", "language"])));
+        node.attrs = Some(Arc::new(attrs.without(&["level", "language", "numberLabel", "numberSlot"])));
     }
 }
