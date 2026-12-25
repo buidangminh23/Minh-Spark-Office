@@ -168,7 +168,7 @@ fn in_line(spots: &[Spot], x: f64, y: f64) -> Option<(Position, Position)> {
 
 impl View {
     pub(crate) fn picture_at(&mut self, x: f64, y: f64, fonts: &mut Fonts) -> Option<Selection> {
-        let places = self.near(y);
+        let places = self.near(x, y);
         self.ensure(self.slots_in(&places), fonts);
         let spots = self.spots(places);
         afloat(&spots, x, y).or_else(|| in_line(&spots, x, y)).map(|(anchor, head)| Selection { anchor, head })
@@ -217,8 +217,8 @@ impl View {
         Some(Rect::new(x, y, width, height))
     }
 
-    fn near(&self, y: f64) -> Range<usize> {
-        let page = self.page_at(y);
+    fn near(&self, x: f64, y: f64) -> Range<usize> {
+        let page = self.page_at(x, y);
         self.places.partition_point(|place| place.page < page)..self.places.partition_point(|place| place.page <= page)
     }
 
@@ -228,7 +228,7 @@ impl View {
     }
 
     pub(crate) fn position_at(&mut self, x: f64, y: f64, fonts: &mut Fonts) -> Option<(Position, bool)> {
-        let mut places = self.near(y);
+        let mut places = self.near(x, y);
         if places.is_empty() {
             places = self.places.len().saturating_sub(1)..self.places.len();
         }
@@ -249,11 +249,11 @@ impl View {
     pub fn hit(&mut self, document: &Document, fonts: &mut Fonts, x: f32, y: f32) -> Hit {
         self.refresh(document, fonts);
         let (x, y) = self.off_screen(x, y);
-        let left = self.page_left();
+        let left = self.page_left(self.page_at(x, y));
         if x < left || x > left + f64::from(self.sheet.width) {
             return Hit::Outside;
         }
-        let places = self.near(y);
+        let places = self.near(x, y);
         self.ensure(self.slots_in(&places), fonts);
         if let Some(item) = self.check_at(places, x, y) {
             return Hit::Check(item);
@@ -274,7 +274,7 @@ impl View {
 
     pub(crate) fn list_line_at(&mut self, x: f32, y: f32, fonts: &mut Fonts) -> Option<(Path, usize)> {
         let (x, y) = self.off_screen(x, y);
-        let places = self.near(y);
+        let places = self.near(x, y);
         self.ensure(self.slots_in(&places), fonts);
         self.spots(places).into_iter().find_map(|spot| {
             let UnitBody::Card(card) = &spot.unit.body else { return None };

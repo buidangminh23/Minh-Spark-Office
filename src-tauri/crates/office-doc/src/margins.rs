@@ -43,9 +43,12 @@ impl MarginOf {
 
 impl View {
     pub fn margin_at(&self, x: f32, y: f32) -> Option<MarginOf> {
+        if self.mode.is_endless() {
+            return None;
+        }
         let (x, y) = self.off_screen(x, y);
-        let index = self.page_at(y);
-        let (across, down) = ((x - self.page_left()) as f32, (y - self.page_top(index)) as f32);
+        let index = self.page_at(x, y);
+        let (across, down) = ((x - self.page_left(index)) as f32, (y - self.page_top(index)) as f32);
         let sheet = &self.sheet;
         let in_margin = (0.0..sheet.top).contains(&down) || (sheet.height - sheet.bottom..sheet.height).contains(&down);
         if !in_margin || !(0.0..sheet.width).contains(&across) {

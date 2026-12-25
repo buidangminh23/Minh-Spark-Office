@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
+const NO_PROOF: &str = "noProof";
 const LONGEST_SENTENCE: usize = 60;
 const EASIEST: f64 = 120.0;
 const HARDER_PER_WORD: f64 = 2.2;
@@ -237,7 +238,7 @@ impl Proofreader {
         let mut known = std::mem::take(&mut self.known);
         let (mut found, mut words, mut count) = (Vec::new(), 0, 0);
         for (path, node) in tree::leaves(document.blocks(), &start, &[usize::MAX]) {
-            let Some(inline) = node.inline() else { continue };
+            let Some(inline) = node.inline().filter(|_| !node.flag(NO_PROOF)) else { continue };
             let read = known.remove(&Arc::as_ptr(node)).unwrap_or_else(|| Read::new(node, inline));
             words += read.words;
             count += read.sentences;

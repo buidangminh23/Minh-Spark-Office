@@ -235,7 +235,7 @@ impl Sketch {
 
 impl View {
     pub(crate) fn paint_ink(&self, surface: &mut Surface, below_text: bool) {
-        let shift = self.on_screen(self.page_left(), self.page_top(0));
+        let shift = self.on_screen(self.page_left(0), self.page_top(0));
         let height = self.visible().1 as f32;
         for stroke in self.sketch.shown().filter(|stroke| (stroke.kind == Pen::Highlighter) == below_text) {
             if stroke.reach().is_some_and(|(top, bottom)| bottom + shift.1 >= 0.0 && top + shift.1 <= height) {
@@ -245,7 +245,7 @@ impl View {
     }
 
     fn on_paper(&self, (x, y): Dot) -> Dot {
-        let (left, top) = self.on_screen(self.page_left(), self.page_top(0));
+        let (left, top) = self.on_screen(self.page_left(0), self.page_top(0));
         (x - left, y - top)
     }
 

@@ -27,6 +27,7 @@ pub struct Frame {
     pub bottom: f32,
     pub columns: usize,
     pub first_number: usize,
+    pub endless: bool,
 }
 
 struct Next<'a> {
@@ -130,6 +131,9 @@ impl Paginator<'_> {
     }
 
     fn turn(&mut self) {
+        if self.frame.endless {
+            return;
+        }
         if self.column + 1 < self.frame.columns {
             self.column += 1;
         } else {
@@ -140,6 +144,9 @@ impl Paginator<'_> {
     }
 
     fn turn_page(&mut self) {
+        if self.frame.endless {
+            return;
+        }
         self.column = self.frame.columns;
         self.turn();
     }

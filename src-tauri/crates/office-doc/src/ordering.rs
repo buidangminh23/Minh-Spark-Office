@@ -50,7 +50,6 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::lists::ListKind;
     use crate::tests::{paragraphs, place, select, shape, undone};
 

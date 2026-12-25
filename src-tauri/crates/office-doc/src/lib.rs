@@ -62,6 +62,7 @@ mod numbering;
 mod ordering;
 mod paginate;
 mod paint;
+mod paintsigns;
 mod painttext;
 mod pictureedit;
 mod pictures;
@@ -100,6 +101,7 @@ mod units;
 mod trim;
 mod vector;
 mod view;
+mod viewmode;
 mod wordshape;
 mod wrap;
 mod write;
@@ -144,6 +146,7 @@ pub use tablelook::{Fitting, TableState};
 pub use tree::{Path, Position};
 pub use typing::Unit;
 pub use vector::{draw, draws};
+pub use viewmode::ViewMode;
 pub use view::{View, MAX_ZOOM, MIN_ZOOM};
 
 #[cfg(test)]
@@ -170,3 +173,5 @@ mod review_tests;
 mod tests;
 #[cfg(test)]
 mod view_tests;
+#[cfg(test)]
+mod viewmode_tests;
