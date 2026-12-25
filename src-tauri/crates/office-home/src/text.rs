@@ -23,6 +23,10 @@ impl Translator {
         Self { dictionary }
     }
 
+    pub fn code(&self) -> &'static str {
+        if self.dictionary.is_empty() { "vi" } else { "en" }
+    }
+
     pub fn t(&self, text: &str) -> String {
         self.dictionary.get(text).map_or_else(|| text.to_owned(), Clone::clone)
     }
@@ -187,6 +191,8 @@ mod tests {
             include_str!("slide/sounds.rs"),
             include_str!("slide/thumbs.rs"),
             include_str!("slide/view_tools.rs"),
+            include_str!("desk/export.rs"),
+            include_str!("desk/deck_export.rs"),
             include_str!("slide/show_extras.rs"),
             include_str!("../ui/slide-extras.slint"),
             include_str!("../ui/slide-views.slint"),

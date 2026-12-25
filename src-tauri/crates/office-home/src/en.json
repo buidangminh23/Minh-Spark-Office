@@ -2988,5 +2988,12 @@
   "MÁY NHẮC CHỮ (TELEPROMPTER)": "TELEPROMPTER",
   "Chậm hơn": "Slower",
   "Nhanh hơn": "Faster",
-  "Tự cuộn": "Auto-scroll"
+  "Tự cuộn": "Auto-scroll",
+  "Trước": "Previous",
+  "Sau": "Next",
+  "Trình chiếu PowerPoint (.ppsx)": "PowerPoint show (.ppsx)",
+  "Trình chiếu web (.html)": "Web slideshow (.html)",
+  "Mọi trang chiếu thành ảnh (.zip)": "All slides as pictures (.zip)",
+  "Dàn ý (.txt)": "Outline (.txt)",
+  "Lưu dạng trình chiếu": "Save as show"
 }

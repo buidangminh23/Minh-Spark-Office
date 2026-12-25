@@ -6,7 +6,7 @@ use std::io::{Cursor, Write};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
-pub(super) const PICTURE_SCALE: f32 = 2.0;
+const PICTURE_SCALE: f32 = 2.0;
 
 pub(super) type Named = (String, Vec<u8>);
 
@@ -38,7 +38,7 @@ pub(crate) fn zipped(files: &[Named]) -> Result<Vec<u8>, String> {
     Ok(archive.finish().map_err(told)?.into_inner())
 }
 
-pub(super) fn png_of(bitmap: &Bitmap) -> Result<Vec<u8>, String> {
+fn png_of(bitmap: &Bitmap) -> Result<Vec<u8>, String> {
     let mut file = Vec::new();
     let mut encoder = png::Encoder::new(&mut file, bitmap.width(), bitmap.height());
     encoder.set_color(png::ColorType::Rgba);
@@ -47,7 +47,7 @@ pub(super) fn png_of(bitmap: &Bitmap) -> Result<Vec<u8>, String> {
     Ok(file)
 }
 
-pub(super) fn sheet_of(size: (f32, f32)) -> Bitmap {
+fn sheet_of(size: (f32, f32)) -> Bitmap {
     let mut sheet = Bitmap::new((size.0 * PICTURE_SCALE).round() as u32, (size.1 * PICTURE_SCALE).round() as u32);
     sheet.surface(PICTURE_SCALE).fill(Rect::new(0.0, 0.0, size.0, size.1), Color::WHITE);
     sheet
@@ -82,6 +82,10 @@ pub(crate) fn doc_pictures(content: &[u8], title: &str) -> Result<Named, String>
         printout.paint(&mut fonts, &mut sheet.surface(PICTURE_SCALE), page);
         pages.push((format!("{title} - {}.png", page + 1), png_of(&sheet)?));
     }
+    bundled(pages, title)
+}
+
+fn bundled(mut pages: Vec<Named>, title: &str) -> Result<Named, String> {
     match pages.pop() {
         Some((_, only)) if pages.is_empty() => Ok((format!("{title}.png"), only)),
         Some(last) => {
@@ -96,10 +100,21 @@ pub(crate) fn doc_plain(content: &[u8], title: &str, plain: Plain) -> Result<Vec
     Ok(plain.write(opened_doc(content)?.as_ref(), &mut Fonts::new(), title).into_bytes())
 }
 
-pub(crate) fn slide_picture(content: &[u8], index: usize) -> Result<Vec<u8>, String> {
-    let document = opened_deck(content)?;
-    let mut sheet = sheet_of(slide_size(&document));
-    let (mut fonts, mut pictures) = (Fonts::new(), Pictures::default());
-    print_slide(&mut Painter { document: &document, fonts: &mut fonts, pictures: &mut pictures, surface: &mut sheet.surface(PICTURE_SCALE) }, index).map_err(told)?;
+pub(super) fn painted_slide(painter: (&office_slide::Document, &mut Fonts, &mut Pictures), index: usize) -> Result<Vec<u8>, String> {
+    let (document, fonts, pictures) = painter;
+    let mut sheet = sheet_of(slide_size(document));
+    print_slide(&mut Painter { document, fonts, pictures, surface: &mut sheet.surface(PICTURE_SCALE) }, index).map_err(told)?;
     png_of(&sheet)
+}
+
+pub(crate) fn slide_picture(content: &[u8], index: usize) -> Result<Vec<u8>, String> {
+    painted_slide((&*opened_deck(content)?, &mut Fonts::new(), &mut Pictures::default()), index)
+}
+
+pub(super) fn slide_pictures(content: &[u8], title: &str) -> Result<Named, String> {
+    let document = opened_deck(content)?;
+    let (mut fonts, mut pictures) = (Fonts::new(), Pictures::default());
+    let shown = (0..document.slide_count()).filter(|index| !document.is_slide_hidden(*index));
+    let pages = shown.map(|index| Ok((format!("{title} - {}.png", index + 1), painted_slide((&*document, &mut fonts, &mut pictures), index)?)));
+    bundled(pages.collect::<Result<_, String>>()?, title)
 }

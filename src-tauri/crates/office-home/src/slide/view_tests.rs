@@ -101,3 +101,27 @@ fn the_slide_and_its_thumbnail_turn_grey_together() {
     bench.act(rows[0].act, &rows[0].value);
     assert_eq!(seen(), (false, false));
 }
+
+#[test]
+fn every_export_of_the_menu_gives_its_file() {
+    let (bench, _) = deck();
+    bench.act(Act::InsertText, "");
+    bench.app.slides().invoke_typed("Doanh thu quý 4".into());
+    bench.act(Act::NewSlide, "6");
+    bench.app.editor().invoke_show_popup(Popup::SlideExports, 10.0, 10.0);
+    let rows: Vec<_> = bench.app.editor().get_rows().iter().collect();
+    rows.iter().for_each(|row| bench.act(row.act, &row.value));
+    bench.act(Act::ExportFile, "png");
+    let files = bench.app.desk.handed.take();
+    assert_eq!(files.len(), 5);
+    assert!(files[0].0.ends_with(".ppsx") && office_deck::read(&files[0].1, &files[0].0).is_ok());
+    let page = String::from_utf8(files[1].1.clone()).unwrap();
+    assert!(files[1].0.ends_with("-Offline.html") && page.matches("<section>").count() == 2 && page.contains("Doanh thu quý 4"));
+    assert!(files[2].0.ends_with(".zip") && files[2].1.starts_with(b"PK"));
+    assert!(files[3].0.ends_with(".txt") && String::from_utf8(files[3].1.clone()).unwrap().contains("\tDoanh thu quý 4"));
+    assert!(files[4].0.ends_with(" - 2.png"));
+    bench.act(Act::HideSlide, "0");
+    bench.act(Act::HideSlide, "1");
+    bench.act(Act::ExportFile, "html");
+    assert!(bench.app.desk.handed.take().is_empty());
+}

@@ -1,10 +1,12 @@
 use super::tools::tool_row;
 use crate::app::App;
+use crate::desk::menus::choice;
 use crate::desk::{choice_field, text_field, Form};
-use crate::{FormField, SlideOutline, Popup, PopupRow};
+use crate::{Act, FormField, SlideOutline, Popup, PopupRow};
 use office_slide::{notes_size, paint_slide, HandoutMaster, NotesMaster, Painter, Tone, PER_PAGE};
 use slint::{Image, SharedString};
 
+const EXPORTS: [(&str, &str); 4] = [("Trình chiếu PowerPoint (.ppsx)", "ppsx"), ("Trình chiếu web (.html)", "html"), ("Mọi trang chiếu thành ảnh (.zip)", "pngs"), ("Dàn ý (.txt)", "txt")];
 const PAGE_WIDTH: f32 = 560.0;
 const USUAL_NOTES_SIZE: f32 = 13.0;
 const USUAL_PER_PAGE: u32 = 3;
@@ -64,6 +66,9 @@ impl App {
     }
 
     pub(super) fn view_rows(&self, popup: Popup) -> Vec<PopupRow> {
+        if popup == Popup::SlideExports {
+            return EXPORTS.iter().map(|(label, form)| choice(&self.text.t(label), Act::ExportFile, form, false)).collect();
+        }
         let Some(now) = self.with_deck(|deck| deck.view.tone()).filter(|_| popup == Popup::SlideTone) else { return Vec::new() };
         Tone::ALL.iter().map(|(tone, label)| tool_row(&self.text.t(label), &format!("tone:{label}"), *tone == now)).collect()
     }
