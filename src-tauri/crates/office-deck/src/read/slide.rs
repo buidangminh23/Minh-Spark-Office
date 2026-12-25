@@ -57,13 +57,11 @@ pub fn read(mut source: Source, deck: &Deck) -> Result<Slide, DeckError> {
     let maps = Maps::read(&source);
     let shape_ids = RefCell::new(ShapeIds::default());
     let diagrams: RefCell<VecDeque<String>> = RefCell::new(frames::drawings(&source.own).collect());
-    let animated: Vec<String> = source.root.first("p:timing").map(|timing| timing.descendants("p:spTgt").iter().filter_map(|node| node.attr("spid")).map(str::to_owned).collect()).unwrap_or_default();
-    let tree_node = tree_of(&mut source.root).ok_or(DeckError::InvalidSlide(source.number))?;
-    let mut tree_node = std::mem::take(tree_node);
-    let palette = Palette { theme: source.theme, map: &maps.slide, placeholder: None };
+    let animated = animated(&source.root);
+    let mut tree_node = tree_of(&mut source.root).map(std::mem::take).ok_or(DeckError::InvalidSlide(source.number))?;
     let env = Env {
         shared: &deck.shared,
-        palette,
+        palette: Palette { theme: source.theme, map: &maps.slide, placeholder: None },
         rels: &source.own.rels,
         layout: source.layout,
         master: source.master,
@@ -80,19 +78,26 @@ pub fn read(mut source: Source, deck: &Deck) -> Result<Slide, DeckError> {
     let ratio = deck.shared.slide[0] / deck.shared.slide[1];
     animations::read(&source.root, Scene { elements: &mut elements, shapes: &shapes, ratio });
     put_shape_ids(&mut elements, &shapes);
+    let mut fields = fields_of(&source, deck, &env);
+    let comments = comments_of(&source, deck, &shapes)?;
+    fields.put_some("comments", Some(comments).filter(|comments| !comments.is_empty()));
+    elements.iter_mut().enumerate().for_each(|(order, element)| element.put("zIndex", FIRST_LEVEL + order));
+    fields.put("elements", elements);
+    Ok(Slide { fields, watermark, footer })
+}
+
+fn animated(root: &Node) -> Vec<String> {
+    root.first("p:timing").map(|timing| timing.descendants("p:spTgt").iter().filter_map(|node| node.attr("spid")).map(str::to_owned).collect()).unwrap_or_default()
+}
+
+fn fields_of(source: &Source, deck: &Deck, env: &Env) -> Object {
     let mut fields = Object::new();
     fields.put("id", deck.shared.slide_ids[&deck.slide_paths[source.number - 1]].as_str());
     fields.put("layout", if source.number == 1 { "title" } else { "title-content" });
-    fields.put("background", background(&source, &env));
+    fields.put("background", background(source, env));
     fields.put("transition", transitions::read(&source.root));
     fields.put_flag("hidden", source.root.is_off("show"));
-    let comments = comments_of(&source, deck, &shapes)?;
-    fields.put_some("comments", Some(comments).filter(|comments| !comments.is_empty()));
-    for (order, element) in elements.iter_mut().enumerate() {
-        element.put("zIndex", FIRST_LEVEL + order);
-    }
-    fields.put("elements", elements);
-    Ok(Slide { fields, watermark, footer })
+    fields
 }
 
 const IDENTITY: &Transform = &Transform::IDENTITY;

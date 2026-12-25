@@ -185,7 +185,7 @@ impl Pen<'_> {
         if code == "A" {
             return self.arc(&numbers);
         }
-        let pairs: Vec<String> = numbers.chunks_exact(2).map(|pair| self.pair(pair)).collect();
+        let pairs: Vec<String> = numbers.as_chunks::<2>().0.iter().map(|pair| self.pair(pair)).collect();
         let Some(last) = pairs.last() else { return };
         self.cursor = [numbers[numbers.len() - 2], numbers[numbers.len() - 1]];
         if code == "M" {
@@ -200,7 +200,7 @@ impl Pen<'_> {
             return;
         }
         for curve in arc_curves(self.cursor, &Arc { radius: [rx, ry], start, sweep }) {
-            let pairs: Vec<String> = curve.chunks_exact(2).map(|pair| self.pair(pair)).collect();
+            let pairs: Vec<String> = curve.as_chunks::<2>().0.iter().map(|pair| self.pair(pair)).collect();
             self.parts.push(format!("C{}", pairs.join(" ")));
             self.cursor = [curve[4], curve[5]];
         }
@@ -216,7 +216,7 @@ pub fn path_points(d: &str) -> Vec<[f64; 2]> {
     let mut points = Vec::new();
     for segment in d.split(|character: char| character.is_ascii_alphabetic()) {
         let numbers: Vec<f64> = segment.split([' ', ',']).filter(|token| !token.is_empty()).filter_map(js::to_number).collect();
-        points.extend(numbers.chunks_exact(2).map(|pair| [pair[0], pair[1]]));
+        points.extend(numbers.as_chunks::<2>().0.iter().map(|pair| [pair[0], pair[1]]));
     }
     points
 }

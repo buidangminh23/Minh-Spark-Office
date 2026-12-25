@@ -13,7 +13,9 @@ enum Axis {
 const LINES: &[&str] = &["a:ln", "a:lnL", "a:lnR", "a:lnT", "a:lnB"];
 const FONTS: &[&str] = &["a:rPr", "a:endParaRPr", "a:defRPr"];
 const LEVELS: &[&str] = &["a:pPr", "a:lvl1pPr", "a:lvl2pPr", "a:lvl3pPr", "a:lvl4pPr", "a:lvl5pPr", "a:lvl6pPr", "a:lvl7pPr", "a:lvl8pPr", "a:lvl9pPr"];
-const RULES: [(&[&str], &[(&str, Axis)]); 9] = [
+type Rule = (&'static [&'static str], &'static [(&'static str, Axis)]);
+
+const RULES: [Rule; 9] = [
     (&["a:off", "a:chOff"], &[("x", Axis::Across), ("y", Axis::Down)]),
     (&["a:ext", "a:chExt"], &[("cx", Axis::Across), ("cy", Axis::Down)]),
     (&["a:gridCol"], &[("w", Axis::Across)]),

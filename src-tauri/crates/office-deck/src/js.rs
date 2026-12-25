@@ -57,7 +57,7 @@ pub fn parse_float(text: &str) -> Option<f64> {
     let sign = sign_length(text);
     let whole = digits(&text[sign..]);
     let rest = &text[sign + whole..];
-    let fraction = if rest.starts_with('.') { digits(&rest[1..]) } else { 0 };
+    let fraction = rest.strip_prefix('.').map_or(0, digits);
     if whole + fraction == 0 {
         return None;
     }

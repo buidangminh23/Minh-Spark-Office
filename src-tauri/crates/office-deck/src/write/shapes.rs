@@ -85,7 +85,7 @@ fn numbers(text: &str) -> Vec<f64> {
         let sign = usize::from(rest.starts_with('-'));
         let whole = rest[sign..].bytes().take_while(u8::is_ascii_digit).count();
         let after = &rest[sign + whole..];
-        let fraction = if after.starts_with('.') { 1 + after[1..].bytes().take_while(u8::is_ascii_digit).count() } else { 0 };
+        let fraction = after.strip_prefix('.').map_or(0, |after| 1 + after.bytes().take_while(u8::is_ascii_digit).count());
         let mantissa = (sign + whole + fraction).max(1);
         let length = mantissa + exponent(&rest[mantissa..]);
         found.extend(rest[..length].parse::<f64>().ok().filter(|value| value.is_finite()));
@@ -96,7 +96,7 @@ fn numbers(text: &str) -> Vec<f64> {
 
 fn path_nodes(d: &str, point: &dyn Fn(f64, f64) -> [f64; 2]) -> String {
     let (mut xml, mut rest) = (String::new(), d);
-    while let Some(at) = rest.find(|character: char| matches!(character, 'M' | 'L' | 'C' | 'Q' | 'Z')) {
+    while let Some(at) = rest.find(['M', 'L', 'C', 'Q', 'Z']) {
         let code = rest[at..].chars().next().unwrap_or('Z');
         let body = &rest[at + 1..];
         let end = body.find(|character: char| character.is_ascii_alphabetic() && character != 'e').unwrap_or(body.len());
@@ -105,7 +105,7 @@ fn path_nodes(d: &str, point: &dyn Fn(f64, f64) -> [f64; 2]) -> String {
             xml += "<a:close/>";
             continue;
         };
-        let pairs: Vec<String> = numbers(&body[..end]).chunks_exact(2).map(|pair| point(pair[0], pair[1])).map(|[x, y]| format!("<a:pt x=\"{}\" y=\"{}\"/>", js::round(x), js::round(y))).collect();
+        let pairs: Vec<String> = numbers(&body[..end]).as_chunks::<2>().0.iter().map(|pair| point(pair[0], pair[1])).map(|[x, y]| format!("<a:pt x=\"{}\" y=\"{}\"/>", js::round(x), js::round(y))).collect();
         xml += &pairs.chunks_exact(*count).map(|points| format!("<a:{tag}>{}</a:{tag}>", points.concat())).collect::<String>();
     }
     xml
@@ -197,7 +197,7 @@ impl<'a> Page<'a> {
         if points.len() < 4 {
             return None;
         }
-        let d: String = points.chunks_exact(2).enumerate().map(|(index, pair)| format!("{}{} {}", if index == 0 { 'M' } else { 'L' }, js::text_of(pair[0]), js::text_of(pair[1]))).collect();
+        let d: String = points.as_chunks::<2>().0.iter().enumerate().map(|(index, pair)| format!("{}{} {}", if index == 0 { 'M' } else { 'L' }, js::text_of(pair[0]), js::text_of(pair[1]))).collect();
         let color = element.text("inkColor").and_then(css::parse).unwrap_or_else(|| "000000".to_owned());
         let width = element.float("inkWidth").filter(|width| *width > 0.0).unwrap_or(THINNEST);
         let shape = Shape {

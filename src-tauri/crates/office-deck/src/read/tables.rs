@@ -27,6 +27,23 @@ struct Merge {
     columns: usize,
 }
 
+fn across(name: Option<&str>) -> &'static str {
+    match name {
+        Some("ctr") => "center",
+        Some("r") => "right",
+        Some("just") => "justify",
+        _ => "left",
+    }
+}
+
+fn down(name: Option<&str>) -> &'static str {
+    match name {
+        Some("ctr") => "middle",
+        Some("b") => "bottom",
+        _ => "top",
+    }
+}
+
 impl Merge {
     fn covers(&self, row: usize, column: usize) -> bool {
         (row, column) != (self.row, self.column) && (self.row..self.row + self.rows).contains(&row) && (self.column..self.column + self.columns).contains(&column)
@@ -214,17 +231,8 @@ impl Table<'_> {
         let scale = self.env.points_to_canvas();
         style.put_some("fontSize", text.size.filter(|size| *size != 0.0).map(|size| js::number(size * scale)));
         style.put("fontFace", text.font.as_deref().unwrap_or(&theme.minor_font));
-        style.put("align", match text.align.as_deref() {
-            Some("ctr") => "center",
-            Some("r") => "right",
-            Some("just") => "justify",
-            _ => "left",
-        });
-        style.put("verticalAlign", match properties.and_then(|node| node.attr("anchor")) {
-            Some("ctr") => "middle",
-            Some("b") => "bottom",
-            _ => "top",
-        });
+        style.put("align", across(text.align.as_deref()));
+        style.put("verticalAlign", down(properties.and_then(|node| node.attr("anchor"))));
         let margin = |(name, fallback): (&str, f64)| js::number(properties.and_then(|node| js::to_number(node.attr(name)?)).unwrap_or(fallback) / EMU_PER_POINT * scale);
         style.put("padding", MARGINS.map(margin).to_vec());
         style

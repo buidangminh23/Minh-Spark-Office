@@ -158,7 +158,7 @@ pub fn parse_bytes(bytes: &[u8]) -> Result<Node, DeckError> {
 
 pub fn decode_bytes(bytes: &[u8]) -> String {
     let wide = |pair: fn([u8; 2]) -> u16| {
-        let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|chunk| pair([chunk[0], chunk[1]])).collect();
+        let units: Vec<u16> = bytes[2..].as_chunks::<2>().0.iter().map(|chunk| pair([chunk[0], chunk[1]])).collect();
         String::from_utf16_lossy(&units)
     };
     match bytes {

@@ -29,7 +29,7 @@ impl Page<'_> {
         if notes.is_empty() && header.is_none() && footer.is_none() {
             return None;
         }
-        let picture = format!("<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Slide Image Placeholder 2\"/><p:cNvSpPr><a:spLocks noGrp=\"1\" noRot=\"1\" noChangeAspect=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"sldImg\"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>");
+        let picture = "<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Slide Image Placeholder 2\"/><p:cNvSpPr><a:spLocks noGrp=\"1\" noRot=\"1\" noChangeAspect=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"sldImg\"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>".to_owned();
         let mut shapes = picture + &shape(3, "Notes Placeholder", "type=\"body\" idx=\"1\"", &notes.split('\n').map(paragraph).collect::<String>());
         shapes += &header.map(|text| shape(4, "Header Placeholder", "type=\"hdr\" sz=\"quarter\"", &paragraph(text))).unwrap_or_default();
         shapes += &footer.map(|text| shape(5, "Footer Placeholder", "type=\"ftr\" sz=\"quarter\" idx=\"4\"", &paragraph(text))).unwrap_or_default();

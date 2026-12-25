@@ -36,7 +36,9 @@ pub fn names(package: &[u8]) -> Vec<String> {
     (0..archive.len()).map(|index| archive.by_index(index).expect("part").name().expect("name").to_string()).collect()
 }
 
-pub fn altered(package: &[u8], changes: &[(&str, &dyn Fn(&str) -> String)]) -> Vec<u8> {
+pub type Change<'a> = (&'a str, &'a dyn Fn(&str) -> String);
+
+pub fn altered(package: &[u8], changes: &[Change]) -> Vec<u8> {
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     let own = names(package);
     let added = changes.iter().map(|(path, _)| (*path).to_owned()).filter(|path| !own.contains(path));

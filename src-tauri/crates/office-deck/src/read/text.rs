@@ -260,12 +260,16 @@ impl Source<'_> {
             && self.body.descendants("a:fld").into_iter().any(is_slide_number)
     }
 
-    fn finish(&self, lines: Vec<Line>, lead: Option<Rc<TextStyle>>, caps: Option<String>) -> Body {
-        let theme = self.context.env.palette;
+    fn fallbacks(&self) -> [String; 2] {
+        let palette = self.context.env.palette;
         let title = self.context.slot.is_some_and(Slot::is_title);
-        let fallback_font = if title { &theme.theme.major_font } else { &theme.theme.minor_font }.clone();
-        let text_color = theme.map.get("tx1").and_then(|name| theme.theme.colors.get(name)).map_or("000000", String::as_str);
-        let fallback_color = format!("#{text_color}");
+        let font = if title { &palette.theme.major_font } else { &palette.theme.minor_font }.clone();
+        let color = palette.map.get("tx1").and_then(|name| palette.theme.colors.get(name)).map_or("000000", String::as_str);
+        [font, format!("#{color}")]
+    }
+
+    fn finish(&self, lines: Vec<Line>, lead: Option<Rc<TextStyle>>, caps: Option<String>) -> Body {
+        let [fallback_font, fallback_color] = self.fallbacks();
         let mut style = lead.as_deref().cloned().unwrap_or_default();
         style.color.get_or_insert_with(|| fallback_color.clone());
         style.font.get_or_insert_with(|| fallback_font.clone());

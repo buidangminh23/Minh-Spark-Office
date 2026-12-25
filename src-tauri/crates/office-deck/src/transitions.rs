@@ -155,6 +155,15 @@ fn advance(transition: &Object) -> String {
     parts.join(" ")
 }
 
+fn morph(mode: Option<&str>) -> String {
+    let option = match mode {
+        Some("words") => "byWord",
+        Some("characters") => "byChar",
+        _ => "byObject",
+    };
+    format!("<p159:morph option=\"{option}\"/>")
+}
+
 pub fn write(transition: Option<&Object>) -> String {
     let Some(transition) = transition else { return String::new() };
     let advance = advance(transition);
@@ -168,12 +177,7 @@ pub fn write(transition: Option<&Object>) -> String {
     let direction = transition.text("direction");
     let code = DIRECTIONS.iter().find(|(name, _)| Some(*name) == direction).map(|(_, code)| *code);
     if kind == "morph" {
-        let option = match transition.text("morphMode") {
-            Some("words") => "byWord",
-            Some("characters") => "byChar",
-            _ => "byObject",
-        };
-        return timing.alternate(P159, "p159", [&format!("<p159:morph option=\"{option}\"/>"), FADE]);
+        return timing.alternate(P159, "p159", [&morph(transition.text("morphMode")), FADE]);
     }
     if let Some((_, preset)) = PRESETS.iter().find(|(name, _)| *name == kind) {
         let inverted = code == Some(if FROM_LEFT.contains(preset) { "r" } else { "l" });
@@ -213,6 +217,19 @@ pub fn read(root: &Node) -> Object {
     transition
 }
 
+fn code_of(effect: &Node) -> Option<&str> {
+    let code = match effect.local() {
+        "split" if effect.attr("dir") == Some("in") => Some("in"),
+        "split" => effect.attr("orient").or(Some("horz")),
+        name => effect.attr("dir").or_else(|| default_code(name)),
+    };
+    match code {
+        Some("lu" | "ld") => Some("l"),
+        Some("ru" | "rd") => Some("r"),
+        code => code,
+    }
+}
+
 fn read_effect(effect: &Node, transition: &mut Object) {
     let name = effect.local();
     if name == "morph" {
@@ -239,16 +256,7 @@ fn read_effect(effect: &Node, transition: &mut Object) {
     if matches!(name, "ripple" | "fade" | "cut") {
         return;
     }
-    let code = match name {
-        "split" if effect.attr("dir") == Some("in") => Some("in"),
-        "split" => effect.attr("orient").or(Some("horz")),
-        _ => effect.attr("dir").or_else(|| default_code(name)),
-    };
-    let code = match code {
-        Some("lu" | "ld") => Some("l"),
-        Some("ru" | "rd") => Some("r"),
-        code => code,
-    };
+    let code = code_of(effect);
     transition.put_some("direction", DIRECTIONS.iter().find(|(_, own)| Some(*own) == code).map(|(name, _)| *name));
 }
 

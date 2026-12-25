@@ -96,22 +96,29 @@ pub fn read(node: &Node, env: &Env, place: &Place) -> Option<Object> {
     element.put_some("crop", crop.map(|crop| crop.fields()));
     element.put("src", source);
     element.put_some("alt", alt);
-    element.put("objectFit", "fill");
-    element.put("borderRadius", 0);
     element.put("shapeShadow", false);
     put_shadow(&mut element, properties, env);
+    put_look(&mut element, node, &frame);
+    element.put_some("link", online.map(url_link));
+    Some(element)
+}
+
+fn url_link(url: String) -> Object {
+    let mut link = Object::new();
+    link.put("kind", "url");
+    link.put("url", url);
+    link
+}
+
+fn put_look(element: &mut Object, node: &Node, frame: &Frame) {
+    element.put("objectFit", "fill");
+    element.put("borderRadius", 0);
     element.put_flag("flipH", frame.flip_h);
     element.put_flag("flipV", frame.flip_v);
-    element.put_some("imageMask", mask(properties.and_then(|node| node.child("a:prstGeom")?.attr("prst"))));
+    element.put_some("imageMask", mask(node.path(&["p:spPr", "a:prstGeom"]).and_then(|node| node.attr("prst"))));
+    let blip = node.path(&["p:blipFill", "a:blip"]);
     let alpha = blip.and_then(|blip| blip.child("a:alphaModFix")?.attr("amt")).and_then(js::parse_int).map(|amount| amount / PERCENT);
     element.put_some("opacity", alpha.filter(|alpha| (0.0..1.0).contains(alpha)).map(js::number));
-    if let Some(url) = online {
-        let mut link = Object::new();
-        link.put("kind", "url");
-        link.put("url", url);
-        element.put("link", link);
-    }
-    Some(element)
 }
 
 fn picture_id<'a>(blip: &'a Node, env: &Env) -> Option<&'a str> {

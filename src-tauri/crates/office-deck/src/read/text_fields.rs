@@ -132,20 +132,25 @@ impl Writer<'_> {
         if text && style.highlight != own.highlight {
             mark.put("highlight", style.highlight.as_deref().unwrap_or("none"));
         }
+        self.flags(style, role, mark);
+        if text {
+            mark.put_some("baseline", style.baseline.filter(|baseline| *baseline != 0.0).map(js::number));
+            mark.put_some("caps", style.caps.clone().filter(|caps| self.body.caps.is_none() && caps != "none"));
+        }
+    }
+
+    fn flags(&self, style: &TextStyle, role: Role, mark: &mut Object) {
+        let own = &self.body.style;
         let flags = [
             ("bold", style.bold, own.bold, true),
             ("italic", style.italic, own.italic, true),
             ("underline", style.underline, own.underline, role == Role::Plain),
-            ("strike", style.strike, own.strike, text),
+            ("strike", style.strike, own.strike, role != Role::Bullet),
         ];
         for (name, value, base, _) in flags.into_iter().filter(|(_, _, _, usable)| *usable) {
             if value.unwrap_or(false) != base.unwrap_or(false) {
                 mark.put(name, value.unwrap_or(false));
             }
-        }
-        if text {
-            mark.put_some("baseline", style.baseline.filter(|baseline| *baseline != 0.0).map(js::number));
-            mark.put_some("caps", style.caps.clone().filter(|caps| self.body.caps.is_none() && caps != "none"));
         }
     }
 
@@ -161,10 +166,8 @@ impl Writer<'_> {
         }
         let size = paragraph.size.unwrap_or(self.defaults.size);
         for (name, spacing, shown) in [("spaceBefore", style.space_before, paragraph.first), ("spaceAfter", style.space_after, paragraph.last)] {
-            let space = spacing.filter(|_| shown).map_or(0.0, |spacing| self.space(spacing, size));
-            if space > 0.0 {
-                format.put_number(name, space);
-            }
+            let space = spacing.filter(|_| shown).map(|spacing| self.space(spacing, size));
+            format.put_some(name, space.filter(|space| *space > 0.0).map(js::number));
         }
         let marked = matches!(style.marker, Some(Marker::Character(_) | Marker::Number { .. }));
         if paragraph.level > 0 && !paragraph.listed && paragraph.first && !marked && !paragraph.text.trim().is_empty() {
