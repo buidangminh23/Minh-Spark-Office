@@ -1,8 +1,9 @@
 use crate::app::App;
 use crate::desk::menus::choice;
 use crate::desk::menus::Line::{Do, Rule, Title};
+use crate::desk::{choice_field, Form};
 use crate::{Act, PopupRow};
-use office_doc::{Document, Fitting};
+use office_doc::{Document, Fitting, Sum};
 use serde_json::Value;
 
 type Choices = [(&'static str, &'static str)];
@@ -27,9 +28,14 @@ const BORDERS: [(&str, &str); 6] = [
 ];
 const HEIGHTS: [(&str, &str); 3] = [("Trên", "top"), ("Giữa", "middle"), ("Dưới", "bottom")];
 const DIRECTIONS: [(&str, &str); 3] = [("Ngang", ""), ("Dọc, trên xuống dưới", "vertical-rl"), ("Dọc, dưới lên trên", "vertical-lr")];
+const ORDERS: [(&str, &str); 2] = [("Tăng dần (A→Z, 0→9)", "asc"), ("Giảm dần (Z→A, 9→0)", "desc")];
+const SUMS: [(&str, Sum); 5] = [("Tổng (SUM)", Sum::Total), ("Trung bình (AVERAGE)", Sum::Average), ("Đếm (COUNT)", Sum::Count), ("Lớn nhất (MAX)", Sum::Largest), ("Nhỏ nhất (MIN)", Sum::Smallest)];
+const SIDES: [&str; 2] = ["Các ô phía trên", "Các ô bên trái"];
 const STYLE: &str = "tableStyle";
 const NO_MERGE: &str = "Kéo chuột chọn từ hai ô trở lên rồi mới gộp.";
 const NO_SPLIT: &str = "Đặt con trỏ trong một ô đã gộp rồi mới tách.";
+const NO_SORTING: &str = "Không sắp xếp được bảng có ô gộp nhiều hàng. Hãy tách ô trước.";
+const NO_NUMBERS: &str = "Không có ô số nào trong vùng đã chọn";
 const NO_PARTING: &str = "Đặt con trỏ ở hàng thứ hai trở đi để tách bảng";
 
 fn apply(document: &mut Document, value: &str) {
@@ -38,6 +44,7 @@ fn apply(document: &mut Document, value: &str) {
         "header-column" => document.toggle_header(false),
         "repeat" => document.toggle_repeat(),
         "even" => document.even_columns(),
+        "to-text" => document.table_to_text(),
         "fit-contents" => document.fit_table(Fitting::Contents),
         "fit-window" => document.fit_table(Fitting::Window),
         _ => {
@@ -88,6 +95,8 @@ impl App {
             "merge" => (Document::merge_cells, NO_MERGE),
             "split" => (Document::split_cell, NO_SPLIT),
             "part" => (Document::split_table, NO_PARTING),
+            "sort" => return self.ask_table_order(),
+            "sum" => return self.ask_table_sum(),
             _ => return self.change_doc(|document| apply(document, value)),
         };
         let mut done = false;
@@ -96,14 +105,83 @@ impl App {
             self.fail(refusal);
         }
     }
+
+    fn ask_table_order(&self) {
+        if self.with_writing(|writing| writing.document.can_sort_table()) != Some(true) {
+            return self.fail(NO_SORTING);
+        }
+        self.ask_form(Form {
+            title: "Sắp xếp bảng".into(),
+            text: "Sắp xếp các hàng theo cột đang đặt con trỏ. Hàng tiêu đề giữ nguyên.".into(),
+            agree: "Sắp xếp",
+            fields: vec![self.page_choice("Thứ tự", &ORDERS, "asc")],
+            submit: Box::new(|_, fields| {
+                let descending = fields[0].picked == 1;
+                Ok(Box::new(move |app| app.change_doc(|document| document.sort_table(descending))))
+            }),
+        });
+    }
+
+    fn ask_table_sum(&self) {
+        let labels = |labels: &[&str]| labels.iter().map(|label| self.text.t(label).into()).collect();
+        self.ask_form(Form {
+            title: "Công thức trong bảng".into(),
+            text: "Tính từ các ô số phía trên hoặc bên trái ô đang chọn. Kết quả được chèn vào ô, không tự cập nhật khi số thay đổi.".into(),
+            agree: "Chèn kết quả",
+            fields: vec![choice_field("Hàm", labels(&SUMS.map(|entry| entry.0))), choice_field("Vùng tính", labels(&SIDES))],
+            submit: Box::new(|_, fields| {
+                let (sum, leftward) = (SUMS.get(fields[0].picked as usize).unwrap_or(&SUMS[0]).1, fields[1].picked == 1);
+                Ok(Box::new(move |app| {
+                    let mut done = false;
+                    app.change_doc(|document| done = document.put_table_sum(sum, leftward));
+                    if !done {
+                        app.fail(NO_NUMBERS);
+                    }
+                }))
+            }),
+        });
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::doc::tests::{stored, writing};
+    use crate::doc::tests::{stored, submit, writing};
     use crate::{Act, Popup};
     use office_doc::{Position, Selection};
     use slint::Model;
+
+    #[test]
+    fn a_table_is_sorted_summed_and_turned_into_text() {
+        let (bench, id) = writing();
+        bench.act(Act::InsertTable, "4x1");
+        for (row, text) in ["Số", "30", "4"].iter().enumerate() {
+            bench.app.change_doc(|document| {
+                let caret = Position::new(vec![0, row, 0, 0], 0);
+                document.select(Selection { anchor: caret.clone(), head: caret });
+                document.type_text(text);
+            });
+        }
+        bench.act(Act::DocTable, "sort");
+        submit(&bench, &[""]);
+        bench.app.change_doc(|document| {
+            let caret = Position::new(vec![0, 3, 0, 0], 2);
+            document.select(Selection { anchor: caret.clone(), head: caret });
+        });
+        bench.act(Act::DocTable, "to-text");
+        bench.act(Act::Save, "");
+        let lines: Vec<String> = stored(&bench, &id).blocks().iter().filter_map(|node| Some(node.inline()?.text.clone())).collect();
+        assert_eq!(lines[..4], ["Số", "", "4", "30"]);
+        bench.act(Act::Undo, "");
+        bench.app.change_doc(|document| {
+            let caret = Position::new(vec![0, 3, 0, 0], 0);
+            document.select(Selection { anchor: caret.clone(), head: caret });
+        });
+        bench.act(Act::DocTable, "sum");
+        submit(&bench, &["", ""]);
+        bench.act(Act::Save, "");
+        let kept = stored(&bench, &id);
+        assert_eq!(kept.blocks()[0].children()[3].children()[0].children()[0].inline().unwrap().text, "430");
+    }
 
     #[test]
     fn the_table_menus_style_merge_and_part_a_table() {

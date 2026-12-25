@@ -163,6 +163,7 @@ const ON_TABLE: &[Group] = &[
     },
     group("Xoá", &[large("Xoá hàng", "rows-3", RED, Act::DeleteRow), large("Xoá cột", "columns-3", RED, Act::DeleteColumn), large("Xoá bảng", "trash-2", RED, Act::DeleteTable)]),
     group("Kiểu bảng", &[opens("Màu nền ô ▾", "paint-bucket", AMBER, Popup::Fill), opens("Viền và kiểu bảng ▾", "table-properties", GREEN, Popup::TableLook), opens("Gộp ô ▾", "group", VIOLET, Popup::Merging)]),
+    group("Dữ liệu", &[with(large("Sắp xếp", "list-filter", BLUE, Act::DocTable), "sort"), with(large("Công thức", "sigma", INDIGO, Act::DocTable), "sum"), with(large("Thành chữ", "file-text", SLATE, Act::DocTable), "to-text")]),
 ];
 
 const ON_PICTURE: &[Group] = &[

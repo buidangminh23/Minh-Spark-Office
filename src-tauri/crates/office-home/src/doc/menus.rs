@@ -63,6 +63,9 @@ const ON_TABLE: &[Line] = &[
     Do("Xoá hàng", Act::DeleteRow, ""),
     Do("Xoá cột", Act::DeleteColumn, ""),
     Do("Xoá bảng", Act::DeleteTable, ""),
+    Rule,
+    Do("Gộp ô", Act::DocTable, "merge"),
+    Do("Tách ô", Act::DocTable, "split"),
 ];
 const EXPORTS: &[Line] = &[
     Do("Trang web (.html)", Act::ExportFile, "html"),
