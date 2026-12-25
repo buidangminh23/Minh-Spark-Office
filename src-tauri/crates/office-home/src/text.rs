@@ -187,6 +187,8 @@ mod tests {
             include_str!("slide/sounds.rs"),
             include_str!("slide/thumbs.rs"),
             include_str!("slide/view_tools.rs"),
+            include_str!("slide/show_extras.rs"),
+            include_str!("../ui/slide-extras.slint"),
             include_str!("../ui/slide-views.slint"),
             include_str!("../../office-slide/src/tone.rs"),
         ];

@@ -23,6 +23,8 @@ mod ribbon;
 mod setup_tools;
 mod sheet_data;
 mod show;
+mod show_extras;
+mod show_lens;
 mod show_marks;
 mod show_tools;
 mod sounds;
@@ -146,6 +148,7 @@ pub(crate) struct Screen {
     pane: Pane,
     compared: Cell<(f32, f32)>,
     speaker: Speaker,
+    lens_at: Cell<(f32, f32)>,
 }
 
 impl App {
@@ -194,6 +197,8 @@ impl App {
     }
 }
 
+#[cfg(test)]
+mod extras_tests;
 #[cfg(test)]
 mod list_tests;
 #[cfg(test)]
