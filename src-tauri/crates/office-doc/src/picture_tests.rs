@@ -115,3 +115,61 @@ fn a_picture_can_hang_from_the_column() {
     assert!(near(screen.pixel(TEXT_X + 140.0, TEXT_Y + 40.0), BLUE));
     assert!(!near(screen.pixel(TEXT_X + 50.0, TEXT_Y + 40.0), RED));
 }
+
+fn pair(first: Value, second: Value) -> (Document, Screen) {
+    let image = |mut attrs: Value| {
+        attrs["src"] = DRAWING.into();
+        json!({"type": "image", "attrs": attrs})
+    };
+    let document = sheet(json!([{"type": "paragraph", "content": [image(first), image(second), {"type": "text", "text": words()}]}]), json!({}));
+    let mut screen = Screen::new(&document);
+    screen.paint(&document);
+    (document, screen)
+}
+
+#[test]
+fn the_higher_picture_is_painted_last_and_picked_first() {
+    let at = (TEXT_X + 70.0, TEXT_Y + 50.0);
+    for (depths, top) in [((0, 0), 1), ((3, 1), 0), ((-1, -2), 0)] {
+        let (mut document, mut screen) = pair(json!({"wrap": "front", "offsetX": 60, "zIndex": depths.0}), json!({"wrap": "front", "zIndex": depths.1}));
+        assert!(near(screen.pixel(at.0, at.1), if top == 0 { RED } else { BLUE }), "{depths:?}");
+        screen.view.press(&mut document, &mut screen.fonts, at, 1, false);
+        assert_eq!(document.selection().ordered().0.offset, top * 3, "{depths:?}");
+    }
+}
+
+#[test]
+fn a_picture_settles_where_it_is_asked_to() {
+    let (mut document, mut screen) = drawn(json!({}), json!({}));
+    let changes = |value: Value| value.as_object().cloned().unwrap();
+    document.pick_picture(&document.all_pictures()[0]);
+    let before = screen.view.picked_area(&document).unwrap();
+    screen.view.lay_picture(&mut document, &mut screen.fonts, (&changes(json!({"wrap": "front", "align": "inline"})), Target::default()));
+    screen.paint(&document);
+    let after = screen.view.picked_area(&document).unwrap();
+    assert!((before.x - after.x).abs() < 1.0 && (before.y - after.y).abs() < 1.0, "{before:?} {after:?}");
+    screen.view.lay_picture(&mut document, &mut screen.fonts, (&changes(json!({})), Target { across: Some(Rest::End), down: Some(Rest::Middle) }));
+    screen.paint(&document);
+    let placed = screen.view.picked_area(&document).unwrap();
+    assert!((placed.right() - TEXT_X - 602.0).abs() < 3.0 && placed.y > 400.0, "{placed:?}");
+    assert_eq!(screen.view.grip_at(&document, (placed.right(), placed.bottom())), Some(Grip::Right));
+    assert_eq!(screen.view.pulled(placed, Grip::Left, -50.0).width, 150.0);
+    assert!(document.undo() && document.undo() && !document.undo());
+}
+
+#[test]
+fn pictures_are_grouped_and_split_again() {
+    let (mut document, mut screen) = pair(json!({"alt": "A"}), json!({"alt": "B"}));
+    let before = document.bytes().unwrap();
+    document.select_all();
+    let found = document.pictures_in_selection();
+    let (source, width) = screen.view.grouped(&document, &mut screen.fonts, &found).unwrap();
+    document.group_pictures(&found, (&source, width));
+    let group = document.picked_picture().unwrap();
+    assert!((100.0..104.0).contains(&width), "{width}");
+    assert!(group.attrs.raw("groupItems").unwrap().contains("\"B\""));
+    assert_eq!((document.all_pictures().len(), document.ungroup_picture()), (1, 2));
+    let names: Vec<_> = document.all_pictures().iter().map(|found| found.picture.attrs.text("alt").unwrap()).collect();
+    assert_eq!(names, ["A", "B"]);
+    undone(&mut document, &before);
+}

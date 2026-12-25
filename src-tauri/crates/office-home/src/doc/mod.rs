@@ -25,7 +25,9 @@ mod pagemenus;
 mod painter;
 mod picmenus;
 mod pictures;
+mod picturetools;
 mod pointer;
+mod pulling;
 mod refforms;
 mod refmenus;
 mod refs;
@@ -123,6 +125,7 @@ pub(crate) struct Screen {
     size: Cell<(f32, f32)>,
     pointer: Cell<(f32, f32)>,
     dragging: RefCell<Option<Dragging>>,
+    pull: Cell<Option<pulling::Pull>>,
     scrolling: Timer,
     doubled: Cell<Option<Instant>>,
     counting: Timer,

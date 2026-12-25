@@ -62,6 +62,7 @@ pub struct View {
     pub(crate) goal: Option<f32>,
     pub(crate) is_plain: bool,
     pub(crate) sketch: Sketch,
+    pub(crate) ghost: Option<Rect>,
     pub(crate) merge: MergeSight,
 }
 
@@ -95,8 +96,13 @@ impl View {
             goal: None,
             is_plain: false,
             sketch: Sketch::default(),
+            ghost: None,
             merge: MergeSight::default(),
         }
+    }
+
+    pub(crate) fn look_again(&mut self) {
+        self.seen = None;
     }
 
     pub fn refresh(&mut self, document: &Document, fonts: &mut Fonts) {

@@ -62,6 +62,8 @@ mod paginate;
 mod paint;
 mod painttext;
 mod pictureedit;
+mod picturebox;
+mod picturefx;
 mod pictures;
 mod prepare;
 mod printout;
@@ -128,6 +130,8 @@ pub use merge::{address_lines, filled, greeting_line, mail_link, Address, Answer
 pub use motion::{Grain, Motion};
 pub use node::{Blocks, Body, Kind, Node};
 pub use paint::Painter;
+pub use picturebox::{Found, Grip, Rest, Target};
+pub use picturefx::{touched, Effect, Touch, TouchFault};
 pub use printout::Printout;
 pub use proof::{Ease, Fault, FaultKind, Proofreader};
 pub use refs::{Caption, Landmark};

@@ -36,6 +36,7 @@ const TURNS: &[Line] = &[
     Do("Xoay trái 90°", Act::DocPicture, "turn=-90"),
     Do("Xoay phải 15°", Act::DocPicture, "turn=15"),
     Do("Xoay trái 15°", Act::DocPicture, "turn=-15"),
+    Do("Góc khác…", Act::DocPicture, "angle"),
     Rule,
     Do("Lật ngang", Act::DocPicture, "flip=flipH"),
     Do("Lật dọc", Act::DocPicture, "flip=flipV"),

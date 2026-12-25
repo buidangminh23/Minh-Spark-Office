@@ -107,3 +107,27 @@ fn a_picture_is_edited_and_put_back() {
     let back = picture(&bench, &id);
     assert_eq!((back.source(), back.attrs.text("originalSrc")), (Some(PIXEL_ROW), None));
 }
+
+#[test]
+fn a_picture_is_placed_ordered_turned_and_grouped() {
+    let (bench, id) = writing();
+    bench.act(Act::DocPicture, "shape=star");
+    submit(&bench, &["", "#ffff00", "#ff0000"]);
+    bench.act(Act::DocPicture, "place=middle,end");
+    bench.act(Act::DocPicture, "order=top");
+    bench.act(Act::DocPicture, "angle");
+    submit(&bench, &["-30"]);
+    let placed = picture(&bench, &id);
+    let number = |key: &str| placed.attrs.number(key).unwrap_or_default();
+    assert_eq!((placed.attrs.text("wrap"), number("zIndex"), number("rotate")), (Some("front".into()), 1.0, 330.0));
+    assert!(number("offsetY") > 300.0, "{}", number("offsetY"));
+    bench.act(Act::SelectAll, "");
+    bench.act(Act::DocPicture, "group");
+    assert!(picture(&bench, &id).attrs.json("groupItems").is_none());
+    for popup in [Popup::PicturePlace, Popup::PictureOrder, Popup::PictureList, Popup::PictureEffects] {
+        bench.app.fill_popup(popup);
+        assert!(bench.app.editor().get_rows().row_count() > 0);
+    }
+    bench.act(Act::DocPicture, "pick=0");
+    assert!(bench.app.picked_doc_picture().is_some());
+}

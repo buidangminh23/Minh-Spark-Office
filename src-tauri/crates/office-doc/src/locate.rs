@@ -1,3 +1,4 @@
+use crate::picturebox::depth_of;
 use crate::document::{Document, Selection};
 use crate::tree::{self, Path, Position};
 use crate::units::{Afloat, Layer, LineSpot, PieceBody, TextPiece, TextUnit, Unit, UnitBody};
@@ -123,7 +124,7 @@ impl Spot<'_> {
         Line { top: self.y + f64::from(top), bottom: self.y + f64::from(bottom) }
     }
 
-    fn holds(&self, y: f32) -> bool {
+    pub(crate) fn holds(&self, y: f32) -> bool {
         let Some(text) = self.unit.text() else { return true };
         self.lines.contains(&text.line_at(y))
     }
@@ -151,7 +152,7 @@ fn afloat(spots: &[Spot], x: f64, y: f64) -> Option<(Position, Position)> {
         let (x, y) = ((x - spot.x) as f32, (y - spot.y) as f32);
         let text = spot.unit.text()?;
         let above = |float: &&Afloat| float.layer != Layer::Behind && spot.lines.contains(&float.line) && float.area.contains(x, y);
-        let range = &text.floats.iter().rev().find(above)?.range;
+        let range = &text.floats.iter().filter(above).max_by_key(|float| depth_of(&float.picture, float.layer))?.range;
         Some((Position::new(spot.path.clone(), range.start), Position::new(spot.path.clone(), range.end)))
     })
 }

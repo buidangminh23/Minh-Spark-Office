@@ -5,12 +5,13 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
 use image::{DynamicImage, ImageFormat, RgbaImage};
+use office_paint::Bitmap;
 use std::io::Cursor;
 
 pub const MOST_CROP: f64 = 45.0;
 const WHOLE: f64 = 100.0;
 const JPEG: &str = "data:image/jpeg";
-const JPEG_QUALITY: u8 = 92;
+pub(crate) const PLAIN_QUALITY: u8 = 92;
 const SOLID: f32 = 255.0;
 const MIDDLE: f32 = 127.5;
 const LARGEST_DRAWING: f32 = 4096.0;
@@ -104,16 +105,23 @@ fn blurred(mut image: RgbaImage, spread: f32) -> RgbaImage {
     image
 }
 
-fn opened(source: &str) -> Option<DynamicImage> {
+pub(crate) fn opened(source: &str) -> Option<DynamicImage> {
     if !source.starts_with(vector::PREFIX) {
         return upright(source).filter(|_| is_embedded(source));
     }
     let (width, height) = vector::size(source)?;
     let side = |length: f32| length.round().clamp(1.0, LARGEST_DRAWING) as u32;
-    let drawn = vector::draw(source, (side(width), side(height)))?;
-    let mut image = RgbaImage::from_raw(drawn.width(), drawn.height(), drawn.pixels().to_vec())?;
+    straight(&vector::draw(source, (side(width), side(height)))?).map(DynamicImage::from)
+}
+
+fn straight(bitmap: &Bitmap) -> Option<RgbaImage> {
+    let mut image = RgbaImage::from_raw(bitmap.width(), bitmap.height(), bitmap.pixels().to_vec())?;
     weigh(&mut image, lighten);
-    Some(image.into())
+    Some(image)
+}
+
+pub(crate) fn from_bitmap(bitmap: &Bitmap) -> Option<String> {
+    written(straight(bitmap)?, None)
 }
 
 fn cropped(image: DynamicImage, sides: [f64; 4]) -> DynamicImage {
@@ -134,22 +142,22 @@ fn turned(image: DynamicImage, retouch: &Retouch) -> DynamicImage {
     }
 }
 
-fn written(image: RgbaImage, as_jpeg: bool) -> Option<String> {
+pub(crate) fn written(image: RgbaImage, quality: Option<u8>) -> Option<String> {
     let mut bytes = Cursor::new(Vec::new());
     let image = DynamicImage::from(image);
-    if as_jpeg {
-        JpegEncoder::new_with_quality(&mut bytes, JPEG_QUALITY).encode_image(&image.into_rgb8()).ok()?;
+    if let Some(quality) = quality {
+        JpegEncoder::new_with_quality(&mut bytes, quality).encode_image(&image.into_rgb8()).ok()?;
     } else {
         image.write_to(&mut bytes, ImageFormat::Png).ok()?;
     }
-    let head = if as_jpeg { JPEG } else { "data:image/png" };
+    let head = if quality.is_some() { JPEG } else { "data:image/png" };
     Some(format!("{head};base64,{}", STANDARD.encode(bytes.into_inner())))
 }
 
 pub fn retouched(source: &str, retouch: &Retouch) -> Option<String> {
     let mut image = turned(cropped(opened(source)?, retouch.crop), retouch).into_rgba8();
     recolor(&mut image, retouch);
-    written(blurred(image, retouch.blur), source.starts_with(JPEG))
+    written(blurred(image, retouch.blur), source.starts_with(JPEG).then_some(PLAIN_QUALITY))
 }
 
 #[cfg(test)]
@@ -161,7 +169,7 @@ mod tests {
 
     fn sample() -> String {
         let image = RgbaImage::from_fn(20, 10, |x, _| image::Rgba(if x < 10 { RED } else { BLUE }));
-        written(image, false).unwrap()
+        written(image, None).unwrap()
     }
 
     fn pixels(retouch: Retouch) -> RgbaImage {
@@ -192,7 +200,7 @@ mod tests {
 
     #[test]
     fn the_file_kind_is_kept_and_bad_sources_are_refused() {
-        let photo = written(RgbaImage::from_pixel(8, 8, image::Rgba(RED)), true).unwrap();
+        let photo = written(RgbaImage::from_pixel(8, 8, image::Rgba(RED)), Some(PLAIN_QUALITY)).unwrap();
         assert!(retouched(&photo, &Retouch::default()).unwrap().starts_with("data:image/jpeg;base64,"));
         let drawing = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='20'%3E%3Crect width='30' height='20' fill='red'/%3E%3C/svg%3E";
         let drawn = upright(&retouched(drawing, &Retouch { quarters: 3, ..Retouch::default() }).unwrap()).unwrap().into_rgba8();

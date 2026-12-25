@@ -117,6 +117,7 @@ const LAYOUT: &[Group] = &[
         lower: &[compact("Bớt thụt lề", "list-indent-decrease", INK, Act::Outdent), compact_opens("Giãn dòng ▾", "unfold-vertical", INK, Popup::LineHeight)],
         after: &[],
     },
+    group("Sắp xếp", &[with(large("Nhóm ảnh", "group", VIOLET, Act::DocPicture), "group"), opens("Danh sách ảnh ▾", "list", TEAL, Popup::PictureList)]),
 ];
 
 const REFERENCES: &[Group] = &[
@@ -189,9 +190,9 @@ const ON_PICTURE: &[Group] = &[
         lower: &[with(compact("Giữa", "text-align-center", INK, Act::DocPicture), "align=center"), with(compact("Phải", "text-align-end", INK, Act::DocPicture), "align=right")],
         after: &[],
     },
-    group("Bố cục", &[with(large("Kéo tự do", "text-wrap", VIOLET, Act::DocPicture), "wrap=front"), opens("Bao chữ ▾", "text-wrap", VIOLET, Popup::PictureWrap), opens("Xoay ▾", "rotate-cw", TEAL, Popup::PictureTurn)]),
+    group("Bố cục", &[with(large("Kéo tự do", "text-wrap", VIOLET, Act::DocPicture), "wrap=front"), opens("Bao chữ ▾", "text-wrap", VIOLET, Popup::PictureWrap), opens("Vị trí ▾", "move-horizontal", BLUE, Popup::PicturePlace), opens("Thứ tự ▾", "layers", GOLD, Popup::PictureOrder), opens("Xoay ▾", "rotate-cw", TEAL, Popup::PictureTurn)]),
     group("Kích thước", &[opens("Cỡ ảnh ▾", "proportions", BLUE, Popup::PictureSize)]),
-    group("Kiểu ảnh", &[opens("Khung ▾", "square-round-corner", AMBER, Popup::PictureFrame), with(large("Sửa ảnh", "sliders-horizontal", TEAL, Act::DocPicture), "edit"), with(large("Thay ảnh", "replace", GREEN, Act::DocPicture), "replace"), with(large("Đặt lại ảnh", "rotate-ccw", SLATE, Act::DocPicture), "reset")]),
+    group("Kiểu ảnh", &[opens("Khung ▾", "square-round-corner", AMBER, Popup::PictureFrame), with(large("Sửa ảnh", "sliders-horizontal", TEAL, Act::DocPicture), "edit"), opens("Hiệu ứng ▾", "sparkles", VIOLET, Popup::PictureEffects), with(large("Thay ảnh", "replace", GREEN, Act::DocPicture), "replace"), with(large("Đặt lại ảnh", "rotate-ccw", SLATE, Act::DocPicture), "reset")]),
     group("Ảnh", &[with(large("Định dạng", "image", SKY, Act::DocPicture), "format"), with(large("Xoá ảnh", "trash-2", RED, Act::DocPicture), "delete")]),
 ];
 

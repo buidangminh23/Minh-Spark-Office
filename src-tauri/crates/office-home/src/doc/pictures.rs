@@ -44,7 +44,6 @@ fn placed(key: &str, value: &str, align: &str) -> Value {
         ("align", side) => still(Value::Null, side),
         (_, "inline") => json!({"wrap": null, "position": null, "align": "inline", "offsetX": 0, "offsetY": 0, "zIndex": 0}),
         (_, "topBottom") => still("topBottom".into(), if matches!(align, "left" | "right") { align } else { "center" }),
-        (_, "front" | "behind") => json!({"wrap": value, "align": "inline"}),
         (_, wrap) => still(wrap.into(), if align == "right" { align } else { "left" }),
     }
 }
@@ -82,11 +81,16 @@ impl App {
         let (key, wanted) = value.split_once('=').unwrap_or((value, ""));
         match key {
             "shape" => return self.ask_doc_shape(json!({"kind": "shape", "id": wanted, "fill": FILL, "stroke": STROKE, "text": ""}), false),
+            "pick" => return self.pick_doc_picture(wanted),
+            "group" => return self.group_doc_pictures(),
             "art" => return self.ask_doc_word_art(json!({"kind": "wordart", "text": self.words_for_art(), "preset": wanted, "font": ART_FONT, "size": USUAL_SIZE, "transform": "none"}), false),
             _ => {}
         }
         if self.with_writing(|writing| writing.document.picked_picture().is_some()) != Some(true) {
             return self.fail("Bấm chọn một ảnh trước.");
+        }
+        if self.doc_picture_tool(key, wanted) {
+            return;
         }
         match key {
             "wrap" | "align" => {

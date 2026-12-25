@@ -1,3 +1,4 @@
+use crate::picturebox::depth_of;
 use crate::trim::{tilted, untilted, Cut, Dress, Mirror, Shade};
 use crate::inline::Picture;
 use crate::paint::{Ink, Shown};
@@ -147,7 +148,8 @@ impl Ink<'_, '_> {
 
     pub fn afloat(&mut self, shown: &Shown, layer: Layer) {
         let Some(text) = shown.unit.text() else { return };
-        for float in text.floats.iter().filter(|float| float.layer == layer && shown.lines.contains(&float.line)) {
+        let depth = self.depth;
+        for float in text.floats.iter().filter(|float| float.layer == layer && depth_of(&float.picture, layer) == depth && shown.lines.contains(&float.line)) {
             let area = Rect::new(shown.x + float.area.x, shown.y + float.area.y, float.area.width, float.area.height);
             self.picture(&float.picture, area);
         }

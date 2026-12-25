@@ -5,6 +5,7 @@ use crate::flow::QUOTE_BAR;
 use crate::look::Border;
 use crate::margins::PageLines;
 use crate::paginate::Place;
+use crate::picturebox::depth_of;
 use crate::pictures::Pictures;
 use crate::sheet::{PageBorder, Sheet};
 use crate::tree::{self, Path, Position};
@@ -12,6 +13,7 @@ use crate::units::{CellBox, Layer, RowUnit, Unit, UnitBody};
 use crate::view::{View, PAGE_GAP};
 use office_paint::tiny_skia::{Stroke, Transform};
 use office_paint::{Alignment, Color, Fonts, Rect, Surface, TextOptions, TextStyle};
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 const CANVAS: Color = Color::rgb(0xe9, 0xed, 0xf3);
@@ -49,6 +51,7 @@ pub(crate) struct Ink<'a, 'b> {
     pub cells: Option<Vec<Path>>,
     pub marks: &'a [Selection],
     pub current: Option<&'a Selection>,
+    pub depth: i64,
 }
 
 pub(crate) struct Shown<'a> {
@@ -82,6 +85,7 @@ impl View {
         self.paint_ink(painter.surface, true);
         self.paint_units(painter, places);
         self.paint_ink(painter.surface, false);
+        self.paint_grips(painter.document, painter.surface);
         self.pictures.trim();
         if painter.caret && painter.document.selection().is_empty() {
             if let Some(caret) = self.caret(painter.document, painter.fonts) {
@@ -161,12 +165,12 @@ impl View {
     fn paint_units(&mut self, painter: &mut Painter, places: Range<usize>) {
         let mut pictures = std::mem::take(&mut self.pictures);
         let current = self.current_mark.and_then(|index| self.marks.get(index));
-        let mut ink = Ink { fonts: painter.fonts, surface: painter.surface, pictures: &mut pictures, selection: painter.document.selection(), effect: self.sheet.effect, cells: painter.document.picked_cells().map(|picked| picked.paths()), marks: &self.marks, current };
+        let mut ink = Ink { fonts: painter.fonts, surface: painter.surface, pictures: &mut pictures, selection: painter.document.selection(), effect: self.sheet.effect, cells: painter.document.picked_cells().map(|picked| picked.paths()), marks: &self.marks, current, depth: 0 };
         let shown: Vec<Shown> = self.places[places].iter().filter_map(|place| self.shown(place)).collect();
-        shown.iter().for_each(|shown| ink.layer(shown, Layer::Behind));
+        ink.stacked(&shown, Layer::Behind);
         shown.iter().for_each(|shown| ink.background(shown));
         shown.iter().for_each(|shown| ink.foreground(shown));
-        shown.iter().for_each(|shown| ink.layer(shown, Layer::Front));
+        ink.stacked(&shown, Layer::Front);
         self.pictures = pictures;
     }
 
@@ -265,6 +269,14 @@ impl<'a> Shown<'a> {
         Rect::new(self.x, self.y + top, self.unit.width, bottom - top)
     }
 
+    fn depths(&self, layer: Layer, depths: &mut BTreeSet<i64>) {
+        match &self.unit.body {
+            UnitBody::Text(text) => depths.extend(text.floats.iter().filter(|float| float.layer == layer).map(|float| depth_of(&float.picture, layer))),
+            UnitBody::Row(row) => self.inside(row).for_each(|inner| inner.depths(layer, depths)),
+            _ => {}
+        }
+    }
+
     fn inside(&self, row: &'a RowUnit) -> impl Iterator<Item = Shown<'a>> + use<'a, '_> {
         row.cells.iter().filter(|cell| cell.turn.is_none()).flat_map(move |cell| {
             cell.units.iter().map(move |(top, unit)| {
@@ -336,10 +348,23 @@ impl Ink<'_, '_> {
         row.cells.iter().filter(|cell| cell.turn.is_some()).for_each(|cell| self.turned(shown, cell));
     }
 
+    fn stacked(&mut self, shown: &[Shown], layer: Layer) {
+        let mut depths = BTreeSet::from([0]);
+        shown.iter().for_each(|shown| shown.depths(layer, &mut depths));
+        for depth in depths {
+            self.depth = depth;
+            shown.iter().for_each(|shown| self.layer(shown, layer));
+        }
+        self.depth = 0;
+    }
+
     pub fn layer(&mut self, shown: &Shown, layer: Layer) {
         match &shown.unit.body {
             UnitBody::Text(_) => self.afloat(shown, layer),
             UnitBody::Row(row) if row.layer == Some(layer) => {
+                if self.depth != 0 {
+                    return;
+                }
                 self.row_below(shown, row);
                 self.row_above(shown, row);
             }

@@ -140,7 +140,7 @@ impl Ink<'_, '_> {
         let (area, scale) = (frame.area(), self.surface.scale());
         let mut sheet = Bitmap::new((area.width * scale).ceil().max(1.0) as u32, (area.height * scale).ceil().max(1.0) as u32);
         let mut surface = sheet.surface(scale);
-        let mut ink = Ink { fonts: self.fonts, surface: &mut surface, pictures: self.pictures, selection: self.selection, effect: self.effect, cells: self.cells.clone(), marks: self.marks, current: self.current };
+        let mut ink = Ink { fonts: self.fonts, surface: &mut surface, pictures: self.pictures, selection: self.selection, effect: self.effect, cells: self.cells.clone(), marks: self.marks, current: self.current, depth: 0 };
         for (top, unit) in &cell.units {
             let inner = Shown { unit, path: crate::tree::joined(&shown.path[..1], &unit.path), x: unit.x, y: *top, lines: unit.lines(), room: f32::MAX };
             ink.background(&inner);

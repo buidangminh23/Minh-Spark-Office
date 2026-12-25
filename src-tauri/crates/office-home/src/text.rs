@@ -114,6 +114,7 @@ mod tests {
             include_str!("doc/pagemenus.rs"),
             include_str!("doc/picmenus.rs"),
             include_str!("doc/pictures.rs"),
+            include_str!("doc/picturetools.rs"),
             include_str!("doc/pointer.rs"),
             include_str!("doc/refforms.rs"),
             include_str!("doc/refmenus.rs"),

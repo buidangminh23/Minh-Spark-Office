@@ -31,6 +31,9 @@ impl App {
         }
         let (x, y) = self.place_in_doc();
         let cursor = self.with_page(|writing, fonts| {
+            if writing.view.grip_at(&writing.document, (x, y)).is_some() {
+                return DocCursor::Wide;
+            }
             let leads = control && writing.view.link_at(&writing.document, fonts, x, y).is_some();
             if leads || writing.view.target_at(&writing.document, fonts, (x, y)).is_some() {
                 return DocCursor::Hand;
@@ -52,9 +55,13 @@ impl App {
         match step {
             PointerStep::Press if control && self.open_link_here() => {}
             PointerStep::Press if !shift && self.follow_list_here() => {}
+            PointerStep::Press if !shift && self.grab_grip() => {}
             PointerStep::Press => {
                 let again = self.doc_screen.doubled.take().is_some_and(|moment| moment.elapsed() < TRIPLE_WITHIN);
                 self.press_doc(if again { TRIPLE } else { SINGLE }, shift);
+                if !shift && self.grab_picture() {
+                    self.doc_screen.dragging.take();
+                }
             }
             PointerStep::Double if !self.docs().get_reading() && (self.open_margin_here() || self.open_atom_here() || self.open_picture_here()) => {}
             PointerStep::Double => {
@@ -129,7 +136,7 @@ impl App {
     }
 
     fn drag_doc(&self) {
-        if self.doc_screen.dragging.borrow().is_none() {
+        if self.pull_picture() || self.doc_screen.dragging.borrow().is_none() {
             return;
         }
         self.reach_in_doc();
@@ -161,6 +168,9 @@ impl App {
     }
 
     fn release_doc(&self) {
+        if self.drop_picture() {
+            return;
+        }
         self.doc_screen.scrolling.stop();
         if self.doc_screen.dragging.take().is_none() {
             return;

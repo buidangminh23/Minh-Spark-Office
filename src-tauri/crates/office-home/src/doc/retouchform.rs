@@ -11,7 +11,7 @@ const FLIPS: [(&str, &str); 4] = [("Không lật", ""), ("Lật ngang", "h"), ("
 const MOST_TONE: f64 = 200.0;
 const WHOLE: f64 = 100.0;
 const MOST_BLUR: f64 = 10.0;
-const NOT_READ: &str = "Không đọc được ảnh này để sửa. Ảnh từ trang web khác có thể bị chặn, hãy tải ảnh lên từ máy.";
+pub(super) const NOT_READ: &str = "Không đọc được ảnh này để sửa. Ảnh từ trang web khác có thể bị chặn, hãy tải ảnh lên từ máy.";
 
 fn numbers<const COUNT: usize>(field: &FormField, most: f64) -> Option<[f64; COUNT]> {
     let parsed: Option<Vec<f64>> = field.value.split([',', ';']).map(|part| part.trim().trim_end_matches('%').parse().ok()).collect();
@@ -44,7 +44,7 @@ fn original(picture: &Picture) -> Option<String> {
 }
 
 impl App {
-    fn picked_doc_picture(&self) -> Option<Arc<Picture>> {
+    pub(super) fn picked_doc_picture(&self) -> Option<Arc<Picture>> {
         self.with_writing(|writing| writing.document.picked_picture()).flatten()
     }
 
