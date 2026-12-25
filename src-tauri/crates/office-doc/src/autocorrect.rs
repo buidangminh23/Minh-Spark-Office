@@ -32,6 +32,8 @@ impl Default for Autocorrect {
     }
 }
 
+type Rule = fn(&str) -> Option<Fix>;
+
 struct Fix {
     range: Range<usize>,
     text: String,
@@ -131,7 +133,7 @@ impl Autocorrect {
     }
 
     fn fix(&self, text: &str) -> Option<Fix> {
-        let rules: [(bool, fn(&str) -> Option<Fix>); 4] = [(self.symbols, symbol), (self.math, math_word), (self.powers, power), (self.quotes, quote)];
+        let rules: [(bool, Rule); 4] = [(self.symbols, symbol), (self.math, math_word), (self.powers, power), (self.quotes, quote)];
         let short = self.shorthand.then(|| self.shortened(text)).flatten();
         short.or_else(|| rules.iter().filter(|rule| rule.0).find_map(|rule| rule.1(text).filter(|fix| !is_in_math(&text[..fix.range.start]))))
     }

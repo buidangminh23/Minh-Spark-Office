@@ -27,6 +27,10 @@ impl Document {
         self.set_text_style("textShadow", shadow);
     }
 
+    pub fn set_text_shade(&mut self, color: Option<&str>) {
+        self.set_text_style("backgroundColor", color);
+    }
+
     pub fn set_underline(&mut self, style: &str, color: Option<&str>) {
         let given = Json::from(style);
         let tint = color.map_or(Json::Null, Json::from);
