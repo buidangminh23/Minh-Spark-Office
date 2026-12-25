@@ -1,3 +1,4 @@
+use super::idea_tools::Ideas;
 use crate::app::App;
 use crate::{PaneRow, PaneTool, Popup};
 use slint::VecModel;
@@ -13,6 +14,7 @@ pub(super) enum Side {
     Effects,
     Access,
     Spelling,
+    Ideas,
 }
 
 #[derive(Default)]
@@ -22,6 +24,7 @@ pub(super) struct Pane {
     pub wanted: RefCell<(String, bool)>,
     pub rows: Rc<VecModel<PaneRow>>,
     pub tools: Rc<VecModel<PaneTool>>,
+    pub ideas: RefCell<Option<Ideas>>,
 }
 
 pub(super) struct Shown {
@@ -34,6 +37,7 @@ pub(super) struct Shown {
 impl App {
     pub(super) fn open_pane(&self, side: Side) {
         self.slides_screen.pane.side.set(side);
+        self.slides_screen.pane.ideas.take();
         self.slides_screen.pane.picked.take();
         self.slides().set_pane_shown(side != Side::Nothing);
         if side != Side::Nothing {
@@ -56,6 +60,7 @@ impl App {
             Side::Effects => self.effect_pane(),
             Side::Access => self.access_pane(),
             Side::Spelling => self.spelling_pane(),
+            Side::Ideas => self.idea_pane(),
         };
         let slides = self.slides();
         slides.set_pane_title(shown.title.into());
@@ -76,6 +81,7 @@ impl App {
         match self.slides_screen.pane.side.get() {
             Side::Nothing => return,
             Side::Found => return self.pick_slide(value.parse().unwrap_or_default()),
+            Side::Ideas => return self.use_idea(value),
             Side::Access => return self.go_to_object(value),
             Side::Spelling => return self.go_to_object(value.rsplit_once(':').map_or(value, |(place, _)| place)),
             Side::Comments => self.show_popup(Popup::SlideComments, x, y),

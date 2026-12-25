@@ -59,7 +59,7 @@ impl App {
             if depth == 0 && comment.is_done {
                 detail = format!("{detail} · {}", self.text.t("Đã giải quyết"));
             }
-            PaneRow { label: remark.text.as_str().into(), detail: detail.into(), value: remark.id.as_str().into(), title: false, on: *picked == remark.id, faded: comment.is_done, depth }
+            PaneRow { label: remark.text.as_str().into(), detail: detail.into(), value: remark.id.as_str().into(), title: false, on: *picked == remark.id, faded: comment.is_done, depth, ..PaneRow::default() }
         };
         let thread = |comment: &Comment| std::iter::once(row(comment, &comment.remark, 0)).chain(comment.replies.iter().map(|reply| row(comment, reply, 1))).collect::<Vec<_>>();
         Shown {

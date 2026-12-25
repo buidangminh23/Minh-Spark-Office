@@ -99,6 +99,7 @@ const INSERT: &[Group] = &[
     group("Ký hiệu", &[tool("Công thức", "sigma", INDIGO, "formula"), opens("Ký hiệu ▾", "omega", DEEP_TEAL, Popup::SlideSymbols)]),
     group("Đa phương tiện", &[tool("Video", "video", RED, "video"), tool("Âm thanh", "volume-2", BLUE, "audio"), tool("Mô hình 3D", "box", VIOLET, "model")]),
     group("Liên kết", &[opens("Liên kết ▾", "link-2", SKY, Popup::SlideLinks), tool("Nhận xét", "message-square", GOLD, "comment:add")]),
+    group("Dữ liệu", &[tool("Trộn thư", "mail", RED, "merge"), tool("Dữ liệu từ 23 Sheets", "table", GREEN, "sheet-link")]),
 ];
 
 const DRAW: &[Group] = &[group("Công cụ vẽ", &[tool("Chọn", "mouse-pointer-click", SLATE, "pen:0"), tool("Bút vẽ", "pen", INK, "pen:1"), tool("Dạ quang", "highlighter", GOLD, "pen:2"), tool("Tẩy nét", "eraser", RED, "pen:3"), opens("Màu và cỡ nét ▾", "palette", ORANGE, Popup::SlidePen)]), group("Hình vẽ", &[SHAPES])];
@@ -106,7 +107,7 @@ const DRAW: &[Group] = &[group("Công cụ vẽ", &[tool("Chọn", "mouse-pointe
 const DESIGN: &[Group] = &[
     group("Bộ chủ đề", &[opens("Đổi chủ đề ▾", "palette", ORANGE, Popup::SlideThemes), opens("Biến thể ▾", "swatch-book", VIOLET, Popup::SlideVariants), opens("Bộ màu ▾", "paintbrush", RED, Popup::SlidePalettes), opens("Bộ phông ▾", "type", BLUE, Popup::SlideFonts)]),
     group("Tuỳ biến", &[opens("Màu nền ▾", "paint-bucket", AMBER, Popup::Background), opens("Kích cỡ trang chiếu ▾", "proportions", SLATE, Popup::SlideSize), opens("Định dạng nền ▾", "sliders-horizontal", TEAL, Popup::SlideBackdrop)]),
-    group("Gợi ý", &[web("Ý tưởng thiết kế", "sparkles", INDIGO)]),
+    group("Gợi ý", &[tool("Ý tưởng thiết kế", "sparkles", INDIGO, "ideas")]),
 ];
 
 const TRANSITIONS: &[Group] = &[
@@ -174,7 +175,7 @@ const ON_SHAPE: &[Group] = &[
 const ON_IMAGE: &[Group] = &[group("Điều chỉnh", &[opens("Độ sáng, màu sắc ▾", "sliders-horizontal", AMBER, Popup::SlidePicture), opens("Cắt hình ▾", "crop", GREEN, Popup::SlideCrop), tool("Đổi hình", "replace", VIOLET, "picture-source")]), OUTLINE, EFFECTS, ARRANGE, TURN, PLACE];
 const ON_TABLE: &[Group] = &[group("Kiểu bảng", &[opens("Kiểu bảng ▾", "table-properties", GREEN, Popup::SlideTableStyle), opens("Màu nền ô ▾", "paint-bucket", ORANGE, Popup::Fill)]), group("Hàng & Cột", &[opens("Sửa hàng và cột ▾", "rows-3", BLUE, Popup::SlideRows)]), ARRANGE, PLACE];
 
-const ON_CHART: &[Group] = &[group("Dữ liệu", &[tool("Sửa dữ liệu", "table", GREEN, "chart-data"), opens("Đổi loại ▾", "chart-column", BLUE, Popup::SlideChartKind)]), ARRANGE, PLACE];
+const ON_CHART: &[Group] = &[group("Dữ liệu", &[tool("Sửa dữ liệu", "table", GREEN, "chart-data"), tool("Lấy từ 23 Sheets", "file-spreadsheet", TEAL, "sheet-link"), opens("Đổi loại ▾", "chart-column", BLUE, Popup::SlideChartKind)]), ARRANGE, PLACE];
 const ON_SMART: &[Group] = &[group("Nội dung", &[tool("Sửa các mục", "list", GREEN, "smart-items"), opens("Đổi bố cục ▾", "workflow", VIOLET, Popup::SlideSmartKind)]), ARRANGE, PLACE];
 const ON_OTHER: &[Group] = &[group("Kiểu", &[opens("Màu tô ▾", "paint-bucket", ORANGE, Popup::Fill), opens("Màu viền ▾", "square", BLUE, Popup::Outline)]), EFFECTS, ARRANGE, TURN, PLACE];
 
