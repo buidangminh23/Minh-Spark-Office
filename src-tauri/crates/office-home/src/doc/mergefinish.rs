@@ -136,9 +136,10 @@ fn write_new(folder: &Path, stem: &str, bytes: &[u8]) -> std::io::Result<()> {
     Err(ErrorKind::AlreadyExists.into())
 }
 
-fn span_of(fields: &[FormField], count: usize) -> Option<Range<usize>> {
-    let read = |field: &FormField| field.value.trim().parse::<usize>().ok().filter(|value| (1..=count).contains(value));
-    let (first, last) = (read(&fields[0])?, read(&fields[1])?);
+fn span_of(text: &str, count: usize) -> Option<Range<usize>> {
+    let read = |text: &str| text.trim().parse::<usize>().ok().filter(|value| (1..=count).contains(value));
+    let (first, last) = text.split_once(['-', '–']).unwrap_or((text, text));
+    let (first, last) = (read(first)?, read(last)?);
     (first <= last).then_some(first - 1..last)
 }
 
@@ -287,12 +288,11 @@ impl App {
                 FormField { picked: column, ..choice_field("Gửi tới (cột chứa email)", columns) },
                 text_field("Đồng gửi (CC), có thể dùng «Tên cột»", &words("cc", "")),
                 text_field("Tiêu đề, có thể dùng «Tên cột»", &words("subject", &self.stem())),
-                text_field("Từ bản ghi", "1"),
-                text_field("Đến bản ghi", &count.min(MOST_FILES).to_string()),
+                text_field("Bản ghi (vd 1-20)", &format!("1-{}", count.min(MOST_FILES))),
             ],
             submit: Box::new(move |app, fields| {
                 let Some(to) = at(&fields[0]).checked_sub(1) else { return Err(app.text.t("Chọn cột chứa email.")) };
-                let Some(span) = span_of(&fields[3..], count) else { return Err(app.text.fill("Nhập bản ghi từ 1 đến {0}.", &[&count.to_string()])) };
+                let Some(span) = span_of(&fields[3].value, count) else { return Err(app.text.fill("Nhập bản ghi từ 1 đến {0}.", &[&count.to_string()])) };
                 if span.len() > MOST_FILES {
                     return Err(app.text.fill("Mỗi lần soạn tối đa {0} thư.", &[&MOST_FILES.to_string()]));
                 }

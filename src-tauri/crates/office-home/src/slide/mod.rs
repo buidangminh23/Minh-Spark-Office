@@ -8,7 +8,9 @@ mod draw_tools;
 mod effect_tools;
 mod forms;
 mod format;
+mod idea_tools;
 mod keys;
+mod list_tools;
 mod menus;
 mod pane;
 mod pen_tools;
@@ -19,6 +21,7 @@ mod present;
 mod review_tools;
 mod ribbon;
 mod setup_tools;
+mod sheet_data;
 mod show;
 mod show_marks;
 mod show_tools;
@@ -178,6 +181,7 @@ impl App {
         self.slides_screen.thumbs.set_vec(Vec::new());
         self.slides_screen.pictures.borrow_mut().clear();
         self.slides_screen.painted.borrow_mut().clear();
+        self.slides_screen.pane.ideas.take();
         for tab in self.desk.tabs.borrow_mut().iter_mut() {
             if let Paper::Slide(deck) = &mut tab.paper {
                 deck.view.rest();
@@ -186,6 +190,8 @@ impl App {
     }
 }
 
+#[cfg(test)]
+mod list_tests;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]

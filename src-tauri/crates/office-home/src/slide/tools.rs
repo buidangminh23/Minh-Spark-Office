@@ -21,7 +21,7 @@ impl App {
             return true;
         }
         let (name, given) = value.split_once(':').unwrap_or((value, ""));
-        act == Act::SlideTool && (self.word_tool(name, given) || self.drawing_tool(name, given) || self.table_tool(name, given) || self.design_tool(name, given) || self.picture_tool(name, given) || self.deck_tool(name, given) || self.comment_tool(name, given) || self.effect_tool(name, given) || self.timing_tool(name, given) || self.setup_tool(name, given) || self.pen_tool(name, given) || self.review_tool(name, given) || self.compare_tool(name, given))
+        act == Act::SlideTool && (self.word_tool(name, given) || self.drawing_tool(name, given) || self.table_tool(name, given) || self.design_tool(name, given) || self.picture_tool(name, given) || self.deck_tool(name, given) || self.comment_tool(name, given) || self.effect_tool(name, given) || self.timing_tool(name, given) || self.setup_tool(name, given) || self.pen_tool(name, given) || self.review_tool(name, given) || self.compare_tool(name, given) || self.idea_tool(name) || self.list_tool(name))
     }
 
     pub(super) fn tool_rows(&self, popup: Popup) -> Vec<PopupRow> {

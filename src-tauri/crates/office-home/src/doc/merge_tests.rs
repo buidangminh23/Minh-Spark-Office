@@ -36,10 +36,12 @@ fn compose(bench: &Bench) {
     bench.act(Act::DocMail, "field-4");
     bench.act(Act::DocMail, "rule-if");
     choose(bench, 0, 3);
-    submit(bench, &["", "", "Huế", " (cố đô)", ""]);
+    submit(bench, &[]);
+    submit(bench, &["Huế", " (cố đô)", ""]);
     bench.act(Act::DocMail, "rule-skipif");
     choose(bench, 0, 4);
-    submit(bench, &["", "", "3"]);
+    submit(bench, &[]);
+    submit(bench, &["3"]);
 }
 
 #[test]
@@ -80,7 +82,8 @@ fn the_list_is_filtered_sorted_edited_and_searched() {
     bench.act(Act::DocMail, "filter");
     choose(&bench, 0, 4);
     choose(&bench, 1, 3);
-    submit(&bench, &["", "", "1"]);
+    submit(&bench, &[]);
+    submit(&bench, &["1"]);
     assert_eq!(pane(&bench).iter().map(|row| row.1).collect::<Vec<_>>(), [true, false, false]);
     bench.act(Act::DocMail, "all-on");
     bench.act(Act::DocMail, "sort");
@@ -135,7 +138,7 @@ fn mail_drafts_wait_for_a_click() {
     let bench = listed();
     compose(&bench);
     bench.act(Act::DocMail, "finish-mail");
-    submit(&bench, &["", "", "Chào «Họ và tên»", "1", "3"]);
+    submit(&bench, &["", "", "Chào «Họ và tên»", "1-3"]);
     assert_eq!(pane(&bench), [("a@example.com".to_owned(), false)]);
     let link = bench.app.with_merge(|merge| merge.drafts[0].link.clone()).unwrap();
     assert!(link.starts_with("mailto:a%40example.com?subject=Ch%C3%A0o%20Nguy") && link.contains("h%E1%BA%A1ng%201"), "{link}");

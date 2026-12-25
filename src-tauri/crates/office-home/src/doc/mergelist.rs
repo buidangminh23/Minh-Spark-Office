@@ -5,6 +5,7 @@ use crate::desk::{choice_field, text_field, Form};
 use crate::FormField;
 use office_core::{Core, FileKind};
 use office_doc::{Comparison, Condition, Recipients, Trouble};
+use std::rc::Rc;
 use std::sync::Arc;
 
 const LIST_ENDINGS: [&str; 5] = ["csv", "tsv", "txt", "xlsx", "xlsm"];
@@ -29,6 +30,15 @@ pub(super) struct Merge {
     pub troubles: Vec<Trouble>,
     pub drafts: Vec<Draft>,
 }
+
+#[derive(Clone, Copy)]
+pub(super) struct Inquiry {
+    pub title: &'static str,
+    pub agree: &'static str,
+    pub extra: &'static [&'static str],
+}
+
+type Settle = Rc<dyn Fn(&App, &Condition, &[String])>;
 
 struct Source {
     name: String,
@@ -189,26 +199,46 @@ impl App {
         self.show_writing();
     }
 
-    pub(super) fn condition_fields(&self, headers: &[String]) -> Vec<FormField> {
-        let compared = Comparison::ALL.iter().map(|entry| self.text.t(entry.2).into()).collect();
-        vec![choice_field("Trường", headers.iter().map(Into::into).collect()), choice_field("Phép so sánh", compared), text_field("Giá trị so sánh", "")]
-    }
-
-    pub(super) fn typed_condition(headers: &[String], fields: &[FormField]) -> Condition {
-        let op = Comparison::ALL.get(at(&fields[1])).map_or_else(Comparison::default, |entry| entry.0);
-        Condition { field: headers.get(at(&fields[0])).cloned().unwrap_or_default(), op, value: fields[2].value.to_string() }
-    }
-
     fn ask_filter(&self) {
+        self.ask_condition(Inquiry { title: "Lọc: chỉ chọn bản ghi có", agree: "Áp dụng lọc", extra: &[] }, Rc::new(|app, condition, _| app.change_list(|list| list.keep_only(condition))));
+    }
+
+    pub(super) fn ask_condition(&self, inquiry: Inquiry, done: Settle) {
         let Some(headers) = self.merge_headers() else { return };
+        let compared = Comparison::ALL.iter().map(|entry| self.text.t(entry.2).into()).collect();
         self.ask_form(Form {
-            title: "Lọc: chỉ chọn bản ghi có".into(),
+            title: inquiry.title.into(),
             text: String::new(),
-            agree: "Áp dụng lọc",
-            fields: self.condition_fields(&headers),
+            agree: "Tiếp tục",
+            fields: vec![choice_field("Trường", headers.iter().map(Into::into).collect()), choice_field("Phép so sánh", compared)],
             submit: Box::new(move |_, fields| {
-                let condition = Self::typed_condition(&headers, fields);
-                Ok(Box::new(move |app| app.change_list(|list| list.keep_only(&condition))))
+                let op = Comparison::ALL.get(at(&fields[1])).map_or_else(Comparison::default, |entry| entry.0);
+                let condition = Condition { field: headers.get(at(&fields[0])).cloned().unwrap_or_default(), op, value: String::new() };
+                let done = done.clone();
+                Ok(Box::new(move |app| app.ask_compared(inquiry, condition, done)))
+            }),
+        });
+    }
+
+    fn ask_compared(&self, inquiry: Inquiry, condition: Condition, done: Settle) {
+        let needs_value = !matches!(condition.op, Comparison::Empty | Comparison::Filled);
+        let labels = needs_value.then_some(&"Giá trị so sánh").into_iter().chain(inquiry.extra);
+        let fields: Vec<FormField> = labels.map(|label| text_field(label, "")).collect();
+        if fields.is_empty() {
+            return done(self, &condition, &[]);
+        }
+        self.ask_form(Form {
+            title: inquiry.title.into(),
+            text: String::new(),
+            agree: inquiry.agree,
+            fields,
+            submit: Box::new(move |_, fields| {
+                let (mut condition, done) = (condition.clone(), done.clone());
+                let mut typed: Vec<String> = fields.iter().map(|field| field.value.to_string()).collect();
+                if needs_value {
+                    condition.value = typed.remove(0);
+                }
+                Ok(Box::new(move |app| done(app, &condition, &typed)))
             }),
         });
     }

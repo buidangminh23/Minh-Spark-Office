@@ -1,4 +1,4 @@
-use super::mergelist::{at, NO_LIST};
+use super::mergelist::{at, Inquiry, NO_LIST};
 use super::page::{picked, YES_NO};
 use crate::app::App;
 use crate::desk::menus::choice;
@@ -7,6 +7,7 @@ use crate::desk::{choice_field, text_field, Form};
 use crate::{Act, FormField, Popup, PopupRow};
 use office_doc::{Address, AtomKind, Document, Greeting, MergeKind, MERGE_KINDS, NAME_STYLES, STD_FIELDS};
 use serde_json::{json, Value};
+use std::rc::Rc;
 
 const COUNTRIES: [(&str, &str); 3] = [("Chỉ ghi khi khác", "foreign"), ("Luôn ghi", "always"), ("Không ghi", "never")];
 const OPENINGS: [&str; 5] = ["Kính gửi", "Thân gửi", "Gửi", "Chào", "Dear"];
@@ -150,24 +151,17 @@ impl App {
     }
 
     fn ask_rule(&self, kind: &'static str) {
-        let Some(headers) = self.merge_headers() else { return };
-        let mut fields = self.condition_fields(&headers);
-        if kind == "if" {
-            fields.extend([text_field("Thì chèn", ""), text_field("Không thì chèn", "")]);
-        }
-        self.ask_form(Form {
-            title: "Quy tắc trộn".into(),
-            text: String::new(),
-            agree: "Chèn",
-            fields,
-            submit: Box::new(move |_, fields: &[FormField]| {
-                let mut options = Self::typed_condition(&headers, fields).options();
-                for (field, key) in fields.iter().skip(3).zip(["then", "otherwise"]) {
-                    options[key] = field.value.as_str().into();
+        let extra: &[&str] = if kind == "if" { &["Thì chèn", "Không thì chèn"] } else { &[] };
+        self.ask_condition(
+            Inquiry { title: "Quy tắc trộn", agree: "Chèn", extra },
+            Rc::new(move |app, condition, typed| {
+                let mut options = condition.options();
+                for (value, key) in typed.iter().zip(["then", "otherwise"]) {
+                    options[key] = value.as_str().into();
                 }
-                Ok(Box::new(move |app| app.put_merge_block(kind, &options)))
+                app.put_merge_block(kind, &options);
             }),
-        });
+        );
     }
 
     fn ask_question(&self) {

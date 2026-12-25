@@ -55,7 +55,7 @@ impl App {
         self.with_deck(|deck| (0..deck.document.slide_count()).map(|slide| row(deck, slide)).collect()).unwrap_or_default()
     }
 
-    fn picture_of(&self, (width, height): (f32, f32), draw: impl FnOnce(&mut Surface, Rect) -> Result<(), SlideError>) -> Result<Image, SlideError> {
+    pub(super) fn picture_of(&self, (width, height): (f32, f32), draw: impl FnOnce(&mut Surface, Rect) -> Result<(), SlideError>) -> Result<Image, SlideError> {
         let scale = self.home.window().scale_factor();
         let side = |length: f32| ((length * scale).round() as u32).clamp(1, LARGEST_SIDE);
         let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(side(width), side(height));
