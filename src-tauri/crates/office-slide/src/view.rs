@@ -109,6 +109,10 @@ impl View {
         self.scroll = (x.clamp(0.0, full.0 - self.size.0), y.clamp(0.0, full.1 - self.size.1));
     }
 
+    pub(crate) fn seen_size(&self) -> (f32, f32) {
+        self.size
+    }
+
     pub fn slide_rect(&self) -> Rect {
         let (full, zoom) = (self.full_size(), self.zoom());
         let (width, height) = (self.page_width * zoom, SLIDE_HEIGHT * zoom);

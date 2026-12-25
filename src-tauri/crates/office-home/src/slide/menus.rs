@@ -156,6 +156,10 @@ impl App {
             Popup::Fill => Some(("Màu tô hình", Act::Fill)),
             Popup::Outline => Some(("Màu viền", Act::Outline)),
             Popup::Background => Some(("Màu nền trang chiếu", Act::Background)),
+            Popup::SlidePen => {
+                let (title, act, shown) = self.pen_colors();
+                return Menu { rows: self.slide_choices(popup), colors: Some((self.text.t(title), act, shown)) };
+            }
             _ => None,
         };
         Menu { rows: self.slide_choices(popup), colors: colors.map(|(title, act)| (self.text.t(title), act, &COLORS[..])) }

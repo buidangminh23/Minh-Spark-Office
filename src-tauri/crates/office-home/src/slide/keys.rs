@@ -1,5 +1,6 @@
+use super::show_marks::NO_TOOL;
 use crate::app::App;
-use crate::{Act, SlideStep};
+use crate::Act;
 use office_slide::{Erase, Motion};
 use slint::platform::Key;
 use slint::SharedString;
@@ -144,6 +145,8 @@ impl App {
             self.act(Act::LastPage, "");
         } else if is(text, Key::Tab) || is(text, Key::Backtab) {
             self.look_at_deck(|deck, _| deck.view.select_next(&deck.document, shift || is(text, Key::Backtab)));
+        } else if is(text, Key::Escape) && self.is_drawing() {
+            self.take_pen(NO_TOOL);
         } else if is(text, Key::Escape) {
             self.look_at_deck(|deck, _| {
                 deck.view.select(Vec::new());
@@ -182,23 +185,5 @@ impl App {
         if editing || self.enter_text() {
             self.change_deck(|deck, fonts| deck.view.type_text(&mut deck.document, fonts, text));
         }
-    }
-
-    pub(super) fn show_key(&self, text: &str) -> bool {
-        let step = if is(text, Key::Escape) {
-            SlideStep::Leave
-        } else if [Key::LeftArrow, Key::UpArrow, Key::PageUp, Key::Backspace].into_iter().any(|key| is(text, key)) || text.eq_ignore_ascii_case("p") {
-            SlideStep::Back
-        } else if is(text, Key::Home) {
-            SlideStep::First
-        } else if is(text, Key::End) {
-            SlideStep::Last
-        } else if [Key::RightArrow, Key::DownArrow, Key::PageDown, Key::Return].into_iter().any(|key| is(text, key)) || text == " " || text.eq_ignore_ascii_case("n") {
-            SlideStep::Next
-        } else {
-            return false;
-        };
-        self.step_show(step);
-        true
     }
 }

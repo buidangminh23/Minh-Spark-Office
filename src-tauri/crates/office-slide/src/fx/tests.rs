@@ -199,8 +199,8 @@ fn effects_are_added_timed_ordered_removed_and_saved() {
 #[test]
 fn transitions_are_changed_spread_and_kept_with_unknown_values() {
     let mut document = deck("", &[page("s", ("#FFFFFF", r#"{"type":"none","duration":0.5,"easing":"in"}"#), ""), page("t", ("#FFFFFF", STILL), "")]);
-    document.set_passing(0, &PassingChange::Kind("push".into())).unwrap();
-    document.set_passing(0, &PassingChange::After(3.0)).unwrap();
+    document.set_passing(0, &[PassingChange::Kind("push".into())]).unwrap();
+    document.set_passing(0, &[PassingChange::After(3.0)]).unwrap();
     document.spread_passing(0).unwrap();
     let again = open(&text_of(&document));
     assert_eq!((again.passing(1).kind.as_str(), again.passing(1).after), ("push", 3.0));

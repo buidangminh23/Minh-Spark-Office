@@ -86,6 +86,7 @@ impl App {
     }
 
     pub(crate) fn show_deck(&self) {
+        self.slides_screen.preview.take();
         let slides = self.slides();
         let Some((slide, count, hidden, notes, theme, ratio)) = self.with_deck(|deck| {
             let slide = deck.view.slide();
@@ -181,7 +182,15 @@ impl App {
         self.paint_onto(self.slides_screen.size.get(), show, |canvas| {
             let mut surface = Surface::new(canvas.pixels, canvas.width, canvas.height, canvas.scale);
             let mut pictures = self.slides_screen.pictures.borrow_mut();
-            let outcome = self.with_type(|deck, fonts| deck.view.paint(&mut Painter { document: &deck.document, fonts, pictures: &mut pictures, surface: &mut surface }));
+            let guides = (self.slides_screen.grid.get(), self.slides_screen.ruler.get());
+            let outcome = self.with_type(|deck, fonts| {
+                let mut painter = Painter { document: &deck.document, fonts, pictures: &mut pictures, surface: &mut surface };
+                deck.view.paint(&mut painter)?;
+                self.paint_preview(&mut painter, deck.view.slide_rect())?;
+                deck.view.paint_aids(&mut painter, guides);
+                self.paint_pen(&mut painter, &deck.view);
+                Ok::<_, office_slide::SlideError>(())
+            });
             if let Some(Err(error)) = outcome {
                 eprintln!("slide: {error}");
             }
