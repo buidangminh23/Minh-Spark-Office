@@ -171,7 +171,7 @@ const VIEW: &[Group] = &[
         after: &[],
     },
     group("Di chuyển", &[large("Đến trang", "corner-down-right", SLATE, Act::GoToPage)]),
-    group("Hiển thị", &[large("Thước kẻ", "pencil-ruler", SLATE, Act::DocRuler), large("Ngăn điều hướng", "panel-left", TEAL, Act::DocPanel), large("Ký hiệu ¶", "type", INK, Act::DocSigns), with(large("Phím tắt", "keyboard", VIOLET, Act::DocText), "shortcuts"), web("Macro", "play", GREEN)]),
+    group("Hiển thị", &[large("Thước kẻ", "pencil-ruler", SLATE, Act::DocRuler), large("Ngăn điều hướng", "panel-left", TEAL, Act::DocPanel), large("Ký hiệu ¶", "type", INK, Act::DocSigns), opens("Phím tắt ▾", "keyboard", VIOLET, Popup::DocShortcuts), web("Macro", "play", GREEN)]),
 ];
 
 pub(crate) const RIBBON: [&[Group]; 10] = [FILE, HOME, INSERT, DRAW, DESIGN, LAYOUT, REFERENCES, MAILINGS, REVIEW, VIEW];

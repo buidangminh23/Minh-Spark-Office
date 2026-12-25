@@ -80,7 +80,7 @@ impl App {
         let names = found.iter().map(|icon| self.text.t(icon.name).into()).collect();
         let pictures = ModelRc::new(VecModel::from(found.iter().map(Icon::shown).collect::<Vec<_>>()));
         self.ask_form(Form {
-            title: self.text.t(title).into(),
+            title: self.text.t(title),
             text: String::new(),
             agree: "Chèn",
             fields: vec![

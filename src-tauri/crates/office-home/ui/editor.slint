@@ -177,7 +177,7 @@ component PopupCard inherits Rectangle {
     private property <int> per-line: 10;
     private property <length> swatch-height: Editor.swatches.length > 0 ? ceil(Editor.swatches.length / per-line) * 24px + 28px : 0px;
     private property <length> lines-height: min(lines.preferred-height, 460px);
-    width: 262px;
+    width: Editor.popup == Popup.doc-shortcuts ? 372px : 262px;
     height: 12px + swatch-height + lines-height;
     border-radius: 8px;
     border-width: 1px;

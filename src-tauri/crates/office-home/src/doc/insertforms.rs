@@ -114,7 +114,7 @@ impl App {
         let Some((word, place)) = known else { return self.fail("Không có từ đồng nghĩa cho từ ở con trỏ.") };
         let words: Vec<String> = synonyms(&word).unwrap_or_default().into_iter().map(|other| like(&word, other)).collect();
         self.ask_form(Form {
-            title: self.text.fill("Từ đồng nghĩa của “{0}”", &[&word]).into(),
+            title: self.text.fill("Từ đồng nghĩa của “{0}”", &[&word]),
             text: String::new(),
             agree: "Thay",
             fields: vec![choice_field("", words.iter().map(Into::into).collect())],

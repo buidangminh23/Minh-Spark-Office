@@ -3,7 +3,7 @@ use crate::desk::menus::choice;
 use crate::desk::menus::Line::Title;
 use crate::{Act, Popup, PopupRow};
 
-const AWAY: (f32, f32) = (320.0, 130.0);
+const AWAY: (f32, f32) = (320.0, 214.0);
 const SHORTCUTS: [(&str, &str); 37] = [
     ("Ctrl+S", "Lưu ngay"),
     ("Ctrl+Z / Ctrl+Y", "Hoàn tác / Làm lại"),
