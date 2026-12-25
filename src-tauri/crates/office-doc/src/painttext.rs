@@ -3,7 +3,7 @@ use crate::effects::LineStyle;
 use crate::inline::Picture;
 use crate::paint::{paint_border, Ink, Shown, RULE, SELECTED};
 use crate::turned::TurnedFrame;
-use crate::units::{CellBox, Marker, MarkerShape, PieceBody, TextUnit, Underline, Words};
+use crate::units::{CellBox, Layer, Marker, MarkerShape, PieceBody, TextUnit, Underline, Words};
 use office_paint::tiny_skia::{PathBuilder, Stroke, Transform};
 use office_paint::{Bitmap, Color, Rect};
 use std::ops::Range;
@@ -30,6 +30,7 @@ fn snapped(area: Rect) -> Rect {
 impl Ink<'_, '_> {
     pub fn text(&mut self, shown: &Shown, text: &TextUnit) {
         let area = shown.rect();
+        self.afloat(shown, Layer::Side);
         let split = shown.lines.len() < text.lines.len();
         if split {
             self.surface.push_clip(Rect { x: area.x - CLIP_SIDE, width: area.width + 2.0 * CLIP_SIDE, ..area });
@@ -49,8 +50,8 @@ impl Ink<'_, '_> {
     fn words(&mut self, shown: &Shown, text: &TextUnit) {
         for piece in &text.pieces {
             match &piece.body {
-                PieceBody::Image { picture, x, width, height } => {
-                    self.image(picture, Rect::new(shown.x + x, shown.y + piece.y + (piece.height - height) / 2.0, *width, *height));
+                PieceBody::Image { picture, x, top, width, height } => {
+                    self.picture(picture, Rect::new(shown.x + x, shown.y + piece.y + top, *width, *height));
                 }
                 PieceBody::Text(words) => self.washes(words, shown, text, piece.y),
             }
@@ -137,7 +138,7 @@ impl Ink<'_, '_> {
         let (area, scale) = (frame.area(), self.surface.scale());
         let mut sheet = Bitmap::new((area.width * scale).ceil().max(1.0) as u32, (area.height * scale).ceil().max(1.0) as u32);
         let mut surface = sheet.surface(scale);
-        let mut ink = Ink { fonts: self.fonts, surface: &mut surface, pictures: self.pictures, selection: self.selection, cells: self.cells.clone(), marks: self.marks, current: self.current };
+        let mut ink = Ink { fonts: self.fonts, surface: &mut surface, pictures: self.pictures, selection: self.selection, effect: self.effect, cells: self.cells.clone(), marks: self.marks, current: self.current };
         for (top, unit) in &cell.units {
             let inner = Shown { unit, path: crate::tree::joined(&shown.path[..1], &unit.path), x: unit.x, y: *top, lines: unit.lines(), room: f32::MAX };
             ink.background(&inner);
@@ -170,7 +171,7 @@ impl Ink<'_, '_> {
         }
     }
 
-    fn image(&mut self, picture: &Arc<Picture>, area: Rect) {
+    pub fn image(&mut self, picture: &Arc<Picture>, area: Rect) {
         let scale = self.surface.scale();
         let size = ((area.width * scale).round().max(1.0) as u32, (area.height * scale).round().max(1.0) as u32);
         match self.pictures.bitmap(picture, size) {
@@ -232,7 +233,7 @@ impl TextUnit {
     }
 }
 
-fn round_rect(area: Rect, radius: f32) -> Option<office_paint::tiny_skia::Path> {
+pub fn round_rect(area: Rect, radius: f32) -> Option<office_paint::tiny_skia::Path> {
     let radius = radius.min(area.width / 2.0).min(area.height / 2.0).max(0.0);
     let (left, top, right, bottom) = (area.x, area.y, area.right(), area.bottom());
     let mut path = PathBuilder::new();

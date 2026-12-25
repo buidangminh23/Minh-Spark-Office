@@ -62,21 +62,29 @@ impl Flow<'_> {
         Vec::new()
     }
 
-    pub fn put_float(&mut self, side: Side, (x, room): (f32, f32), row: RowUnit) {
+    pub fn settle(&mut self, side: Side, (x, room): (f32, f32), mut top: f32) -> (f32, f32) {
         let [above, right, below, left] = side.around;
-        let taken = shapes(&self.floats, (x, room), self.top());
-        if taken.iter().any(|shape| shape.width < side.width + left + right) {
-            self.clear();
+        let (from, mut open) = (top, (x, room));
+        for shape in shapes(&self.floats, open, from) {
+            if side.width + left + right <= shape.width {
+                open = (x + shape.x, shape.width);
+                break;
+            }
+            top = from + shape.until;
         }
-        let open = shapes(&self.floats, (x, room), self.top()).first().map_or((x, room), |shape| (x + shape.x, shape.width));
-        let (loose, fixed) = (self.loose, self.fixed);
-        self.fixed += above;
+        top += above;
+        let start = if side.right { open.0 + open.1 - right - side.width } else { open.0 + left };
+        let edge = if side.right { start - left } else { start + side.width + right };
+        self.floats.push(Float { right: side.right, edge, until: top + side.height + below });
+        (start, top)
+    }
+
+    pub fn put_float(&mut self, side: Side, room: (f32, f32), row: RowUnit) {
+        let (loose, fixed, from) = (self.loose, self.fixed, self.top());
+        let (x, top) = self.settle(side, room, from);
+        self.fixed += top - from;
         let gap = self.loose + self.fixed;
-        let left_edge = if side.right { open.0 + open.1 - right - side.width } else { open.0 + left };
-        self.emit(left_edge, side.width, 0.0, UnitBody::Row(row)).reach = side.height;
-        let until = self.y + side.height + below;
-        let edge = if side.right { left_edge - left } else { left_edge + side.width + right };
-        self.floats.push(Float { right: side.right, edge, until });
+        self.emit(x, side.width, 0.0, UnitBody::Row(row)).reach = side.height;
         (self.loose, self.fixed) = (loose, fixed - gap);
     }
 }

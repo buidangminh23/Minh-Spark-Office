@@ -74,6 +74,7 @@ pub struct Flow<'a> {
     pub fixed: f32,
     pub y: f32,
     pub floats: Vec<Float>,
+    pub seat: (f32, f32, f32),
     lead: Option<f32>,
     lead_gap: f32,
     quotes: Vec<OpenQuote>,
@@ -86,7 +87,7 @@ pub struct Flow<'a> {
 
 impl<'a> Flow<'a> {
     pub fn new(tools: Tools<'a>, path: Path) -> Self {
-        Self { tools, units: Vec::new(), path, loose: 0.0, fixed: 0.0, y: 0.0, floats: Vec::new(), lead: None, lead_gap: 0.0, quotes: Vec::new(), lists: Vec::new(), marker: None, prefix: None, kept: KeptCells::default(), around: Vec::new() }
+        Self { tools, units: Vec::new(), path, loose: 0.0, fixed: 0.0, y: 0.0, floats: Vec::new(), seat: (0.0, 0.0, 0.0), lead: None, lead_gap: 0.0, quotes: Vec::new(), lists: Vec::new(), marker: None, prefix: None, kept: KeptCells::default(), around: Vec::new() }
     }
 
     pub fn reuse(&mut self, old: Option<Slot>) {

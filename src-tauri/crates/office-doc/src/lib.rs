@@ -16,6 +16,7 @@ mod cut;
 mod dates;
 mod doclists;
 mod document;
+mod frames;
 mod dress;
 mod dropcap;
 mod effects;
@@ -65,7 +66,10 @@ mod turned;
 mod typednumber;
 mod typing;
 mod units;
+mod trim;
+mod vector;
 mod view;
+mod wrap;
 mod write;
 
 pub use atom::{Atom, AtomKind};
@@ -93,6 +97,8 @@ pub use view::{View, MAX_ZOOM, MIN_ZOOM};
 
 #[cfg(test)]
 mod boxes_tests;
+#[cfg(test)]
+mod picture_tests;
 #[cfg(test)]
 mod fuzz_tests;
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use crate::document::{Document, Selection};
 use crate::tree::{self, Path, Position};
-use crate::units::{LineSpot, PieceBody, TextPiece, TextUnit, Unit, UnitBody};
+use crate::units::{Afloat, Layer, LineSpot, PieceBody, TextPiece, TextUnit, Unit, UnitBody};
 use crate::paginate::Place;
 use crate::turned::TurnedFrame;
 use crate::view::View;
@@ -73,9 +73,9 @@ impl TextUnit {
     pub fn caret(&self, offset: usize, upstream: bool) -> Option<Rect> {
         let piece = self.pieces.get(self.holding(offset, upstream))?;
         Some(match &piece.body {
-            PieceBody::Image { x, width, height, .. } => {
+            PieceBody::Image { x, top, width, height, .. } => {
                 let side = if offset > piece.range.start { *width } else { 0.0 };
-                Rect::new(x + side, piece.y + (piece.height - height) / 2.0, CARET_WIDTH, *height)
+                Rect::new(x + side, piece.y + top, CARET_WIDTH, *height)
             }
             PieceBody::Text(words) => {
                 let affinity = if upstream { Affinity::Upstream } else { Affinity::Downstream };
@@ -145,7 +145,35 @@ impl Spot<'_> {
     }
 }
 
+fn afloat(spots: &[Spot], x: f64, y: f64) -> Option<(Position, Position)> {
+    spots.iter().rev().find_map(|spot| {
+        let (x, y) = spot.local(x, y);
+        let (x, y) = ((x - spot.x) as f32, (y - spot.y) as f32);
+        let text = spot.unit.text()?;
+        let above = |float: &&Afloat| float.layer != Layer::Behind && spot.lines.contains(&float.line) && float.area.contains(x, y);
+        let range = &text.floats.iter().rev().find(above)?.range;
+        Some((Position::new(spot.path.clone(), range.start), Position::new(spot.path.clone(), range.end)))
+    })
+}
+
+fn in_line(spots: &[Spot], x: f64, y: f64) -> Option<(Position, Position)> {
+    spots.iter().find_map(|spot| {
+        let (x, y) = spot.local(x, y);
+        let (x, y) = ((x - spot.x) as f32, (y - spot.y) as f32);
+        let holds = |piece: &&TextPiece| matches!(piece.body, PieceBody::Image { x: left, top, width, height, .. } if Rect::new(left, piece.y + top, width, height).contains(x, y));
+        let range = &spot.unit.text()?.pieces.iter().find(holds)?.range;
+        Some((Position::new(spot.path.clone(), range.start), Position::new(spot.path.clone(), range.end)))
+    })
+}
+
 impl View {
+    pub(crate) fn picture_at(&mut self, x: f64, y: f64, fonts: &mut Fonts) -> Option<Selection> {
+        let places = self.near(y);
+        self.ensure(self.slots_in(&places), fonts);
+        let spots = self.spots(places);
+        afloat(&spots, x, y).or_else(|| in_line(&spots, x, y)).map(|(anchor, head)| Selection { anchor, head })
+    }
+
     pub(crate) fn origin(&self, place: &Place) -> (f64, f64) {
         (self.content_left(place.page) + f64::from(self.sheet.column_left(place.column)), self.page_top(place.page) + f64::from(place.y - place.skip))
     }
@@ -206,6 +234,9 @@ impl View {
         }
         self.ensure(self.slots_in(&places), fonts);
         let spots = self.spots(places);
+        if let Some(at) = afloat(&spots, x, y) {
+            return Some((at.1, false));
+        }
         let spot = spots.iter().min_by(|left, right| left.distance(x, y).total_cmp(&right.distance(x, y)))?;
         let Some(text) = spot.unit.text() else { return Some((Position::new(spot.path.clone(), 0), false)) };
         let (x, y) = spot.local(x, y);
@@ -303,12 +334,12 @@ const EMPTY_LINE: f32 = 6.0;
 
 impl TextUnit {
     pub fn covered(&self, range: Range<usize>, lines: &Range<usize>) -> Vec<Rect> {
-        let mut areas = Vec::new();
+        let mut areas: Vec<Rect> = self.floats.iter().filter(|float| lines.contains(&float.line) && range.start <= float.range.start && float.range.end <= range.end).map(|float| float.area).collect();
         for (index, piece) in self.pieces.iter().enumerate() {
             let (from, to) = (range.start.max(piece.range.start), range.end.min(piece.range.end));
             let words = match &piece.body {
-                PieceBody::Image { x, width, height, .. } if from < to => {
-                    areas.push(Rect::new(*x, piece.y + (piece.height - height) / 2.0, *width, *height));
+                PieceBody::Image { x, top, width, height, .. } if from < to => {
+                    areas.push(Rect::new(*x, piece.y + top, *width, *height));
                     continue;
                 }
                 PieceBody::Text(words) if from < to => words,

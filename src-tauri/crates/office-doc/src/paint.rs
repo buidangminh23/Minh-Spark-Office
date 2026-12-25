@@ -1,5 +1,6 @@
 use crate::breaks::BreakKind;
 use crate::document::{Document, Selection};
+use crate::trim::Effect;
 use crate::flow::QUOTE_BAR;
 use crate::look::Border;
 use crate::margins::PageLines;
@@ -7,7 +8,7 @@ use crate::paginate::Place;
 use crate::pictures::Pictures;
 use crate::sheet::{PageBorder, Sheet};
 use crate::tree::{self, Path, Position};
-use crate::units::{CellBox, RowUnit, Unit, UnitBody};
+use crate::units::{CellBox, Layer, RowUnit, Unit, UnitBody};
 use crate::view::{View, PAGE_GAP};
 use office_paint::tiny_skia::{Stroke, Transform};
 use office_paint::{Alignment, Color, Fonts, Rect, Surface, TextOptions, TextStyle};
@@ -28,6 +29,7 @@ const SECTION_DASH: f32 = 3.0;
 const COLUMN_LINE: Color = Color::rgb(0xe1, 0xe5, 0xee);
 const BREAK_LABEL_SIZE: f32 = 10.0;
 const DASH: f32 = 6.0;
+const BEVEL_LINE: f32 = 3.0;
 const BORDER_INSET: f32 = 40.0;
 const CARET: Color = Color::BLACK;
 
@@ -43,6 +45,7 @@ pub(crate) struct Ink<'a, 'b> {
     pub surface: &'a mut Surface<'b>,
     pub pictures: &'a mut Pictures,
     pub selection: &'a Selection,
+    pub effect: Effect,
     pub cells: Option<Vec<Path>>,
     pub marks: &'a [Selection],
     pub current: Option<&'a Selection>,
@@ -153,14 +156,12 @@ impl View {
     fn paint_units(&mut self, painter: &mut Painter, places: Range<usize>) {
         let mut pictures = std::mem::take(&mut self.pictures);
         let current = self.current_mark.and_then(|index| self.marks.get(index));
-        let mut ink = Ink { fonts: painter.fonts, surface: painter.surface, pictures: &mut pictures, selection: painter.document.selection(), cells: painter.document.picked_cells().map(|picked| picked.paths()), marks: &self.marks, current };
+        let mut ink = Ink { fonts: painter.fonts, surface: painter.surface, pictures: &mut pictures, selection: painter.document.selection(), effect: self.sheet.effect, cells: painter.document.picked_cells().map(|picked| picked.paths()), marks: &self.marks, current };
         let shown: Vec<Shown> = self.places[places].iter().filter_map(|place| self.shown(place)).collect();
-        for shown in &shown {
-            ink.background(shown);
-        }
-        for shown in &shown {
-            ink.foreground(shown);
-        }
+        shown.iter().for_each(|shown| ink.layer(shown, Layer::Behind));
+        shown.iter().for_each(|shown| ink.background(shown));
+        shown.iter().for_each(|shown| ink.foreground(shown));
+        shown.iter().for_each(|shown| ink.layer(shown, Layer::Front));
         self.pictures = pictures;
     }
 
@@ -316,7 +317,18 @@ impl Ink<'_, '_> {
         }
     }
 
+    pub fn layer(&mut self, shown: &Shown, layer: Layer) {
+        match &shown.unit.body {
+            UnitBody::Text(_) => self.afloat(shown, layer),
+            UnitBody::Row(row) => shown.inside(row).for_each(|inner| self.layer(&inner, layer)),
+            _ => {}
+        }
+    }
+
     fn cell_fill(&mut self, cell: &CellBox, area: Rect) {
+        if cell.radius > 0.0 {
+            self.shades(&self.effect.of_box(), area, (cell.radius, Transform::identity()));
+        }
         let Some(fill) = cell.fill else { return };
         if cell.radius > 0.0 {
             return self.rounded(area, cell.radius, |ink, path| ink.surface.fill_path(path, Transform::identity(), fill));
@@ -325,6 +337,12 @@ impl Ink<'_, '_> {
     }
 
     fn cell_edges(&mut self, cell: &CellBox, area: Rect) {
+        if cell.radius > 0.0 && self.effect == Effect::Bevel {
+            return self.mitred(area, BEVEL_LINE, (Effect::bevel(), Transform::identity()));
+        }
+        if cell.radius > 0.0 && self.effect == Effect::Soft {
+            return;
+        }
         if let Some((width, color)) = cell.borders[0].filter(|_| cell.radius > 0.0) {
             let (width, half) = (width as f32, width as f32 / 2.0);
             let inside = Rect::new(area.x + half, area.y + half, area.width - width, area.height - width);

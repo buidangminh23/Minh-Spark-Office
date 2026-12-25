@@ -8,7 +8,7 @@ use crate::node::Node;
 use crate::shown::Swaps;
 use crate::tree::Path;
 use crate::turned::Turned;
-use office_paint::{Color, TextBlock};
+use office_paint::{Color, Rect, TextBlock};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -83,9 +83,25 @@ pub struct TextUnit {
     pub pieces: Vec<TextPiece>,
     pub lines: Vec<LineSpot>,
     pub art: Vec<Placed>,
+    pub floats: Vec<Afloat>,
     pub pad: (f32, f32),
     pub fill: Option<Color>,
     pub border: Option<Border>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    Side,
+    Front,
+    Behind,
+}
+
+pub struct Afloat {
+    pub range: Range<usize>,
+    pub line: usize,
+    pub picture: Arc<Picture>,
+    pub area: Rect,
+    pub layer: Layer,
 }
 
 pub struct TextPiece {
@@ -97,7 +113,7 @@ pub struct TextPiece {
 
 pub enum PieceBody {
     Text(Box<Words>),
-    Image { picture: Arc<Picture>, x: f32, width: f32, height: f32 },
+    Image { picture: Arc<Picture>, x: f32, top: f32, width: f32, height: f32 },
 }
 
 pub struct Words {

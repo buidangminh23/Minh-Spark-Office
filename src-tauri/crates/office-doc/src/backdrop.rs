@@ -2,7 +2,7 @@ use crate::fields::Fields;
 use crate::inline::Picture;
 use crate::look::color;
 use crate::pictures::Pictures;
-use crate::support::PICTURE_TYPES;
+use crate::support::is_embedded;
 use office_paint::tiny_skia::{PathBuilder, Transform};
 use office_paint::{Bitmap, Color, Fonts, Rect, Surface, TextDetail, TextOptions, TextStyle};
 use serde_json::Value as Json;
@@ -63,7 +63,7 @@ fn pattern(page: &Fields) -> Option<Pattern> {
 pub fn is_unreadable(page: &Fields) -> bool {
     let options = page.json("watermarkOptions").unwrap_or_default();
     let source = options["image"].as_str().unwrap_or_default();
-    options["kind"] == "image" && !source.is_empty() && !PICTURE_TYPES.iter().any(|kind| source.starts_with(kind))
+    options["kind"] == "image" && !source.is_empty() && !is_embedded(source)
 }
 
 fn words(page: &Fields, options: &Json) -> Option<Watermark> {
