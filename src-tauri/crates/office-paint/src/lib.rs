@@ -3,6 +3,7 @@ mod flow;
 mod glyphs;
 mod rich;
 mod math;
+mod math_chem;
 mod math_names;
 mod math_parse;
 mod surface;

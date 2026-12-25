@@ -1,6 +1,7 @@
 mod act;
 mod clip;
 mod drawing;
+mod equations;
 mod find;
 mod format;
 mod forms;

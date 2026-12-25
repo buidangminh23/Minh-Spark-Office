@@ -169,9 +169,16 @@ impl<'a> Ledger<'a> {
     pub fn labels(&self, slots: usize) -> Vec<Labels> {
         let mut labels: Vec<Labels> = (0..slots).map(|_| Labels::default()).collect();
         let notes = self.note_words();
+        let mut equations = 0;
         for (index, entry) in self.entries.iter().enumerate() {
             let Notable { path, offset, what, .. } = entry.notable;
             match what {
+                What::Atom(atom) if atom.kind == AtomKind::Equation => {
+                    if atom.equation().numbered {
+                        equations += 1;
+                        labels[entry.slot].words.push((path.clone(), *offset, format!("({equations})")));
+                    }
+                }
                 What::Atom(atom) => {
                     if let Some(word) = notes.get(&(entry.slot, index)).cloned().or_else(|| self.word(atom, entry.page)) {
                         labels[entry.slot].words.push((path.clone(), *offset, word));

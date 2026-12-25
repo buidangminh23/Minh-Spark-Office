@@ -1,4 +1,3 @@
-use crate::atom::AtomKind;
 use crate::backdrop::is_unreadable;
 use crate::fields::Fields;
 use crate::inline::Picture;
@@ -11,7 +10,6 @@ pub enum Missing {
     Html,
     Structure,
     Shape,
-    Equation,
     Comments,
     Ink,
     Watermark,
@@ -33,10 +31,6 @@ pub fn unknown_node(name: &str) -> Missing {
         "shapeGroup" => Missing::Shape,
         _ => Missing::Unknown,
     }
-}
-
-pub fn check_atom(kind: AtomKind, found: &mut Found) {
-    note(found, &[(kind == AtomKind::Equation, Missing::Equation)]);
 }
 
 fn note(found: &mut Found, checks: &[(bool, Missing)]) {

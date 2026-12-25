@@ -33,7 +33,8 @@ fn break_page() -> Value {
     json!({"type": "pageBreak"})
 }
 
-const ATOMS: [(&str, &str); 13] = [
+const ATOMS: [(&str, &str); 14] = [
+    ("equation", r##"{"latex":"\\frac{a}{b}","display":true,"numbered":true,"align":"left","size":150,"color":"#c00000","boxed":true,"kept":1}"##),
     ("docField", r#"{"kind":"filename","format":"","fid":"f1","kept":1}"#),
     ("fileObject", r#"{"name":"so-lieu.xlsx","size":2048,"mime":"x","data":"data:x;base64,AAAA"}"#),
     ("esignField", r#"{"kind":"signature","signer":"Bên A","value":null,"image":null,"signedAt":null}"#),
@@ -78,6 +79,33 @@ fn an_object_is_one_step_for_the_caret_and_is_deleted_whole() {
     place(&mut document, &[0], 4);
     document.backspace(Unit::Letter);
     assert_eq!(document.blocks()[0].inline().unwrap().text, "ab");
+}
+
+#[test]
+fn equations_are_drawn_numbered_and_kept_on_their_own_line() {
+    let equation = |latex: &str, more: Value| {
+        let mut attrs = json!({"latex": latex});
+        attrs.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        atom("equation", attrs)
+    };
+    let red = |pixel: [u8; 3]| pixel[0] > 120 && pixel[1] < 90 && pixel[2] < 90;
+    let content = json!([
+        para(vec![text("Có "), equation(r"\frac{a}{b}", json!({"color": "#c00000", "display": true, "numbered": true, "boxed": true})), text(" và")]),
+        para(vec![text("nhỏ "), equation("x^2", json!({}))]),
+        para(vec![equation(r"\sqrt{2}", json!({"display": true, "numbered": true}))]),
+        para(vec![equation(r"\lạ{x}", json!({}))]),
+    ]);
+    let document = sheet(content, json!({}));
+    let mut screen = Screen::new(&document);
+    screen.paint(&document);
+    assert_eq!((labels(&screen, 0), labels(&screen, 1), labels(&screen, 2)), (vec!["(1)".to_owned()], vec![], vec!["(2)".to_owned()]));
+    let unit = |slot: usize| screen.view.slots[slot].laid.as_ref().unwrap().units[0].text().unwrap();
+    assert_eq!((unit(0).lines.len(), unit(1).lines.len(), unit(2).lines.len()), (3, 1, 1));
+    let height = screen.view.slots[0].laid.as_ref().unwrap().units[0].height;
+    let middle = Rect::new(TEXT_X + 250.0, TEXT_Y, 100.0, height);
+    let end = Rect::new(TEXT_X + 570.0, TEXT_Y, 32.0, height);
+    assert!(screen.count(middle, red) > 40 && screen.count(end, red) > 5);
+    assert!(unit(3).art.is_empty() && unit(0).art.len() == 1);
 }
 
 #[test]

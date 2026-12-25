@@ -1,4 +1,4 @@
-use crate::math_parse::{parse, Class, Face, Node};
+use crate::math_parse::{parse, Class, Face, Mark, Node};
 use crate::{Color, Fonts, Rect, Surface, TextBlock, TextOptions, TextStyle};
 use tiny_skia::{LineCap, LineJoin, Path, PathBuilder, Stroke, Transform};
 
@@ -82,7 +82,7 @@ fn class_of(node: &Node) -> Class {
     match node {
         Node::Symbol { class, .. } => *class,
         Node::Large { .. } => Class::Word,
-        Node::Script { base, .. } => class_of(base),
+        Node::Script { base, .. } | Node::Stack { base, .. } => class_of(base),
         _ => Class::Plain,
     }
 }
@@ -186,7 +186,7 @@ impl Layouter<'_> {
             }
             Node::Script { base, below, above } => {
                 let parts = (self.node(base, size), below.as_ref().map(|below| self.node(below, small)), above.as_ref().map(|above| self.node(above, small)));
-                if matches!(**base, Node::Large { has_limits: true, .. }) { limits(parts, size) } else { scripts(parts, size, matches!(**base, Node::Large { .. })) }
+                if matches!(**base, Node::Large { has_limits: true, .. } | Node::Marked { mark: Mark::BraceAbove | Mark::BraceBelow, .. }) { limits(parts, size) } else { scripts(parts, size, matches!(**base, Node::Large { .. })) }
             }
             Node::Accent { body, sign } => {
                 let (body, sign) = (self.node(body, size), self.text(sign, Face::Upright, size * if *sign == "→" { SMALLER } else { 1.0 }));
@@ -194,9 +194,14 @@ impl Layouter<'_> {
             }
             Node::Line { body, is_above } => line(self.node(body, size), *is_above, size),
             Node::Fence { left, right, body } => fenced(self.node(body, size), (left, right), size),
-            Node::Grid { rows, is_left } => {
+            Node::Stack { base, below, above } => {
+                let parts = (self.node(base, size), below.as_ref().map(|below| self.node(below, small)), above.as_ref().map(|above| self.node(above, small)));
+                limits(parts, size)
+            }
+            Node::Marked { body, mark } => marked(self.node(body, size), *mark, size),
+            Node::Grid { rows, is_left, bars } => {
                 let rows = rows.iter().map(|row| row.iter().map(|cell| self.node(cell, size)).collect()).collect();
-                grid(rows, *is_left, size)
+                grid(rows, *is_left, bars, size)
             }
         }
     }
@@ -309,7 +314,40 @@ fn fenced(body: Part, (left, right): (&str, &str), size: f32) -> Part {
     part
 }
 
-fn grid(rows: Vec<Vec<Part>>, is_left: bool, size: f32) -> Part {
+fn marked(body: Part, mark: Mark, size: f32) -> Part {
+    let (pad, wide) = (if mark == Mark::Frame { size * 0.3 } else { 0.0 }, body.width);
+    let (top, bottom) = (-body.ascent - pad, body.descent + pad);
+    let right = wide + 2.0 * pad;
+    let mut path = PathBuilder::new();
+    let mut lines = |points: &[(f32, f32)]| points.iter().enumerate().for_each(|(index, point)| if index == 0 { path.move_to(point.0, point.1) } else { path.line_to(point.0, point.1) });
+    let (tip, up, low) = (size * 0.12, top - size * 0.14, bottom + size * 0.1);
+    match mark {
+        Mark::Frame => lines(&[(0.0, top), (right, top), (right, bottom), (0.0, bottom), (0.0, top)]),
+        Mark::Rising => lines(&[(0.0, bottom), (right, top)]),
+        Mark::Falling => lines(&[(0.0, top), (right, bottom)]),
+        Mark::Cross => {
+            lines(&[(0.0, bottom), (right, top)]);
+            lines(&[(0.0, top), (right, bottom)]);
+        }
+        Mark::Arrow => {
+            lines(&[(0.0, up), (right, up)]);
+            lines(&[(right - tip, up - tip), (right, up), (right - tip, up + tip)]);
+        }
+        Mark::BraceAbove => lines(&[(0.0, up + tip), (tip, up), (right / 2.0 - tip, up), (right / 2.0, up - tip), (right / 2.0 + tip, up), (right - tip, up), (right, up + tip)]),
+        Mark::BraceBelow => lines(&[(0.0, low - tip), (tip, low), (right / 2.0 - tip, low), (right / 2.0, low + tip), (right / 2.0 + tip, low), (right - tip, low), (right, low - tip)]),
+    }
+    let mut part = Part::blank(right);
+    part.put(pad, 0.0, body);
+    part.width = right;
+    part.ascent = if matches!(mark, Mark::Arrow | Mark::BraceAbove) { tip - up } else { -top };
+    part.descent = if mark == Mark::BraceBelow { low + tip } else { bottom };
+    if let Some(path) = path.finish() {
+        part.pieces.push((0.0, 0.0, Piece::Curve(path, size * RULE)));
+    }
+    part
+}
+
+fn grid(rows: Vec<Vec<Part>>, is_left: bool, bars: &[usize], size: f32) -> Part {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let widths: Vec<f32> = (0..columns).map(|column| rows.iter().filter_map(|row| row.get(column)).map(|cell| cell.width).fold(0.0, f32::max)).collect();
     let gap = if is_left { size * 0.3 } else { size * COLUMN_GAP };
@@ -327,6 +365,10 @@ fn grid(rows: Vec<Vec<Part>>, is_left: bool, size: f32) -> Part {
             x += width + gap;
         }
         y += up + down + row_gap;
+    }
+    for bar in bars {
+        let x = widths.iter().take(*bar).map(|width| width + gap).sum::<f32>() - gap / 2.0;
+        part.pieces.push((x.clamp(0.0, part.width), -total / 2.0 - size * AXIS, Piece::Rule(size * RULE, total)));
     }
     part
 }
@@ -390,6 +432,22 @@ mod tests {
             let mut pixels = vec![0_u8; 600 * 120 * 4];
             fonts.draw_math(&mut Surface::new(&mut pixels, 600, 120, 1.0), &block, (10.0, 10.0));
             assert!(pixels.iter().any(|byte| *byte != 0));
+        }
+    }
+
+    #[test]
+    fn the_formulas_of_the_web_gallery_are_all_drawn() {
+        let mut fonts = Fonts::new();
+        for latex in [
+            r"\left[\begin{array}{l}x=\alpha+k2\pi\\x=\pi-\alpha+k2\pi\end{array}\right.\;(k\in\mathbb{Z})",
+            r"\left(\begin{array}{cc|c}1 & 2 & 3\\4 & 5 & 6\end{array}\right)",
+            r"\overset{\text{def}}{=} \underset{a}{b} \xrightarrow{t} \xleftarrow[p]{t} \overset{\frown}{AB}",
+            r"\boxed{x} \cancel{x} \bcancel{x} \xcancel{x} \overrightarrow{AB} \overbrace{a+b}^{n} \underbrace{a+b}_{n}",
+            r"a\equiv b\pmod{n}, A\not\subset B, \oiint_{S} f, x\leqslant y \therefore \square",
+            r"K_c=\frac{[\ce{NH3}]^{2}}{[\ce{N2}][\ce{H2}]^{3}}, \ce{CaCO3 ->[t^\circ] CaO + CO2 ^}",
+            r"n=\frac{m}{M}=\frac{V}{22{,}4}, {}^{a}\!/_{b}, \left.uv\right|_{a}^{b}, f'(x_0)",
+        ] {
+            assert!(fonts.math(latex, (20.0, Color::BLACK), 1.0).is_some(), "{latex}");
         }
     }
 

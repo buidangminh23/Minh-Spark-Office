@@ -23,6 +23,7 @@ mod dress;
 mod dropcap;
 mod effects;
 mod enter;
+mod equation;
 mod error;
 mod export;
 mod fields;

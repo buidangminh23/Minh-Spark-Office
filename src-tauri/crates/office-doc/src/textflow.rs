@@ -83,7 +83,7 @@ impl Flow<'_> {
     }
 
     fn lines(&mut self, unit: &mut TextUnit, inline: &Inline, look: &BlockLook, range: Range<usize>, width: f32) {
-        let mut ready = self.prepare(inline, look, &range);
+        let mut ready = self.prepare(inline, look, (&range, width));
         let y = unit.pieces.last().map_or(look.pad.1, |piece| piece.y + piece.height);
         let afloat = unit.floats.len();
         for (at, picture) in inline.images().filter(|entry| range.contains(&entry.0.start)) {
