@@ -29,9 +29,9 @@ const ARRANGE: Group = Group {
 const PLACE: Group = group("Kích thước", &[large("Kích thước…", "move-diagonal", SLATE, Act::Placement)]);
 
 const FILE: &[Group] = &[
-    group("Khởi tạo & Nhập", &[opens("Kho mẫu ▾", "sparkles", ORANGE, Popup::SlideTemplates), large("Tạo trắng", "file-plus", SKY, Act::Blank), web("Nhập tệp", "upload", INDIGO)]),
+    group("Khởi tạo & Nhập", &[opens("Kho mẫu ▾", "sparkles", ORANGE, Popup::SlideTemplates), large("Tạo trắng", "file-plus", SKY, Act::Blank), large("Nhập tệp", "upload", INDIGO, Act::ImportFile)]),
     group("Lưu trữ", &[large("Lưu ngay", "save", GREEN, Act::Save), web("Lịch sử", "history", BLUE)]),
-    group("Kết xuất đa định dạng", &[web("PowerPoint .pptx", "download", ORANGE), web("PDF", "file-text", RED), web("Ảnh .png", "image", VIOLET), web("In & PDF", "printer", SLATE)]),
+    group("Kết xuất đa định dạng", &[large("PowerPoint .pptx", "download", ORANGE, Act::ExportOffice), large("PDF", "file-text", RED, Act::ExportPdf), Item { value: "png", ..large("Ảnh .png", "image", VIOLET, Act::ExportFile) }, large("In", "printer", SLATE, Act::Print)]),
     group("Đóng", &[large("Đóng", "x", SLATE, Act::Close)]),
 ];
 

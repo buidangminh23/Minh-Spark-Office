@@ -51,8 +51,8 @@ pub(crate) static FACTS: Facts = Facts {
     buttons: &[
         header("Lịch sử", "history"),
         Button { act: Act::Save, ..header("Lưu", "save") },
-        header("Xuất .pptx", "download"),
-        header("In / PDF", "printer"),
+        Button { act: Act::ExportOffice, ..header("Xuất .pptx", "download") },
+        Button { act: Act::Print, ..header("In", "printer") },
         Button { act: Act::Present, filled: true, ..header("Trình chiếu (F5)", "play") },
     ],
     ribbons: &["Tệp", "Trang đầu", "Chèn", "Vẽ", "Thiết kế", "Chuyển tiếp", "Hoạt hình", "Trình chiếu", "Ghi", "Xem lại", "Xem"],

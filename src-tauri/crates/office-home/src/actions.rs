@@ -259,13 +259,14 @@ impl App {
         );
     }
 
-    fn pick_files(self: Rc<Self>, images: bool) {
+    pub(crate) fn pick_files(&self, images: bool) {
         let extensions: Vec<&str> = if images { IMAGE_EXTENSIONS.to_vec() } else { [DOCUMENT_EXTENSIONS, IMAGE_EXTENSIONS].concat() };
         let picker = || rfd::AsyncFileDialog::new().add_filter("Office 23", &extensions);
         let picker = self.home.window().with_winit_window(|window| picker().set_parent(window)).unwrap_or_else(picker);
         let _ = slint::spawn_local(async move {
             if let Some(files) = picker.pick_files().await {
-                self.open_paths(files.into_iter().map(|file| file.path().to_owned()).collect());
+                let paths = files.into_iter().map(|file| file.path().to_owned()).collect();
+                Self::with_current(|app| app.open_paths(paths));
             }
         });
     }

@@ -61,7 +61,8 @@ fn control_act(text: &str, shift: bool) -> Option<(Act, &'static str)> {
         ("f", _) => return Some((Act::SlideTool, "find")),
         ("h", _) => return Some((Act::SlideTool, "replace")),
         ("k", _) => return Some((Act::SlideTool, "link:url")),
-        ("p", _) | ("e", true) => return Some((Act::Full, if text.eq_ignore_ascii_case("p") { "In / PDF" } else { "Xuất .pptx" })),
+        ("p", _) => Act::Print,
+        ("e", true) => Act::ExportOffice,
         _ => return None,
     };
     Some((act, ""))

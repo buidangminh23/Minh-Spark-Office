@@ -1,28 +1,15 @@
 use crate::app::App;
+use crate::desk::render::zipped;
 use crate::Act;
 use office_pdf::{extract, page_texts, PageRange, PdfError};
-use std::io::{Cursor, Write};
 use std::sync::Arc;
-use zip::write::SimpleFileOptions;
-use zip::{CompressionMethod, ZipWriter};
 
 const BYTE_ORDER_MARK: &str = "\u{feff}";
 const DOWNLOADED: &str = "Đã tải xuống tệp PDF";
 
-fn zipped(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, PdfError> {
-    let failed = |error: String| PdfError::Failed(error);
-    let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    for (name, file) in files {
-        archive.start_file(name.as_str(), options).map_err(|error| failed(error.to_string()))?;
-        archive.write_all(file).map_err(|error| failed(error.to_string()))?;
-    }
-    Ok(archive.finish().map_err(|error| failed(error.to_string()))?.into_inner())
-}
-
 pub(super) fn parts_of(file: &[u8], ranges: &[PageRange], stem: &str) -> Result<(String, Vec<u8>), PdfError> {
     let mut parts = ranges.iter().map(|range| Ok((format!("{stem}_trang_{}.pdf", range.label), extract(file, &range.pages)?))).collect::<Result<Vec<_>, PdfError>>()?;
-    if parts.len() == 1 { Ok(parts.remove(0)) } else { Ok((format!("{stem}_tach_trang.zip"), zipped(&parts)?)) }
+    if parts.len() == 1 { Ok(parts.remove(0)) } else { Ok((format!("{stem}_tach_trang.zip"), zipped(&parts).map_err(PdfError::Failed)?)) }
 }
 
 impl App {

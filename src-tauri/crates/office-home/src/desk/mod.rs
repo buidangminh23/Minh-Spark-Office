@@ -1,12 +1,14 @@
 mod ask;
 mod clipboard;
 mod moves;
+mod export;
 mod files;
 mod import;
 pub(crate) mod menus;
 mod paper;
 mod print;
 mod recovery;
+pub(crate) mod render;
 mod ribbon;
 mod save;
 mod show;

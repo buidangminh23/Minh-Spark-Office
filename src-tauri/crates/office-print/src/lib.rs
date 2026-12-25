@@ -39,6 +39,12 @@ impl fmt::Display for PrintError {
 
 impl std::error::Error for PrintError {}
 
+pub struct Placed {
+    pub tape: Tape,
+    pub at: (f32, f32),
+    pub scale: f32,
+}
+
 pub struct PdfWriter {
     document: Document,
     pen: Pen,
@@ -52,18 +58,29 @@ impl PdfWriter {
     }
 
     pub fn page(&mut self, size: (f32, f32), tape: Tape) -> Result<(), PrintError> {
+        self.sheet(size, vec![Placed { tape, at: (0.0, 0.0), scale: 1.0 }])
+    }
+
+    pub fn sheet(&mut self, size: (f32, f32), parts: Vec<Placed>) -> Result<(), PrintError> {
         let settings = PageSettings::from_wh(size.0 * POINTS_PER_PIXEL, size.1 * POINTS_PER_PIXEL).ok_or(PrintError::Page)?;
         let mut page = self.document.start_page_with(settings);
-        for (area, address) in &tape.links {
-            let scaled = |value: f32| value * POINTS_PER_PIXEL;
-            let Some(rect) = Rect::from_xywh(scaled(area.x), scaled(area.y), scaled(area.width), scaled(area.height)) else { continue };
-            let action = Action::Link(LinkAction::new(address.clone()));
-            page.add_annotation(Annotation::new_link(LinkAnnotation::new(rect, Target::Action(action)), None));
+        for Placed { tape, at, scale } in &parts {
+            let scale = scale * POINTS_PER_PIXEL;
+            for (area, address) in &tape.links {
+                let (left, top) = (at.0 * POINTS_PER_PIXEL + area.x * scale, at.1 * POINTS_PER_PIXEL + area.y * scale);
+                let Some(rect) = Rect::from_xywh(left, top, area.width * scale, area.height * scale) else { continue };
+                let action = Action::Link(LinkAction::new(address.clone()));
+                page.add_annotation(Annotation::new_link(LinkAnnotation::new(rect, Target::Action(action)), None));
+            }
         }
         let mut surface = page.surface();
-        surface.push_transform(&Transform::from_scale(POINTS_PER_PIXEL, POINTS_PER_PIXEL));
-        let drawn = self.pen.draw(&mut surface, tape.marks);
-        surface.pop();
+        let mut drawn = Ok(());
+        for Placed { tape, at, scale } in parts {
+            let scale = scale * POINTS_PER_PIXEL;
+            surface.push_transform(&Transform::from_row(scale, 0.0, 0.0, scale, at.0 * POINTS_PER_PIXEL, at.1 * POINTS_PER_PIXEL));
+            drawn = drawn.and(self.pen.draw(&mut surface, tape.marks));
+            surface.pop();
+        }
         surface.finish();
         page.finish();
         drawn
