@@ -18,6 +18,12 @@ impl App {
         });
     }
 
+    fn turn_guide(&self, name: &str) {
+        let shown = if name == "grid" { &self.slides_screen.grid } else { &self.slides_screen.ruler };
+        shown.set(!shown.get());
+        self.paint_soon();
+    }
+
     pub(super) fn setup_tool(&self, name: &str, given: &str) -> bool {
         let given = given.to_owned();
         match name {
@@ -42,11 +48,7 @@ impl App {
                 self.restyle_deck(|deck, slide| deck.document.reset_slide(slide));
                 self.tell("Đã đặt lại vị trí, kích cỡ và định dạng của các ô chữ theo bố cục");
             }
-            "guide" => {
-                let shown = if given == "grid" { &self.slides_screen.grid } else { &self.slides_screen.ruler };
-                shown.set(!shown.get());
-                self.paint_soon();
-            }
+            "guide" => self.turn_guide(&given),
             _ => return false,
         }
         true

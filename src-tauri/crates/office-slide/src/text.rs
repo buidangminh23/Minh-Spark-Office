@@ -280,18 +280,24 @@ struct Upright<'a> {
     area: Rect,
 }
 
-fn stacked(element: &Element, fonts: &mut Fonts, setting: &Setting, upright: &Upright) -> (TextBlock, f32) {
-    let (mut text, mut places, mut starts, mut cells) = (String::new(), Vec::new(), Vec::new(), 0);
-    for line in upright.text.split_inclusive('\n') {
-        starts.push(cells);
-        for (at, letter) in line.trim_end_matches('\n').grapheme_indices(true).map(|(at, letter)| (line.as_ptr() as usize - upright.text.as_ptr() as usize + at, letter)) {
-            places.push((at, text.len()));
-            text.push_str(letter);
-            text.push('\n');
-            cells += 1;
+fn single_letters(text: &str) -> (String, Vec<(usize, usize)>, Vec<usize>, usize) {
+    let (mut stack, mut places, mut starts, mut from) = (String::new(), Vec::new(), Vec::new(), 0);
+    for line in text.split_inclusive('\n') {
+        starts.push(places.len());
+        for (at, letter) in line.trim_end_matches('\n').grapheme_indices(true) {
+            places.push((from + at, stack.len()));
+            stack.push_str(letter);
+            stack.push('\n');
         }
+        from += line.len();
     }
-    text.pop();
+    stack.pop();
+    let cells = places.len();
+    (stack, places, starts, cells)
+}
+
+fn stacked(element: &Element, fonts: &mut Fonts, setting: &Setting, upright: &Upright) -> (TextBlock, f32) {
+    let (text, places, starts, cells) = single_letters(upright.text);
     let place = |at: usize| places.partition_point(|(from, _)| *from < at);
     let moved = |run: &Run| {
         let (first, last) = (place(run.range.start), place(run.range.end));

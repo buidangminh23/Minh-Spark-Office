@@ -105,50 +105,48 @@ fn insert_rows(grid: &TableGrid, at: usize, has_header: bool) -> TableGrid {
     turned.turned()
 }
 
+fn is_allowed(grid: &TableGrid, range: CellRange, change: TableChange) -> bool {
+    match change {
+        TableChange::RowAbove | TableChange::RowBelow => grid.rows() < MOST_LINES,
+        TableChange::ColumnLeft | TableChange::ColumnRight => grid.columns() < MOST_LINES,
+        TableChange::DeleteRows => range.rows() < grid.rows(),
+        TableChange::DeleteColumns => range.columns() < grid.columns(),
+        TableChange::Merge => !grid.is_one_cell(range),
+        TableChange::Split { .. } => grid.is_one_cell(range),
+    }
+}
+
+fn without_rows(grid: &TableGrid, range: CellRange) -> TableGrid {
+    let mut turned = grid.turned();
+    turned.remove_columns(range.top..=range.bottom);
+    turned.turned()
+}
+
 fn changed(element: &Element, picked: CellRange, change: TableChange) -> Result<Option<TableGrid>, SlideError> {
     let mut grid = TableGrid::of(element)?;
     let range = grid.whole(picked);
     let has_header = element.fields.flag("tableHeaderRow");
-    let has_room = |count: usize| count < MOST_LINES;
-    let is_done = match change {
-        TableChange::RowAbove | TableChange::RowBelow if !has_room(grid.rows()) => false,
-        TableChange::ColumnLeft | TableChange::ColumnRight if !has_room(grid.columns()) => false,
-        TableChange::RowAbove | TableChange::RowBelow => {
-            grid = insert_rows(&grid, if change == TableChange::RowAbove { range.top } else { range.bottom + 1 }, has_header);
-            true
-        }
-        TableChange::ColumnLeft => {
-            grid.insert_columns(range.left, 1, range.left.saturating_sub(1));
-            true
-        }
-        TableChange::ColumnRight => {
-            grid.insert_columns(range.right + 1, 1, range.right);
-            true
-        }
-        TableChange::DeleteRows if range.rows() < grid.rows() => {
-            let mut turned = grid.turned();
-            turned.remove_columns(range.top..=range.bottom);
-            grid = turned.turned();
-            true
-        }
-        TableChange::DeleteColumns if range.columns() < grid.columns() => {
-            grid.remove_columns(range.left..=range.right);
-            true
-        }
-        TableChange::DeleteRows | TableChange::DeleteColumns => false,
-        TableChange::Merge if grid.is_one_cell(range) => false,
-        TableChange::Merge => {
-            grid.merge(range);
-            true
-        }
+    if !is_allowed(&grid, range, change) {
+        return Ok(None);
+    }
+    match change {
+        TableChange::RowAbove => grid = insert_rows(&grid, range.top, has_header),
+        TableChange::RowBelow => grid = insert_rows(&grid, range.bottom + 1, has_header),
+        TableChange::ColumnLeft => grid.insert_columns(range.left, 1, range.left.saturating_sub(1)),
+        TableChange::ColumnRight => grid.insert_columns(range.right + 1, 1, range.right),
+        TableChange::DeleteRows => grid = without_rows(&grid, range),
+        TableChange::DeleteColumns => grid.remove_columns(range.left..=range.right),
+        TableChange::Merge => grid.merge(range),
         TableChange::Split { rows, columns } => {
             if rows > range.rows() {
                 grid.styles = Some(shaded(element, &grid)?);
             }
-            grid.is_one_cell(range) && split(&mut grid, range, (rows, columns))
+            if !split(&mut grid, range, (rows, columns)) {
+                return Ok(None);
+            }
         }
-    };
-    Ok(is_done.then_some(grid))
+    }
+    Ok(Some(grid))
 }
 
 impl CellChange {

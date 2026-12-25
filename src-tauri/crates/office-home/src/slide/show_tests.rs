@@ -224,10 +224,7 @@ fn animations_are_added_ordered_and_removed_in_the_pane() {
     let first = details()[0].clone();
     bench.app.slides().invoke_pane_pick("1".into(), 10.0, 10.0);
     assert_eq!(bench.app.editor().get_popup(), Popup::SlideAnimations);
-    tool(&bench, "effect-start:after-previous");
-    tool(&bench, "effect-repeat:2");
-    tool(&bench, "effect-is:reverses");
-    tool(&bench, "effect-time");
+    ["effect-start:after-previous", "effect-repeat:2", "effect-is:reverses", "effect-time"].iter().for_each(|value| tool(&bench, value));
     fill(&bench, &[(0, "0,5"), (1, "3")]);
     tool(&bench, "effect-earlier");
     assert!(details()[0].contains("3s") && !details()[0].contains(&first[3..]), "{:?}", details());

@@ -179,7 +179,7 @@ fn drawings_are_added_with_the_defaults_of_the_web() {
 fn fields_symbols_and_media_are_inserted() {
     let mut document = open(&single(""));
     let number = document.put_slide_number(0, &[]).unwrap().unwrap();
-    assert!(document.put_date(0, &[number.clone()], "HH:mm").unwrap().is_none());
+    assert!(document.put_date(0, std::slice::from_ref(&number), "HH:mm").unwrap().is_none());
     document.put_date(0, &[], "yyyy").unwrap().unwrap();
     document.add_symbol(0, "Ω").unwrap();
     document.add_model(0).unwrap();

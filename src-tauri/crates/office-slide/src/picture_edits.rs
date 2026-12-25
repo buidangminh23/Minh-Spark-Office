@@ -93,6 +93,13 @@ fn crop_to(ratio: f64, shown: f64) -> [f64; 4] {
     }
 }
 
+fn put_source(fields: &mut Fields, source: &str) -> Result<(), SlideError> {
+    fields.set("src", source)?;
+    fields.remove("originalSrc");
+    fields.remove(CROP);
+    Ok(())
+}
+
 impl PictureChange {
     fn write(&self, fields: &mut Fields, shown: f64) -> Result<(), SlideError> {
         match self {
@@ -115,18 +122,10 @@ impl PictureChange {
             Self::Crop(sides) => put_crop(fields, *sides),
             Self::CropTo(ratio) => put_crop(fields, crop_to(*ratio, shown)),
             Self::Mask(name) => fields.set("imageMask", name),
-            Self::Source(source) => {
-                fields.set("src", source)?;
-                fields.remove("originalSrc");
-                fields.remove(CROP);
-                Ok(())
-            }
+            Self::Source(source) => put_source(fields, source),
             Self::Reset => {
                 [ADJUST, CROP, "imageMask"].iter().for_each(|key| fields.remove(key));
-                let Some(original) = fields.text("originalSrc") else { return Ok(()) };
-                fields.set("src", &original)?;
-                fields.remove("originalSrc");
-                Ok(())
+                fields.text("originalSrc").map_or(Ok(()), |original| put_source(fields, &original))
             }
         }
     }

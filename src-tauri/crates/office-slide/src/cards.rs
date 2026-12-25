@@ -126,6 +126,13 @@ fn sample_options() -> Vec<(String, f64)> {
     [("Tối ưu hiệu năng offline", 45.0), ("Mở rộng tính năng thuyết trình", 72.0), ("Bảo mật dữ liệu tối đa", 31.0)].map(|(text, votes)| (text.to_owned(), votes)).to_vec()
 }
 
+fn poll_code(board: &mut Board, code: Rect) {
+    board.round(Rect::new(code.x - 5.0, code.y - 5.0, 50.0, 64.0), 6.0, SNOW);
+    board.round(code, 0.0, NIGHT);
+    board.label("QR VOTE", Ink::new(9.0, Color::WHITE).bold(), Anchor::Middle, (code.x + 20.0, code.y + 23.0));
+    board.label("Quét mã", Ink::new(9.0, GREY), Anchor::Middle, (code.x + 20.0, code.y + 51.0));
+}
+
 pub fn paint_poll(element: &Element, board: &mut Board, size: Size) {
     let data = element.fields.get::<Fields>("pollData");
     let area = whole(size);
@@ -142,11 +149,7 @@ pub fn paint_poll(element: &Element, board: &mut Board, size: Size) {
     let room = size.0 - 32.0 - if has_code { 60.0 } else { 0.0 };
     let used = board.write(&question, Ink::new(15.0, NIGHT).bold(), (Rect::new(16.0, 36.0, room.max(1.0), 0.0), Alignment::Start, 1.3));
     if has_code {
-        let code = Rect::new(size.0 - 61.0, 21.0, 40.0, 40.0);
-        board.round(Rect::new(code.x - 5.0, code.y - 5.0, 50.0, 64.0), 6.0, SNOW);
-        board.round(code, 0.0, NIGHT);
-        board.label("QR VOTE", Ink::new(9.0, Color::WHITE).bold(), Anchor::Middle, (code.x + 20.0, code.y + 23.0));
-        board.label("Quét mã", Ink::new(9.0, GREY), Anchor::Middle, (code.x + 20.0, code.y + 51.0));
+        poll_code(board, Rect::new(size.0 - 61.0, 21.0, 40.0, 40.0));
     }
     let top = 36.0 + used + 8.0;
     let block = options.len() as f32 * 44.0 - 8.0;

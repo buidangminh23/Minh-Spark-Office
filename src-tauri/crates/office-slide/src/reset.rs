@@ -75,8 +75,8 @@ mod tests {
         let title = fresh.elements[0].id.clone();
         document.add_shape(index, "circle").unwrap();
         document.format_range(index, &title, 0..4, &TextChange::Size(70.0)).unwrap();
-        document.format_text(index, &[title.clone()], &TextChange::Color(Color::rgb(1, 2, 3))).unwrap();
-        document.change(index, &[title.clone()], &ElementChange::Rotation(10.0)).unwrap();
+        document.format_text(index, std::slice::from_ref(&title), &TextChange::Color(Color::rgb(1, 2, 3))).unwrap();
+        document.change(index, std::slice::from_ref(&title), &ElementChange::Rotation(10.0)).unwrap();
         document.set_background(index, Color::BLACK).unwrap();
         let before = text_of(&document);
         document.reset_slide(index).unwrap();
