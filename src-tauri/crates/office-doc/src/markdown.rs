@@ -1,11 +1,12 @@
 use crate::export::marker_of;
-use crate::flatten::Flat;
+use crate::flatten::{Flat, LEVEL_STEP};
 use crate::inline::{Inline, Piece, Run};
 use crate::marks::{MarkKind, Marks};
 use crate::node::{Kind, Node};
 use std::ops::Range;
 use std::sync::Arc;
 
+const WIDE_SPACE: &str = "&emsp;";
 const SPECIAL: [char; 6] = ['\\', '`', '*', '_', '[', ']'];
 const WRAPS: [(MarkKind, &str, &str); 6] = [
     (MarkKind::Bold, "**", "**"),
@@ -68,6 +69,11 @@ fn note_mark(text: &str) -> Option<String> {
 }
 
 fn line_start(text: &str) -> String {
+    let words = text.trim_start_matches(' ');
+    let steps = (text.len() - words.len()) / LEVEL_STEP.len();
+    if steps > 0 {
+        return format!("{}{words}", WIDE_SPACE.repeat(steps));
+    }
     let digits = text.chars().take_while(char::is_ascii_digit).count();
     if digits > 0 && text[digits..].starts_with(". ") {
         return format!("{}\\{}", &text[..digits], &text[digits..]);

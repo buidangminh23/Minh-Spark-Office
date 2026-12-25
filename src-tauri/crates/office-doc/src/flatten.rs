@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 const LEADERS: [(&str, &str); 3] = [("dashes", "--------"), ("underline", "________"), ("none", "   ")];
 const DOTS: &str = "........";
-const LEVEL_STEP: &str = "    ";
+pub(crate) const LEVEL_STEP: &str = "    ";
 
 pub struct Flat {
     pub blocks: Vec<Arc<Node>>,

@@ -11,6 +11,7 @@ const PAPER: (f32, f32) = (794.0, 1123.0);
 const MARGIN: f32 = 48.0;
 const GAP: f32 = 23.0;
 const NOTES_SIZE: f32 = 14.0;
+const NOTES_GAP: f32 = 8.0;
 const NOTES_LINE: f32 = 1.5;
 const FRAME: Color = Color::rgb(0xcb, 0xd5, 0xe1);
 const INK: Color = Color::rgb(0x1e, 0x24, 0x30);
@@ -172,14 +173,14 @@ impl Binder<'_> {
         let mut parts = vec![Placed { tape: self.slide(index)?, at: (frame.x, frame.y), scale }];
         let (mut start, mut top) = (0.0, frame.bottom() + GAP);
         loop {
-            let room = PAPER.1 - MARGIN - top - if start == 0.0 { heading.height() } else { 0.0 };
+            let room = PAPER.1 - MARGIN - top - if start == 0.0 { heading.height() + NOTES_GAP } else { 0.0 };
             let end = fitting(&body, start, room);
             let words = recorded(PAPER, |surface| {
                 let mut top = top;
                 if start == 0.0 {
                     surface.frame(frame, 1, FRAME);
                     self.fonts.draw(surface, &heading, MARGIN, top);
-                    top += heading.height();
+                    top += heading.height() + NOTES_GAP;
                 }
                 surface.push_clip(Rect::new(0.0, top, PAPER.0, end - start));
                 self.fonts.draw(surface, &body, MARGIN, top - start);
