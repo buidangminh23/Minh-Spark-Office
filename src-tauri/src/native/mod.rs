@@ -1,6 +1,8 @@
 #[cfg(target_os = "macos")]
 mod apple_events;
 pub mod calls;
+#[cfg(target_os = "linux")]
+mod display;
 pub mod editor;
 mod handover;
 mod home;
@@ -62,9 +64,17 @@ fn starts_native(files: &[PathBuf]) -> bool {
     files.is_empty() || office_home::opens_here(files)
 }
 
+#[cfg(target_os = "linux")]
+use display::supported as display_supported;
+
+#[cfg(not(target_os = "linux"))]
+const fn display_supported() -> bool {
+    true
+}
+
 fn start_home(launch: &Launch, server: Option<Server>, forced: bool) -> Option<Editor> {
     let files = files_to_open();
-    let core = if starts_native(&files) { library::open_for_home(forced) } else { None };
+    let core = if starts_native(&files) && display_supported() { library::open_for_home(forced) } else { None };
     let Some(core) = core else {
         return editor_instead(launch, server);
     };
