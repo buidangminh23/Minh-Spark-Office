@@ -1,5 +1,6 @@
 use crate::error::DocError;
 use crate::fields::Fields;
+use crate::html;
 use crate::marks::Marks;
 use crate::node::{Blocks, Node};
 use crate::read::Reader;
@@ -80,6 +81,14 @@ pub struct Document {
 
 const BLANK: &str = r#"{"kind":"doc","json":{"type":"doc","content":[{"type":"paragraph"}]},"page":{"size":"A4","orientation":"portrait","margins":{"top":96,"right":96,"bottom":96,"left":96},"header":"","footer":"","pageNumbers":true}}"#;
 
+fn root_of(tree: &str) -> Result<Option<Fields>, DocError> {
+    if !tree.starts_with('"') {
+        return Ok(Some(Fields::parse(tree)?));
+    }
+    let read = html::document_of(&serde_json::from_str::<String>(tree)?);
+    Ok(read.map(|read| Fields::parse(&read.to_string())).transpose()?)
+}
+
 impl Document {
     pub fn new() -> Result<Self, DocError> {
         match Self::open(BLANK.as_bytes())? {
@@ -94,10 +103,9 @@ impl Document {
             return Err(DocError::NotADocument);
         }
         let tree = file.raw("json").ok_or(DocError::NotADocument)?;
-        if tree.starts_with('"') {
+        let Some(root) = root_of(tree)? else {
             return Ok(Opened::NeedsFullEditor(vec![Missing::Html]));
-        }
-        let root = Fields::parse(tree)?;
+        };
         if root.text("type").as_deref() != Some("doc") {
             return Err(DocError::NotADocument);
         }
