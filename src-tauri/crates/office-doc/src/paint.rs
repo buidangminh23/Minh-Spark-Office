@@ -70,6 +70,9 @@ impl View {
         self.ensure(slots.clone(), painter.fonts);
         self.forget(slots);
         self.paint_line_numbers(painter, &places);
+        for page in first..=last {
+            self.paint_notes(painter, page, self.on_screen(self.page_left(), self.page_top(page)));
+        }
         self.paint_units(painter, places);
         self.pictures.trim();
         if painter.caret && painter.document.selection().is_empty() {
@@ -280,7 +283,7 @@ impl Ink<'_, '_> {
                 }
                 shown.inside(row).for_each(|inner| self.background(&inner));
             }
-            UnitBody::Rule | UnitBody::PageBreak(_) => {}
+            UnitBody::Rule | UnitBody::PageBreak(_) | UnitBody::Card(_) => {}
         }
     }
 
@@ -288,6 +291,7 @@ impl Ink<'_, '_> {
         match &shown.unit.body {
             UnitBody::Text(text) => self.text(shown, text),
             UnitBody::Rule => self.surface.horizontal(shown.x, shown.y, shown.unit.width, (self.surface.scale().round() as i32).max(1), RULE),
+            UnitBody::Card(card) => self.art(&card.art, shown.x, shown.y + card.art.above),
             UnitBody::PageBreak(BreakKind::Wrap) => {}
             UnitBody::PageBreak(BreakKind::Page) => self.page_break(shown),
             UnitBody::PageBreak(kind) => self.section_break(shown, *kind),
@@ -304,7 +308,8 @@ impl Ink<'_, '_> {
         if let (Some(_), None) = (self.selected(&shown.path), shown.unit.text()) {
             if shown.unit.row().is_none() {
                 let area = shown.rect();
-                self.surface.fill(Rect::new(area.x, area.y - DASH, area.width, area.height + 2.0 * DASH), SELECTED);
+                let spread = if matches!(shown.unit.body, UnitBody::Card(_)) { 0.0 } else { DASH };
+                self.surface.fill(Rect::new(area.x, area.y - spread, area.width, area.height + 2.0 * spread), SELECTED);
             }
         }
     }

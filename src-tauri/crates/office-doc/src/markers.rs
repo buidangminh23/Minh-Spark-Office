@@ -38,7 +38,7 @@ pub fn roman(mut number: usize) -> String {
     text
 }
 
-fn letters(mut number: usize) -> String {
+pub fn letters(mut number: usize) -> String {
     let mut text = Vec::new();
     while number > 0 {
         number -= 1;

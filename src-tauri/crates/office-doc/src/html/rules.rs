@@ -1,5 +1,7 @@
 use super::attributes::{attr, leading_number, number, pixels, tag, whole, Attrs, Element, Rule, Take, BLOCK, CELL, HEADING, IMAGE, LIST, TABLE, TEXT_STYLE};
 use super::style::declared;
+use super::write::escaped;
+use crate::fields::Fields;
 use markup5ever_rcdom::Handle;
 use serde_json::Value as Json;
 
@@ -118,6 +120,22 @@ fn atom_of(element: &Element) -> Option<Meaning> {
         element.read(&TITLED, &mut attrs);
     }
     Some(Meaning::Node(found.node, attrs))
+}
+
+pub(super) fn dressed(name: &str, attrs: &Fields) -> Option<(&'static str, String)> {
+    let found = ATOMS.iter().find(|atom| atom.node == name)?;
+    let titled = if LISTED.contains(&name) { &TITLED[..] } else { &[] };
+    let mut text = String::new();
+    let mut marked = false;
+    for (key, attribute, _) in found.rules.iter().chain(titled) {
+        let Some(value) = attrs.json(key).filter(|value| !value.is_null()) else { continue };
+        marked |= *attribute == found.marker;
+        text += &format!(" {attribute}=\"{}\"", escaped(value.as_str().map_or_else(|| value.to_string(), str::to_owned).as_str()));
+    }
+    if !marked {
+        text += &format!(" {}=\"true\"", found.marker);
+    }
+    Some((found.tag, text))
 }
 
 fn line_height(style: &str) -> Option<f64> {

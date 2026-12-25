@@ -23,6 +23,10 @@ const WAVE_STEP: f32 = 3.0;
 const WAVE_HEIGHT: f32 = 1.5;
 const UNDER_GAP: f32 = 2.0;
 
+fn snapped(area: Rect) -> Rect {
+    Rect::new(area.x, area.y.round(), area.width, area.height.max(1.0).round())
+}
+
 impl Ink<'_, '_> {
     pub fn text(&mut self, shown: &Shown, text: &TextUnit) {
         let area = shown.rect();
@@ -96,6 +100,7 @@ impl Ink<'_, '_> {
         for part in &art.parts {
             match part {
                 Part::Text { block, x: left, y: top } => self.fonts.draw(self.surface, block, x + left, y + top),
+                Part::Fill { area, color, radius: 0.0 } => self.surface.fill(snapped(moved(area)), *color),
                 Part::Fill { area, color, radius } => self.rounded(moved(area), *radius, |ink, path| ink.surface.fill_path(path, Transform::identity(), *color)),
                 Part::Frame { area, color, radius, width } => {
                     let stroke = Stroke { width: *width, ..Stroke::default() };
@@ -104,6 +109,16 @@ impl Ink<'_, '_> {
                 Part::Line { points, width, color } => {
                     for pair in points.windows(2) {
                         self.surface.line((x + pair[0].0, y + pair[0].1), (x + pair[1].0, y + pair[1].1), *width, *color);
+                    }
+                }
+                Part::Polygon { points, color } => {
+                    let mut path = PathBuilder::new();
+                    for (index, point) in points.iter().enumerate() {
+                        if index == 0 { path.move_to(x + point.0, y + point.1) } else { path.line_to(x + point.0, y + point.1) }
+                    }
+                    path.close();
+                    if let Some(path) = path.finish() {
+                        self.surface.fill_path(&path, Transform::identity(), *color);
                     }
                 }
                 Part::Picture { picture, area } => self.image(picture, moved(area)),

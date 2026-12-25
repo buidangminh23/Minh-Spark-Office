@@ -1,3 +1,4 @@
+use crate::art::Placed;
 use crate::flow::{Flow, Room};
 use crate::format::TextAlign;
 use crate::inline::{Inline, Picture};
@@ -6,6 +7,7 @@ use crate::node::{Kind, Node};
 use crate::prepare::Prepared;
 use crate::units::{LineSpot, PieceBody, TextPiece, TextUnit, UnitBody, Words};
 use office_paint::{Alignment, Rich, Shape, Span, TextBlock, TextOptions, TextStyle};
+use parley::{Affinity, Cursor};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -35,6 +37,12 @@ fn length(picture: &Picture, key: &str, around: f32) -> Option<f32> {
         Some(text) => size_of(&text, around),
         None => picture.attrs.number(key).map(|size| size as f32).filter(|size| *size > 0.0),
     }
+}
+
+fn spot_of(block: &TextBlock, at: usize) -> (f32, f32) {
+    let x = block.caret(&Cursor::from_byte_index(block.layout(), at, Affinity::Downstream)).x0 as f32;
+    let line = block.layout().lines().find(|line| line.text_range().contains(&at));
+    (x, line.map_or(0.0, |line| line.metrics().baseline / block.scale()))
 }
 
 impl Flow<'_> {
@@ -97,6 +105,10 @@ impl Flow<'_> {
             (shadow, self.block(&ready, look, &frame, &spans))
         }).collect();
         let piece = unit.pieces.len();
+        for (hole, art) in ready.holes.iter().zip(std::mem::take(&mut ready.arts)) {
+            let (x, down) = spot_of(&block, hole.range.start);
+            unit.art.push(Placed { art, x: look.pad.0 + x, y: y + down });
+        }
         let mut top = y;
         for (line, spot) in block.layout().lines().enumerate() {
             let bottom = top + spot.metrics().line_height / self.tools.scale;

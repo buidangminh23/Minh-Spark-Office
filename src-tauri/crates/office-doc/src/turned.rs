@@ -79,6 +79,7 @@ pub fn across(unit: &Unit) -> (f32, f32) {
             let sum = |pick: fn((f32, f32)) -> f32| row.cells.iter().map(|cell| widest(cell, pick)).sum();
             (sum(|size| size.0), sum(|size| size.1))
         }
+        UnitBody::Card(card) => (0.0, card.art.width),
         UnitBody::Rule | UnitBody::PageBreak(_) => (0.0, 0.0),
     }
 }

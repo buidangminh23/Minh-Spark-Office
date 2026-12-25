@@ -1,3 +1,4 @@
+use crate::atom::{Atom, AtomKind};
 use crate::error::DocError;
 use crate::fields::Fields;
 use crate::inline::{Inline, Picture, Piece, BREAK, OBJECT};
@@ -119,6 +120,12 @@ impl Reader {
                 inline.push(OBJECT.encode_utf8(&mut [0; 4]), Piece::Image(Arc::new(picture)), marks, others(fields, &["type", "marks", "attrs"]));
             }
             _ => {
+                if let Some(kind) = AtomKind::parse(&name) {
+                    support::check_atom(kind, &mut self.found);
+                    let atom = Atom::new(kind, Fields::parse(fields.raw("attrs").filter(|raw| *raw != "null").unwrap_or("{}"))?);
+                    inline.push(OBJECT.encode_utf8(&mut [0; 4]), Piece::Atom(Arc::new(atom)), marks, others(fields, &["type", "marks", "attrs"]));
+                    return Ok(());
+                }
                 self.found.insert(if Kind::parse(&name).is_some() { Missing::Structure } else { support::unknown_node(&name) });
             }
         }

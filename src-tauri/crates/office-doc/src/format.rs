@@ -109,7 +109,7 @@ pub(crate) fn suited(inline: Inline, kind: Kind) -> Inline {
 
 pub(crate) fn restyled(node: &mut Node, style: &BlockStyle) {
     let Body::Text(inline) = &mut node.body else { return };
-    let has_image = inline.runs.iter().any(|run| matches!(run.piece, Piece::Image(_)));
+    let has_image = inline.runs.iter().any(|run| matches!(run.piece, Piece::Image(_) | Piece::Atom(_)));
     match (node.kind == Kind::CodeBlock, *style == BlockStyle::Code) {
         (false, true) if has_image => return,
         (false, true) => *inline = as_code(inline),

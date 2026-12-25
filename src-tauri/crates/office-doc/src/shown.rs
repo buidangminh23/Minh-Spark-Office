@@ -12,7 +12,7 @@ pub struct Swaps(Vec<Swap>);
 
 impl Swaps {
     pub fn add(&mut self, swap: Swap) {
-        if swap.len != swap.shown {
+        if swap.len + swap.shown > 0 {
             self.0.push(swap);
         }
     }

@@ -38,14 +38,14 @@ fn spread(places: &mut [Place], measures: &[&Measure], left: f32) {
     }
 }
 
-pub fn arrange(places: &mut [Place], measures: &[&Measure], frame: Frame, (how, page_height): (Vertical, f32)) {
+pub fn arrange(places: &mut [Place], measures: &[&Measure], (frame, reserves): (Frame, &[f32]), (how, page_height): (Vertical, f32)) {
     if how == Vertical::Top {
         return;
     }
     let last = places.last().map_or(0, |place| place.page);
     for page in places.chunk_by_mut(|left, right| (left.page, left.column) == (right.page, right.column)) {
         let bottom = page.iter().map(|place| place.y + place.height).fold(0.0, f32::max);
-        let left = frame.bottom - bottom;
+        let left = frame.bottom - reserves.get(page[0].page).copied().unwrap_or(0.0) - bottom;
         if left <= LEAST_LEFT {
             continue;
         }

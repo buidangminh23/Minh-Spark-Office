@@ -1,6 +1,7 @@
+use crate::art::Art;
 use crate::effects::Shadow;
 use crate::flow::Flow;
-use crate::inline::Inline;
+use crate::inline::{Inline, Piece};
 use crate::look::{run_look, BlockLook, Letters, RunLook, Script, SMALL_CAPS};
 use crate::shown::{Swap, Swaps};
 use crate::units::Underline;
@@ -24,6 +25,7 @@ pub struct Prepared {
     pub swaps: Swaps,
     pub spacing: Vec<(Range<usize>, f32)>,
     pub holes: Vec<Hole>,
+    pub arts: Vec<Art>,
     pub underlines: Vec<Underline>,
 }
 
@@ -142,7 +144,10 @@ impl Flow<'_> {
             }
             let mut styled = run_look(&look.text, &run.marks);
             styled.caps |= look.caps;
-            ready.source(&inline.text[start..end], &styled);
+            match &run.piece {
+                Piece::Atom(atom) => self.atom(&mut ready, (start - range.start, start), atom, &styled),
+                _ => ready.source(&inline.text[start..end], &styled),
+            }
         }
         ready
     }

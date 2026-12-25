@@ -241,6 +241,18 @@ impl View {
         })
     }
 
+    pub(crate) fn list_line_at(&mut self, x: f32, y: f32, fonts: &mut Fonts) -> Option<(Path, usize)> {
+        let (x, y) = self.off_screen(x, y);
+        let places = self.near(y);
+        self.ensure(self.slots_in(&places), fonts);
+        self.spots(places).into_iter().find_map(|spot| {
+            let UnitBody::Card(card) = &spot.unit.body else { return None };
+            let (x, y) = spot.local(x, y);
+            let inside = y >= spot.y && y < spot.y + f64::from(spot.unit.height) && x >= spot.x && x < spot.x + f64::from(spot.unit.width);
+            Some((spot.path.clone(), card.line.filter(|_| inside)?))
+        })
+    }
+
     pub fn link_at(&mut self, document: &Document, fonts: &mut Fonts, x: f32, y: f32) -> Option<String> {
         let Hit::Text(position) = self.hit(document, fonts, x, y) else { return None };
         let inline = tree::node_at(document.blocks(), &position.path)?.inline()?;

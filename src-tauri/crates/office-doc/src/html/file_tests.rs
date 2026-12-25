@@ -78,6 +78,5 @@ fn an_html_file_is_not_changed_by_opening_it() {
 
 #[test]
 fn unsupported_html_names_what_it_holds() {
-    assert_eq!(missing("<p><span data-merge-block=\"next\"></span></p>"), [Missing::MergeField]);
     assert_eq!(missing(&"<blockquote>".repeat(5000)), [Missing::Html]);
 }

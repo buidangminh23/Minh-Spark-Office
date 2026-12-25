@@ -23,9 +23,16 @@ pub enum Kind {
     Row,
     Cell,
     HeaderCell,
+    Contents,
+    Figures,
+    Sources,
+    Index,
+    EndNotes,
+    Authorities,
+    Video,
 }
 
-const NAMES: [(Kind, &str); 15] = [
+const NAMES: [(Kind, &str); 22] = [
     (Kind::Paragraph, "paragraph"),
     (Kind::Heading, "heading"),
     (Kind::CodeBlock, "codeBlock"),
@@ -41,6 +48,13 @@ const NAMES: [(Kind, &str); 15] = [
     (Kind::Row, "tableRow"),
     (Kind::Cell, "tableCell"),
     (Kind::HeaderCell, "tableHeader"),
+    (Kind::Contents, "tableOfContents"),
+    (Kind::Figures, "figureList"),
+    (Kind::Sources, "bibliography"),
+    (Kind::Index, "docIndex"),
+    (Kind::EndNotes, "endnoteList"),
+    (Kind::Authorities, "authorityList"),
+    (Kind::Video, "videoEmbed"),
 ];
 
 impl Kind {
@@ -57,7 +71,11 @@ impl Kind {
     }
 
     pub fn is_leaf(self) -> bool {
-        matches!(self, Self::Rule | Self::PageBreak)
+        matches!(self, Self::Rule | Self::PageBreak | Self::Video) || self.is_generated()
+    }
+
+    pub fn is_generated(self) -> bool {
+        matches!(self, Self::Contents | Self::Figures | Self::Sources | Self::Index | Self::EndNotes | Self::Authorities)
     }
 
     pub fn is_list(self) -> bool {

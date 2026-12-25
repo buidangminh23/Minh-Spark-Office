@@ -4,15 +4,15 @@ use crate::*;
 use office_paint::Rect;
 use serde_json::{json, Value};
 
-const DOT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+pub(crate) const DOT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
 
-fn sheet(content: Value, mut own: Value) -> Document {
+pub(crate) fn sheet(content: Value, mut own: Value) -> Document {
     let mut page = json!({"size": "A4", "margins": {"top": 96, "right": 96, "bottom": 96, "left": 96}});
     page.as_object_mut().unwrap().append(own.as_object_mut().unwrap());
     ready(json!({"kind": "doc", "json": {"type": "doc", "content": content}, "page": page}).to_string().as_bytes())
 }
 
-fn lines(count: usize) -> Vec<Value> {
+pub(crate) fn lines(count: usize) -> Vec<Value> {
     (0..count).map(|index| json!({"type": "paragraph", "content": [{"type": "text", "text": format!("dòng {index}")}]})).collect()
 }
 

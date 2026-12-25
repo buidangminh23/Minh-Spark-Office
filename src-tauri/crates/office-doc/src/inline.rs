@@ -1,3 +1,4 @@
+use crate::atom::Atom;
 use crate::fields::Fields;
 use crate::marks::{MarkKind, Marks};
 use crate::node::Attrs;
@@ -25,6 +26,7 @@ pub enum Piece {
     Text,
     Break,
     Image(Arc<Picture>),
+    Atom(Arc<Atom>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +70,12 @@ impl Inline {
         inline
     }
 
+    pub fn atom(atom: Arc<Atom>, marks: Marks) -> Self {
+        let mut inline = Self::default();
+        inline.push(OBJECT.encode_utf8(&mut [0; 4]), Piece::Atom(atom), marks, None);
+        inline
+    }
+
     pub fn push(&mut self, text: &str, piece: Piece, marks: Marks, rest: Attrs) {
         self.text.push_str(text);
         self.runs.push(Run { len: text.len(), piece, marks, rest });
@@ -94,6 +102,17 @@ impl Inline {
             Piece::Image(picture) => Some((range, picture)),
             _ => None,
         })
+    }
+
+    pub fn atoms(&self) -> impl Iterator<Item = (Range<usize>, &Arc<Atom>)> {
+        self.ranges().filter_map(|(range, run)| match &run.piece {
+            Piece::Atom(atom) => Some((range, atom)),
+            _ => None,
+        })
+    }
+
+    pub fn words(&self) -> String {
+        self.ranges().filter(|(_, run)| run.piece == Piece::Text).map(|(range, _)| &self.text[range]).collect()
     }
 
     fn cut_at(&mut self, at: usize) -> usize {

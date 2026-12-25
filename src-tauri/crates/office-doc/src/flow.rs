@@ -1,5 +1,6 @@
 use crate::breaks::BreakKind;
 use crate::format::TextAlign;
+use crate::ledger::Labels;
 use crate::look::{Surroundings, INK};
 use crate::markers::{Bullet, ListPlace};
 use crate::node::{Kind, Node};
@@ -26,12 +27,13 @@ pub struct Tools<'a> {
     pub sheet: &'a Sheet,
     pub fonts: &'a mut Fonts,
     pub pictures: &'a mut Pictures,
+    pub labels: &'a Labels,
     pub scale: f32,
 }
 
 impl Tools<'_> {
     pub fn again(&mut self) -> Tools<'_> {
-        Tools { sheet: self.sheet, fonts: self.fonts, pictures: self.pictures, scale: self.scale }
+        Tools { sheet: self.sheet, fonts: self.fonts, pictures: self.pictures, labels: self.labels, scale: self.scale }
     }
 }
 
@@ -133,8 +135,10 @@ impl<'a> Flow<'a> {
                 let kind = BreakKind::of(node);
                 self.line(room, (kind.margin(), kind.height()), UnitBody::PageBreak(kind));
             }
+            Kind::Video => self.video(node, room),
             Kind::Quote => self.quote(node, room),
             Kind::Table => self.table(node, room),
+            kind if kind.is_generated() => self.generated(node, room),
             kind if kind.is_list() => self.list(node, room),
             kind if kind.is_text() => self.text(node, room),
             _ => self.children(node, room),

@@ -1,3 +1,4 @@
+use crate::atom::AtomKind;
 use crate::backdrop::is_unreadable;
 use crate::fields::Fields;
 use crate::inline::Picture;
@@ -11,14 +12,6 @@ pub enum Missing {
     Shape,
     Columns,
     Equation,
-    SmartChip,
-    Reference,
-    GeneratedList,
-    Note,
-    MergeField,
-    Video,
-    Attachment,
-    Signature,
     TrackedChanges,
     Comments,
     Protection,
@@ -41,17 +34,12 @@ pub fn unknown_node(name: &str) -> Missing {
         "textBox" => Missing::TextBox,
         "shapeGroup" => Missing::Shape,
         "columnSection" => Missing::Columns,
-        "equation" => Missing::Equation,
-        "smartChip" => Missing::SmartChip,
-        "citation" | "bookmark" | "crossRef" | "indexEntry" | "authorityEntry" => Missing::Reference,
-        "tableOfContents" | "figureList" | "bibliography" | "docIndex" | "endnoteList" | "authorityList" => Missing::GeneratedList,
-        "footnote" => Missing::Note,
-        "mergeField" | "mergeBlock" | "docField" => Missing::MergeField,
-        "videoEmbed" => Missing::Video,
-        "fileObject" => Missing::Attachment,
-        "esignField" => Missing::Signature,
         _ => Missing::Unknown,
     }
+}
+
+pub fn check_atom(kind: AtomKind, found: &mut Found) {
+    note(found, &[(kind == AtomKind::Equation, Missing::Equation)]);
 }
 
 pub fn unknown_mark(name: &str) -> Missing {

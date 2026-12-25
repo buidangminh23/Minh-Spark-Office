@@ -1,11 +1,17 @@
 mod arrange;
 mod art;
+mod atom;
+mod atomart;
 mod autowidth;
 mod backdrop;
 mod breaks;
 mod cells;
+mod citations;
 mod clip;
+mod collate;
 mod cut;
+mod dates;
+mod doclists;
 mod document;
 mod dress;
 mod dropcap;
@@ -15,11 +21,14 @@ mod error;
 mod fields;
 mod find;
 mod flow;
+mod footnotes;
 mod format;
 mod headings;
 mod html;
 mod inline;
+mod ledger;
 mod linenumbers;
+mod listflow;
 mod lists;
 mod locate;
 mod look;
@@ -28,6 +37,7 @@ mod markers;
 mod marks;
 mod motion;
 mod node;
+mod notable;
 mod numbering;
 mod paginate;
 mod paint;
@@ -35,6 +45,7 @@ mod painttext;
 mod pictures;
 mod prepare;
 mod read;
+mod relabel;
 mod renumber;
 mod repair;
 mod series;
@@ -52,6 +63,7 @@ mod units;
 mod view;
 mod write;
 
+pub use atom::{Atom, AtomKind};
 pub use breaks::BreakKind;
 pub use clip::Clip;
 pub use document::{Document, Opened, Selection};
@@ -76,6 +88,8 @@ pub use view::{View, MAX_ZOOM, MIN_ZOOM};
 mod fuzz_tests;
 #[cfg(test)]
 mod numbering_tests;
+#[cfg(test)]
+mod atom_tests;
 #[cfg(test)]
 mod page_tests;
 #[cfg(test)]

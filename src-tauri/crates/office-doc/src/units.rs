@@ -1,4 +1,4 @@
-use crate::art::Placed;
+use crate::art::{Art, Placed};
 use crate::breaks::{BreakKind, Turn};
 use crate::effects::{LineStyle, Shadow};
 use crate::inline::Picture;
@@ -36,6 +36,12 @@ pub enum UnitBody {
     Row(RowUnit),
     Rule,
     PageBreak(BreakKind),
+    Card(Card),
+}
+
+pub struct Card {
+    pub art: Art,
+    pub line: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -136,6 +142,7 @@ pub struct UnitSize {
     pub gap: f32,
     pub height: f32,
     pub lines: Box<[f32]>,
+    pub notes: Vec<(usize, f32)>,
     pub keep_next: bool,
     pub break_before: bool,
     pub turn: Option<Turn>,
@@ -172,6 +179,7 @@ impl Unit {
             gap: self.gap,
             height: self.height,
             lines,
+            notes: Vec::new(),
             keep_next: self.keep_next,
             break_before: self.break_before,
             turn: broken.and_then(BreakKind::turn),

@@ -3,8 +3,10 @@ use crate::document::{Document, Selection};
 use crate::fields::Fields;
 use crate::flow::{Flow, Room, Tools};
 use crate::format::{BlockStyle, Format};
+use crate::ledger::Labels;
 use crate::look::POINT;
 use crate::node::Node;
+use crate::notable::Notable;
 use crate::paginate::{paginate, Frame, Place};
 use crate::pictures::Pictures;
 use crate::sheet::Sheet;
@@ -29,6 +31,8 @@ pub(crate) struct Slot {
     pub node: Arc<Node>,
     pub measure: Measure,
     pub laid: Option<Laid>,
+    pub notables: Vec<Notable>,
+    pub labels: Labels,
 }
 
 pub struct View {
@@ -42,6 +46,7 @@ pub struct View {
     pub(crate) places: Vec<Place>,
     pub(crate) line_starts: Vec<usize>,
     pages: usize,
+    pub(crate) reserves: Vec<f32>,
     pub(crate) pictures: Pictures,
     laid_scale: f32,
     seen: Option<u64>,
@@ -71,6 +76,7 @@ impl View {
             places: Vec::new(),
             line_starts: Vec::new(),
             pages: 1,
+            reserves: Vec::new(),
             pictures: Pictures::default(),
             laid_scale: 1.0,
             seen: None,
@@ -97,16 +103,16 @@ impl View {
         self.seen = Some(document.revision());
         self.update_slots(document.blocks(), fonts);
         self.pictures.trim();
-        self.place_units();
+        self.place_and_label(document, fonts);
         self.settle();
     }
 
-    fn place_units(&mut self) {
+    pub(crate) fn place_units(&mut self) {
         let sheet = &self.sheet;
         let measures: Vec<&Measure> = self.slots.iter().map(|slot| &slot.measure).collect();
         let frame = Frame { top: sheet.top, bottom: sheet.content_bottom(), columns: sheet.columns, first_number: sheet.first_number };
-        (self.places, self.pages) = paginate(&measures, frame);
-        arrange(&mut self.places, &measures, frame, (sheet.vertical, sheet.height));
+        (self.places, self.pages, self.reserves) = paginate(&measures, frame);
+        arrange(&mut self.places, &measures, (frame, &self.reserves), (sheet.vertical, sheet.height));
         self.line_starts = sheet.numbers.map(|numbers| numbers.count(&self.places, &measures)).unwrap_or_default();
     }
 
@@ -121,15 +127,16 @@ impl View {
         let mut old = old.into_iter();
         let mut fresh = Vec::with_capacity(changed.len());
         for node in changed {
-            let laid = self.lay(node, old.next(), fonts);
-            fresh.push(Slot { node: node.clone(), measure: laid.measure(), laid: keep.then_some(laid) });
+            let mut slot = self.slot(node, old.next(), fonts);
+            slot.laid = slot.laid.filter(|_| keep);
+            fresh.push(slot);
         }
         self.slots.splice(head..head, fresh);
     }
 
-    fn lay(&mut self, node: &Arc<Node>, old: Option<Slot>, fonts: &mut Fonts) -> Laid {
+    pub(crate) fn lay(&mut self, node: &Arc<Node>, old: Option<Slot>, labels: &Labels, fonts: &mut Fonts) -> Laid {
         let room = Room::page(self.sheet.column_width());
-        let tools = Tools { sheet: &self.sheet, fonts, pictures: &mut self.pictures, scale: self.laid_scale };
+        let tools = Tools { sheet: &self.sheet, fonts, pictures: &mut self.pictures, labels, scale: self.laid_scale };
         let mut flow = Flow::new(tools, Path::new());
         flow.reuse(old);
         flow.node(node, &room);
@@ -139,8 +146,8 @@ impl View {
     pub(crate) fn ensure(&mut self, slots: Range<usize>, fonts: &mut Fonts) {
         for index in slots {
             let Some(slot) = self.slots.get(index).filter(|slot| slot.laid.is_none()) else { continue };
-            let node = slot.node.clone();
-            let laid = self.lay(&node, None, fonts);
+            let (node, labels) = (slot.node.clone(), slot.labels.clone());
+            let laid = self.lay(&node, None, &labels, fonts);
             self.slots[index].laid = Some(laid);
         }
     }
@@ -164,11 +171,18 @@ impl View {
     }
 
     pub fn set_title(&mut self, title: &str) {
-        title.clone_into(&mut self.title);
+        if self.title != title {
+            title.clone_into(&mut self.title);
+            self.seen = None;
+        }
     }
 
     pub fn scale(&self) -> f32 {
         self.zoom * self.device
+    }
+
+    pub(crate) fn laid_scale(&self) -> f32 {
+        self.laid_scale
     }
 
     pub fn zoom(&self) -> f32 {
