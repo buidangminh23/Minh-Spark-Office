@@ -4,11 +4,12 @@ use crate::fields::Fields;
 use crate::inline::Inline;
 use crate::lists::{unquote, Group};
 use crate::node::{Kind, Node};
+use crate::track::{mark_new, opened};
 use crate::tree::{self, children_mut, joined, node_at, Position};
 use std::sync::Arc;
 
 const CODE_EXIT: &str = "\n\n";
-const NOT_KEPT: [&str; 6] = ["level", "pageBreakBefore", "insertedBreak", "deletedBreak", "numberLabel", "numberSlot"];
+const NOT_KEPT: [&str; 4] = ["level", "pageBreakBefore", "numberLabel", "numberSlot"];
 
 fn second_half(node: &Node, tail: Inline) -> Arc<Node> {
     let leaves_heading = node.kind == Kind::Heading && tail.is_empty();
@@ -21,10 +22,11 @@ fn second_half(node: &Node, tail: Inline) -> Arc<Node> {
     }
 }
 
-pub(crate) fn halves(node: &Arc<Node>, offset: usize) -> (Arc<Node>, Arc<Node>) {
+pub(crate) fn halves(node: &Arc<Node>, offset: usize, author: Option<&str>) -> (Arc<Node>, Arc<Node>) {
     let mut first = Node::clone(node);
     let Some(inline) = first.inline_mut() else { return (node.clone(), Node::paragraph()) };
     let tail = inline.split_off(offset);
+    opened(&mut first, author);
     (Arc::new(first), second_half(node, tail))
 }
 
@@ -48,12 +50,8 @@ impl Document {
         if inline.is_empty() && self.leave(&head) {
             return;
         }
-        let tail = second_half(&node, inline.clone().split_off(head.offset));
-        self.edit_leaf(&head.path, |node| {
-            if let Some(inline) = node.inline_mut() {
-                inline.split_off(head.offset);
-            }
-        });
+        let (first, tail) = halves(&node, head.offset, self.tracking.as_deref());
+        self.edit_leaf(&head.path, |node| *node = Node::clone(&first));
         let in_item = head.path.split_last().and_then(|(_, holder)| node_at(&self.blocks, holder)).is_some_and(|holder| holder.kind.is_item());
         if !in_item {
             return self.insert_after(&head, vec![tail]);
@@ -106,7 +104,9 @@ impl Document {
         let head = self.selection.head.clone();
         let Some(node) = node_at(&self.blocks, &head.path).cloned() else { return };
         let Some((at, holder)) = head.path.split_last() else { return };
-        let (first, last) = halves(&node, head.offset);
+        let author = self.tracking.as_deref();
+        let block = author.map_or_else(|| block.clone(), |name| mark_new(&block, name));
+        let (first, last) = halves(&node, head.offset, author);
         let mut parts = vec![first, block, last];
         let mut target = 1;
         let in_item = node_at(&self.blocks, holder).is_some_and(|holder| holder.kind.is_item());

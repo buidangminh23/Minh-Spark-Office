@@ -15,9 +15,13 @@ pub enum MarkKind {
     Highlight,
     Subscript,
     Superscript,
+    Comment,
+    Insertion,
+    Deletion,
+    FormatChange,
 }
 
-const NAMES: [(MarkKind, &str); 10] = [
+const NAMES: [(MarkKind, &str); 14] = [
     (MarkKind::Link, "link"),
     (MarkKind::TextStyle, "textStyle"),
     (MarkKind::Bold, "bold"),
@@ -28,6 +32,10 @@ const NAMES: [(MarkKind, &str); 10] = [
     (MarkKind::Highlight, "highlight"),
     (MarkKind::Subscript, "subscript"),
     (MarkKind::Superscript, "superscript"),
+    (MarkKind::Comment, "comment"),
+    (MarkKind::Insertion, "insertion"),
+    (MarkKind::Deletion, "deletion"),
+    (MarkKind::FormatChange, "formatChange"),
 ];
 
 impl MarkKind {
@@ -39,10 +47,16 @@ impl MarkKind {
         NAMES.iter().find(|entry| entry.0 == self).map_or("", |entry| entry.1)
     }
 
+    pub fn stops_at_end(self) -> bool {
+        matches!(self, Self::Link | Self::Comment | Self::Insertion | Self::Deletion | Self::FormatChange)
+    }
+
     fn rival(self) -> Option<Self> {
         match self {
             Self::Subscript => Some(Self::Superscript),
             Self::Superscript => Some(Self::Subscript),
+            Self::Insertion => Some(Self::Deletion),
+            Self::Deletion => Some(Self::Insertion),
             _ => None,
         }
     }

@@ -144,6 +144,7 @@ impl Flow<'_> {
             }
             let mut styled = run_look(&look.text, &run.marks);
             styled.caps |= look.caps;
+            styled.review(&run.marks, &self.tools.sheet.tints);
             match &run.piece {
                 Piece::Atom(atom) => self.atom(&mut ready, (start - range.start, start), atom, &styled),
                 Piece::Image(_) => ready.swap((start - range.start, end - start), "", &styled),

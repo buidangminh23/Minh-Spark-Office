@@ -1,6 +1,7 @@
 use crate::format::suited;
 use crate::inline::Inline;
 use crate::node::{Blocks, Body, Kind, Node};
+use crate::track::{close_as, closing};
 use crate::tree::{self, children_mut, edge_leaf, enclosing, node_at, Path, Position};
 use std::sync::Arc;
 
@@ -77,6 +78,7 @@ pub fn cut(blocks: &mut Blocks, start: &Position, end: &Position) {
 }
 
 fn merge(mut head: Arc<Node>, mut tail: Arc<Node>, start: (&[usize], usize), end: (&[usize], usize)) -> Blocks {
+    let breaks = tree::node_at(std::slice::from_ref(&tail), &tree::joined(&[0], end.0)).map(|node| closing(node));
     trim_after(&mut head, start.0, start.1);
     trim_before(&mut tail, end.0, end.1);
     let mut holder = vec![head];
@@ -91,6 +93,9 @@ fn merge(mut head: Arc<Node>, mut tail: Arc<Node>, start: (&[usize], usize), end
         let inline = suited(inline, target.kind);
         if let Some(text) = target.inline_mut() {
             text.append(inline);
+        }
+        if let Some(breaks) = &breaks {
+            close_as(target, breaks);
         }
     }
     let Some(left) = left else { return holder };

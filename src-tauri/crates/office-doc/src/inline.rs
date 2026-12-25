@@ -1,6 +1,6 @@
 use crate::atom::Atom;
 use crate::fields::Fields;
-use crate::marks::{MarkKind, Marks};
+use crate::marks::{Mark, Marks};
 use crate::node::Attrs;
 use std::ops::Range;
 use std::sync::Arc;
@@ -191,12 +191,12 @@ impl Inline {
     pub fn marks_at(&self, at: usize) -> Marks {
         let before = self.ranges().find(|(range, _)| range.start < at && at <= range.end);
         let Some((range, run)) = before.or_else(|| self.ranges().next()) else { return Marks::default() };
-        let leaves_link = at == range.end && run.marks.has(MarkKind::Link) && !self.runs_from(at).is_some_and(|next| next.marks.has(MarkKind::Link));
-        match (&run.piece, leaves_link || at == 0) {
-            (Piece::Image(_), _) => Marks::default(),
-            (_, true) => run.marks.without(MarkKind::Link),
-            _ => run.marks.clone(),
+        let next = self.runs_from(at).filter(|_| at > 0);
+        let goes_on = |mark: &Mark| (at > 0 && at < range.end) || next.is_some_and(|next| next.marks.iter().any(|other| other == mark));
+        if matches!(run.piece, Piece::Image(_)) {
+            return Marks::default();
         }
+        run.marks.iter().filter(|mark| !mark.kind.stops_at_end() || goes_on(mark)).cloned().collect::<Vec<_>>().into()
     }
 
     fn runs_from(&self, at: usize) -> Option<&Run> {
