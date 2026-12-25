@@ -1,51 +1,27 @@
-use crate::atom::AtomKind;
 use crate::document::Document;
-use crate::flatten::{flatten, Flat};
-use crate::html::{escaped, write};
+use crate::flatten::{flatten, Flat, Reading};
 use crate::inline::{Inline, Piece};
 use crate::markdown::markdown;
 use crate::node::{Kind, Node};
-use crate::sheet::Sheet;
 use office_paint::Fonts;
 use std::sync::Arc;
 
 const RULE: &str = "----------";
-const PAGE_STYLE: &str = "table{border-collapse:collapse;width:100%}th,td{border:1px solid #c8ced8;padding:6px 10px;vertical-align:top}th{background:#f3f5f9}img{max-width:100%;height:auto}blockquote{margin:0 0 12px;padding:8px 14px;background:#f5f6f8;color:#555}pre{background:#f5f6f8;padding:12px;white-space:pre-wrap}.doc-notes{margin-top:32px;font-size:.9em}";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Plain {
-    Web,
     Markdown,
     Text,
 }
 
 impl Plain {
     pub fn write(self, document: &Document, fonts: &mut Fonts, title: &str) -> String {
-        let flat = flatten(document, fonts, title);
+        let flat = flatten(document, fonts, title, Reading::default());
         match self {
-            Self::Web => web_page(&flat, document, title),
             Self::Markdown => markdown(&flat),
             Self::Text => plain_text(&flat),
         }
     }
-
-    pub fn keeps_equations(self) -> bool {
-        self != Self::Web
-    }
-}
-
-impl Document {
-    pub fn has_equations(&self) -> bool {
-        !self.atoms(AtomKind::Equation).is_empty()
-    }
-}
-
-fn web_page(flat: &Flat, document: &Document, title: &str) -> String {
-    let sheet = Sheet::read(document.page());
-    let notes: String = flat.notes.iter().map(|note| format!("<li>{}</li>", escaped(note))).collect();
-    let notes = if notes.is_empty() { notes } else { format!("<section class=\"doc-notes\"><hr><ol>{notes}</ol></section>") };
-    let style = format!("body{{font-family:\"{}\",Arial,sans-serif;font-size:{}px;max-width:820px;margin:40px auto;padding:0 24px;line-height:1.6;color:#1e2430}}{PAGE_STYLE}", escaped(&sheet.text.family), sheet.text.size);
-    format!("<!DOCTYPE html><html lang=\"vi\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{}</title><style>{style}</style></head><body>{}{notes}</body></html>", escaped(title), write(&flat.blocks))
 }
 
 fn words_of(inline: &Inline) -> String {

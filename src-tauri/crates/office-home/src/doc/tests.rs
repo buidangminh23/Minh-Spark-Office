@@ -234,3 +234,22 @@ fn several_lines_typed_at_once_become_paragraphs() {
     bench.app.type_in_doc("a\nb\nc");
     assert_eq!(bench.app.with_writing(|writing| writing.document.blocks().len()).unwrap(), before + 2);
 }
+
+#[test]
+fn every_export_of_the_menu_gives_its_file() {
+    let (bench, _) = writing();
+    write(&bench, "Bảng khối lượng");
+    bench.act(Act::InsertTable, "2x2");
+    bench.app.editor().invoke_show_popup(Popup::Exports, 10.0, 10.0);
+    let rows: Vec<_> = bench.app.editor().get_rows().iter().filter(|row| row.act != Act::None).collect();
+    assert!(rows.iter().all(|row| matches!(row.act, Act::ExportFile | Act::ExportOffice | Act::ExportPdf)));
+    rows.iter().for_each(|row| bench.act(row.act, &row.value));
+    let names: Vec<String> = bench.app.desk.handed.take().into_iter().map(|(name, file)| {
+        assert!(!file.is_empty(), "{name}");
+        name
+    }).collect();
+    let endings = [".docx", ".dotx", ".doc", ".xml", ".odt", ".rtf", ".pdf", ".xps", ".html", ".mht", " - web.zip", ".md", ".txt", ".tex", ".epub", ".pptx", " - trinh chieu.html", ".xlsx", ".csv", ".png", ".jpg", ".webp", " - tat ca dinh dang.zip"];
+    assert_eq!(names.len(), endings.len(), "{names:?}");
+    assert!(names.iter().zip(endings).all(|(name, ending)| name.ends_with(ending)), "{names:?}");
+    assert!(bench.launched.borrow().is_empty());
+}

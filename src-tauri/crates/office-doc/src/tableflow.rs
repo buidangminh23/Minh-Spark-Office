@@ -15,7 +15,7 @@ use std::sync::Arc;
 const OUTSIDE: f32 = 12.0;
 const INSIDE: f32 = 16.0;
 const FLUSH: &str = "flush";
-const CELL_PAD: (f32, f32) = (8.0, 4.0);
+pub(crate) const CELL_PAD: (f32, f32) = (8.0, 4.0);
 const LEAST_COLUMN: f32 = 25.0;
 const LEAST_ROW: f32 = 12.0;
 const LINE: f32 = 1.0;
@@ -23,12 +23,12 @@ const NAVY: Color = Color::rgb(0x1f, 0x38, 0x64);
 const HEADER_FILL: Color = Color::rgb(0xf4, 0xf6, 0xfa);
 const STRONG: Color = Color::rgb(0x33, 0x41, 0x55);
 
-type Borders = [Option<(i32, Color)>; 4];
+pub(crate) type Borders = [Option<(i32, Color)>; 4];
 
-struct CellLook {
-    fill: Option<Color>,
-    ink: Option<Color>,
-    borders: Borders,
+pub(crate) struct CellLook {
+    pub fill: Option<Color>,
+    pub ink: Option<Color>,
+    pub borders: Borders,
 }
 
 #[derive(Default)]
@@ -108,7 +108,7 @@ fn themed(style: &str, header: bool, row: usize) -> CellLook {
     }
 }
 
-fn cell_look(table: &Node, cell: &Node, spot: &Spot, rows: usize) -> CellLook {
+pub(crate) fn cell_look(table: &Node, cell: &Node, spot: &Spot, rows: usize) -> CellLook {
     let style = table.word("tableStyle").unwrap_or_default();
     let mut look = themed(&style, cell.kind == Kind::HeaderCell, spot.row);
     if style == "report" {
@@ -134,7 +134,7 @@ fn cell_look(table: &Node, cell: &Node, spot: &Spot, rows: usize) -> CellLook {
     look
 }
 
-fn columns(table: &Node, grid: &Grid, room: f32) -> Vec<f32> {
+pub(crate) fn columns(table: &Node, grid: &Grid, room: f32) -> Vec<f32> {
     let mut sizes = vec![0.0_f32; grid.columns];
     for spot in &grid.spots {
         for (offset, width) in widths(&table.children()[spot.row].children()[spot.index]).into_iter().take(spot.columns).enumerate() {

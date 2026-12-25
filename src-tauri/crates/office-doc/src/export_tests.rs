@@ -41,13 +41,6 @@ fn markdown_uses_its_own_marks() {
 }
 
 #[test]
-fn a_web_page_stands_alone() {
-    let page = Plain::Web.write(&sample(), &mut Fonts::new(), "Mẫu <1>");
-    assert!(page.starts_with("<!DOCTYPE html>") && page.contains("<title>Mẫu &lt;1&gt;</title>"));
-    assert!(page.contains("<li>Ghi chú A</li>") && page.contains("href=\"https://example.com/a\""), "{page}");
-}
-
-#[test]
 fn every_page_is_recorded_with_its_links_and_without_the_canvas() {
     let (document, mut fonts) = (sample(), Fonts::new());
     let mut printout = Printout::new(&document, &mut fonts, "Mẫu", 1.0);

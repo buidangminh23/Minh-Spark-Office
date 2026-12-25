@@ -206,6 +206,7 @@ mod tests {
             include_str!("slide/insert_tools.rs"),
             include_str!("slide/brand_tools.rs"),
             include_str!("slide/view_tools.rs"),
+            include_str!("desk/doc_export.rs"),
             include_str!("desk/export.rs"),
             include_str!("desk/deck_export.rs"),
             include_str!("slide/show_extras.rs"),

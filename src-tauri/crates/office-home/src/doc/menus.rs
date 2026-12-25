@@ -1,6 +1,6 @@
 use super::format::{style_id, style_name};
 use crate::app::App;
-use crate::desk::menus::Line::{Do, Rule};
+use crate::desk::menus::Line::{Do, Rule, Title};
 use crate::desk::menus::{choice, Line, Menu, COLORS};
 use super::covers::COVERS;
 use super::readytables::READY;
@@ -69,12 +69,37 @@ const ON_TABLE: &[Line] = &[
     Do("Tách ô", Act::DocTable, "split"),
 ];
 const EXPORTS: &[Line] = &[
+    Title("Word và văn phòng"),
+    Do("Word (.docx)", Act::ExportOffice, ""),
+    Do("Mẫu Word (.dotx)", Act::ExportFile, "dotx"),
+    Do("Word 97-2003 (.doc)", Act::ExportFile, "doc"),
+    Do("Word XML (.xml)", Act::ExportFile, "xml"),
+    Do("OpenDocument (.odt)", Act::ExportFile, "odt"),
+    Do("Rich Text (.rtf)", Act::ExportFile, "rtf"),
+    Title("PDF và bản in"),
+    Do("PDF (.pdf)", Act::ExportPdf, ""),
+    Do("XPS (.xps)", Act::ExportFile, "xps"),
+    Title("Trang web"),
     Do("Trang web (.html)", Act::ExportFile, "html"),
+    Do("Trang web một tệp (.mht)", Act::ExportFile, "mht"),
+    Do("Trang web kèm ảnh (.zip)", Act::ExportFile, "web-zip"),
+    Title("Văn bản và mã nguồn"),
     Do("Markdown (.md)", Act::ExportFile, "md"),
     Do("Văn bản thuần (.txt)", Act::ExportFile, "txt"),
-    Do("Ảnh từng trang (.png)", Act::ExportFile, "png"),
+    Do("LaTeX (.tex)", Act::ExportFile, "tex"),
+    Title("Sách và trình chiếu"),
+    Do("Sách điện tử (.epub)", Act::ExportFile, "epub"),
+    Do("PowerPoint (.pptx)", Act::ExportFile, "pptx"),
+    Do("Trình chiếu web (.html)", Act::ExportFile, "slides-html"),
+    Title("Bảng dữ liệu"),
+    Do("Excel (.xlsx)", Act::ExportFile, "xlsx"),
+    Do("CSV (.csv)", Act::ExportFile, "csv"),
+    Title("Ảnh từng trang"),
+    Do("Ảnh PNG (.png)", Act::ExportFile, "png"),
+    Do("Ảnh JPEG (.jpg)", Act::ExportFile, "jpg"),
+    Do("Ảnh WebP (.webp)", Act::ExportFile, "webp"),
     Rule,
-    Do("Định dạng khác…", Act::Full, "Xuất định dạng khác"),
+    Do("Tải tất cả định dạng (.zip)", Act::ExportFile, "all"),
 ];
 const MORE_TABLES: &[Line] = &[Do("Số hàng, số cột khác…", Act::InsertTable, ""), Rule, Do("Chuyển chữ đã chọn thành bảng", Act::DocFile, "text-table"), Do("Từ tệp Excel, CSV…", Act::DocFile, "sheet")];
 const FILES: &[Line] = &[Do("Chèn nội dung từ tệp…", Act::DocFile, "insert"), Do("Ghép tệp vào cuối tài liệu…", Act::DocFile, "merge"), Rule, Do("Tách tài liệu theo đề mục…", Act::DocFile, "split"), Rule, Do("Đính kèm tệp vào tài liệu…", Act::DocFile, "attach")];

@@ -27,10 +27,11 @@ serde_json = { version = "1", features = ["raw_value"] }
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
 unicode-normalization = "0.1"
 uuid = { version = "1", features = ["v4"] }
-zip = { version = "9", default-features = false }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 i-slint-backend-testing = "=1.19.1"
+quick-xml = "0.42"
 tempfile = "3"
 
 [build-dependencies]
