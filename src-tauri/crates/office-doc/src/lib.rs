@@ -108,7 +108,7 @@ pub use node::{Blocks, Body, Kind, Node};
 pub use paint::Painter;
 pub use printout::Printout;
 pub use refs::{Caption, Landmark};
-pub use ruler::{Edge, Indents, INDENT_STEP};
+pub use ruler::{Edge, Indents, Margins, INDENT_STEP};
 pub use sections::Section;
 pub use support::Missing;
 pub use tree::{Path, Position};

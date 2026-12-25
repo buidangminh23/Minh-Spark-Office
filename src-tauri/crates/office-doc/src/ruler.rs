@@ -17,7 +17,20 @@ pub struct Indents {
     pub right: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Margins {
+    pub top: f64,
+    pub right: f64,
+    pub bottom: f64,
+    pub left: f64,
+}
+
 impl View {
+    pub fn margins(&self) -> Margins {
+        let sheet = &self.sheet;
+        Margins { top: sheet.top.into(), right: sheet.right.into(), bottom: sheet.bottom.into(), left: sheet.left.into() }
+    }
+
     pub fn page_edges(&self) -> (Edge, Edge) {
         let zoom = f64::from(self.zoom());
         let (across, down) = self.scrolled();

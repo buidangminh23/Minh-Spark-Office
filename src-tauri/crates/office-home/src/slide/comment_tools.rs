@@ -70,7 +70,7 @@ impl App {
         }
     }
 
-    pub(crate) fn author(&self) -> String {
+    fn author(&self) -> String {
         let name = self.core.session().map(|session| session.display_name).unwrap_or_default();
         if name.is_empty() { self.text.t("Tôi") } else { name }
     }

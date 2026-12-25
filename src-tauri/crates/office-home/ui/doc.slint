@@ -47,7 +47,7 @@ component Page inherits Rectangle {
             typed(text) => { Docs.typed(text); }
         }
         Rectangle {
-            visible: Docs.caret-shown && typist.focused && root.lit;
+            visible: Docs.caret-shown && typist.focused && root.lit && !Docs.reading;
             x: Docs.caret.x;
             y: Docs.caret.y;
             width: 1.5px;

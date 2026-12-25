@@ -1,15 +1,11 @@
 use crate::app::App;
 use crate::{Act, OutlineRow, RulerEdge, RulerLine, RulerMarks};
-use office_doc::{Edge, Position, INDENT_STEP};
-use serde_json::{json, Map, Value};
+use office_doc::{Edge, Margins, Position, INDENT_STEP};
+use serde_json::{json, Map};
 use slint::{ModelRc, VecModel};
 
 const LEAST_TEXT: f64 = 160.0;
 const MOST_INDENT: f64 = 8.0;
-
-fn side(margins: &Value, name: &str) -> f64 {
-    margins[name].as_f64().unwrap_or_default()
-}
 
 fn ruler_line(edge: Edge, near: f64, far: f64, zoom: f64) -> RulerLine {
     RulerLine { start: edge.start as f32, length: edge.length as f32, near: (near * zoom) as f32, far: (far * zoom) as f32 }
@@ -58,11 +54,11 @@ impl App {
         }
         let Some((across, down, marks)) = self.with_writing(|writing| {
             let zoom = f64::from(writing.view.zoom());
-            let margins = writing.document.page().json("margins").unwrap_or_default();
+            let margins = writing.view.margins();
             let (wide, tall) = writing.view.page_edges();
             let indents = writing.document.indents();
             let marks = RulerMarks { shown: true, first: (indents.first * zoom) as f32, left: (indents.left * zoom) as f32, right: (indents.right * zoom) as f32 };
-            (ruler_line(wide, side(&margins, "left"), side(&margins, "right"), zoom), ruler_line(tall, side(&margins, "top"), side(&margins, "bottom"), zoom), marks)
+            (ruler_line(wide, margins.left, margins.right, zoom), ruler_line(tall, margins.top, margins.bottom, zoom), marks)
         }) else {
             return;
         };
@@ -88,22 +84,20 @@ impl App {
         let Some((zoom, margins, (width, height))) = self.with_writing(|writing| {
             let zoom = f64::from(writing.view.zoom());
             let (across, down) = writing.view.page_edges();
-            (zoom, writing.document.page().json("margins").unwrap_or_default(), (across.length / zoom, down.length / zoom))
+            (zoom, writing.view.margins(), (across.length / zoom, down.length / zoom))
         }) else {
             return;
         };
         let to = (f64::from(to) / zoom).round();
-        let (name, other, full) = match edge {
-            RulerEdge::Left => ("left", "right", width),
-            RulerEdge::Right => ("right", "left", width),
-            RulerEdge::Top => ("top", "bottom", height),
-            RulerEdge::Bottom => ("bottom", "top", height),
-            _ => return self.pull_indent(edge, to, width - side(&margins, "left") - side(&margins, "right")),
+        let within = |room: f64| to.clamp(0.0, (room - LEAST_TEXT).max(0.0));
+        let changed = match edge {
+            RulerEdge::Left => Margins { left: within(width - margins.right), ..margins },
+            RulerEdge::Right => Margins { right: within(width - margins.left), ..margins },
+            RulerEdge::Top => Margins { top: within(height - margins.bottom), ..margins },
+            RulerEdge::Bottom => Margins { bottom: within(height - margins.top), ..margins },
+            _ => return self.pull_indent(edge, to, width - margins.left - margins.right),
         };
-        let most = (full - side(&margins, other) - LEAST_TEXT).max(0.0);
-        let mut changed = margins;
-        changed[name] = json!(to.clamp(0.0, most));
-        self.change_doc(|document| document.set_page("margins", &changed));
+        self.change_doc(|document| document.set_page("margins", &json!({ "top": changed.top, "right": changed.right, "bottom": changed.bottom, "left": changed.left })));
     }
 
     fn pull_indent(&self, edge: RulerEdge, to: f64, width: f64) {

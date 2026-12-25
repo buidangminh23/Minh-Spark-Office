@@ -103,7 +103,7 @@ impl Facing {
     }
 
     fn paragraph(&self, line: &Line) -> Value {
-        let or_null = |amount: u16| if amount == 0 { Value::Null } else { amount.into() };
+        let or_null = |amount: u16| if amount == 0 && line.shading.is_empty() { Value::Null } else { amount.into() };
         let mut look = json!({});
         if line.size > 0 {
             look["fontSize"] = format!("{}pt", line.size).into();
@@ -127,7 +127,7 @@ impl App {
         let author = self.with_writing(|writing| writing.document.page().json("properties").and_then(|known| known["author"].as_str().map(str::to_owned))).flatten();
         Facing {
             title: title.strip_suffix(FACTS.ending).unwrap_or(&title).to_owned(),
-            author: author.filter(|name| !name.trim().is_empty()).unwrap_or_else(|| self.author()),
+            author: author.filter(|name| !name.trim().is_empty()).or_else(|| self.core.session().map(|session| session.display_name).filter(|name| !name.is_empty())).unwrap_or_else(|| self.text.t("Tác giả")),
             date: format_date("long", &Local::now()),
         }
     }

@@ -24,6 +24,7 @@ fn view_tools_cover_and_reading_work_on_a_document() {
     app.act(Act::DocCover, "remove");
     assert!(!words().contains("KẾ HOẠCH"));
     app.act(Act::DocRuler, "");
+    assert_eq!(app.docs().get_across().near, 96.0 * app.with_writing(|writing| writing.view.zoom()).unwrap());
     app.pull_ruler(RulerEdge::Left, 0.0);
     let left = || app.with_writing(|writing| writing.document.page().json("margins")).unwrap().unwrap()["left"].as_f64();
     assert_eq!(left(), Some(0.0));
