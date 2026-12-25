@@ -19,11 +19,12 @@ mod sizes;
 mod symbols;
 mod theme;
 mod transitions;
+mod write;
 mod xml;
 
 pub use error::DeckError;
 
-use js::{Fields, Object};
+use js::{Fields, Lookup, Object};
 use package::Package;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,4 +45,10 @@ pub fn read(bytes: &[u8], file_name: &str) -> Result<Imported, DeckError> {
     envelope.put("kind", "slide");
     envelope.put("presentation", presentation);
     Ok(Imported { content: serde_json::to_vec(&envelope)?, notices })
+}
+
+pub fn write(content: &[u8], title: &str, _original: Option<&[u8]>) -> Result<Vec<u8>, DeckError> {
+    let envelope: Object = serde_json::from_slice(content)?;
+    let presentation = envelope.part("presentation").unwrap_or(&envelope);
+    write::package(presentation, title)?.save()
 }

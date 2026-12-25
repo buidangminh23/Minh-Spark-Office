@@ -6,6 +6,7 @@ use crate::js::{self, Fields, Object};
 use crate::linked;
 use crate::package::extension;
 use crate::percent;
+use crate::write::PIXEL;
 use crate::xml::Node;
 
 const PERCENT: f64 = 100_000.0;
@@ -81,7 +82,7 @@ pub fn read(node: &Node, env: &Env, place: &Place) -> Option<Object> {
     let frame = place.transform.apply(own.or_else(|| env.inherited_frame(slot.as_ref()?))?);
     let blip = node.path(&["p:blipFill", "a:blip"]);
     let alt = node.path(&["p:nvPicPr", "p:cNvPr"]).and_then(|node| node.attr("descr"));
-    let embedded = env.picture(blip.and_then(|blip| blip.attr("r:embed")));
+    let embedded = env.picture(blip.and_then(|blip| picture_id(blip, env)));
     let online = match media(node, env) {
         Some(Media::Online(url)) => Some(url),
         Some(media) => return Some(media_element(media, embedded, env.placed("", &frame, place.group))),
@@ -111,6 +112,13 @@ pub fn read(node: &Node, env: &Env, place: &Place) -> Option<Object> {
         element.put("link", link);
     }
     Some(element)
+}
+
+fn picture_id<'a>(blip: &'a Node, env: &Env) -> Option<&'a str> {
+    let shown = blip.attr("r:embed");
+    let is_stand_in = shown.and_then(|id| env.shared.package.bytes(env.rels.part(id)?)) == Some(PIXEL);
+    let vector = blip.first("asvg:svgBlip").and_then(|vector| vector.attr("r:embed"));
+    vector.filter(|_| is_stand_in).or(shown)
 }
 
 fn media_element(media: Media, poster: Option<String>, mut element: Object) -> Object {

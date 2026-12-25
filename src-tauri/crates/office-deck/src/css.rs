@@ -63,6 +63,9 @@ fn parse_rgb(value: &str) -> Option<String> {
 
 pub fn alpha(text: &str) -> f64 {
     let value = text.trim().to_lowercase();
+    if let Some(digits) = value.strip_prefix('#').filter(|digits| digits.len() == 8) {
+        return digits.get(6..).and_then(|part| u8::from_str_radix(part, 16).ok()).map_or(1.0, |part| f64::from(part) / 255.0);
+    }
     if !value.starts_with("rgb") {
         return 1.0;
     }
@@ -109,6 +112,7 @@ mod tests {
         assert_eq!(parse("#abc").as_deref(), Some("AABBCC"));
         assert_eq!(parse("rgba(10, 20, 30, 0.5)").as_deref(), Some("0A141E"));
         assert_eq!(alpha("rgba(10, 20, 30, 0.5)"), 0.5);
+        assert_eq!(alpha("#11223380"), 128.0 / 255.0);
         assert_eq!(parse("rgba(1,2,3,0)"), None);
         assert_eq!(parse("transparent"), None);
         assert_eq!(average("linear-gradient(90deg, #000000 0%, rgb(255, 255, 255) 100%)").as_deref(), Some("808080"));
