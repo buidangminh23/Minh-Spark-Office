@@ -48,9 +48,6 @@ impl Reader {
             return Ok(Some(known.clone()));
         }
         let fields = Arc::new(Fields::parse(raw)?);
-        if kind.is_some() {
-            support::check_block(&fields, &mut self.found);
-        }
         self.attrs.insert(key, fields.clone());
         Ok(Some(fields))
     }
@@ -153,7 +150,7 @@ impl Reader {
     fn mark(&mut self, fields: &Fields) -> Result<Option<Mark>, DocError> {
         let name = fields.text("type").unwrap_or_default();
         let Some(kind) = MarkKind::parse(&name) else {
-            self.found.insert(support::unknown_mark(&name));
+            self.found.insert(Missing::Unknown);
             return Ok(None);
         };
         let attrs = self.attrs(None, fields.raw("attrs"))?;

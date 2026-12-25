@@ -47,8 +47,11 @@ const COLUMNS: &[Line] = &[
     Do("Một cột", Act::PageSetting, "columns=1"),
     Do("Hai cột", Act::PageSetting, "columns=2"),
     Do("Ba cột", Act::PageSetting, "columns=3"),
-    Rule,
     Do("Cột khác…", Act::PageForm, "columns"),
+    Title("Chỉ đoạn đang chọn"),
+    Do("Chia đoạn chọn thành 2 cột", Act::DocBox, "columns-2"),
+    Do("Chia đoạn chọn thành 3 cột", Act::DocBox, "columns-3"),
+    Do("Bỏ chia cột đoạn này", Act::DocBox, "columns-1"),
 ];
 const BREAKS: &[Line] = &[
     Title("Ngắt trang"),

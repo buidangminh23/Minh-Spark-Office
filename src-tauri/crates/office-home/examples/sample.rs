@@ -29,6 +29,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let content = stored(kind, std::fs::read(path)?)?;
         let file = sample::files(now_ms()).into_iter().find(|file| file.kind == kind).ok_or("no sample of this kind")?;
         core.save_file(&Scope::Drafts, FileMeta { id: id.to_owned(), name: name.to_owned(), ..file }, Some(&content))?;
+        for label in ["Bản nháp đầu", "Sau khi sửa ngân sách", "Bản gửi duyệt"] {
+            core.save_version(&Scope::Drafts, id, &content, Some(label))?;
+        }
     }
     run(Options { core, preferences, version: "0.0.0".to_owned(), launch: Box::new(|_| Ok(())), recovery: Recovery::default(), files: Vec::new(), auto_save_changed: Box::new(|_| {}), shown: Box::new(|| {}) })
 }

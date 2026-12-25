@@ -319,6 +319,7 @@ impl RunLook {
             MarkKind::Highlight => look.wash = Some(attr("color").and_then(|text| color(&text)).unwrap_or(MARK_WASH)),
             MarkKind::Subscript => look.script = Script::Lowered,
             MarkKind::Superscript => look.script = Script::Raised,
+            MarkKind::Comment | MarkKind::Insertion | MarkKind::Deletion | MarkKind::FormatChange => {}
             MarkKind::Code => {
                 look.text.family = CODE_FONT.to_owned();
                 look.text.size *= CODE_SCALE;

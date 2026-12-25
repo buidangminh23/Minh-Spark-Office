@@ -87,6 +87,7 @@ impl Ink<'_, '_> {
         let marks = |step: f32| (0..(width / step).ceil() as usize).map(move |index| index as f32 * step);
         match line.style {
             LineStyle::Double => [0.0, 2.0].iter().for_each(|down| self.surface.horizontal(x, y + down, width, thickness, line.color)),
+            LineStyle::Thick => self.surface.horizontal(x, y, width, 2 * thickness, line.color),
             LineStyle::Dotted => marks(3.0).for_each(|at| self.surface.fill(Rect::new(x + at, y - 0.5, 1.5, 1.5), line.color)),
             LineStyle::Dashed => marks(6.0).for_each(|at| self.surface.horizontal(x + at, y, (width - at).min(4.0), thickness, line.color)),
             LineStyle::Wavy => marks(WAVE_STEP).enumerate().for_each(|(index, at)| {

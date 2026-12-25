@@ -84,6 +84,8 @@ fn popup(name: &str) -> Option<Popup> {
         "block-style" => Popup::BlockStyle,
         "insert-table" => Popup::InsertTable,
         "on-table" => Popup::OnTable,
+        "exports" => Popup::Exports,
+        "templates" => Popup::DocTemplates,
         "ink" => Popup::Ink,
         _ => return None,
     })
@@ -128,6 +130,8 @@ fn show_sheet(home: &Home) {
             }
             Ok("sorter") => editor.invoke_act(Act::Sorter, "".into()),
             Ok("present") => editor.invoke_act(Act::Present, "".into()),
+            Ok("history") => editor.invoke_act(Act::History, "".into()),
+            Ok("print") => editor.invoke_act(Act::Print, "".into()),
             Ok("words") => editor.invoke_act(Act::WordCount, "".into()),
             Ok("link") => editor.invoke_act(Act::Link, "".into()),
             Ok("margins") => editor.invoke_act(Act::Margins, "".into()),

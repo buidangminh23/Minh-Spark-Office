@@ -8,10 +8,12 @@ mod boxedit;
 mod boxes;
 mod breaks;
 mod cells;
+mod changes;
 mod citations;
 mod clip;
 mod collate;
 mod columns;
+mod comments;
 mod cut;
 mod dates;
 mod doclists;
@@ -30,6 +32,7 @@ mod floats;
 mod flow;
 mod footnotes;
 mod format;
+mod guard;
 mod headings;
 mod html;
 mod inline;
@@ -50,6 +53,7 @@ mod numbering;
 mod paginate;
 mod paint;
 mod painttext;
+mod pictureedit;
 mod pictures;
 mod prepare;
 mod printout;
@@ -65,6 +69,8 @@ mod support;
 mod tableflow;
 mod tables;
 mod textflow;
+mod track;
+mod trackart;
 mod tree;
 mod turned;
 mod typednumber;
@@ -78,7 +84,9 @@ mod write;
 
 pub use atom::{Atom, AtomKind};
 pub use breaks::BreakKind;
+pub use changes::{Change, ChangeKind};
 pub use clip::Clip;
+pub use comments::{Comment, Reply};
 pub use dates::{format_date, DATE_FORMATS};
 pub use document::{Document, Opened, Selection};
 pub use error::DocError;
@@ -86,6 +94,7 @@ pub use export::Plain;
 pub use fields::Fields;
 pub use find::{Counts, Query};
 pub use format::{BlockStyle, Format, TextAlign};
+pub use guard::Guard;
 pub use inline::{Inline, Picture, Piece, Run};
 pub use lists::ListKind;
 pub use locate::Hit;
@@ -99,6 +108,7 @@ pub use refs::{Caption, Landmark};
 pub use support::Missing;
 pub use tree::{Path, Position};
 pub use typing::Unit;
+pub use vector::draws;
 pub use view::{View, MAX_ZOOM, MIN_ZOOM};
 
 #[cfg(test)]
@@ -119,6 +129,8 @@ mod refs_tests;
 mod page_tests;
 #[cfg(test)]
 mod look_tests;
+#[cfg(test)]
+mod review_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

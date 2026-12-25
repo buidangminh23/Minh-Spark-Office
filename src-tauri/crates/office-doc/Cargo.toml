@@ -15,4 +15,5 @@ parley = "0.12"
 resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
 serde = "1"
 serde_json = { version = "1", features = ["raw_value"] }
+sha2 = "0.11"
 unicode-segmentation = "1"

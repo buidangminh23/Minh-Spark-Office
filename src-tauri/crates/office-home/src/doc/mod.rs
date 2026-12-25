@@ -1,5 +1,6 @@
 mod act;
 mod clip;
+mod drawing;
 mod find;
 mod format;
 mod forms;
@@ -8,6 +9,8 @@ mod menus;
 mod page;
 mod pagemenus;
 mod painter;
+mod picmenus;
+mod pictures;
 mod pointer;
 mod refforms;
 mod refmenus;
@@ -15,6 +18,7 @@ mod refs;
 mod ribbon;
 mod show;
 mod templates;
+mod wordart;
 
 pub(crate) use act::connect;
 pub(crate) use ribbon::{CONTEXTS, RIBBON};
@@ -130,3 +134,5 @@ mod tests;
 mod page_tests;
 #[cfg(test)]
 mod refs_tests;
+#[cfg(test)]
+mod picture_tests;

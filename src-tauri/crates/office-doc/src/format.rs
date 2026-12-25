@@ -144,6 +144,14 @@ impl Document {
             self.pending = Some(change(&self.typing_marks()));
             return;
         }
+        let author = self.tracking.clone();
+        let change = |marks: &Marks| {
+            let next = change(marks);
+            match author.as_deref().filter(|_| !marks.has(MarkKind::Insertion)) {
+                Some(name) => next.noted(marks, name),
+                None => next,
+            }
+        };
         self.transact(StepKind::Other, |document| {
             for (path, range) in document.covered_ranges().into_iter().filter(|(_, range)| !range.is_empty()) {
                 document.edit_leaf(&path, |node| {
@@ -207,7 +215,7 @@ impl Document {
     }
 
     pub fn clear_format(&mut self) {
-        self.restyle(|marks| marks.iter().filter(|mark| mark.kind == MarkKind::Link).cloned().collect::<Vec<_>>().into());
+        self.restyle(Marks::cleared);
     }
 
     pub(crate) fn format_blocks(&mut self, change: impl Fn(&mut Node)) {

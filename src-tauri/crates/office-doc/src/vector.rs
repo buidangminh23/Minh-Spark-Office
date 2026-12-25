@@ -59,6 +59,10 @@ pub fn size(source: &str) -> Option<(f32, f32)> {
     with_tree(source, |tree| Some((tree.size().width(), tree.size().height())))
 }
 
+pub fn draws(source: &str) -> bool {
+    size(source).is_some()
+}
+
 pub fn draw(source: &str, (width, height): (u32, u32)) -> Option<Bitmap> {
     with_tree(source, move |tree| {
         let (width, height) = (width.clamp(1, LARGEST_SIDE), height.clamp(1, LARGEST_SIDE));
