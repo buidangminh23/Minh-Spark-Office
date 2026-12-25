@@ -132,7 +132,7 @@ impl Prepared {
 }
 
 impl Flow<'_> {
-    pub fn prepare(&mut self, inline: &Inline, look: &BlockLook, range: &Range<usize>) -> Prepared {
+    pub fn prepare(&mut self, inline: &Inline, look: &BlockLook, (range, room): (&Range<usize>, f32)) -> Prepared {
         let mut ready = Prepared::default();
         if let Some(label) = look.label.as_ref().filter(|_| range.start == 0) {
             ready.swap((0, 0), label, &RunLook { caps: look.caps, ..RunLook::plain(&look.text) });
@@ -146,7 +146,7 @@ impl Flow<'_> {
             styled.caps |= look.caps;
             styled.review(&run.marks, &self.tools.sheet.tints);
             match &run.piece {
-                Piece::Atom(atom) => self.atom(&mut ready, (start - range.start, start), atom, &styled),
+                Piece::Atom(atom) => self.atom(&mut ready, (start - range.start, start, room), atom, &styled),
                 Piece::Image(_) => ready.swap((start - range.start, end - start), "", &styled),
                 _ => ready.source(&inline.text[start..end], &styled),
             }

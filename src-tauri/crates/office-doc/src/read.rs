@@ -122,7 +122,6 @@ impl Reader {
             }
             _ => {
                 if let Some(kind) = AtomKind::parse(&name) {
-                    support::check_atom(kind, &mut self.found);
                     let atom = Atom::new(kind, Fields::parse(fields.raw("attrs").filter(|raw| *raw != "null").unwrap_or("{}"))?);
                     inline.push(OBJECT.encode_utf8(&mut [0; 4]), Piece::Atom(Arc::new(atom)), marks, others(fields, &["type", "marks", "attrs"]));
                     return Ok(());

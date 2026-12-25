@@ -46,6 +46,7 @@ impl App {
     pub(super) fn ask_doc_form(&self, name: &str) {
         match name {
             "bookmark" => self.ask_bookmark(None),
+            "equation" => self.ask_equation(None),
             "refer" => self.ask_reference(),
             "foot" | "end" => self.ask_note(name == "end", None),
             "notes" => self.ask_note_numbers(),
@@ -82,7 +83,7 @@ impl App {
         });
     }
 
-    fn put_atom(&self, kind: AtomKind, now: Option<&Position>, attrs: Value) {
+    pub(super) fn put_atom(&self, kind: AtomKind, now: Option<&Position>, attrs: Value) {
         self.change_doc(|document| match now {
             Some(place) => document.change_atom(place, &attrs),
             None => document.insert_atom(kind, &attrs),
@@ -305,6 +306,7 @@ impl App {
         let place = place.clone();
         match atom.kind {
             AtomKind::Note => self.ask_note(atom.is_end_note(), Some((place, atom.word("text")))),
+            AtomKind::Equation => self.ask_equation(Some((place, &atom))),
             AtomKind::Bookmark => self.ask_bookmark(Some((place, atom.word("name")))),
             AtomKind::Chip => self.edit_chip(place, &atom),
             AtomKind::Sign => self.ask_note_words(("Điền trường ký", "Nội dung", &atom.word("value")), "Lưu", move |app, words| app.put_atom(AtomKind::Sign, Some(&place), json!({ "value": words }))),

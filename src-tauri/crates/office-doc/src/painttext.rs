@@ -102,6 +102,7 @@ impl Ink<'_, '_> {
         for part in &art.parts {
             match part {
                 Part::Text { block, x: left, y: top } => self.fonts.draw(self.surface, block, x + left, y + top),
+                Part::Math { block, x: left, y: top } => self.fonts.draw_math(self.surface, block, (x + left, y + top)),
                 Part::Fill { area, color, radius: 0.0 } => self.surface.fill(snapped(moved(area)), *color),
                 Part::Fill { area, color, radius } => self.rounded(moved(area), *radius, |ink, path| ink.surface.fill_path(path, Transform::identity(), *color)),
                 Part::Frame { area, color, radius, width } => {

@@ -1,8 +1,10 @@
-use crate::math_names::{ACCENTS, FACES, FUNCTIONS, LARGE, LIMITS, SPACES, SYMBOLS};
+use crate::math_chem::latex_of;
+use crate::math_names::{ACCENTS, FACES, FUNCTIONS, LARGE, LIMITS, MARKS, SPACES, SYMBOLS};
 
 const DEEPEST: usize = 24;
 const LONGEST: usize = 4_000;
 const MOST_CELLS: usize = 400;
+const STRUCK: char = '\u{338}';
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Class {
@@ -25,6 +27,17 @@ pub(crate) enum Face {
     Script,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Mark {
+    Frame,
+    Rising,
+    Falling,
+    Cross,
+    Arrow,
+    BraceAbove,
+    BraceBelow,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum Node {
     Row(Vec<Node>),
@@ -36,7 +49,9 @@ pub(crate) enum Node {
     Accent { body: Box<Node>, sign: &'static str },
     Line { body: Box<Node>, is_above: bool },
     Fence { left: String, right: String, body: Box<Node> },
-    Grid { rows: Vec<Vec<Node>>, is_left: bool },
+    Grid { rows: Vec<Vec<Node>>, is_left: bool, bars: Vec<usize> },
+    Stack { base: Box<Node>, below: Option<Box<Node>>, above: Option<Box<Node>> },
+    Marked { body: Box<Node>, mark: Mark },
     Space(f32),
 }
 
@@ -208,13 +223,23 @@ impl<'a> Parser<'a> {
         if let Some((_, face)) = FACES.iter().find(|(known, _)| *known == name) {
             return self.faced(name, *face);
         }
+        if let Some((_, mark)) = MARKS.iter().find(|(known, _)| *known == name) {
+            return Some(Node::Marked { body: self.argument()?.into(), mark: *mark });
+        }
         match name {
+            "overset" | "stackrel" => Some(Node::Stack { above: Some(self.argument()?.into()), base: self.argument()?.into(), below: None }),
+            "underset" => Some(Node::Stack { below: Some(self.argument()?.into()), base: self.argument()?.into(), above: None }),
+            "xrightarrow" => self.long_arrow("⟶"),
+            "xleftarrow" => self.long_arrow("⟵"),
+            "not" => self.struck(),
+            "pmod" => self.modulo(),
+            "ce" => self.chemistry(),
             "frac" | "dfrac" | "tfrac" | "cfrac" => Some(Node::Fraction { top: self.argument()?.into(), bottom: self.argument()?.into(), has_rule: true }),
             "binom" => {
                 let body = Node::Fraction { top: self.argument()?.into(), bottom: self.argument()?.into(), has_rule: false };
                 Some(Node::Fence { left: "(".to_owned(), right: ")".to_owned(), body: body.into() })
             }
-            "sqrt" => self.root(),
+            "sqrt" => Some(Node::Root { index: self.optional()?, body: self.argument()?.into() }),
             "overline" | "bar" => Some(Node::Line { body: self.argument()?.into(), is_above: true }),
             "underline" => Some(Node::Line { body: self.argument()?.into(), is_above: false }),
             "left" => self.fence(),
@@ -254,16 +279,75 @@ impl<'a> Parser<'a> {
         body
     }
 
-    fn root(&mut self) -> Parsed {
+    fn optional(&mut self) -> Option<Option<Box<Node>>> {
         self.skip();
-        let index = if self.take("[") {
-            let index = self.row(&["]"])?;
-            self.take("]").then_some(())?;
-            Some(index.into())
-        } else {
-            None
-        };
-        Some(Node::Root { body: self.argument()?.into(), index })
+        if !self.take("[") {
+            return Some(None);
+        }
+        let body = self.row(&["]"])?;
+        self.take("]").then(|| Some(body.into()))
+    }
+
+    fn long_arrow(&mut self, sign: &str) -> Parsed {
+        let base = Node::Symbol { text: sign.to_owned(), class: Class::Relation, face: Face::Upright };
+        Some(Node::Stack { below: self.optional()?, above: Some(self.argument()?.into()), base: base.into() })
+    }
+
+    fn struck(&mut self) -> Parsed {
+        match self.atom()? {
+            Node::Symbol { text, class, face } => Some(Node::Symbol { text: format!("{text}{STRUCK}"), class, face }),
+            _ => None,
+        }
+    }
+
+    fn modulo(&mut self) -> Parsed {
+        let body = Node::Row(vec![letters("mod".to_owned(), Face::Upright), Node::Space(0.33), self.argument()?]);
+        let body = Node::Fence { left: "(".to_owned(), right: ")".to_owned(), body: body.into() };
+        Some(Node::Row(vec![Node::Space(1.0), body]))
+    }
+
+    fn balanced(&mut self) -> Option<&'a str> {
+        self.skip();
+        let mut open = 0_usize;
+        for (at, letter) in self.rest.char_indices() {
+            match letter {
+                '{' => open += 1,
+                '}' if open == 1 => {
+                    let inside = &self.rest[1..at];
+                    self.rest = &self.rest[at + 1..];
+                    return Some(inside);
+                }
+                '}' => open -= 1,
+                _ if open == 0 => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn chemistry(&mut self) -> Parsed {
+        let latex = latex_of(self.balanced()?)?;
+        let mut inner = Parser { rest: &latex, face: Face::Upright, depth: self.depth, cells: self.cells };
+        let row = inner.row(&["}"])?;
+        inner.rest.is_empty().then_some(row)
+    }
+
+    fn bars(&mut self, name: &str) -> Option<(Vec<usize>, bool)> {
+        if name != "array" {
+            return Some((Vec::new(), matches!(name, "aligned" | "align" | "split" | "cases")));
+        }
+        let columns = self.raw()?;
+        let mut bars = Vec::new();
+        let mut count = 0;
+        for letter in columns.chars() {
+            match letter {
+                'l' | 'c' | 'r' => count += 1,
+                '|' => bars.push(count),
+                ' ' => {}
+                _ => return None,
+            }
+        }
+        Some((bars, !columns.contains(['c', 'r'])))
     }
 
     fn delimiter(&mut self) -> Option<String> {
@@ -287,17 +371,23 @@ impl<'a> Parser<'a> {
 
     fn grid(&mut self) -> Parsed {
         let name = self.raw()?;
-        let (left, right, is_left) = match name.trim_end_matches('*') {
-            "matrix" | "smallmatrix" | "gathered" => ("", "", false),
-            "aligned" | "align" | "split" => ("", "", true),
-            "pmatrix" => ("(", ")", false),
-            "bmatrix" => ("[", "]", false),
-            "Bmatrix" => ("{", "}", false),
-            "vmatrix" => ("|", "|", false),
-            "Vmatrix" => ("‖", "‖", false),
-            "cases" => ("{", "", true),
+        let plain = name.trim_end_matches('*');
+        let (left, right) = match plain {
+            "matrix" | "smallmatrix" | "gathered" | "aligned" | "align" | "split" | "array" => ("", ""),
+            "pmatrix" => ("(", ")"),
+            "bmatrix" => ("[", "]"),
+            "Bmatrix" => ("{", "}"),
+            "vmatrix" => ("|", "|"),
+            "Vmatrix" => ("‖", "‖"),
+            "cases" => ("{", ""),
             _ => return None,
         };
+        let (bars, is_left) = self.bars(plain)?;
+        let rows = self.cells(name)?;
+        Some(Node::Fence { left: left.to_owned(), right: right.to_owned(), body: Node::Grid { rows, is_left, bars }.into() })
+    }
+
+    fn cells(&mut self, name: &str) -> Option<Vec<Vec<Node>>> {
         let mut rows = vec![Vec::new()];
         loop {
             let cell = self.row(&["&", "\\\\", "\\end"])?;
@@ -320,7 +410,7 @@ impl<'a> Parser<'a> {
         if rows.last().is_some_and(|row| row.iter().all(|cell| matches!(cell, Node::Row(nodes) if nodes.is_empty()))) && rows.len() > 1 {
             rows.pop();
         }
-        Some(Node::Fence { left: left.to_owned(), right: right.to_owned(), body: Node::Grid { rows, is_left }.into() })
+        Some(rows)
     }
 }
 

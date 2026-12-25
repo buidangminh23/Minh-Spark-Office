@@ -33,6 +33,24 @@ fn references_come_from_forms_and_menus_and_are_saved() {
 }
 
 #[test]
+fn equations_are_added_from_the_menu_and_changed_in_a_form() {
+    let (bench, id) = writing();
+    bench.app.fill_popup(Popup::Equations);
+    assert!(bench.app.editor().get_rows().row_count() > 90);
+    bench.act(Act::DocForm, "equation");
+    submit(&bench, &[""]);
+    assert_eq!(bench.app.editor().get_ask(), Ask::Form);
+    submit(&bench, &[r"\frac{a}{b}"]);
+    let (place, atom) = bench.app.with_writing(|writing| writing.document.atoms(AtomKind::Equation)[0].clone()).unwrap();
+    assert!(atom.equation().display && !atom.equation().numbered);
+    assert!(bench.app.edit_atom(&place));
+    submit(&bench, &["x^2"]);
+    bench.act(Act::Save, "");
+    let kept = stored(&bench, &id).atoms(AtomKind::Equation);
+    assert_eq!((kept.len(), kept[0].1.word("latex")), (1, "x^2".to_owned()));
+}
+
+#[test]
 fn every_reference_menu_offers_lines() {
     let (bench, _) = writing();
     for popup in [Popup::Contents, Popup::Notes, Popup::Citations, Popup::Sources, Popup::Captions, Popup::IndexMarks, Popup::Dates, Popup::Symbols, Popup::Signatures, Popup::Chips] {

@@ -1,9 +1,10 @@
 use crate::inline::Picture;
-use office_paint::{Color, Rect, TextBlock};
+use office_paint::{Color, MathBlock, Rect, TextBlock};
 use std::sync::Arc;
 
 pub enum Part {
     Text { block: TextBlock, x: f32, y: f32 },
+    Math { block: MathBlock, x: f32, y: f32 },
     Fill { area: Rect, color: Color, radius: f32 },
     Frame { area: Rect, color: Color, radius: f32, width: f32 },
     Line { points: Vec<(f32, f32)>, width: f32, color: Color },
@@ -25,6 +26,7 @@ impl Part {
         let all = |points: Vec<(f32, f32)>| points.into_iter().map(|point| (point.0 + x, point.1 + y)).collect();
         match self {
             Self::Text { block, x: left, y: top } => Self::Text { block, x: left + x, y: top + y },
+            Self::Math { block, x: left, y: top } => Self::Math { block, x: left + x, y: top + y },
             Self::Fill { area, color, radius } => Self::Fill { area: shift(area), color, radius },
             Self::Frame { area, color, radius, width } => Self::Frame { area: shift(area), color, radius, width },
             Self::Line { points, width, color } => Self::Line { points: all(points), width, color },

@@ -45,7 +45,7 @@ fn shifted_act(text: &str) -> Option<(Act, &'static str)> {
         "b" => (Act::Quote, ""),
         ">" | "." => (Act::Bigger, ""),
         "<" | "," => (Act::Smaller, ""),
-        "e" => (Act::Full, "Theo dõi thay đổi"),
+        "e" => (Act::DocReview, "track-toggle"),
         _ => return plain_act(text),
     })
 }
@@ -117,6 +117,10 @@ impl App {
         }
         let lower = text.to_lowercase();
         if alt {
+            if lower == "m" {
+                self.act(Act::DocReview, "comment-new");
+                return true;
+            }
             if let Some(form) = [("f", "foot"), ("d", "end")].iter().find(|note| note.0 == lower) {
                 self.act(Act::DocForm, form.1);
                 return true;
@@ -126,7 +130,7 @@ impl App {
             return true;
         }
         let Some((act, value)) = (if shift { shifted_act(&lower) } else { plain_act(&lower) }) else { return false };
-        self.act(act, &self.text.t(value));
+        self.act(act, value);
         true
     }
 

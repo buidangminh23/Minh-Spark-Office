@@ -1,5 +1,5 @@
 import { PointerStep } from "sheet-state.slint";
-import { Caret } from "slide-state.slint";
+import { Caret, PaneRow, PaneTool } from "slide-state.slint";
 
 export enum DocCursor { arrow, text, hand }
 
@@ -25,6 +25,11 @@ export global Docs {
     in-out property <string> find-text;
     in-out property <string> replace-text;
     in property <string> found;
+    in property <bool> pane-shown;
+    in property <string> pane-title;
+    in property <string> pane-empty;
+    in property <[PaneRow]> pane-rows;
+    in property <[PaneTool]> pane-tools;
 
     in property <bool> panel;
     in property <bool> outlining;
@@ -50,6 +55,8 @@ export global Docs {
     callback find-next(bool);
     callback replace(bool);
     callback close-find();
+    callback pane-tool(string);
+    callback pane-pick(string, length, length);
 
     public function open-link(address: string) { Platform.open-url(address); }
 }

@@ -121,7 +121,7 @@ impl Flow<'_> {
         Art { width, above, below, parts }
     }
 
-    pub fn atom(&mut self, ready: &mut Prepared, (at, offset): (usize, usize), atom: &Atom, look: &RunLook) {
+    pub fn atom(&mut self, ready: &mut Prepared, (at, offset, room): (usize, usize, f32), atom: &Atom, look: &RunLook) {
         let word = self.tools.labels.word(&self.path, offset).replace(char::is_control, " ");
         let place = (at, ATOM_LEN);
         let tinted = |color, wash| RunLook { text: TextStyle { color, ..look.text.clone() }, wash, ..look.clone() };
@@ -151,7 +151,11 @@ impl Flow<'_> {
                 let art = self.sign(atom, &look.text);
                 ready.hole(art, look);
             }
-            AtomKind::Equation => ready.swap(place, &atom.label().replace(char::is_control, " "), look),
+            AtomKind::Equation => {
+                if !self.equation(ready, atom, look, (&word, room)) {
+                    ready.swap(place, &atom.label().replace(char::is_control, " "), look);
+                }
+            }
         }
     }
 }

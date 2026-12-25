@@ -3,6 +3,7 @@ import { Words } from "state.slint";
 import { Editor, Act, Ask } from "editor-state.slint";
 import { PointerStep } from "sheet-state.slint";
 import { Docs, DocCursor } from "doc-state.slint";
+import { DocPane } from "doc-pane.slint";
 import { OutlinePane, Ruler } from "doc-tools.slint";
 import { Ink, PlainButton, FindCard, IconButton, Scroller, Toggle, Typist } from "editor-parts.slint";
 
@@ -101,14 +102,16 @@ export component DocBody inherits Rectangle {
     private property <length> left: (root.paned ? 260px : 0px) + (root.ruled ? 18px : 0px);
     private property <length> above: root.ruled ? 18px : 0px;
     background: #e9edf3;
-    Page { x: root.left; y: root.above; width: parent.width - root.left; height: parent.height - 28px - root.above; }
-    if root.ruled: Ruler { x: root.left; y: 0px; width: root.width - root.left - 14px; height: 18px; line: Docs.across; }
+    private property <length> pane-width: Docs.pane-shown && !Docs.reading ? 300px : 0px;
+    Page { x: root.left; y: root.above; width: parent.width - root.left - root.pane-width; height: parent.height - 28px - root.above; }
+    if root.ruled: Ruler { x: root.left; y: 0px; width: root.width - root.left - root.pane-width - 14px; height: 18px; line: Docs.across; }
     if root.ruled: Ruler { upright: true; x: root.left - 18px; y: 18px; width: 18px; height: root.height - 46px; line: Docs.down; }
     if root.ruled: Rectangle { x: root.left - 18px; y: 0px; width: 18px; height: 18px; background: #f1f3f7; }
     if root.paned: OutlinePane { x: 0px; y: 0px; width: 260px; height: root.height - 28px; }
     if Docs.reading: PlainButton { x: root.width - self.width - 28px; y: 12px; label: Words.t("Thoát (Esc)"); clicked => { Editor.act(Act.doc-reading, ""); } }
+    if Docs.pane-shown && !Docs.reading: DocPane { x: parent.width - root.pane-width; y: 0px; width: root.pane-width; height: parent.height - 28px; }
     if Docs.finding: FindCard {
-        x: root.width - self.width - 28px;
+        x: root.width - root.pane-width - self.width - 28px;
         y: 10px;
         name: Words.t("Tìm trong tài liệu");
         found: Docs.found;
