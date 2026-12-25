@@ -139,7 +139,7 @@ impl Document {
         Ok(Self::with(content, deck, vec![slide_of(Layout::Title, 1, &Look::from(theme))?.into()]))
     }
 
-    fn with(content: Fields, deck: Fields, slides: Slides) -> Self {
+    pub(crate) fn with(content: Fields, deck: Fields, slides: Slides) -> Self {
         Self { content, opened: (deck.clone(), slides.clone()), deck, slides, done: Vec::new(), undone: Vec::new(), grouping: Grouping::Alone, revision: 0, saved: 0 }
     }
 
