@@ -162,3 +162,20 @@ fn lines_are_numbered_in_the_margin() {
     assert_eq!((numbered(0.0), numbered(3.0)), (0, 0));
     assert!(numbered(4.0) > 10 && numbered(9.0) > 10);
 }
+
+#[test]
+fn the_margin_says_which_header_it_shows() {
+    let gap = json!({"type": "pageBreak"});
+    let document = sheet(json!([gap, gap, {"type": "paragraph"}]), json!({"differentFirstPage": true, "differentOddEven": true}));
+    let mut screen = Screen::new(&document);
+    screen.paint(&document);
+    let view = &mut screen.view;
+    let seen: Vec<_> = (0..3)
+        .map(|page| {
+            view.show_page(page);
+            view.margin_at(600.0, 60.0)
+        })
+        .collect();
+    assert_eq!(seen, [Some(MarginOf::First), Some(MarginOf::Even), Some(MarginOf::Every)]);
+    assert_eq!(view.margin_at(600.0, 500.0), None);
+}

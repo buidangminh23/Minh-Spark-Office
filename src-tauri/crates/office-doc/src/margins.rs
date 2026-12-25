@@ -1,6 +1,7 @@
 use crate::fields::Fields;
 use crate::markers::roman;
 use crate::sheet::Sheet;
+use crate::view::View;
 use chrono::Local;
 use office_paint::{Alignment, Color, Fonts, Surface, TextOptions, TextStyle};
 
@@ -12,6 +13,47 @@ const ZONE_GAP: f32 = 12.0;
 const INK: Color = Color::rgb(0x6b, 0x72, 0x80);
 const DEFAULT_PLACE: &str = "bottom-right";
 const DEFAULT_FORMAT: &str = "page-of";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarginOf {
+    First,
+    Even,
+    Every,
+}
+
+impl MarginOf {
+    fn page(page: &Fields, sheet: &Sheet, index: usize) -> Self {
+        if index == 0 && page.flag("differentFirstPage") {
+            Self::First
+        } else if page.flag("differentOddEven") && (sheet.first_number + index).is_multiple_of(2) {
+            Self::Even
+        } else {
+            Self::Every
+        }
+    }
+
+    pub fn keys(self) -> [&'static str; 2] {
+        match self {
+            Self::First => ["headerFirst", "footerFirst"],
+            Self::Even => ["headerEven", "footerEven"],
+            Self::Every => ["header", "footer"],
+        }
+    }
+}
+
+impl View {
+    pub fn margin_at(&self, x: f32, y: f32) -> Option<MarginOf> {
+        let (x, y) = self.off_screen(x, y);
+        let index = self.page_at(y);
+        let (across, down) = ((x - self.page_left()) as f32, (y - self.page_top(index)) as f32);
+        let sheet = &self.sheet;
+        let in_margin = (0.0..sheet.top).contains(&down) || (sheet.height - sheet.bottom..sheet.height).contains(&down);
+        if !in_margin || !(0.0..sheet.width).contains(&across) {
+            return None;
+        }
+        Some(MarginOf::page(self.page_fields()?, sheet, index))
+    }
+}
 
 pub struct PageLines<'a> {
     pub page: &'a Fields,
@@ -35,17 +77,8 @@ impl PageLines<'_> {
     }
 
     fn source(&self, index: usize, header: bool) -> String {
-        let first = index == 0 && self.page.flag("differentFirstPage");
-        let even = self.page.flag("differentOddEven") && self.number(index).is_multiple_of(2);
-        let key = match (header, first, even) {
-            (true, true, _) => "headerFirst",
-            (true, false, true) => "headerEven",
-            (true, false, false) => "header",
-            (false, true, _) => "footerFirst",
-            (false, false, true) => "footerEven",
-            (false, false, false) => "footer",
-        };
-        self.page.text(key).unwrap_or_default()
+        let [top, bottom] = MarginOf::page(self.page, self.sheet, index).keys();
+        self.page.text(if header { top } else { bottom }).unwrap_or_default()
     }
 
     fn fill_in(&self, text: &str, index: usize) -> String {

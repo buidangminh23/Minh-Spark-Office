@@ -176,7 +176,7 @@ impl Document {
         self.restyle(|marks| if on { marks.with(kind, None) } else { marks.without(kind) });
     }
 
-    fn set_text_style(&mut self, key: &str, value: Option<&str>) {
+    pub(crate) fn set_text_style(&mut self, key: &str, value: Option<&str>) {
         let value = value.map_or(Json::Null, Json::from);
         self.restyle(|marks| marks.styled(key, &value));
     }

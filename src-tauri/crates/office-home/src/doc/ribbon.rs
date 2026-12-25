@@ -35,6 +35,8 @@ const FONT: Group = Group {
         small("Chỉ số trên (Ctrl+.)", "superscript", INK, Act::Superscript),
         menu("Màu chữ", "type", RED, Popup::Ink),
         menu("Tô sáng chữ", "highlighter", GOLD, Popup::Highlight),
+        menu("Kiểu gạch chân", "chevron-down", INK, Popup::UnderlineStyle),
+        menu("Hiệu ứng chữ", "sparkles", VIOLET, Popup::TextEffect),
     ],
     after: &[],
 };
@@ -93,8 +95,8 @@ const INSERT: &[Group] = &[
     group("Bảng", &[TABLE]),
     group("Minh hoạ", &[PICTURE, web("Hình", "shapes", ORANGE), web("Biểu đồ", "chart-column", BLUE), web("SmartArt", "workflow", VIOLET)]),
     group("Liên kết", &[LINK, web("Dấu trang", "bookmark", AMBER), web("Bình luận", "message-square", GOLD)]),
-    group("Đầu & chân trang", &[web("Đầu và chân trang", "panel-top", SLATE), web("Số trang", "hash", SLATE)]),
-    group("Văn bản", &[web("Hộp chữ", "text-cursor-input", INDIGO), web("WordArt", "type", ORANGE), web("Dòng chữ ký", "signature", BLUE), web("Ngày & giờ", "calendar", TEAL)]),
+    group("Đầu & chân trang", &[opens("Đầu và chân trang ▾", "panel-top", SLATE, Popup::PageHeaders), opens("Số trang ▾", "hash", SLATE, Popup::PageNumber)]),
+    group("Văn bản", &[web("Hộp chữ", "text-cursor-input", INDIGO), opens("Chữ cái lớn ▾", "type", TEAL, Popup::DropCap), web("WordArt", "type", ORANGE), web("Dòng chữ ký", "signature", BLUE), web("Ngày & giờ", "calendar", TEAL)]),
     group("Ký hiệu", &[web("Công thức", "sigma", INDIGO), web("Ký hiệu", "omega", DEEP_TEAL)]),
 ];
 
@@ -102,12 +104,12 @@ const DRAW: &[Group] = &[group("Công cụ vẽ", &[web("Bút vẽ", "pen", INK)
 
 const DESIGN: &[Group] = &[
     group("Định dạng tài liệu", &[web("Đổi chủ đề", "palette", ORANGE), web("Bộ màu", "paintbrush", RED), web("Bộ phông", "type", BLUE), web("Giãn đoạn", "unfold-vertical", TEAL)]),
-    group("Nền trang", &[web("Hình mờ", "stamp", SLATE), web("Màu trang", "paint-bucket", AMBER), web("Viền trang", "square", VIOLET)]),
+    group("Nền trang", &[opens("Hình mờ ▾", "stamp", SLATE, Popup::Watermark), opens("Màu trang ▾", "paint-bucket", AMBER, Popup::PageColor), with(large("Viền trang", "square", VIOLET, Act::PageForm), "border")]),
 ];
 
 const LAYOUT: &[Group] = &[
-    group("Thiết lập trang", &[opens("Lề ▾", "proportions", BLUE, Popup::Margins), large("Xoay giấy", "rotate-cw", TEAL, Act::Orientation), opens("Khổ giấy ▾", "file", INDIGO, Popup::PaperSize), web("Cột", "columns-3", VIOLET)]),
-    group("Ngắt", &[large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), web("Ngắt phần", "split", SLATE)]),
+    group("Thiết lập trang", &[opens("Lề ▾", "proportions", BLUE, Popup::Margins), large("Xoay giấy", "rotate-cw", TEAL, Act::Orientation), opens("Khổ giấy ▾", "file", INDIGO, Popup::PaperSize), opens("Cột ▾", "columns-3", VIOLET, Popup::PageColumns), opens("Căn dọc ▾", "unfold-vertical", SLATE, Popup::PageAlign)]),
+    group("Ngắt", &[large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), opens("Ngắt phần ▾", "split", SLATE, Popup::PageBreaks), opens("Số dòng ▾", "hash", SLATE, Popup::LineNumbers)]),
     Group {
         title: "Đoạn văn",
         large: &[],

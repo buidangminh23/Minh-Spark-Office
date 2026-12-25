@@ -96,6 +96,8 @@ mod tests {
             include_str!("doc/keys.rs"),
             include_str!("doc/menus.rs"),
             include_str!("doc/mod.rs"),
+            include_str!("doc/page.rs"),
+            include_str!("doc/pagemenus.rs"),
             include_str!("doc/pointer.rs"),
             include_str!("doc/ribbon.rs"),
             include_str!("doc/show.rs"),

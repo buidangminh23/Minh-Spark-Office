@@ -216,6 +216,10 @@ impl View {
         self.scroll.1 = self.scroll.1.clamp(0.0, (extent.1 - visible.1).max(0.0));
     }
 
+    pub(crate) fn page_fields(&self) -> Option<&Fields> {
+        self.page.as_deref()
+    }
+
     pub fn page_width(&self) -> f32 {
         self.sheet.width
     }

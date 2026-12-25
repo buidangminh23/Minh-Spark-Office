@@ -62,6 +62,11 @@ impl App {
                 let lying = document.page().text("orientation").as_deref() == Some(LANDSCAPE);
                 document.set_page("orientation", &(if lying { PORTRAIT } else { LANDSCAPE }).into());
             }),
+            Act::PageSetting => self.put_page_setting(value),
+            Act::PageForm => self.ask_page_form(value),
+            Act::DocBreak => self.put_break(value),
+            Act::Watermark => self.put_watermark(value),
+            Act::PageColor => self.change_doc(|document| document.set_page("pageColor", &value.into())),
             Act::WordCount => self.show_counts(),
             Act::Find => self.open_find(),
             Act::GoToPage => self.ask_doc_page(),

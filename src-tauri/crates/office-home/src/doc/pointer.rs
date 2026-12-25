@@ -1,7 +1,7 @@
 use super::Dragging;
 use crate::app::App;
 use crate::{DocCursor, PointerStep, Popup};
-use office_doc::{Grain, Hit, Selection};
+use office_doc::{Grain, Hit, MarginOf, Selection};
 use slint::TimerMode;
 use std::time::{Duration, Instant};
 
@@ -48,6 +48,7 @@ impl App {
                 let again = self.doc_screen.doubled.take().is_some_and(|moment| moment.elapsed() < TRIPLE_WITHIN);
                 self.press_doc(if again { TRIPLE } else { SINGLE }, shift);
             }
+            PointerStep::Double if self.open_margin_here() => {}
             PointerStep::Double => {
                 self.press_doc(DOUBLE, false);
                 self.release_doc();
@@ -57,6 +58,17 @@ impl App {
             PointerStep::Release => self.release_doc(),
             PointerStep::Context => self.context_doc(),
         }
+    }
+
+    fn open_margin_here(&self) -> bool {
+        let (x, y) = self.place_in_doc();
+        let Some(margin) = self.with_writing(|writing| writing.view.margin_at(x, y)).flatten() else { return false };
+        self.ask_page_form(match margin {
+            MarginOf::First => "header-first",
+            MarginOf::Even => "header-even",
+            MarginOf::Every => "header",
+        });
+        true
     }
 
     fn open_link_here(&self) -> bool {

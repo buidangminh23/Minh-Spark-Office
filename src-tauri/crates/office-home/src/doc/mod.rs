@@ -5,6 +5,8 @@ mod format;
 mod forms;
 mod keys;
 mod menus;
+mod page;
+mod pagemenus;
 mod painter;
 mod pointer;
 mod ribbon;
@@ -120,3 +122,5 @@ impl App {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod page_tests;
