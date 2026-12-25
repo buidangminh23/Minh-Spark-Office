@@ -9,6 +9,9 @@ mod page;
 mod pagemenus;
 mod painter;
 mod pointer;
+mod refforms;
+mod refmenus;
+mod refs;
 mod ribbon;
 mod show;
 
@@ -124,3 +127,5 @@ impl App {
 mod tests;
 #[cfg(test)]
 mod page_tests;
+#[cfg(test)]
+mod refs_tests;

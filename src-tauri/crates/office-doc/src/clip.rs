@@ -3,6 +3,7 @@ use crate::document::{Document, StepKind};
 use crate::format::suited;
 use crate::inline::{Inline, OBJECT};
 use crate::node::{Blocks, Body, Kind, Node};
+use crate::read::Reader;
 use crate::tree::{self, children_at, children_mut, node_at, Position};
 use serde_json::Value as Json;
 use std::ops::Range;
@@ -35,6 +36,13 @@ impl Clip {
             _ => Content::Blocks(blocks),
         };
         Some((Self { content, text }, skipped))
+    }
+
+    pub fn from_json(content: &Json) -> Option<Self> {
+        let mut reader = Reader::default();
+        let blocks = reader.blocks(None, Some(&content.to_string()), 0).ok()?;
+        let text = text_of(&blocks, "\n");
+        (reader.found.is_empty() && !blocks.is_empty()).then_some(Self { content: Content::Blocks(blocks), text })
     }
 
     pub fn html(&self) -> String {

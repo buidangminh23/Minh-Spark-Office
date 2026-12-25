@@ -18,7 +18,7 @@ const BORDERS: [(&str, &str); 7] = [
     ("Đổ bóng", "shadow"),
 ];
 const LAYOUTS: [(&str, &str); 2] = [("Chéo", "diagonal"), ("Ngang", "horizontal")];
-const YES_NO: [(&str, &str); 2] = [("Không", ""), ("Có", "1")];
+pub(super) const YES_NO: [(&str, &str); 2] = [("Không", ""), ("Có", "1")];
 const BORDER_INK: &str = "#334155";
 const WATERMARK_INK: &str = "#475569";
 const MOST_COLUMNS: f64 = 6.0;
@@ -60,21 +60,21 @@ fn joined(fields: &[FormField]) -> String {
 }
 
 impl App {
-    fn page_setting(&self, key: &str) -> Value {
+    pub(super) fn page_setting(&self, key: &str) -> Value {
         self.with_writing(|writing| writing.document.page().json(key)).flatten().unwrap_or_default()
     }
 
-    fn page_text(&self, key: &str, plain: &str) -> String {
+    pub(super) fn page_text(&self, key: &str, plain: &str) -> String {
         self.page_setting(key).as_str().filter(|text| !text.is_empty()).unwrap_or(plain).to_owned()
     }
 
-    fn page_choice(&self, label: &str, choices: &Choices, now: &str) -> FormField {
+    pub(super) fn page_choice(&self, label: &str, choices: &Choices, now: &str) -> FormField {
         let labels = choices.iter().map(|(label, _)| self.text.t(label).into()).collect();
         let at = choices.iter().position(|(_, id)| *id == now).unwrap_or_default();
         FormField { picked: at as i32, ..choice_field(label, labels) }
     }
 
-    fn put_page(&self, page: Value) {
+    pub(super) fn put_page(&self, page: Value) {
         let Value::Object(page) = page else { return };
         self.change_doc(|document| document.set_pages(&page));
     }

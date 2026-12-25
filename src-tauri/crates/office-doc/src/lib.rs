@@ -45,6 +45,7 @@ mod painttext;
 mod pictures;
 mod prepare;
 mod read;
+mod refs;
 mod relabel;
 mod renumber;
 mod repair;
@@ -66,6 +67,7 @@ mod write;
 pub use atom::{Atom, AtomKind};
 pub use breaks::BreakKind;
 pub use clip::Clip;
+pub use dates::{format_date, DATE_FORMATS};
 pub use document::{Document, Opened, Selection};
 pub use error::DocError;
 pub use fields::Fields;
@@ -79,6 +81,7 @@ pub use marks::{Mark, MarkKind, Marks};
 pub use motion::{Grain, Motion};
 pub use node::{Blocks, Body, Kind, Node};
 pub use paint::Painter;
+pub use refs::{Caption, Landmark};
 pub use support::Missing;
 pub use tree::{Path, Position};
 pub use typing::Unit;
@@ -90,6 +93,8 @@ mod fuzz_tests;
 mod numbering_tests;
 #[cfg(test)]
 mod atom_tests;
+#[cfg(test)]
+mod refs_tests;
 #[cfg(test)]
 mod page_tests;
 #[cfg(test)]

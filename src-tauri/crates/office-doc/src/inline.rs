@@ -111,6 +111,11 @@ impl Inline {
         })
     }
 
+    pub fn change_atom(&mut self, at: usize, atom: Arc<Atom>) {
+        let Some(index) = self.ranges().position(|(range, run)| range.start == at && matches!(run.piece, Piece::Atom(_))) else { return };
+        self.runs[index].piece = Piece::Atom(atom);
+    }
+
     pub fn words(&self) -> String {
         self.ranges().filter(|(_, run)| run.piece == Piece::Text).map(|(range, _)| &self.text[range]).collect()
     }

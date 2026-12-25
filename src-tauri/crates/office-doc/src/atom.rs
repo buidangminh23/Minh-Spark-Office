@@ -88,12 +88,16 @@ impl Atom {
         Self { kind, attrs, picture }
     }
 
-    pub fn of(kind: AtomKind, attrs: &Json) -> Self {
+    pub fn fields(attrs: &Json) -> Fields {
         let mut fields = Fields::default();
         for (key, value) in attrs.as_object().unwrap_or(&Map::new()) {
             fields.set(key, value);
         }
-        Self::new(kind, fields)
+        fields
+    }
+
+    pub fn of(kind: AtomKind, attrs: &Json) -> Self {
+        Self::new(kind, Self::fields(attrs))
     }
 
     pub fn with(&self, attrs: &Json) -> Self {

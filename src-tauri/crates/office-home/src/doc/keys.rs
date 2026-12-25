@@ -101,6 +101,10 @@ impl App {
         }
         let lower = text.to_lowercase();
         if alt {
+            if let Some(form) = [("f", "foot"), ("d", "end")].iter().find(|note| note.0 == lower) {
+                self.act(Act::DocForm, form.1);
+                return true;
+            }
             let Some(style) = style_key(&lower) else { return false };
             self.act(Act::BlockStyle, style);
             return true;

@@ -253,6 +253,18 @@ impl View {
         })
     }
 
+    pub fn atom_at(&mut self, document: &Document, fonts: &mut Fonts, (x, y): (f32, f32)) -> Option<Position> {
+        let Hit::Text(near) = self.hit(document, fonts, x, y) else { return None };
+        let atoms: Vec<Range<usize>> = tree::node_at(document.blocks(), &near.path)?.inline()?.atoms().map(|(range, _)| range).filter(|range| range.start == near.offset || range.end == near.offset).collect();
+        let (x, _) = self.off_screen(x, y);
+        let place = |offset| Position::new(near.path.clone(), offset);
+        atoms.into_iter().map(|range| (place(range.start), place(range.end))).find_map(|(start, end)| {
+            let left = self.caret_area(&start, false, fonts)?.0;
+            let right = self.caret_area(&end, true, fonts)?.0;
+            (left <= x && x <= right && left < right).then_some(start)
+        })
+    }
+
     pub fn link_at(&mut self, document: &Document, fonts: &mut Fonts, x: f32, y: f32) -> Option<String> {
         let Hit::Text(position) = self.hit(document, fonts, x, y) else { return None };
         let inline = tree::node_at(document.blocks(), &position.path)?.inline()?;
