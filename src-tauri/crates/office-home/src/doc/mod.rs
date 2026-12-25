@@ -1,5 +1,6 @@
 mod act;
 mod clip;
+mod designmenus;
 mod drawing;
 mod equations;
 mod find;
@@ -22,6 +23,7 @@ mod review;
 mod reviewpane;
 mod ribbon;
 mod show;
+mod tabletools;
 mod templates;
 mod wordart;
 

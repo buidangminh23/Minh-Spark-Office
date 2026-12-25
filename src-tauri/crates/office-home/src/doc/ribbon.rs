@@ -103,7 +103,7 @@ const INSERT: &[Group] = &[
 const DRAW: &[Group] = &[group("Công cụ vẽ", &[opens("Bút vẽ ▾", "pen", INK, Popup::Pens), large("Dạ quang", "highlighter", GOLD, Act::DocMarker), large("Tẩy nét", "eraser", RED, Act::DocEraser)])];
 
 const DESIGN: &[Group] = &[
-    group("Định dạng tài liệu", &[web("Đổi chủ đề", "palette", ORANGE), web("Bộ màu", "paintbrush", RED), web("Bộ phông", "type", BLUE), web("Giãn đoạn", "unfold-vertical", TEAL)]),
+    group("Định dạng tài liệu", &[opens("Đổi chủ đề ▾", "palette", ORANGE, Popup::Themes), opens("Bộ màu ▾", "paintbrush", RED, Popup::ThemeColors), opens("Bộ phông ▾", "type", BLUE, Popup::ThemeFonts), opens("Giãn đoạn ▾", "unfold-vertical", TEAL, Popup::Gaps)]),
     group("Nền trang", &[opens("Hình mờ ▾", "stamp", SLATE, Popup::Watermark), opens("Màu trang ▾", "paint-bucket", AMBER, Popup::PageColor), with(large("Viền trang", "square", VIOLET, Act::PageForm), "border")]),
 ];
 
@@ -162,7 +162,7 @@ const ON_TABLE: &[Group] = &[
         after: &[],
     },
     group("Xoá", &[large("Xoá hàng", "rows-3", RED, Act::DeleteRow), large("Xoá cột", "columns-3", RED, Act::DeleteColumn), large("Xoá bảng", "trash-2", RED, Act::DeleteTable)]),
-    group("Kiểu bảng", &[opens("Màu nền ô ▾", "paint-bucket", AMBER, Popup::Fill), web("Viền và kiểu bảng", "table-properties", GREEN), web("Gộp ô", "group", VIOLET)]),
+    group("Kiểu bảng", &[opens("Màu nền ô ▾", "paint-bucket", AMBER, Popup::Fill), opens("Viền và kiểu bảng ▾", "table-properties", GREEN, Popup::TableLook), opens("Gộp ô ▾", "group", VIOLET, Popup::Merging)]),
 ];
 
 const ON_PICTURE: &[Group] = &[

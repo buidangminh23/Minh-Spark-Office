@@ -57,7 +57,7 @@ impl Grid {
         self.spots.iter().find(|spot| (spot.row..spot.row + spot.rows).contains(&row) && (spot.column..spot.column + spot.columns).contains(&column)).copied()
     }
 
-    fn slot(&self, row: usize, column: usize) -> usize {
+    pub(crate) fn slot(&self, row: usize, column: usize) -> usize {
         self.spots.iter().filter(|spot| spot.row == row && spot.column < column).count()
     }
 }
@@ -80,7 +80,7 @@ fn whole(width: f64) -> Json {
     if width.fract() == 0.0 { Json::from(width as i64) } else { Json::from(width) }
 }
 
-fn set_widths(cell: &mut Node, widths: Vec<f64>) {
+pub(crate) fn set_widths(cell: &mut Node, widths: Vec<f64>) {
     let known = widths.iter().any(|width| *width > 0.0);
     cell.set("colwidth", &if known { widths.into_iter().map(whole).collect() } else { Json::Null });
 }

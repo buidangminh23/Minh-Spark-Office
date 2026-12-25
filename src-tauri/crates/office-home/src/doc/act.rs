@@ -57,6 +57,7 @@ impl App {
             Act::DeleteRow => self.change_doc(Document::delete_row),
             Act::DeleteColumn => self.change_doc(Document::delete_column),
             Act::DeleteTable => self.change_doc(Document::delete_table),
+            Act::DocTable => self.doc_table_tool(value),
             Act::Fill => self.change_doc(|document| document.set_cell_color((!value.is_empty()).then_some(value))),
             _ => return false,
         }
@@ -76,6 +77,7 @@ impl App {
             Act::DocBreak => self.put_break(value),
             Act::Watermark => self.put_watermark(value),
             Act::PageColor => self.change_doc(|document| document.set_page("pageColor", &value.into())),
+            Act::DocTheme => self.apply_doc_design(value),
             Act::WordCount => self.show_counts(),
             Act::Find => self.open_find(),
             Act::GoToPage => self.ask_doc_page(),
