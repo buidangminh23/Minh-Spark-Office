@@ -220,8 +220,8 @@ impl Context<'_> {
         let blip = drawing.descendants_outside("blip", TEXT_BOX).into_iter().next();
         let data = drawing.descendants_outside("imagedata", TEXT_BOX).into_iter().next();
         let ids = match blip {
-            Some(blip) => [blip.get("r:embed"), blip.get("r:link")],
-            None => [data?.get("r:id"), data?.get("r:href")],
+            Some(blip) => [blip.find("svgBlip").and_then(|vector| vector.get("r:embed")), blip.get("r:embed"), blip.get("r:link")],
+            None => [data?.get("r:id"), data?.get("r:href"), None],
         };
         let id = ids.into_iter().flatten().find(|id| self.relations.get(id).is_some())?;
         let frame = frame(drawing);

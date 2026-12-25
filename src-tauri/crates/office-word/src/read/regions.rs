@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 const SLOTS: usize = 3;
 const TOKEN_PAGE: &str = "{page}";
 const TOKEN_PAGES: &str = "{pages}";
+const WORDED: [(&str, &str); 2] = [("Trang {page} / {pages}", "page-of"), ("Trang {page}", "page")];
+const NUMBER_GAP: &str = "  ";
 const DASHES: &str = "-\u{2013}\u{2014}";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -133,12 +135,23 @@ fn number_format(text: &str) -> Option<&'static str> {
     if !text.contains(TOKEN_PAGE) {
         return None;
     }
+    if let Some(worded) = WORDED.iter().find(|worded| worded.0 == text) {
+        return Some(worded.1);
+    }
     let rest = text.replace(TOKEN_PAGE, "").replace(TOKEN_PAGES, "");
     if rest.chars().any(|letter| !letter.is_whitespace() && !"/.".contains(letter) && !DASHES.contains(letter)) {
         return None;
     }
     let dashed = text.starts_with(|letter| DASHES.contains(letter)) && text.ends_with(|letter| DASHES.contains(letter)) && !text.contains(TOKEN_PAGES);
     Some(if text.contains(TOKEN_PAGES) { "page-of" } else if dashed { "dash" } else { "plain" })
+}
+
+fn numbered(text: &str) -> Option<(&str, &'static str)> {
+    if let Some(format) = number_format(text) {
+        return Some(("", format));
+    }
+    let (rest, number) = text.rsplit_once(NUMBER_GAP)?;
+    Some((rest.trim_end(), number_format(number)?))
 }
 
 fn chain<'a>(paragraph: &'a Element, styles: &'a Styles) -> Vec<&'a Element> {
@@ -219,10 +232,12 @@ pub fn region(root: &Element, styles: &Styles, keep_number: bool) -> Region {
         let mut reader = LineReader::default();
         reader.read(paragraph);
         for (slot, text) in slots(&reader.line, paragraph, styles).into_iter().enumerate() {
-            match number_format(&text).filter(|_| !keep_number) {
-                Some(format) => region.number = Some(Number { align: ["left", "center", "right"][slot], format }),
-                None if !text.is_empty() => joined(&mut all[slot], &text),
-                None => {}
+            let (rest, format) = numbered(&text).filter(|_| !keep_number).map_or((text.as_str(), None), |found| (found.0, Some(found.1)));
+            if let Some(format) = format {
+                region.number = Some(Number { align: ["left", "center", "right"][slot], format });
+            }
+            if !rest.is_empty() {
+                joined(&mut all[slot], rest);
             }
         }
     }
