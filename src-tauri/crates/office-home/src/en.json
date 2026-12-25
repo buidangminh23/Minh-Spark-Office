@@ -1128,5 +1128,9 @@
   "Bạn đã chuyển sang tài liệu khác nên tệp vừa chọn chưa được dùng.": "You switched to another document, so the chosen file was not used.",
   "Tài liệu này thuộc tài khoản đã đăng xuất. Hãy đăng nhập lại tài khoản đó để dùng tính năng này.": "This document belongs to an account that has signed out. Sign in to that account again to use this feature.",
   "Đã dán, bỏ qua {0} ảnh không đọc được.": "Pasted. {0} pictures could not be read and were left out.",
-  "\"{0}\" là ảnh GIF. Docs chỉ nhận PNG, JPG và WebP.": "\"{0}\" is a GIF. Docs only accepts PNG, JPG and WebP."
+  "\"{0}\" là ảnh GIF. Docs chỉ nhận PNG, JPG và WebP.": "\"{0}\" is a GIF. Docs only accepts PNG, JPG and WebP.",
+  "Đã gửi tài liệu tới máy in": "Sent to the printer",
+  "Đã mở bản PDF, hãy in từ cửa sổ vừa mở": "Opened a PDF copy. Print it from the window that just opened",
+  "Máy này chưa có máy in nào. Hãy thêm máy in rồi thử lại.": "This computer has no printer. Add one and try again.",
+  "Chưa in được tài liệu. Hãy kiểm tra máy in rồi thử lại.": "The document could not be printed. Check the printer and try again."
 }

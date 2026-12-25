@@ -35,7 +35,7 @@ pub(crate) static FACTS: Facts = Facts {
         header("Lịch sử", "history"),
         Button { act: Act::Save, ..header("Lưu", "save") },
         Button { act: Act::ExportFile, filled: true, ..header("Tải xuống PDF", "download") },
-        header("In", "printer"),
+        Button { act: Act::Print, ..header("In", "printer") },
     ],
     ribbons: &["File", "Home", "23 PDF", "Insert", "View", "Tools", "Help"],
     contexts: &[],

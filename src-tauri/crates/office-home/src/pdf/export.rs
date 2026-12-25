@@ -33,6 +33,11 @@ impl App {
                     self.save_as(&format!("{}.pdf", self.stem()), file.to_vec(), DOWNLOADED);
                 }
             }
+            Act::Print => {
+                if let Some(file) = self.with_reader(|reader| reader.document.file()) {
+                    self.print_file(file);
+                }
+            }
             Act::ImportFile => self.pick_then("PDF", &["pdf"], false, |app, files| {
                 if let Some((name, file)) = files.into_iter().next() {
                     app.load_file(name, file);

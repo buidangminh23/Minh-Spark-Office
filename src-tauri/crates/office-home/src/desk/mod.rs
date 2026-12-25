@@ -4,6 +4,7 @@ mod moves;
 mod files;
 pub(crate) mod menus;
 mod paper;
+mod print;
 mod recovery;
 mod ribbon;
 mod save;

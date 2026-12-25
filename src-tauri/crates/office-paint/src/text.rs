@@ -85,6 +85,7 @@ impl TextDetail {
 
 pub struct TextBlock {
     layout: Layout<Color>,
+    text: Box<str>,
     scale: f32,
 }
 
@@ -142,15 +143,23 @@ impl Fonts {
         let mut layout = builder.build(text);
         layout.break_all_lines(options.width.map(|width| width * scale));
         layout.align(options.align, AlignmentOptions::default());
-        TextBlock { layout, scale }
+        TextBlock { layout, text: text.into(), scale }
     }
 
     pub fn draw(&mut self, surface: &mut Surface, block: &TextBlock, x: f32, y: f32) {
         let (x, y) = (x * surface.scale(), y * surface.scale());
         for line in block.layout.lines() {
+            let mut passed = (usize::MAX, 0);
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(run) = item else { continue };
-                self.glyphs.draw(surface, &run, x, y);
+                let scale = surface.scale();
+                if let Some(tape) = &mut surface.tape {
+                    let first = if passed.0 == run.run().index() { passed.1 } else { 0 };
+                    tape.glyphs(&run, (&block.text, first), (x, y), scale);
+                    passed = (run.run().index(), first + run.glyphs().count());
+                } else {
+                    self.glyphs.draw(surface, &run, x, y);
+                }
                 draw_decorations(surface, &run, x, y);
             }
         }

@@ -3,6 +3,7 @@ use tiny_skia::{FilterQuality, PixmapPaint, PixmapRef, Transform};
 
 const BYTES_PER_PIXEL: usize = 4;
 
+#[derive(Clone)]
 pub struct Bitmap {
     width: u32,
     height: u32,
@@ -51,10 +52,13 @@ impl Surface<'_> {
         if target.is_empty() || opacity <= 0.0 {
             return;
         }
+        let fitted = Transform::from_scale(target.width / image.width as f32, target.height / image.height as f32).post_translate(target.x, target.y).post_concat(transform);
+        if let Some(tape) = &mut self.tape {
+            return tape.picture(image.clone(), fitted, opacity.min(1.0));
+        }
         let paint = PixmapPaint { opacity: opacity.min(1.0), quality: FilterQuality::Bilinear, ..PixmapPaint::default() };
         self.with_vector(|pixmap, scale| {
-            let fitted = Transform::from_scale(target.width / image.width as f32, target.height / image.height as f32).post_translate(target.x, target.y);
-            pixmap.draw_pixmap(0, 0, source, &paint, fitted.post_concat(transform).post_scale(scale, scale), None);
+            pixmap.draw_pixmap(0, 0, source, &paint, fitted.post_scale(scale, scale), None);
         });
     }
 
