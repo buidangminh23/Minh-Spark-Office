@@ -41,6 +41,12 @@ const TITLES: [(Kind, &str, &str); 6] = [
     (Kind::Authorities, "DANH MỤC VĂN BẢN VIỆN DẪN", "Chưa có văn bản nào. Bôi chọn tên văn bản rồi dùng Tham chiếu → Đánh dấu viện dẫn."),
 ];
 
+pub(crate) fn title_of(node: &Node) -> Option<String> {
+    let usual = TITLES.iter().find(|entry| entry.0 == node.kind).map_or("", |entry| entry.1);
+    let shown = node.attrs.as_ref().and_then(|attrs| attrs.raw("showTitle")) != Some("false");
+    shown.then(|| node.word("titleText").unwrap_or_else(|| usual.to_owned()))
+}
+
 struct RowLook {
     leader: String,
     to_edge: bool,
@@ -81,12 +87,11 @@ fn leader(kind: &str, (from, to): (f32, f32), y: f32) -> Vec<Part> {
 impl Flow<'_> {
     pub fn generated(&mut self, node: &Node, room: &Room) {
         let lines = self.tools.labels.lines(&self.path).to_vec();
-        let (title, empty) = TITLES.iter().find(|entry| entry.0 == node.kind).map_or(("", ""), |entry| (entry.1, entry.2));
+        let empty = TITLES.iter().find(|entry| entry.0 == node.kind).map_or("", |entry| entry.2);
         self.margin(MARGIN);
         self.barrier(PAD);
-        if node.attrs.as_ref().and_then(|attrs| attrs.raw("showTitle")) != Some("false") {
-            let own = node.word("titleText").unwrap_or_else(|| title.to_owned());
-            self.list_title(&own, room);
+        if let Some(title) = title_of(node) {
+            self.list_title(&title, room);
         }
         if lines.is_empty() {
             let style = TextStyle { size: self.tools.sheet.text.size * EMPTY_SCALE, italic: true, color: MUTED, ..self.tools.sheet.text.clone() };
