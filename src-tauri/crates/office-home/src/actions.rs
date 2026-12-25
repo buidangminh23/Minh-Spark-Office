@@ -1,4 +1,5 @@
 use crate::app::App;
+use crate::desk::opens_here;
 use crate::drafts;
 use crate::messages::{ACTION_FAILED, SIGN_OUT_FAILED};
 use crate::{Dialog, DraftRow, Shell};
@@ -6,7 +7,7 @@ use office_core::{now_ms, Core, FileMeta, MetaPatch, Result, Scope, WebChore};
 use slint::winit_030::winit::event::WindowEvent;
 use slint::winit_030::{EventResult, WinitWindowAccessor};
 use slint::{ComponentHandle, Model, Timer};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -152,8 +153,8 @@ impl App {
             self.waiting.borrow_mut().extend(paths);
             return;
         }
-        if !paths.is_empty() && opens_here(&paths) {
-            return self.import_pdfs(paths);
+        if opens_here(&paths) {
+            return self.import_files(paths);
         }
         self.request(paths.into_iter().filter_map(|path| Some(format!("import:{}", path.to_str()?))).collect());
     }
@@ -340,14 +341,6 @@ fn follow_window(app: &Rc<App>) {
         }
         EventResult::Propagate
     });
-}
-
-pub fn opens_here(paths: &[PathBuf]) -> bool {
-    paths.iter().all(|path| is_pdf(path))
-}
-
-fn is_pdf(path: &Path) -> bool {
-    path.extension().is_some_and(|ending| ending.eq_ignore_ascii_case("pdf"))
 }
 
 pub fn connect(app: &Rc<App>) {

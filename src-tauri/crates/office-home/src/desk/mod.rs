@@ -2,6 +2,7 @@ mod ask;
 mod clipboard;
 mod moves;
 mod files;
+mod import;
 pub(crate) mod menus;
 mod paper;
 mod print;
@@ -11,6 +12,7 @@ mod save;
 mod show;
 
 pub(crate) use ask::{choice_field, text_field, Deed, Form};
+pub use import::opens_here;
 pub(crate) use paper::{Button, Facts, Paper};
 pub use recovery::Recovery;
 pub(crate) use ribbon::{Group, Item};
@@ -177,7 +179,7 @@ impl App {
         let facts = paper.facts();
         let scope = self.scope.borrow().clone();
         let Ok(bytes) = paper.bytes() else { return self.fail(EDIT_FAILED) };
-        let stored = moves::first_meta(name, facts.kind, facts.preview, bytes.len());
+        let stored = import::first_meta(name, facts.kind, facts.preview, bytes.len());
         let written = stored.clone();
         let target = scope.clone();
         self.in_background(
