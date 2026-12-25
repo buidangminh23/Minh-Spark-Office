@@ -21,6 +21,7 @@ mod shapes;
 mod styles;
 mod table;
 mod theme;
+pub mod trace;
 mod vml;
 mod watermark;
 
@@ -32,7 +33,7 @@ use crate::json::Attrs;
 use crate::package::Package;
 use crate::relations::{main_part, Relations};
 use crate::xml::Element;
-use crate::Imported;
+use crate::Notice;
 use comments::Comments;
 use context::{Context, Notes, Room};
 use numbering::Numbering;
@@ -41,8 +42,16 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use styles::Styles;
 use theme::Theme;
+use trace::Trace;
 
 const KEPT_OUT: [&str; 3] = ["_Toc", "_Ref", "_GoBack"];
+
+pub struct Reading {
+    pub content: Value,
+    pub notices: BTreeSet<Notice>,
+    pub root: Element,
+    pub trace: Trace,
+}
 
 struct Source<'a> {
     package: Package<'a>,
@@ -100,22 +109,33 @@ fn page(source: &mut Source<'_>, sections: &[&Element], styles: &Styles) -> Resu
     Ok(page)
 }
 
-pub fn read(bytes: &[u8]) -> Result<Imported, WordError> {
+fn remarks(source: &mut Source<'_>) -> Result<(Notes, Comments), WordError> {
+    let foot = notes(source.part("footnotes", "word/footnotes.xml")?, "footnote");
+    let end = notes(source.part("endnotes", "word/endnotes.xml")?, "endnote");
+    let comments = Comments::read(source.part("comments", "word/comments.xml")?, source.part("commentsExtended", "word/commentsExtended.xml")?);
+    Ok((Notes { foot, end }, comments))
+}
+
+fn decor(source: &mut Source<'_>) -> Result<(Styles, Numbering), WordError> {
+    let theme = source.part("theme", "word/theme/theme1.xml")?.map(|theme| Theme::read(&theme)).unwrap_or_default();
+    let styles = Styles::read(source.part("styles", "word/styles.xml")?, theme);
+    Ok((styles, Numbering::read(source.part("numbering", "word/numbering.xml")?)))
+}
+
+pub fn read(bytes: &[u8]) -> Result<Reading, WordError> {
     let mut package = Package::open(bytes)?;
     let main = main_part(&mut package)?;
     let root = package.xml(&main)?.ok_or(WordError::NotWord)?;
     let body = root.child("body").ok_or(WordError::NotWord)?;
     let relations = Relations::of(&mut package, &main)?;
     let mut source = Source { package, relations };
-    let theme = source.part("theme", "word/theme/theme1.xml")?.map(|theme| Theme::read(&theme)).unwrap_or_default();
-    let styles = Styles::read(source.part("styles", "word/styles.xml")?, theme);
-    let numbering = Numbering::read(source.part("numbering", "word/numbering.xml")?);
+    let (styles, numbering) = decor(&mut source)?;
     let mut found = Vec::new();
     sections(body, &mut found);
     let page = page(&mut source, &found, &styles)?;
-    let notes = Notes { foot: notes(source.part("footnotes", "word/footnotes.xml")?, "footnote"), end: notes(source.part("endnotes", "word/endnotes.xml")?, "endnote") };
-    let comments = Comments::read(source.part("comments", "word/comments.xml")?, source.part("commentsExtended", "word/commentsExtended.xml")?);
+    let (notes, comments) = remarks(&mut source)?;
     let (content_width, margin_left) = section::room(found.first().copied());
+    let section_kinds = found.iter().map(section_kind).collect();
     let mut context = Context {
         package: source.package,
         styles,
@@ -125,23 +145,23 @@ pub fn read(bytes: &[u8]) -> Result<Imported, WordError> {
         notes,
         comments,
         room: Room { content_width, margin_left },
-        jumps: Vec::new(),
-        boxes: Vec::new(),
-        section_kinds: found.iter().map(section_kind).collect(),
-        sections: 0,
-        depth: 0,
-        notices: BTreeSet::new(),
+        jumps: Vec::new(), boxes: Vec::new(),
+        section_kinds,
+        sections: 0, depth: 0,
+        notices: BTreeSet::new(), trace: Trace::default(),
     };
-    finished(&root, body, page, &mut context)
+    let content = finished(&root, body, page, &mut context);
+    let Context { notices, trace, .. } = context;
+    Ok(Reading { content, notices, root, trace })
 }
 
-fn finished(root: &Element, body: &Element, mut page: Attrs, context: &mut Context<'_>) -> Result<Imported, WordError> {
+fn finished(root: &Element, body: &Element, mut page: Attrs, context: &mut Context<'_>) -> Value {
     context.page_color(root, &mut page);
-    let content = context.story(body);
+    let content = context.traced(body);
     let mut out = json!({ "kind": "doc", "json": { "type": "doc", "content": content }, "page": page });
     let comments = context.comments.to_json();
     if !comments.is_empty() {
         out["comments"] = Value::Array(comments);
     }
-    Ok(Imported { content: serde_json::to_vec(&out)?, notices: context.notices.iter().copied().collect() })
+    out
 }

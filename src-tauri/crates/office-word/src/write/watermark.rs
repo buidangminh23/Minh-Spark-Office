@@ -78,12 +78,12 @@ fn text_shape(text: &str, options: Attrs<'_>, room: f64) -> Element {
     out.holding(Element::new("v:fill").with("opacity", format!("{opacity:.2}"))).holding(path).holding(wrap())
 }
 
-impl Writer<'_> {
-    pub fn watermarked(&self) -> bool {
-        let options = Attrs(self.page.get("watermarkOptions"));
-        if options.text("kind") == "image" { options.shown("image").is_some() } else { !self.page.text("watermark").trim().is_empty() }
-    }
+pub fn watermarked(page: Attrs<'_>) -> bool {
+    let options = Attrs(page.get("watermarkOptions"));
+    if options.text("kind") == "image" { options.shown("image").is_some() } else { !page.text("watermark").trim().is_empty() }
+}
 
+impl Writer<'_> {
     fn image_shape(&mut self, options: Attrs<'_>, room: f64) -> Option<Element> {
         let picture = Picture::read(options.text("image"))?;
         let natural = picture.size().unwrap_or(NATURAL_IMAGE);
@@ -96,7 +96,7 @@ impl Writer<'_> {
     }
 
     pub fn watermark(&mut self) -> Option<Element> {
-        if !self.watermarked() {
+        if !watermarked(self.page) {
             return None;
         }
         let options = Attrs(self.page.get("watermarkOptions"));

@@ -144,7 +144,7 @@ impl Writer<'_> {
         Some(Element::new("w:rPr").holding(self.revision("w:ins", stamp)))
     }
 
-    fn look_of(&mut self, node: &Value, lead: &Lead<'_>, frame: &Frame) -> Element {
+    pub fn look_of(&mut self, node: &Value, lead: &Lead<'_>, frame: &Frame) -> Element {
         let attrs = Attrs::of(node);
         let mut look = paragraph_look(attrs, if lead.numbers.is_some() { 0 } else { lead.left.unwrap_or(frame.left) }, frame.quote);
         let mut set = |element: Element| put(&mut look, element, PARAGRAPH);

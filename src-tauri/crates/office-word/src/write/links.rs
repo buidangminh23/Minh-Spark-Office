@@ -63,11 +63,6 @@ impl Links {
         self.root.children.is_empty()
     }
 
-    pub fn target_of(&self, kind: &str) -> Option<&str> {
-        let ending = format!("/{kind}");
-        self.root.elements().find(|link| link.get("Type").is_some_and(|own| own.ends_with(&ending)) && link.get("TargetMode") != Some("External"))?.get("Target")
-    }
-
     pub fn to_document(&self) -> Vec<u8> {
         self.root.to_document()
     }

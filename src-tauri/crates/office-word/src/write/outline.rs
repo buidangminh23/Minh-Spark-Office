@@ -40,6 +40,10 @@ fn once(list: &mut Vec<String>, value: &str) {
     }
 }
 
+fn contents_name(at: usize) -> String {
+    format!("_Toc{at:0LONGEST$}")
+}
+
 impl Outline {
     pub fn of(document: &Value) -> Self {
         let mut out = Self::default();
@@ -70,13 +74,23 @@ impl Outline {
             return;
         }
         let level = attrs.given("level").unwrap_or(1.0).clamp(1.0, 6.0) as usize;
-        let name = format!("_Toc{:0LONGEST$}", self.headings.len() + 1);
+        let name = contents_name(self.headings.len() + 1);
         self.headings.push(Heading { at: address(node), level, text, name });
     }
 
     pub fn name_of(&self, node: &Value) -> Option<String> {
         let own = address(node);
         self.headings.iter().find(|heading| self.listed && heading.at == own).map(|heading| heading.name.clone())
+    }
+
+    pub fn start_after(&mut self, last: usize) {
+        for (at, heading) in self.headings.iter_mut().enumerate() {
+            heading.name = contents_name(last + at + 1);
+        }
+    }
+
+    pub fn list(&mut self, listed: bool) {
+        self.listed = listed;
     }
 
     pub fn bookmarked(&self, name: &str) -> Option<&str> {

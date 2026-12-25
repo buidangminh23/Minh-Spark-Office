@@ -76,20 +76,18 @@ fn fold(open: &mut Vec<Open>, out: &mut Vec<Value>) {
     }
 }
 
+fn continues(open: Option<&Open>, item: &Item) -> bool {
+    open.is_some_and(|last| last.id == item.id && last.value + 1 == item.numbers[item.level])
+}
+
 fn render(items: Vec<Item>, context: &Context<'_>) -> Vec<Value> {
     let mut out = Vec::new();
     let mut open: Vec<Open> = Vec::new();
     for index in 0..items.len() {
         let item = &items[index];
         let levels = context.numbering.levels(&item.id);
-        while open.len() > item.level + 1 {
+        while open.len() > item.level + 1 || (open.len() == item.level + 1 && !continues(open.last(), item)) {
             fold(&mut open, &mut out);
-        }
-        if open.len() == item.level + 1 {
-            let continued = open.last().is_some_and(|last| last.id == item.id && last.value + 1 == item.numbers[item.level]);
-            if !continued {
-                fold(&mut open, &mut out);
-            }
         }
         while open.len() <= item.level {
             let mut list = opened(&items, item, open.len(), &levels);
@@ -111,17 +109,19 @@ fn render(items: Vec<Item>, context: &Context<'_>) -> Vec<Value> {
     out
 }
 
-pub fn body(blocks: Vec<Block>, context: &Context<'_>) -> Vec<Value> {
+pub fn body(blocks: Vec<Block>, context: &Context<'_>, cuts: &mut Vec<(usize, usize)>) -> Vec<Value> {
     let mut out = Vec::new();
     let mut items: Vec<Item> = Vec::new();
     let mut open: Vec<OpenList> = Vec::new();
-    for block in blocks {
+    let count = blocks.len();
+    for (at, block) in blocks.into_iter().enumerate() {
         match block {
             Block::Item(item) => {
                 let levels: Rc<Levels> = context.numbering.levels(&item.id);
                 let (next, joined) = join_list(&open, &item.id, &item.numbers, &levels);
                 if !joined {
                     out.extend(render(std::mem::take(&mut items), context));
+                    cuts.push((at, out.len()));
                 }
                 open = next;
                 items.push(item);
@@ -129,10 +129,12 @@ pub fn body(blocks: Vec<Block>, context: &Context<'_>) -> Vec<Value> {
             Block::Node(node) => {
                 out.extend(render(std::mem::take(&mut items), context));
                 open.clear();
+                cuts.push((at, out.len()));
                 out.push(node);
             }
         }
     }
     out.extend(render(items, context));
+    cuts.push((count, out.len()));
     out
 }

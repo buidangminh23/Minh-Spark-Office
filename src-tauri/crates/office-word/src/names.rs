@@ -48,14 +48,6 @@ pub fn known_prefix(uri: &str) -> Option<&'static str> {
     NAMESPACES.iter().find(|entry| entry.1 == uri).map(|entry| entry.0)
 }
 
-pub fn is_strict(uri: &str) -> bool {
-    uri.starts_with(PURL)
-}
-
-pub fn namespace(prefix: &str) -> &'static str {
-    NAMESPACES.iter().find(|entry| entry.0 == prefix).map_or("", |entry| entry.1)
-}
-
 pub fn relationship(kind: &str) -> String {
     format!("{MAIN}officeDocument/2006/relationships/{kind}")
 }

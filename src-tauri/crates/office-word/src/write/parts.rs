@@ -4,7 +4,7 @@ use super::links::Links;
 use super::media::FOLDER;
 use super::order::{ordered, SETTINGS};
 use crate::error::WordError;
-use crate::names::{namespace, NAMESPACES};
+use crate::names::NAMESPACES;
 use crate::package::Builder;
 use crate::relations::relations_path;
 use crate::time::iso;
@@ -14,7 +14,8 @@ use std::collections::HashSet;
 const TYPES: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 const WORD_TYPE: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.";
 const CORE_TYPE: &str = "application/vnd.openxmlformats-package.core-properties+xml";
-const CORE_LINK: &str = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
+const RELATIONS_TYPE: &str = "application/vnd.openxmlformats-package.relationships+xml";
+pub const CORE_LINK: &str = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties";
 pub const EXTENDED_LINK: &str = "http://schemas.microsoft.com/office/2011/relationships/commentsExtended";
 const IGNORED: &str = "w14 w15";
 const COMPAT: &str = "http://schemas.microsoft.com/office/word";
@@ -79,8 +80,9 @@ pub fn declare(types: &mut Element, path: &str) {
     if types.children("Default").any(|known| known.get("Extension").is_some_and(|known| known.eq_ignore_ascii_case(extension))) {
         return;
     }
-    if let Some(kind) = PICTURES.iter().find(|entry| entry.0 == extension) {
-        let entry = Element::new("Default").with("Extension", extension).with("ContentType", kind.1);
+    let kind = if extension == "rels" { Some(RELATIONS_TYPE) } else { PICTURES.iter().find(|entry| entry.0 == extension).map(|entry| entry.1) };
+    if let Some(kind) = kind {
+        let entry = Element::new("Default").with("Extension", extension).with("ContentType", kind);
         types.children.insert(0, crate::xml::Node::Element(entry));
     }
 }
@@ -108,9 +110,12 @@ pub fn switches(page: Attrs<'_>) -> Vec<(&'static str, bool)> {
     ]
 }
 
+pub fn separators(kind: &str) -> Element {
+    Element::new(&format!("w:{kind}Pr")).holding_all(["-1", "0"].map(|id| Element::new(&format!("w:{kind}")).with("w:id", id)))
+}
+
 pub fn settings(page: Attrs<'_>, noted: (bool, bool)) -> Element {
     let on = switches(page).into_iter().filter(|entry| entry.1).map(|entry| Element::new(entry.0));
-    let separators = |kind: &str| Element::new(&format!("w:{kind}Pr")).holding_all(["-1", "0"].map(|id| Element::new(&format!("w:{kind}")).with("w:id", id)));
     let modes = [("compatibilityMode", "15"), ("overrideTableStyleFontSizeAndJustification", "1"), ("enableOpenTypeFeatures", "1"), ("doNotFlipMirrorIndents", "1")];
     let compat = Element::new("w:compat").holding_all(modes.map(|mode| Element::new("w:compatSetting").with("w:name", mode.0).with("w:uri", COMPAT).with("w:val", mode.1)));
     let notes = [noted.0.then(|| separators("footnote")), noted.1.then(|| separators("endnote"))].into_iter().flatten();
@@ -122,7 +127,7 @@ pub fn settings(page: Attrs<'_>, noted: (bool, bool)) -> Element {
 }
 
 pub fn package(files: Files, media: Vec<(String, Vec<u8>)>, core: &Element) -> Result<Vec<u8>, WordError> {
-    let mut types = Element::new("Types").with("xmlns", TYPES).holding(Element::new("Default").with("Extension", "rels").with("ContentType", "application/vnd.openxmlformats-package.relationships+xml"));
+    let mut types = Element::new("Types").with("xmlns", TYPES).holding(Element::new("Default").with("Extension", "rels").with("ContentType", RELATIONS_TYPE));
     let mut root = Links::default();
     root.add("officeDocument", "word/document.xml");
     root.typed(CORE_LINK, "docProps/core.xml");
@@ -150,8 +155,4 @@ pub fn place(out: &mut Builder, files: Files, media: Vec<(String, Vec<u8>)>) {
 
 pub fn numbering(parts: (Vec<Element>, Vec<Element>)) -> Element {
     rooted("w:numbering").holding_all(parts.0).holding_all(parts.1)
-}
-
-pub fn is_known(prefix: &str) -> bool {
-    !namespace(prefix).is_empty()
 }

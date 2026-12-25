@@ -40,8 +40,8 @@ fn read_comment(element: &Element) -> Option<Comment> {
 
 impl Comments {
     pub fn read(root: Option<Element>, extended: Option<Element>) -> Self {
-        let mut comments = Self::default();
-        comments.entries = root.iter().flat_map(|root| root.children("comment")).filter_map(read_comment).collect();
+        let entries = root.iter().flat_map(|root| root.children("comment")).filter_map(read_comment).collect();
+        let mut comments = Self { entries, ..Self::default() };
         let owner: HashMap<String, String> = comments.entries.iter().filter(|entry| !entry.paragraph.is_empty()).map(|entry| (entry.paragraph.clone(), entry.id.clone())).collect();
         for entry in extended.iter().flat_map(|root| root.children("commentEx")) {
             let Some(id) = entry.get("w15:paraId").and_then(|paragraph| owner.get(paragraph)) else { continue };

@@ -69,10 +69,8 @@ pub fn field(instruction: &str, shown: &str, look: Option<&Element>) -> Vec<Elem
 }
 
 pub fn stale(mut field: Vec<Element>) -> Vec<Element> {
-    if let Some(begin) = field.first_mut().and_then(|run| run.children.last_mut()) {
-        if let crate::xml::Node::Element(mark) = begin {
-            mark.set("w:dirty", "true");
-        }
+    if let Some(crate::xml::Node::Element(mark)) = field.first_mut().and_then(|run| run.children.last_mut()) {
+        mark.set("w:dirty", "true");
     }
     field
 }

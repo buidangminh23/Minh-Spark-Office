@@ -1,10 +1,11 @@
 use super::attrs::{color, Attrs};
 use super::build::{counted, twips, valued};
+use super::frame::Frame;
 use super::order::{ordered, put, PARAGRAPH, SECTION};
-use super::region::{number_of, Zone};
+use super::region::{areas, Area};
 use super::Writer;
 use crate::json::{content, kind};
-use crate::paper::{closest, size_of, twips_of};
+use crate::paper::{size_of, twips_of};
 use crate::units::TWIPS_PER_PX;
 use crate::xml::{Element, Node};
 use serde_json::Value;
@@ -21,10 +22,10 @@ const LINE_DISTANCE: &str = "360";
 const NOTE_FORMATS: [(&str, &str); 4] = [("lower-alpha", "lowerLetter"), ("lower-roman", "lowerRoman"), ("symbol", "chicago"), ("decimal", "decimal")];
 
 #[derive(Debug)]
-struct Part {
-    kind: &'static str,
-    columns: i64,
-    elements: Vec<Element>,
+pub struct Part {
+    pub kind: &'static str,
+    pub columns: i64,
+    pub elements: Vec<Element>,
 }
 
 fn next_kind(node: &Value) -> Option<&'static str> {
@@ -32,7 +33,7 @@ fn next_kind(node: &Value) -> Option<&'static str> {
     (kind(node) == "pageBreak").then(|| kinds.into_iter().find(|entry| entry.0 == Attrs::of(node).text("kind")).map(|entry| entry.1)).flatten()
 }
 
-fn closed(elements: &mut Vec<Element>, section: Element) {
+pub fn closed(elements: &mut Vec<Element>, section: Element) {
     let ready = |last: &Element| last.is("p") && last.child("pPr").is_none_or(|own| own.child("sectPr").is_none());
     if !elements.last().is_some_and(ready) {
         elements.push(Element::new("w:p"));
@@ -133,9 +134,9 @@ pub fn page_columns(page: Attrs<'_>) -> i64 {
     page.given("columns").unwrap_or(1.0).clamp(1.0, MAX_COLUMNS) as i64
 }
 
-pub fn same_paper(size: &Element, page: Attrs<'_>) -> bool {
-    let side = |name: &str| size.number(name).unwrap_or(0.0) / TWIPS_PER_PX;
-    closest(side("w"), side("h")) == page.shown("size").unwrap_or("A4")
+fn column_frame(page: Attrs<'_>, count: i64) -> Frame {
+    let gaps = (count - 1) as f64 * page.given("columnGap").unwrap_or(COLUMN_GAP as f64 / TWIPS_PER_PX);
+    Frame::story(((content_width(page) - gaps) / count as f64).max(1.0))
 }
 
 impl Writer<'_> {
@@ -152,12 +153,8 @@ impl Writer<'_> {
         out
     }
 
-    fn parts(&mut self, nodes: &[Value]) -> Vec<Part> {
+    pub fn parts(&mut self, nodes: &[Value]) -> Vec<Part> {
         let base = page_columns(self.page);
-        let frame = |count: i64, page: Attrs<'_>| {
-            let gaps = (count - 1) as f64 * page.given("columnGap").unwrap_or(COLUMN_GAP as f64 / TWIPS_PER_PX);
-            super::frame::Frame::story(((content_width(page) - gaps) / count as f64).max(1.0))
-        };
         let mut out = vec![Part { kind: "nextPage", columns: base, elements: Vec::new() }];
         let mut from = 0;
         for (at, node) in nodes.iter().enumerate() {
@@ -166,24 +163,24 @@ impl Writer<'_> {
             if jump.is_none() && !split {
                 continue;
             }
-            let written = self.blocks(&nodes[from..at], &frame(base, self.page));
-            if let Some(last) = out.last_mut() {
-                last.elements.extend(written);
-            }
+            self.fill(&mut out, &nodes[from..at]);
             from = at + 1;
             if split {
                 let count = Attrs::of(node).given("count").unwrap_or(2.0).clamp(1.0, MAX_COLUMNS) as i64;
-                let elements = self.story(content(node), &frame(count, self.page));
+                let elements = self.story(content(node), &column_frame(self.page, count));
                 out.retain(|part| !part.elements.is_empty() || part.kind != "continuous");
                 out.push(Part { kind: "continuous", columns: count, elements });
             }
             out.push(Part { kind: jump.unwrap_or("continuous"), columns: base, elements: Vec::new() });
         }
-        let written = self.blocks(&nodes[from..], &frame(base, self.page));
-        if let Some(last) = out.last_mut() {
-            last.elements.extend(written);
-        }
+        self.fill(&mut out, &nodes[from..]);
         out
+    }
+
+    fn fill(&mut self, parts: &mut [Part], nodes: &[Value]) {
+        if let Some(last) = parts.last_mut() {
+            last.elements.extend(self.blocks(nodes, &column_frame(self.page, last.columns)));
+        }
     }
 
     pub fn body(&mut self, nodes: &[Value]) -> Element {
@@ -213,29 +210,12 @@ impl Writer<'_> {
         body
     }
 
+    pub fn reference(&mut self, area: &Area<'_>) -> Element {
+        let id = self.region(area.zone, area.text, area.number);
+        Element::new(area.zone.tag()).with("w:type", area.kind).with("r:id", id)
+    }
+
     pub fn references(&mut self) -> Vec<Element> {
-        let mut out = Vec::new();
-        let page = self.page;
-        for (zone, tag) in [(Zone::Header, "w:headerReference"), (Zone::Footer, "w:footerReference")] {
-            let name = zone.name();
-            let own = |suffix: &str| page.text(&format!("{name}{suffix}"));
-            let number = number_of(page, zone);
-            let mut wanted = vec![("default", own(""), number)];
-            if page.flag("differentFirstPage") {
-                wanted.push(("first", own("First"), None));
-            }
-            if page.flag("differentOddEven") {
-                wanted.push(("even", own("Even"), number));
-            }
-            for (kind, text, number) in wanted {
-                let marked = zone == Zone::Header && self.watermarked();
-                if text.is_empty() && number.is_none() && !marked && kind == "default" {
-                    continue;
-                }
-                let id = self.region(zone, text, number);
-                out.push(Element::new(tag).with("w:type", kind).with("r:id", id));
-            }
-        }
-        out
+        areas(self.page).iter().map(|area| self.reference(area)).collect()
     }
 }

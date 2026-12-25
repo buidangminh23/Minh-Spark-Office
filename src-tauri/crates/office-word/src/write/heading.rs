@@ -1,16 +1,26 @@
 use super::attrs::Attrs;
+use super::build::{counted, valued};
 use super::numbers::{Level, Levels, Number};
 use super::Writer;
 use crate::numbers::{css_format, number_text, token_value};
 use crate::xml::Element;
+use std::collections::BTreeMap;
 
 const GUESSES: [&str; 4] = ["upperRoman", "upperLetter", "lowerRoman", "lowerLetter"];
 const HEADINGS: f64 = 6.0;
 
 #[derive(Debug, Default)]
 pub struct Plan {
+    known: BTreeMap<usize, Element>,
     tree: Option<usize>,
     levels: Levels,
+}
+
+impl Plan {
+    pub fn knowing(found: &BTreeMap<usize, (String, usize)>) -> Self {
+        let number = |own: &(String, usize)| Element::new("w:numPr").holding(counted("w:ilvl", own.1 as i64)).holding(valued("w:numId", &own.0));
+        Self { known: found.iter().map(|(level, own)| (*level, number(own))).collect(), ..Self::default() }
+    }
 }
 
 struct Token<'a> {
@@ -73,6 +83,9 @@ impl Writer<'_> {
     pub fn heading_number(&mut self, attrs: Attrs<'_>) -> Option<Element> {
         let label = attrs.shown("numberLabel").map(str::trim).filter(|label| !label.is_empty())?;
         let at = attrs.given("level").unwrap_or(1.0).clamp(1.0, HEADINGS) as usize - 1;
+        if let Some(known) = self.headings.known.get(&(at + 1)) {
+            return Some(known.clone());
+        }
         let (own, value) = self.read_label(label, at);
         self.headings.levels.insert(at, own);
         let tree = *self.headings.tree.get_or_insert_with(|| self.numbers.plant());
