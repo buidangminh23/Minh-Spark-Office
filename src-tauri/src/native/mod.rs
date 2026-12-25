@@ -58,9 +58,13 @@ fn files_to_open() -> Vec<PathBuf> {
     open_files::launch_paths(message.args, &message.cwd)
 }
 
+fn starts_native(files: &[PathBuf]) -> bool {
+    files.is_empty() || office_home::opens_here(files)
+}
+
 fn start_home(launch: &Launch, server: Option<Server>, forced: bool) -> Option<Editor> {
     let files = files_to_open();
-    let core = if office_home::opens_here(&files) { library::open_for_home(forced) } else { None };
+    let core = if starts_native(&files) { library::open_for_home(forced) } else { None };
     let Some(core) = core else {
         return editor_instead(launch, server);
     };
@@ -70,5 +74,21 @@ fn start_home(launch: &Launch, server: Option<Server>, forced: bool) -> Option<E
             eprintln!("home: {error}");
             editor_instead(launch, server)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starting_without_a_file_opens_the_native_home() {
+        assert!(starts_native(&[]));
+    }
+
+    #[test]
+    fn only_a_file_the_native_editors_read_opens_the_native_home() {
+        assert!(starts_native(&[PathBuf::from("a.docx")]));
+        assert!(!starts_native(&[PathBuf::from("a.unknown")]));
     }
 }
