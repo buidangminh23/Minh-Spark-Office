@@ -37,10 +37,17 @@ pub struct Countdown {
     pub seconds: f64,
 }
 
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PollOption {
+    pub id: Option<String>,
+    pub text: String,
+    pub votes: f64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Poll {
     pub question: String,
-    pub options: Vec<(String, f64)>,
+    pub options: Vec<PollOption>,
     pub shows_code: bool,
 }
 
@@ -85,7 +92,7 @@ impl Poll {
     pub fn of(element: &Element) -> Option<Self> {
         let data = element.fields.get::<Fields>(POLL).unwrap_or_default();
         let options = data.get::<Vec<Fields>>("options").unwrap_or_default();
-        let options = options.iter().map(|option| (option.text("text").unwrap_or_default(), option.number("votes").unwrap_or(0.0))).collect();
+        let options = options.iter().map(|option| PollOption { id: option.text("id"), text: option.text("text").unwrap_or_default(), votes: option.number("votes").unwrap_or(0.0) }).collect();
         is(element, "poll").then(|| Self { question: data.text("question").unwrap_or_default(), options, shows_code: data.flag("qrCode") })
     }
 
@@ -93,13 +100,11 @@ impl Poll {
         let mut data = fields.get::<Fields>(POLL).unwrap_or_default();
         let known = data.get::<Vec<Fields>>("options").unwrap_or_default();
         let mut options = Vec::with_capacity(self.options.len());
-        for (index, (text, votes)) in self.options.iter().enumerate() {
-            let mut option = known.get(index).cloned().unwrap_or_default();
-            if option.raw("id").is_none() {
-                option.set("id", &if known.is_empty() { format!("opt_{}", index + 1) } else { fresh("opt") })?;
-            }
-            option.set("text", text)?;
-            option.set_number("votes", *votes)?;
+        for wanted in &self.options {
+            let mut option = known.iter().find(|option| wanted.id.is_some() && option.text("id") == wanted.id).cloned().unwrap_or_default();
+            option.set("id", &wanted.id.clone().unwrap_or_else(|| fresh("opt")))?;
+            option.set("text", &wanted.text)?;
+            option.set_number("votes", wanted.votes)?;
             options.push(option);
         }
         data.set("question", &self.question)?;
@@ -144,7 +149,7 @@ impl Document {
     pub fn add_poll(&mut self, slide: usize) -> Result<ElementId, SlideError> {
         let mut fields = placed("el_poll", "poll")?;
         put_frame(&mut fields, [20.0, 18.0, 60.0, 64.0])?;
-        let options = FIRST_OPTIONS.iter().map(|(text, votes)| ((*text).to_owned(), *votes)).collect();
+        let options = FIRST_OPTIONS.iter().zip(1..).map(|((text, votes), place)| PollOption { id: Some(format!("opt_{place}")), text: (*text).to_owned(), votes: *votes }).collect();
         Poll { question: FIRST_QUESTION.to_owned(), options, shows_code: true }.write(&mut fields)?;
         self.add(slide, fields)
     }

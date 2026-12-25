@@ -166,6 +166,7 @@ impl Document {
             }
             let rows = lines.iter().map(|line| split_line(line)).zip(colors.iter().cycle());
             let items = rows.map(|((title, detail), color)| item(&title, &detail, color)).collect::<Result<Vec<_>, _>>()?;
+            fields.remove("text");
             fields.set("type", "smartart")?;
             fields.set("smartArtType", kind.id())?;
             fields.set("smartArtItems", &items)

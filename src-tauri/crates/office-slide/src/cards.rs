@@ -207,7 +207,7 @@ pub fn paint_audio(element: &Element, board: &mut Board, size: Size) {
     board.clipped(Rect::new(0.0, 0.0, size.0 - 8.0, size.1), |board| board.label(&name, ink, Anchor::Start, (left + 70.0, middle + 4.0)));
 }
 
-fn bytes(size: f64) -> String {
+pub fn size_text(size: f64) -> String {
     const STEP: f64 = 1024.0;
     match size {
         _ if size < STEP => format!("{size} B"),
@@ -226,7 +226,7 @@ pub fn paint_object(element: &Element, board: &mut Board, size: Size) {
     draw_icon(board, "file", (34.0, middle - 17.0, top), (2.0, Color::rgb(37, 99, 235)));
     board.clipped(area, |board| {
         board.label(&data.text("name").unwrap_or_default(), Ink::new(12.0, SLATE), Anchor::Middle, (middle, top + 54.0));
-        board.label(&bytes(data.number("size").unwrap_or(0.0)), Ink::new(11.0, GREY), Anchor::Middle, (middle, top + 77.0));
+        board.label(&size_text(data.number("size").unwrap_or(0.0)), Ink::new(11.0, GREY), Anchor::Middle, (middle, top + 77.0));
     });
 }
 

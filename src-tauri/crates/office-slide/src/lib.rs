@@ -121,7 +121,9 @@ pub use paint::{paint_slide, Painter};
 pub use printout::{print_slide, slide_size};
 pub use palette_table::{BRANDS, COLOR_SCHEMES, FONT_PAIRS};
 pub use picture_edits::{PictureChange, ARTISTIC, CROP_RATIOS, MASKS, RECOLORS};
-pub use picture_pixels::{compressed, logo_colors};
+pub use cards::size_text;
+pub use color::css;
+pub use picture_pixels::{compressed, logo_colors, without_backdrop};
 pub use pictures::{data_url, Pictures};
 pub use runs::Caps;
 pub use sections::{CustomShow, Section};
@@ -145,7 +147,7 @@ pub use typeface::font_name;
 pub use typing::{TextAlign, TextChange, VerticalAlign};
 pub use view::View;
 pub use watermark::{Mark, Watermark};
-pub use widgets::{Attached, Code, Countdown, Poll};
+pub use widgets::{Attached, Code, Countdown, Poll, PollOption};
 pub use words::{TextCase, WORD_ARTS};
 
 #[cfg(test)]

@@ -4,7 +4,6 @@ use crate::elements::{placed, put_frame};
 use crate::error::SlideError;
 use crate::fields::Fields;
 use crate::layouts::Layout;
-use crate::picture_pixels::without_backdrop;
 use crate::pictures::size_of;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -59,17 +58,6 @@ impl Document {
         Ok(self.put_slides(after + 1, slides))
     }
 
-    pub fn clear_backdrop(&mut self, slide: usize, ids: &[ElementId]) -> Result<(), SlideError> {
-        self.edit(Grouping::Alone, slide, ids, |element, fields| {
-            let Some(source) = fields.text(SOURCE).filter(|_| element.kind == Kind::Image) else { return Ok(()) };
-            let cleared = without_backdrop(&source).ok_or_else(|| SlideError::Content("the picture cannot be read".to_owned()))?;
-            if fields.text(ORIGINAL).is_none() {
-                fields.set(ORIGINAL, &source)?;
-            }
-            fields.set(SOURCE, &cleared)
-        })
-    }
-
     pub fn picture_sources(&self, only: Option<(usize, &[ElementId])>) -> Vec<String> {
         let is_wanted = |slide: usize, element: &Element| element.kind == Kind::Image && only.is_none_or(|(page, ids)| page == slide && ids.contains(&element.id));
         let pages = self.slides.iter().enumerate();
@@ -79,14 +67,18 @@ impl Document {
         sources
     }
 
-    pub fn swap_sources(&mut self, slide: usize, only: Option<&[ElementId]>, swaps: &HashMap<String, String>) -> Result<usize, SlideError> {
+    pub fn swap_sources(&mut self, slide: usize, only: Option<&[ElementId]>, (swaps, keeps_original): (&HashMap<String, String>, bool)) -> Result<usize, SlideError> {
         let (mut slides, mut count) = (self.slides.clone(), 0);
         for (index, page) in slides.iter_mut().enumerate() {
             for place in 0..page.elements.len() {
                 let element = &page.elements[place];
                 let is_wanted = element.kind == Kind::Image && only.is_none_or(|ids| index == slide && ids.contains(&element.id));
-                let Some(fresh) = element.fields.text(SOURCE).filter(|_| is_wanted).and_then(|source| swaps.get(&source)) else { continue };
+                let Some(source) = element.fields.text(SOURCE).filter(|_| is_wanted) else { continue };
+                let Some(fresh) = swaps.get(&source) else { continue };
                 let mut fields = element.fields.clone();
+                if keeps_original && fields.text(ORIGINAL).is_none() {
+                    fields.set(ORIGINAL, &source)?;
+                }
                 fields.set(SOURCE, fresh)?;
                 Arc::make_mut(page).elements[place] = Element::new(fields)?.into();
                 count += 1;

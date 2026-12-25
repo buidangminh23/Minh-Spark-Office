@@ -119,13 +119,14 @@ fn cards_are_added_and_their_contents_edited() {
     let poll = document.add_poll(0).unwrap();
     let mut wanted = Poll::of(document.element(0, &poll).unwrap()).unwrap();
     assert_eq!((wanted.options.len(), wanted.shows_code), (3, true));
-    wanted.options.truncate(2);
-    wanted.options.push(("Khác".into(), 0.0));
-    wanted.options.push(("Không ý kiến".into(), 2.0));
+    wanted.options.remove(1);
+    wanted.options.push(PollOption { text: "Khác".into(), ..PollOption::default() });
     document.set_poll(0, &poll, &wanted).unwrap();
     let kept = field(&document, &poll, "pollData").unwrap();
-    assert!(kept.contains("opt_1") && kept.contains(r#""type":"multiple""#), "{kept}");
-    assert_eq!(Poll::of(again(&document).element(0, &poll).unwrap()).unwrap(), wanted);
+    assert!(kept.contains(r#""type":"multiple""#), "{kept}");
+    let options = Poll::of(again(&document).element(0, &poll).unwrap()).unwrap().options;
+    assert_eq!(options.iter().map(|option| (option.text.as_str(), option.votes)).collect::<Vec<_>>(), [("Tối ưu trải nghiệm AI offline", 42.0), ("Bảo mật dữ liệu tuyệt đối & Cloud Sync", 35.0), ("Khác", 0.0)]);
+    assert_eq!((options[0].id.as_deref(), options[1].id.as_deref(), options[2].id.is_some()), (Some("opt_1"), Some("opt_3"), true));
 }
 
 #[test]
@@ -177,7 +178,8 @@ fn pictures_are_pasted_cleared_and_collected() {
     let id = document.paste_picture(0, ("Ảnh dán", &source)).unwrap();
     let frame = document.element(0, &id).unwrap().frame();
     assert_eq!((frame.width, frame.height, frame.y), (50.0, 80.0, 10.0));
-    document.clear_backdrop(0, std::slice::from_ref(&id)).unwrap();
+    let swaps = HashMap::from([(source.clone(), without_backdrop(&source).unwrap())]);
+    assert_eq!(document.swap_sources(0, Some(std::slice::from_ref(&id)), (&swaps, true)).unwrap(), 1);
     let cleared = document.element(0, &id).unwrap().fields.text("src").unwrap();
     let pixels = crate::pictures::decoded(&cleared).unwrap().into_rgba8();
     assert_eq!((pixels.get_pixel(0, 0).0[3], pixels.get_pixel(4, 4).0[3]), (0, 255));
@@ -199,7 +201,7 @@ fn large_pictures_shrink_and_small_ones_stay() {
     document.paste_picture(0, ("b", &small)).unwrap();
     assert_eq!((document.picture_sources(None).len(), document.picture_sources(Some((0, std::slice::from_ref(&id)))).len()), (2, 1));
     let swaps = HashMap::from([(large.clone(), compressed(&large, 100).unwrap())]);
-    assert_eq!(document.swap_sources(0, None, &swaps).unwrap(), 1);
+    assert_eq!(document.swap_sources(0, None, (&swaps, false)).unwrap(), 1);
     let shrunk = document.element(0, &id).unwrap().fields.text("src").unwrap();
     assert_eq!((shrunk.len() < large.len(), crate::pictures::size_of(&shrunk)), (true, Some((100, 75))));
 }
