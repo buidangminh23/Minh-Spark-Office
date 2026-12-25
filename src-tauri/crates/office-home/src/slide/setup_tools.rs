@@ -38,6 +38,10 @@ impl App {
             "setup-pen" => self.change_setup(|setup| setup.pen = given),
             "setup-laser" => self.change_setup(|setup| setup.laser = given),
             "setup-forget" => self.change_deck(|deck, _| deck.document.clear_timings()),
+            "reset-slide" => {
+                self.restyle_deck(|deck, slide| deck.document.reset_slide(slide));
+                self.tell("Đã đặt lại vị trí, kích cỡ và định dạng của các ô chữ theo bố cục");
+            }
             "guide" => {
                 let shown = if given == "grid" { &self.slides_screen.grid } else { &self.slides_screen.ruler };
                 shown.set(!shown.get());

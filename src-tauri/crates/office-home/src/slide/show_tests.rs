@@ -286,3 +286,16 @@ fn rulers_and_grid_lines_are_shown_over_the_slide() {
     tool(&bench, "guide:ruler");
     assert!(bytes() == plain);
 }
+
+#[test]
+fn a_slide_is_put_back_to_its_layout() {
+    let (bench, id) = deck();
+    bench.act(Act::NewSlide, "1");
+    let color = || bench.app.with_deck(|deck| deck.document.background(1).unwrap()).unwrap();
+    let before = color();
+    bench.act(Act::Background, "#fee2e2");
+    assert!(color() != before);
+    tool(&bench, "reset-slide");
+    bench.act(Act::Save, "");
+    assert_eq!(stored(&bench, &id).background(1).unwrap(), before);
+}
