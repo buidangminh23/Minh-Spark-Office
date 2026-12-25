@@ -1,0 +1,69 @@
+import { Label, Press } from "parts.slint";
+import { Words } from "state.slint";
+import { Ink, PlainButton } from "editor-parts.slint";
+
+export component PenPad inherits Rectangle {
+    in property <string> label;
+    in-out property <string> strokes;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: #cbd5e1;
+    background: white;
+    clip: true;
+    accessible-role: groupbox;
+    accessible-label: root.label;
+    function point() -> string {
+        return round(clamp(pen.mouse-x, 0px, root.width) / 1px) + " " + round(clamp(pen.mouse-y, 0px, root.height) / 1px);
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        commands: root.strokes;
+        stroke: Ink.text;
+        stroke-width: 2.2px;
+        stroke-line-cap: round;
+    }
+    pen := TouchArea {
+        mouse-cursor: crosshair;
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down && event.button == PointerEventButton.left) {
+                root.strokes = root.strokes + "M " + root.point() + " L " + root.point() + " ";
+            }
+        }
+        moved => { root.strokes = root.strokes + "L " + root.point() + " "; }
+    }
+    if root.strokes != "": PlainButton {
+        x: root.width - self.width - 6px;
+        y: 6px;
+        label: Words.t("Vẽ lại");
+        compact: true;
+        clicked => { root.strokes = ""; }
+    }
+}
+
+export component PictureGrid inherits VerticalLayout {
+    in property <[image]> pictures;
+    in property <[string]> names;
+    in-out property <int> picked;
+    private property <int> columns: 9;
+    private property <length> side: 44px;
+    spacing: 4px;
+    Rectangle {
+        height: ceil(root.pictures.length / root.columns) * root.side;
+        for picture[at] in root.pictures: Rectangle {
+            x: mod(at, root.columns) * root.side;
+            y: floor(at / root.columns) * root.side;
+            width: root.side - 4px;
+            height: root.side - 4px;
+            border-radius: 7px;
+            border-width: 1px;
+            border-color: root.picked == at ? Ink.accent : transparent;
+            background: root.picked == at ? Ink.on : touch.has-hover ? #f3f5f9 : transparent;
+            Image { width: 22px; height: 22px; source: picture; }
+            touch := Press { label: root.names[at]; clicked => { root.picked = at; } }
+        }
+    }
+    Label { text: root.names[root.picked]; font-size: 12.5px; color: Ink.soft; overflow: elide; }
+}

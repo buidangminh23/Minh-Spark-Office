@@ -60,7 +60,7 @@ pub(crate) fn zipped(files: &[Named]) -> Result<Vec<u8>, String> {
     Ok(archive.finish().map_err(told)?.into_inner())
 }
 
-fn png_of(bitmap: &Bitmap) -> Result<Vec<u8>, String> {
+pub(crate) fn png_of(bitmap: &Bitmap) -> Result<Vec<u8>, String> {
     let mut file = Vec::new();
     let mut encoder = png::Encoder::new(&mut file, bitmap.width(), bitmap.height());
     encoder.set_color(png::ColorType::Rgba);

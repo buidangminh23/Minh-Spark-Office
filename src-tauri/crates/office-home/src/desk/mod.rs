@@ -5,6 +5,7 @@ mod export;
 mod files;
 mod history;
 mod import;
+mod kinds;
 mod listbook;
 pub(crate) mod lists;
 pub(crate) mod menus;
@@ -20,8 +21,11 @@ mod show;
 pub(crate) use ask::{choice_field, text_field, Deed, Form};
 pub use import::opens_here;
 pub(crate) use import::text_content;
+pub(crate) use kinds::file_kind;
 pub(crate) use paper::{Button, Facts, Paper};
 pub use recovery::Recovery;
+pub(crate) use qr::colored_qr;
+pub(crate) use render::png_of;
 pub(crate) use ribbon::{Group, Item};
 pub(crate) use show::{sync, Canvas};
 
@@ -80,7 +84,7 @@ pub(crate) struct Desk {
     storing: Timer,
     auto_save: Cell<bool>,
     auto_save_changed: RefCell<Box<dyn Fn(bool)>>,
-    recovery: RefCell<Recovery>,
+    pub(crate) recovery: RefCell<Recovery>,
     copy_failed: Cell<bool>,
     leaving: Cell<bool>,
     given_up: RefCell<Vec<String>>,

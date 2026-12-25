@@ -1,5 +1,7 @@
 use crate::fields::Fields;
 use crate::inline::Picture;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use serde_json::{json, Map, Value as Json};
 use std::sync::Arc;
 
@@ -152,6 +154,12 @@ impl Atom {
             AtomKind::Equation => self.word("latex"),
             _ => String::new(),
         }
+    }
+
+    pub fn file(&self) -> Option<Vec<u8>> {
+        let source = self.word("data");
+        let (head, data) = source.strip_prefix("data:")?.split_once(',')?;
+        STANDARD.decode(data).ok().filter(|_| head.ends_with(";base64"))
     }
 
     pub fn is_signed(&self) -> bool {

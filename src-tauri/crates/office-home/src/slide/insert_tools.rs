@@ -1,6 +1,7 @@
 use super::draw_tools::{kind_of, values};
 use super::menus::short;
 use crate::app::App;
+use crate::desk::file_kind;
 use crate::desk::qr::qr_picture;
 use crate::desk::{choice_field, text_field, Form};
 use crate::FormField;
@@ -15,22 +16,6 @@ const LEAST_OPTIONS: usize = 2;
 const MINUTE: f64 = 60.0;
 const LONGEST_COUNTDOWN: f64 = 86_400.0;
 const FILE_LIMIT: usize = 25 * 1024 * 1024;
-const FILE_KINDS: [(&str, &str); 14] = [
-    ("pdf", "application/pdf"),
-    ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
-    ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
-    ("pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
-    ("txt", "text/plain"),
-    ("csv", "text/csv"),
-    ("html", "text/html"),
-    ("json", "application/json"),
-    ("zip", "application/zip"),
-    ("png", "image/png"),
-    ("jpg", "image/jpeg"),
-    ("jpeg", "image/jpeg"),
-    ("mp3", "audio/mpeg"),
-    ("mp4", "video/mp4"),
-];
 
 type Place = (usize, ElementId);
 
@@ -45,11 +30,6 @@ fn seconds_in(text: &str) -> Option<f64> {
 
 fn clock(seconds: f64) -> String {
     if seconds.fract() > 0.0 { short(seconds) } else { format!("{}:{:02}", (seconds / MINUTE).floor(), seconds % MINUTE) }
-}
-
-fn file_kind(name: &str) -> &'static str {
-    let ending = name.rsplit('.').next().unwrap_or_default().to_lowercase();
-    FILE_KINDS.iter().find(|(known, _)| *known == ending).map_or("", |(_, kind)| kind)
 }
 
 fn read_options(values: &[String], known: &[PollOption]) -> Vec<PollOption> {

@@ -1,4 +1,5 @@
 mod act;
+mod blocks;
 mod checks;
 mod clip;
 mod covers;
@@ -12,7 +13,9 @@ mod find;
 mod format;
 mod forms;
 mod guardforms;
+mod iconforms;
 mod inking;
+mod insertforms;
 mod keys;
 mod mailforms;
 mod menus;
@@ -24,10 +27,12 @@ mod page;
 mod pagemenus;
 mod painter;
 mod picmenus;
+mod penforms;
 mod pictures;
 mod picturetools;
 mod pointer;
 mod pulling;
+mod readytables;
 mod refforms;
 mod refmenus;
 mod refs;
@@ -135,6 +140,7 @@ pub(crate) struct Screen {
     aloud: RefCell<Option<speech::Aloud>>,
     turn: Cell<u64>,
     inking: inking::Inking,
+    blocks: RefCell<Option<Vec<serde_json::Value>>>,
 }
 
 impl App {

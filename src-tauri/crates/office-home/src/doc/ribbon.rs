@@ -17,7 +17,7 @@ const LINK: Item = large("Liên kết", "link-2", SKY, Act::Link);
 
 const FILE: &[Group] = &[
     group("Khởi tạo & Nhập", &[opens("Kho mẫu ▾", "sparkles", ORANGE, Popup::DocTemplates), large("Tạo trắng", "file-plus", SKY, Act::Blank), large("Nhập tệp", "upload", INDIGO, Act::ImportFile)]),
-    group("Lưu trữ", &[large("Lưu ngay", "save", GREEN, Act::Save), large("Lịch sử", "history", BLUE, Act::History)]),
+    group("Lưu trữ", &[large("Lưu ngay", "save", GREEN, Act::Save), large("Lịch sử", "history", BLUE, Act::History), with(large("Thuộc tính", "info", SLATE, Act::DocForm), "properties")]),
     group("Kết xuất đa định dạng", &[large("Word .docx", "download", BLUE, Act::ExportOffice), large("PDF", "file-text", RED, Act::ExportPdf), opens("Định dạng khác ▾", "file-code", VIOLET, Popup::Exports), large("In", "printer", SLATE, Act::Print)]),
     group("Đóng", &[large("Đóng", "x", SLATE, Act::Close)]),
 ];
@@ -93,10 +93,10 @@ const HOME: &[Group] = &[
 const INSERT: &[Group] = &[
     group("Trang", &[opens("Trang bìa ▾", "book-open", INDIGO, Popup::Covers), large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), large("Đường kẻ", "minus", SLATE, Act::Rule), opens("Từ tệp ▾", "file-plus", SKY, Popup::DocFiles)]),
     group("Bảng", &[TABLE]),
-    group("Minh hoạ", &[PICTURE, opens("Hình ▾", "shapes", ORANGE, Popup::Shapes), opens("Biểu đồ ▾", "chart-column", BLUE, Popup::Charts), opens("SmartArt ▾", "workflow", VIOLET, Popup::Diagrams)]),
+    group("Minh hoạ", &[PICTURE, opens("Hình ▾", "shapes", ORANGE, Popup::Shapes), opens("Biểu đồ ▾", "chart-column", BLUE, Popup::Charts), opens("SmartArt ▾", "workflow", VIOLET, Popup::Diagrams), opens("Biểu tượng ▾", "sparkles", AMBER, Popup::DocIcons), with(large("Mã QR", "qr-code", INK, Act::DocForm), "qr"), with(large("Bản vẽ", "pen", TEAL, Act::DocForm), "drawing")]),
     group("Liên kết", &[LINK, with(large("Dấu trang", "bookmark", AMBER, Act::DocForm), "bookmark"), with(large("Tham chiếu chéo", "link-2", BLUE, Act::DocForm), "refer"), with(large("Bình luận", "message-square", GOLD, Act::DocReview), "comment-new")]),
     group("Đầu & chân trang", &[opens("Đầu và chân trang ▾", "panel-top", SLATE, Popup::PageHeaders), opens("Số trang ▾", "hash", SLATE, Popup::PageNumber)]),
-    group("Văn bản", &[opens("Hộp chữ ▾", "text-cursor-input", INDIGO, Popup::TextBoxes), opens("Chữ cái lớn ▾", "type", TEAL, Popup::DropCap), opens("WordArt ▾", "type", ORANGE, Popup::WordArt), opens("Dòng chữ ký ▾", "signature", BLUE, Popup::Signatures), opens("Ngày & giờ ▾", "calendar", TEAL, Popup::Dates), opens("Chip thông minh ▾", "layout-template", GREEN, Popup::Chips)]),
+    group("Văn bản", &[opens("Khối dựng sẵn ▾", "square-stack", VIOLET, Popup::QuickParts), opens("Hộp chữ ▾", "text-cursor-input", INDIGO, Popup::TextBoxes), opens("Chữ cái lớn ▾", "type", TEAL, Popup::DropCap), opens("WordArt ▾", "type", ORANGE, Popup::WordArt), opens("Dòng chữ ký ▾", "signature", BLUE, Popup::Signatures), opens("Ngày & giờ ▾", "calendar", TEAL, Popup::Dates), opens("Chip thông minh ▾", "layout-template", GREEN, Popup::Chips)]),
     group("Ký hiệu", &[opens("Công thức ▾", "sigma", INDIGO, Popup::Equations), opens("Ký hiệu ▾", "omega", DEEP_TEAL, Popup::Symbols)]),
 ];
 
@@ -148,7 +148,7 @@ const MAILINGS: &[Group] = &[
 ];
 
 const REVIEW: &[Group] = &[
-    group("Soát lỗi", &[with(large("Chính tả & ngữ pháp", "square-check", GREEN, Act::DocReview), "faults"), large("Đếm từ", "hash", SLATE, Act::WordCount)]),
+    group("Soát lỗi", &[with(large("Chính tả & ngữ pháp", "square-check", GREEN, Act::DocReview), "faults"), large("Đếm từ", "hash", SLATE, Act::WordCount), with(large("Từ đồng nghĩa", "replace", VIOLET, Act::DocForm), "synonyms")]),
     group("Ngôn ngữ", &[web("Dịch", "languages", BLUE), with(large("Trợ năng", "accessibility", TEAL, Act::DocReview), "barriers")]),
     group("Bình luận & theo dõi", &[opens("Bình luận ▾", "message-square", GOLD, Popup::Comments), opens("Theo dõi thay đổi ▾", "file-pen", ORANGE, Popup::Tracking), opens("Chấp nhận ▾", "file-check", GREEN, Popup::Accepting), opens("Từ chối ▾", "x", RED, Popup::Rejecting), with(large("So sánh", "columns-3", VIOLET, Act::DocReview), "compare")]),
     group("Bảo vệ", &[opens("Hạn chế sửa ▾", "eye", AMBER, Popup::Guarding), with(large("Đặt mật khẩu", "lock", RED, Act::DocReview), "password")]),

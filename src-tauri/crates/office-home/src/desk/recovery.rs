@@ -36,7 +36,11 @@ impl Recovery {
         (is_plain(owner) && is_plain(id)).then(|| Some(self.folder.as_ref()?.join(format!("{owner}.{id}.{ENDING}"))))?
     }
 
-    pub(super) fn keep(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    pub(crate) fn beside(&self, name: &str) -> Option<PathBuf> {
+        Some(self.folder.as_ref()?.parent()?.join(name))
+    }
+
+    pub(crate) fn keep(path: &Path, bytes: &[u8]) -> io::Result<()> {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }

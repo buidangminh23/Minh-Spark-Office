@@ -110,6 +110,7 @@ const FIELDS: &[Line] = &[
 ];
 const SIGNATURES: &[Line] = &[
     Do("Khối chữ ký: ngày, chức danh, họ tên…", Act::DocForm, "signature"),
+    Do("Ký tay…", Act::DocForm, "hand-signature"),
     Rule,
     Title("Trường ký"),
     Do("Chữ ký", Act::DocAdd, r#"esignField|{"kind":"signature","signer":""}"#),

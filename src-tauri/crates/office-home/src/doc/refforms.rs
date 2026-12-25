@@ -57,6 +57,13 @@ impl App {
             "contents" => self.ask_contents(),
             "signature" => self.ask_signature(),
             "chip-status" => self.ask_statuses(),
+            "properties" => self.ask_doc_properties(),
+            "drop-cap" => self.ask_drop_cap(),
+            "qr" => self.ask_qr(),
+            "synonyms" => self.ask_synonyms(),
+            "hand-signature" => self.ask_hand_signature(),
+            "drawing" => self.ask_drawing(),
+            _ if name.starts_with("icons-") => self.icon_form(name.trim_start_matches("icons-")),
             _ => self.ask_chip(name.trim_start_matches("chip-")),
         }
     }
@@ -65,7 +72,7 @@ impl App {
         self.with_writing(|writing| writing.document.selected_text()).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    fn ask_note_words(&self, (title, label, value): (&'static str, &str, &str), agree: &'static str, put: impl Fn(&App, String) + 'static) {
+    pub(super) fn ask_note_words(&self, (title, label, value): (&'static str, &str, &str), agree: &'static str, put: impl Fn(&App, String) + 'static) {
         let put = Rc::new(put);
         self.ask_form(Form {
             title: title.into(),
@@ -277,7 +284,8 @@ impl App {
             AtomKind::Equation => self.ask_equation(Some((place, &atom))),
             AtomKind::Bookmark => self.ask_bookmark(Some((place, atom.word("name")))),
             AtomKind::Chip => self.edit_chip(place, &atom),
-            AtomKind::Sign => self.ask_note_words(("Điền trường ký", "Nội dung", &atom.word("value")), "Lưu", move |app, words| app.put_atom(AtomKind::Sign, Some(&place), json!({ "value": words }))),
+            AtomKind::Sign => self.fill_sign_field(place, &atom),
+            AtomKind::File => self.save_attached(&atom),
             AtomKind::IndexEntry => self.ask_note_words(("Sửa mục chỉ mục", "Mục", &atom.word("term")), "Lưu", move |app, words| app.put_atom(AtomKind::IndexEntry, Some(&place), json!({ "term": words }))),
             _ => return false,
         }

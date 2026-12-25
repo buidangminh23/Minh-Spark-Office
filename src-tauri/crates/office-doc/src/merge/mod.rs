@@ -14,7 +14,7 @@ pub use check::Trouble;
 pub use condition::{Comparison, Condition};
 pub use finish::MergedCopy;
 pub use mail::{filled, mail_link};
-pub use names::{FieldMap, StdField, STD_FIELDS};
+pub use names::{fold, FieldMap, StdField, STD_FIELDS};
 pub use recipients::Recipients;
 pub(crate) use render::is_merge;
 pub use render::Answers;

@@ -5,6 +5,7 @@ use crate::inline::{Inline, OBJECT};
 use crate::node::{Blocks, Body, Kind, Node};
 use crate::read::Reader;
 use crate::track::{close_as, closing, mark_new, opened};
+use crate::write::Writer;
 use crate::tree::{self, children_at, children_mut, node_at, Position};
 use serde_json::Value as Json;
 use std::ops::Range;
@@ -56,6 +57,16 @@ impl Clip {
             Content::Inline(inline) => crate::html::write_inline(inline),
             Content::Blocks(blocks) => crate::html::write(blocks),
         }
+    }
+
+    pub fn json(&self) -> Option<Json> {
+        let mut writer = Writer(Vec::new());
+        match &self.content {
+            Content::Inline(inline) => writer.blocks(&[Node::text(Kind::Paragraph, inline.clone())]),
+            Content::Blocks(blocks) => writer.blocks(blocks),
+        }
+        .ok()?;
+        serde_json::from_slice(&writer.0).ok()
     }
 
     pub fn text(&self) -> &str {

@@ -37,6 +37,7 @@ impl App {
     pub(super) fn doc_file_act(&self, value: &str) {
         match value {
             "text-table" => self.put_text_table(),
+            "attach" => self.pick_then("", &[], true, |app, files| files.into_iter().for_each(|(name, bytes)| app.attach_to_doc(&name, &bytes))),
             "sheet" => self.pick_then("Excel, CSV", &SHEET_ENDINGS, false, |app, files| files.into_iter().for_each(|(name, bytes)| app.put_cells(&name, &bytes))),
             "insert" | "merge" => {
                 let merges = value == "merge";

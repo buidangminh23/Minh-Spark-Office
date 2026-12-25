@@ -25,6 +25,21 @@ const HEADERS: &[Line] = &[
     Rule,
     Do("Xoá đầu và chân trang", Act::PageSetting, "header=;footer=;headerFirst=;footerFirst=;headerEven=;footerEven="),
 ];
+const HEADER_LOOKS: [(&str, &str); 6] = [
+    ("Tiêu đề bên trái", "{title}"),
+    ("Tiêu đề căn giữa", "|{title}|"),
+    ("Đơn vị, tiêu đề, ngày", "Tên đơn vị|{title}|{date}"),
+    ("Tiêu đề và ngày", "{title}||{date}"),
+    ("Đơn vị và quốc hiệu rút gọn", "Tên đơn vị||Độc lập - Tự do - Hạnh phúc"),
+    ("Nhắc bản nháp", "||BẢN NHÁP"),
+];
+const FOOTER_LOOKS: [(&str, &str); 5] = [
+    ("Tên tài liệu", "{title}"),
+    ("Trang x / y ở giữa", "|Trang {page} / {pages}|"),
+    ("Tên, ngày, số trang", "{title}|{date}|Trang {page}"),
+    ("Lưu hành nội bộ", "Tài liệu lưu hành nội bộ||Trang {page}"),
+    ("Địa chỉ, điện thoại", "Địa chỉ đơn vị||Điện thoại: "),
+];
 const NUMBERS: &[Line] = &[
     Rule,
     Do("Định dạng số trang…", Act::PageForm, "number"),
@@ -101,6 +116,8 @@ const DROP_CAPS: &[Line] = &[
     Do("Không dùng", Act::ParagraphSetting, "dropCap=false;dropCapMode=null;dropCapLines=null;dropCapGap=null"),
     Do("Trong đoạn", Act::ParagraphSetting, "dropCap=true;dropCapMode=dropped;dropCapLines=3"),
     Do("Trên lề", Act::ParagraphSetting, "dropCap=true;dropCapMode=margin;dropCapLines=3"),
+    Rule,
+    Do("Tuỳ chọn…", Act::DocForm, "drop-cap"),
 ];
 
 fn is_plain(value: &Value) -> bool {
@@ -136,6 +153,19 @@ impl App {
         places.chain(self.doc_lines(NUMBERS)).collect()
     }
 
+    fn edge_rows(&self, title: &'static str, key: &str, looks: &[(&str, &str)]) -> Vec<PopupRow> {
+        let row = |(label, words): &(&str, &str)| {
+            let value = format!("{key}={}", self.text.t(words).replace('|', "\t"));
+            choice(&self.text.t(label), Act::PageSetting, &value, self.is_set(Act::PageSetting, &value))
+        };
+        self.doc_lines(&[Rule, Title(title)]).into_iter().chain(looks.iter().map(row)).collect()
+    }
+
+    fn header_rows(&self) -> Vec<PopupRow> {
+        let looks = [("Mẫu đầu trang", "header", &HEADER_LOOKS[..]), ("Mẫu chân trang", "footer", &FOOTER_LOOKS[..])];
+        self.setting_rows(HEADERS).into_iter().chain(looks.into_iter().flat_map(|(title, key, looks)| self.edge_rows(title, key, looks))).collect()
+    }
+
     fn watermark_rows(&self) -> Vec<PopupRow> {
         let now = self.with_writing(|writing| writing.document.page().text("watermark")).flatten().unwrap_or_default();
         WATERMARKS.iter().map(|text| choice(text, Act::Watermark, text, now == *text)).chain(self.setting_rows(MARKS)).collect()
@@ -146,7 +176,7 @@ impl App {
             Popup::PageNumber => return self.number_rows(),
             Popup::Watermark => return self.watermark_rows(),
             Popup::PageColor => return self.doc_lines(&[Do("Không màu (trắng)", Act::PageColor, "")]),
-            Popup::PageHeaders => HEADERS,
+            Popup::PageHeaders => return self.header_rows(),
             Popup::PageColumns => COLUMNS,
             Popup::PageBreaks => BREAKS,
             Popup::LineNumbers => LINE_NUMBERS,

@@ -1,6 +1,6 @@
 use crate::app::App;
 use crate::Act;
-use office_doc::Clip;
+use office_doc::{Clip, Fields};
 
 pub(super) struct Copied {
     clip: Clip,
@@ -61,9 +61,21 @@ impl App {
         if styled && self.paste_page() {
             return;
         }
-        if let Some(text) = text {
-            self.change_doc(|document| document.paste_text(&text));
+        match text {
+            Some(text) => self.change_doc(|document| document.paste_text(&text)),
+            None => self.paste_board_picture(),
         }
+    }
+
+    fn paste_board_picture(&self) {
+        let picture = self.desk.board.borrow_mut().take_picture(self.threaded).unwrap_or_else(|error| {
+            eprintln!("clipboard: {error}");
+            self.fail("Không đọc được ảnh vừa dán. Hãy thử sao chép lại.");
+            None
+        });
+        let Some(picture) = picture else { return };
+        let attrs = Fields::from([("src", office_slide::data_url("image/png", &picture).into()), ("alt", self.text.t("Ảnh dán").into())]);
+        self.change_doc(|document| document.insert_picture(attrs));
     }
 
     fn paste_page(&self) -> bool {

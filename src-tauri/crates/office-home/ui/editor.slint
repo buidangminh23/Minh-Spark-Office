@@ -2,6 +2,7 @@ import { Theme, Label, Icon, Press } from "parts.slint";
 import { Words } from "state.slint";
 import { Editor, Act, Popup, SaveState, Ask, Kind } from "editor-state.slint";
 import { Ink, PlainButton, Area, IconButton, ToolGroup, PopupLine, Field , Scroller } from "editor-parts.slint";
+import { PenPad, PictureGrid } from "form-parts.slint";
 import { SheetBody } from "sheet.slint";
 import { SlideBody, ShowLayer } from "slide.slint";
 import { Slides } from "slide-state.slint";
@@ -280,7 +281,7 @@ component AskCard inherits Rectangle {
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 16px;
         drop-shadow-color: #0f172a40;
-        FocusScope {
+        scope := FocusScope {
             init => { if (!root.typed) { self.focus(); } }
             key-pressed(event) => {
                 if (event.text == Key.Escape) { Editor.cancel-ask(); return accept; }
@@ -293,6 +294,7 @@ component AskCard inherits Rectangle {
                 Label { text: Editor.ask-title; font-size: 17px; font-weight: 700; wrap: word-wrap; overflow: clip; }
                 if Editor.ask-text != "": Label { text: Editor.ask-text; font-size: 13.5px; color: Ink.soft; wrap: word-wrap; overflow: clip; }
                 for field[i] in Editor.fields: VerticalLayout {
+                    init => { if (i == 0 && (field.pad > 0 || field.choices.length > 0)) { scope.focus(); } }
                     spacing: 5px;
                     if field.label != "": Label { text: field.label; font-size: 12.5px; font-weight: 600; color: Ink.text; overflow: clip; }
                     if field.lines > 0: Area {
@@ -303,7 +305,14 @@ component AskCard inherits Rectangle {
                         edited(text) => { field.value = text; }
                         cancelled => { Editor.cancel-ask(); }
                     }
-                    if field.choices.length == 0 && field.lines == 0: entry := Field {
+                    if field.pad > 0: PenPad {
+                        height: field.pad * 1px;
+                        label: field.label;
+                        strokes: field.value;
+                        changed strokes => { field.value = self.strokes; }
+                    }
+                    if field.pictures.length > 0: PictureGrid { pictures: field.pictures; names: field.choices; picked <=> field.picked; }
+                    if field.choices.length == 0 && field.lines == 0 && field.pad == 0: entry := Field {
                         init => { if (i == 0) { self.start(); } }
                         label: field.label != "" ? field.label : Editor.ask-title;
                         text: field.value;
@@ -312,8 +321,8 @@ component AskCard inherits Rectangle {
                         accepted => { Editor.answer(true); }
                         cancelled => { Editor.cancel-ask(); }
                     }
-                    if field.stacked: ChoiceList { choices: field.choices; label: field.label; picked <=> field.picked; }
-                    if field.choices.length > 0 && !field.stacked: HorizontalLayout {
+                    if field.stacked && field.pictures.length == 0: ChoiceList { choices: field.choices; label: field.label; picked <=> field.picked; }
+                    if field.choices.length > 0 && !field.stacked && field.pictures.length == 0: HorizontalLayout {
                         spacing: 6px;
                         alignment: start;
                         for choice[at] in field.choices: Rectangle {

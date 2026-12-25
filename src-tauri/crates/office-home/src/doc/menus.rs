@@ -3,6 +3,7 @@ use crate::app::App;
 use crate::desk::menus::Line::{Do, Rule};
 use crate::desk::menus::{choice, Line, Menu, COLORS};
 use super::covers::COVERS;
+use super::readytables::READY;
 use super::templates::TEMPLATES;
 use crate::sheet::FONTS;
 use crate::{Act, Popup, PopupRow};
@@ -53,7 +54,7 @@ const SPACINGS: &[Line] = &[
     Do("Giãn dòng và đoạn theo kiểu", Act::Spacing, ""),
 ];
 const CLIPS: &[Line] = &[Do("Cắt", Act::Cut, ""), Do("Sao chép", Act::Copy, ""), Do("Dán", Act::Paste, ""), Do("Dán chỉ lấy chữ", Act::PasteValues, ""), Rule];
-const ON_TEXT: &[Line] = &[Do("Chèn liên kết…", Act::Link, ""), Do("Gỡ liên kết", Act::Unlink, ""), Rule, Do("Xoá định dạng", Act::ClearFormat, ""), Do("Chọn hết", Act::SelectAll, "")];
+const ON_TEXT: &[Line] = &[Do("Chèn liên kết…", Act::Link, ""), Do("Gỡ liên kết", Act::Unlink, ""), Rule, Do("Xoá định dạng", Act::ClearFormat, ""), Do("Chọn hết", Act::SelectAll, ""), Rule, Do("Từ đồng nghĩa…", Act::DocForm, "synonyms"), Do("Lưu thành khối dựng sẵn…", Act::DocPart, "save")];
 const ON_TABLE: &[Line] = &[
     Do("Chèn hàng phía trên", Act::InsertRow, "above"),
     Do("Chèn hàng phía dưới", Act::InsertRow, "below"),
@@ -76,7 +77,7 @@ const EXPORTS: &[Line] = &[
     Do("Định dạng khác…", Act::Full, "Xuất định dạng khác"),
 ];
 const MORE_TABLES: &[Line] = &[Do("Số hàng, số cột khác…", Act::InsertTable, ""), Rule, Do("Chuyển chữ đã chọn thành bảng", Act::DocFile, "text-table"), Do("Từ tệp Excel, CSV…", Act::DocFile, "sheet")];
-const FILES: &[Line] = &[Do("Chèn nội dung từ tệp…", Act::DocFile, "insert"), Do("Ghép tệp vào cuối tài liệu…", Act::DocFile, "merge"), Rule, Do("Tách tài liệu theo đề mục…", Act::DocFile, "split")];
+const FILES: &[Line] = &[Do("Chèn nội dung từ tệp…", Act::DocFile, "insert"), Do("Ghép tệp vào cuối tài liệu…", Act::DocFile, "merge"), Rule, Do("Tách tài liệu theo đề mục…", Act::DocFile, "split"), Rule, Do("Đính kèm tệp vào tài liệu…", Act::DocFile, "attach")];
 const PASTES: &[Line] = &[Do("Dán giữ định dạng", Act::Paste, ""), Do("Dán chỉ lấy chữ", Act::PasteValues, "")];
 
 impl App {
@@ -99,7 +100,7 @@ impl App {
             let (rows, columns) = size.split_once('x').unwrap_or_default();
             choice(&self.text.fill("{0} hàng × {1} cột", &[rows, columns]), Act::InsertTable, size, false)
         };
-        TABLES.iter().map(named).chain(self.doc_lines(MORE_TABLES)).collect()
+        TABLES.iter().map(named).chain(self.doc_lines(MORE_TABLES)).chain(self.doc_lines(READY)).collect()
     }
 
     fn margin_rows(&self) -> Vec<PopupRow> {
@@ -133,6 +134,8 @@ impl App {
             Popup::Charts | Popup::Diagrams => self.figure_rows(popup),
             Popup::TableLook => self.table_look_rows(),
             Popup::TableSize => self.table_size_rows(),
+            Popup::DocIcons => self.icon_rows(),
+            Popup::QuickParts => self.part_rows(),
             Popup::DocFiles => self.doc_lines(FILES),
             Popup::Merging => self.merging_rows(),
             Popup::Themes | Popup::ThemeColors | Popup::ThemeFonts | Popup::Gaps => self.doc_design_rows(popup),

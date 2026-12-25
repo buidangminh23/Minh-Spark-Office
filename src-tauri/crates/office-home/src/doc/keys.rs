@@ -112,6 +112,10 @@ impl App {
         if self.doc_edit_key(text, control, shift, alt) {
             return true;
         }
+        if is(text, Key::F7) && shift {
+            self.act(Act::DocForm, "synonyms");
+            return true;
+        }
         if !control {
             return false;
         }
