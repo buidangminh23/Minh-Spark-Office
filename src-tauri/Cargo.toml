@@ -32,6 +32,9 @@ strip = true
 lto = true
 codegen-units = 1
 
+[profile.release.package.office-home]
+opt-level = "s"
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
