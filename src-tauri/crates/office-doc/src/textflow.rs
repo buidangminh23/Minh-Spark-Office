@@ -112,7 +112,8 @@ impl Flow<'_> {
         }
         for float in &mut unit.floats[afloat..] {
             let at = ready.swaps.shown(float.range.start - range.start);
-            float.line = unit.lines.len() + block.layout().lines().position(|line| line.text_range().contains(&at)).unwrap_or(0);
+            let anchored = matches!(Wrap::of(&float.picture.attrs), Wrap::Over { column: true, .. });
+            float.line = if anchored { 0 } else { unit.lines.len() + block.layout().lines().position(|line| line.text_range().contains(&at)).unwrap_or(0) };
         }
         let mut top = y;
         for (line, spot) in block.layout().lines().enumerate() {

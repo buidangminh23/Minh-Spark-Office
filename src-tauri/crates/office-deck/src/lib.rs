@@ -1,10 +1,10 @@
-mod color;
+pub mod color;
 mod css;
 mod dates;
 mod error;
-mod geometry;
+pub mod geometry;
 mod guides;
-mod js;
+pub mod js;
 mod keep;
 mod linked;
 mod links;
@@ -21,7 +21,7 @@ mod symbols;
 mod theme;
 mod transitions;
 mod write;
-mod xml;
+pub mod xml;
 
 pub use error::DeckError;
 

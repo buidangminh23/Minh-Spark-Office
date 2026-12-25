@@ -107,3 +107,11 @@ fn a_dressed_picture_keeps_everything_through_an_edit() {
     let far = json!({"kind": "doc", "json": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "image", "attrs": {"src": "https://example.com/a.png"}}]}]}});
     assert!(matches!(Document::open(far.to_string().as_bytes()).unwrap(), Opened::NeedsFullEditor(missing) if missing == [Missing::LinkedImage]));
 }
+
+#[test]
+fn a_picture_can_hang_from_the_column() {
+    let (_, screen) = drawn(json!({"wrap": "front", "position": "column", "offsetX": 60, "offsetY": 10}), json!({}));
+    assert!(near(screen.pixel(TEXT_X + 80.0, TEXT_Y + 40.0), RED));
+    assert!(near(screen.pixel(TEXT_X + 140.0, TEXT_Y + 40.0), BLUE));
+    assert!(!near(screen.pixel(TEXT_X + 50.0, TEXT_Y + 40.0), RED));
+}

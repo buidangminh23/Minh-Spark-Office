@@ -123,6 +123,21 @@ fn find_steps_through_and_replaces() {
 }
 
 #[test]
+fn replacing_everything_reaches_the_headers() {
+    let (bench, _) = writing();
+    bench.app.change_doc(|document| document.set_page("header", &"mẫu và mẫu".into()));
+    bench.act(Act::Find, "");
+    let docs = bench.app.docs();
+    docs.set_find_text("mẫu".into());
+    docs.invoke_find_next(false);
+    assert_eq!(docs.get_found(), "2 kết quả ở đầu trang và chân trang");
+    docs.set_replace_text("thử".into());
+    docs.invoke_replace(true);
+    assert_eq!(docs.get_found(), "Đã thay 2 chỗ");
+    assert_eq!(bench.app.with_writing(|writing| writing.document.page().text("header")).flatten().as_deref(), Some("thử và thử"));
+}
+
+#[test]
 fn copied_text_is_pasted_with_and_without_its_format() {
     let (bench, _) = writing();
     bench.act(Act::Italic, "");

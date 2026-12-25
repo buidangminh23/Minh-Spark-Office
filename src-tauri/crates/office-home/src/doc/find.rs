@@ -20,8 +20,10 @@ impl App {
             writing.view.reveal(&writing.document, fonts);
             index.map(|index| (index + 1, count))
         });
+        let margins = self.with_writing(|writing| writing.document.found_in_margins(&query)).unwrap_or_default();
         let text = match found.flatten() {
             _ if query.text.is_empty() => String::new(),
+            None if margins > 0 => self.text.fill("{0} kết quả ở đầu trang và chân trang", &[&margins.to_string()]),
             Some((index, count)) => self.text.fill("Kết quả {0} trên {1}", &[&index.to_string(), &count.to_string()]),
             None => self.text.t("Không tìm thấy kết quả nào"),
         };

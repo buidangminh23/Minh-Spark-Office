@@ -210,7 +210,7 @@ impl Flow<'_> {
         for (index, boxes) in lines.into_iter().enumerate() {
             let repeats = table.children()[index].flag("repeatHeader");
             self.path.push(index);
-            self.emit(x, total, heights[index], UnitBody::Row(RowUnit { cells: boxes, table: first, repeats }));
+            self.emit(x, total, heights[index], UnitBody::Row(RowUnit { cells: boxes, table: first, repeats, ..RowUnit::default() }));
             self.path.pop();
         }
     }

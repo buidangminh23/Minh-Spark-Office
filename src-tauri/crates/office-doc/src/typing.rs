@@ -208,7 +208,7 @@ impl Document {
 
     fn drop_empty_box(&mut self, path: &[usize]) -> bool {
         let Some((0, holder)) = path.split_last() else { return false };
-        let empty = |node: &Node| node.kind == Kind::TextBox && node.children().len() == 1 && node.children()[0].inline().is_some_and(Inline::is_empty);
+        let empty = |node: &Node| node.kind == Kind::TextBox && node.word("wordShape").is_none() && node.children().len() == 1 && node.children()[0].inline().is_some_and(Inline::is_empty);
         if !tree::node_at(&self.blocks, holder).is_some_and(|node| empty(node)) {
             return false;
         }

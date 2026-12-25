@@ -1,6 +1,7 @@
 use super::tests::{stored, submit, write, writing};
 use crate::{Act, Popup};
 use office_doc::{Kind, Picture};
+use serde_json::{json, Value};
 use slint::Model;
 use std::sync::Arc;
 
@@ -58,6 +59,25 @@ fn text_boxes_and_columns_come_from_the_ribbon() {
     let document = stored(&bench, &id);
     let holder = document.blocks().iter().find(|node| node.kind == Kind::TextBox).unwrap();
     assert_eq!(holder.attrs.as_ref().unwrap().text("boxWidth").as_deref(), Some("40"));
+    bench.act(Act::DocBox, "remove");
+    assert!(!bench.app.in_text_box());
+}
+
+#[test]
+fn a_word_shape_is_moved_from_its_menu() {
+    let (bench, id) = writing();
+    let part = |name: &str, attrs: Value, children: Vec<Value>| json!({"name": name, "attrs": attrs, "children": children, "text": ""});
+    let tree = part("wsp", json!({"member": "1"}), vec![part("wps:spPr", json!({}), vec![part("a:prstGeom", json!({"prst": "ellipse"}), vec![])])]);
+    let shape = json!({"width": 120, "height": 60, "tree": tree, "place": {"wrap": "front", "offsetX": 3, "offsetY": 4}, "name": "Hình", "alt": ""});
+    bench.app.put_content(&json!([{"type": "textBox", "attrs": {"wordShape": shape.to_string()}, "content": [{"type": "paragraph", "content": [{"type": "text", "text": "a"}]}]}]));
+    assert!(bench.app.in_text_box());
+    bench.act(Act::DocBox, "format");
+    submit(&bench, &["50", "-20"]);
+    bench.act(Act::Save, "");
+    let document = stored(&bench, &id);
+    let holder = document.blocks().iter().find(|node| node.kind == Kind::TextBox).unwrap();
+    let kept = holder.attrs.as_ref().unwrap().text("wordShape").unwrap();
+    assert!(kept.contains(r#""offsetX":50"#) && kept.contains(r#""offsetY":-20"#) && kept.contains("ellipse"), "{kept}");
     bench.act(Act::DocBox, "remove");
     assert!(!bench.app.in_text_box());
 }

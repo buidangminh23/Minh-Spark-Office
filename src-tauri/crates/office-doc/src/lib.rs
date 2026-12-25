@@ -68,6 +68,7 @@ mod repair;
 mod ruler;
 mod sections;
 mod series;
+mod shapeflow;
 mod sheet;
 mod shown;
 mod support;
@@ -85,6 +86,7 @@ mod units;
 mod trim;
 mod vector;
 mod view;
+mod wordshape;
 mod wrap;
 mod write;
 

@@ -1,6 +1,7 @@
 use crate::document::{Document, StepKind};
 use crate::fields::Fields;
 use crate::lists::{unquote, Group};
+use crate::shapeflow;
 use crate::node::{Blocks, Kind, Node};
 use crate::tree::{self, children_mut, Path};
 use serde_json::Value as Json;
@@ -29,6 +30,27 @@ impl Document {
 
     pub fn remove_holder(&mut self, kind: Kind) {
         let Some(path) = self.holder_of(kind) else { return };
+        self.transact(StepKind::Other, |document| document.drop_leaf(&path));
+    }
+
+    pub fn shape_place(&self) -> Option<(i64, i64)> {
+        shapeflow::place(tree::node_at(&self.blocks, &self.shape_holder()?)?)
+    }
+
+    pub fn move_shape(&mut self, to: (i64, i64)) {
+        let Some(path) = self.shape_holder() else { return };
+        self.transact(StepKind::Other, |document| document.edit_leaf(&path, |node| shapeflow::move_to(node, to)));
+    }
+
+    pub fn shape_holder(&self) -> Option<Path> {
+        self.holder_of(Kind::ShapeGroup).or_else(|| {
+            let path = self.holder_of(Kind::TextBox)?;
+            tree::node_at(&self.blocks, &path)?.word("wordShape").map(|_| path)
+        })
+    }
+
+    pub fn remove_shape(&mut self) {
+        let Some(path) = self.shape_holder() else { return self.remove_holder(Kind::TextBox) };
         self.transact(StepKind::Other, |document| document.drop_leaf(&path));
     }
 

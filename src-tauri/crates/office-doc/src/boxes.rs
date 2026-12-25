@@ -52,7 +52,7 @@ impl Flow<'_> {
         let width = if placed { room.width * share } else { room.width };
         let cell = self.box_cell(node, width);
         let height = cell.height;
-        let row = RowUnit { cells: vec![cell], table: self.units.len(), repeats: false };
+        let row = RowUnit { cells: vec![cell], table: self.units.len(), repeats: false, ..RowUnit::default() };
         let around = match align.as_str() {
             "left" => LEFT_AROUND,
             "right" => RIGHT_AROUND,
@@ -79,7 +79,7 @@ impl Flow<'_> {
                 sections.cell(index, (run.height, index + 1 < run.columns.len()), units)
             }).collect();
             let table = self.units.len();
-            self.emit(room.x, room.width, run.height, UnitBody::Row(RowUnit { cells, table, repeats: false }));
+            self.emit(room.x, room.width, run.height, UnitBody::Row(RowUnit { cells, table, repeats: false, ..RowUnit::default() }));
         }
         self.margin(MARGIN);
     }

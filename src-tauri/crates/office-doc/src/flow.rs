@@ -142,6 +142,8 @@ impl<'a> Flow<'a> {
 
     pub fn node(&mut self, node: &Node, room: &Room) {
         match node.kind {
+            Kind::TextBox | Kind::ShapeGroup if node.flag("hidden") => {}
+            Kind::TextBox | Kind::ShapeGroup if self.word_shape(node, room) => {}
             Kind::TextBox => self.text_box(node, room),
             Kind::Columns => self.column_section(node, room),
             Kind::Rule => self.line(room, (RULE_MARGIN, RULE_HEIGHT), UnitBody::Rule),

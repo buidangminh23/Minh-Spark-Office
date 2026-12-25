@@ -22,6 +22,7 @@ const LEAST_WIDTH: f64 = 5.0;
 const LEAST_BOX: f64 = 15.0;
 const WHOLE: f64 = 100.0;
 const TURN: f64 = 360.0;
+const MOST_SHIFT: i64 = 5000;
 const BOX_PLACES: [(&str, &str); 4] = [("Rộng hết dòng", "full"), ("Giữa trang", "center"), ("Trái, chữ bao quanh", "left"), ("Phải, chữ bao quanh", "right")];
 
 fn text_box(name: &str) -> Value {
@@ -257,10 +258,32 @@ impl App {
             return self.change_doc(|document| document.split_into_columns(count));
         }
         match value {
+            "format" if self.in_word_shape() => self.ask_shape_place(),
             "format" => self.ask_text_box(),
-            "remove" => self.change_doc(|document: &mut Document| document.remove_holder(Kind::TextBox)),
+            "remove" => self.change_doc(|document: &mut Document| document.remove_shape()),
             _ => self.put_content(&text_box(value)),
         }
+    }
+
+    fn in_word_shape(&self) -> bool {
+        self.with_writing(|writing| writing.document.shape_holder().is_some()) == Some(true)
+    }
+
+    fn ask_shape_place(&self) {
+        let Some((x, y)) = self.with_writing(|writing| writing.document.shape_place()).flatten() else {
+            return self.fail("Hình này nằm trong dòng chữ nên không dời được.");
+        };
+        self.ask_form(Form {
+            title: "Vị trí hình".into(),
+            text: String::new(),
+            agree: "Áp dụng",
+            fields: vec![text_field("Lệch ngang (px)", &x.to_string()), text_field("Lệch dọc (px)", &y.to_string())],
+            submit: Box::new(|app, fields| {
+                let shift = |index: usize| fields[index].value.trim().parse::<i64>().ok().filter(|shift| shift.abs() <= MOST_SHIFT);
+                let (Some(x), Some(y)) = (shift(0), shift(1)) else { return Err(app.text.t("Nhập số nguyên từ -5000 đến 5000.")) };
+                Ok(Box::new(move |app| app.change_doc(|document| document.move_shape((x, y)))))
+            }),
+        });
     }
 
     fn ask_text_box(&self) {
