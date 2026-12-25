@@ -59,7 +59,7 @@ impl Document {
         self.notes().iter().map(read).collect()
     }
 
-    fn fresh_id(&self, prefix: &str) -> String {
+    pub(crate) fn fresh_id(&self, prefix: &str) -> String {
         format!("{prefix}{:x}{:x}", now(), self.revision())
     }
 

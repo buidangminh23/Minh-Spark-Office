@@ -4,6 +4,7 @@ use crate::fields::Fields;
 use crate::floats::Float;
 use crate::flow::{Flow, Room, Tools};
 use crate::format::{BlockStyle, Format};
+use crate::ink::Sketch;
 use crate::ledger::Labels;
 use crate::look::POINT;
 use crate::node::Node;
@@ -27,6 +28,7 @@ const REVEAL_ROOM: f64 = 32.0;
 const KEPT_AROUND: usize = 12;
 const BODY_FONT: &str = "Arial";
 const NORMAL: &str = "normal";
+const INK: &str = "ink";
 
 pub(crate) struct Slot {
     pub node: Arc<Node>,
@@ -59,6 +61,7 @@ pub struct View {
     pub(crate) upstream: bool,
     pub(crate) goal: Option<f32>,
     pub(crate) is_plain: bool,
+    pub(crate) sketch: Sketch,
 }
 
 impl View {
@@ -90,6 +93,7 @@ impl View {
             upstream: false,
             goal: None,
             is_plain: false,
+            sketch: Sketch::default(),
         }
     }
 
@@ -99,9 +103,13 @@ impl View {
         if same_page && self.seen == Some(document.revision()) && self.laid_scale == scale {
             return;
         }
-        if !same_page || self.laid_scale != scale {
-            self.sheet = Sheet::read(document.page());
+        let same_look = same_page || self.looks_like(document);
+        if !same_page {
+            self.sketch = Sketch::of(document.page());
             self.page = Some(document.page().clone());
+        }
+        if !same_look || self.laid_scale != scale {
+            self.sheet = Sheet::read(document.page());
             self.laid_scale = scale;
             self.slots.clear();
         }
@@ -110,6 +118,10 @@ impl View {
         self.pictures.trim();
         self.place_and_label(document, fonts);
         self.settle();
+    }
+
+    fn looks_like(&self, document: &Document) -> bool {
+        self.page.as_ref().is_some_and(|page| page.without(&[INK]) == document.page().without(&[INK]))
     }
 
     pub(crate) fn place_units(&mut self) {

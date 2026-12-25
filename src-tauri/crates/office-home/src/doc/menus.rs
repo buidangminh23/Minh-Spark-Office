@@ -122,6 +122,7 @@ impl App {
             Popup::Highlight => self.doc_lines(&[Do("Bỏ tô sáng", Act::Highlight, "")]),
             Popup::Ink => self.doc_lines(&[Do("Màu chữ mặc định", Act::Ink, "")]),
             Popup::Fill => self.doc_lines(&[Do("Không tô nền", Act::Fill, "")]),
+            Popup::Pens => self.pen_rows(),
             Popup::Equations => self.equation_rows(),
             Popup::Contents | Popup::Notes | Popup::Citations | Popup::Sources | Popup::Captions | Popup::IndexMarks | Popup::Dates | Popup::Symbols | Popup::Signatures | Popup::Chips => self.refs_rows(popup),
             Popup::Shapes | Popup::TextBoxes | Popup::WordArt | Popup::PictureWrap | Popup::PictureFrame | Popup::PictureSize | Popup::PictureTurn => self.doc_picture_rows(popup),
@@ -139,6 +140,7 @@ impl App {
             Popup::Ink => Some(("Màu chữ", Act::Ink)),
             Popup::Highlight => Some(("Màu tô sáng", Act::Highlight)),
             Popup::Fill => Some(("Màu nền ô", Act::Fill)),
+            Popup::Pens => Some(("Màu bút", Act::DocPen)),
             Popup::PageColor => Some(("Màu trang", Act::PageColor)),
             _ => None,
         };

@@ -12,7 +12,7 @@ const PORTRAIT: &str = "portrait";
 
 impl App {
     pub(crate) fn act_on_doc(&self, act: Act, value: &str) -> bool {
-        self.export_act(act, value) || self.doc_clip_act(act) || self.doc_format_act(act, value) || self.doc_insert_act(act, value) || self.doc_table_act(act, value) || self.doc_page_act(act, value) || self.doc_refs_act(act, value) || self.doc_picture_act(act, value) || self.doc_review_act(act, value) || self.doc_zoom_act(act, value)
+        self.export_act(act, value) || self.doc_clip_act(act) || self.doc_format_act(act, value) || self.doc_insert_act(act, value) || self.doc_table_act(act, value) || self.doc_page_act(act, value) || self.doc_refs_act(act, value) || self.doc_picture_act(act, value) || self.doc_review_act(act, value) || self.doc_ink_act(act, value) || self.doc_zoom_act(act, value)
     }
 
     fn doc_insert_act(&self, act: Act, value: &str) -> bool {

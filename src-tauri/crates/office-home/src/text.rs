@@ -93,6 +93,7 @@ mod tests {
             include_str!("doc/drawing.rs"),
             include_str!("doc/equations.rs"),
             include_str!("doc/find.rs"),
+            include_str!("doc/inking.rs"),
             include_str!("doc/format.rs"),
             include_str!("doc/forms.rs"),
             include_str!("doc/guardforms.rs"),

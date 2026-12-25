@@ -100,7 +100,7 @@ const INSERT: &[Group] = &[
     group("Ký hiệu", &[opens("Công thức ▾", "sigma", INDIGO, Popup::Equations), opens("Ký hiệu ▾", "omega", DEEP_TEAL, Popup::Symbols)]),
 ];
 
-const DRAW: &[Group] = &[group("Công cụ vẽ", &[web("Bút vẽ", "pen", INK), web("Dạ quang", "highlighter", GOLD), web("Tẩy nét", "eraser", RED)])];
+const DRAW: &[Group] = &[group("Công cụ vẽ", &[opens("Bút vẽ ▾", "pen", INK, Popup::Pens), large("Dạ quang", "highlighter", GOLD, Act::DocMarker), large("Tẩy nét", "eraser", RED, Act::DocEraser)])];
 
 const DESIGN: &[Group] = &[
     group("Định dạng tài liệu", &[web("Đổi chủ đề", "palette", ORANGE), web("Bộ màu", "paintbrush", RED), web("Bộ phông", "type", BLUE), web("Giãn đoạn", "unfold-vertical", TEAL)]),

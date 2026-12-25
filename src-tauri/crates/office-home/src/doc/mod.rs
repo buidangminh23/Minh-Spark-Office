@@ -6,6 +6,7 @@ mod find;
 mod format;
 mod forms;
 mod guardforms;
+mod inking;
 mod keys;
 mod menus;
 mod page;
@@ -103,6 +104,7 @@ pub(crate) struct Screen {
     copied: RefCell<Option<Copied>>,
     brush: RefCell<Option<Format>>,
     pane: reviewpane::Pane,
+    inking: inking::Inking,
 }
 
 impl App {

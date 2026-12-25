@@ -54,7 +54,7 @@ component Page inherits Rectangle {
             background: black;
         }
         TouchArea {
-            mouse-cursor: Docs.cursor == DocCursor.text ? MouseCursor.text : Docs.cursor == DocCursor.hand ? MouseCursor.pointer : MouseCursor.default;
+            mouse-cursor: Docs.cursor == DocCursor.text ? MouseCursor.text : Docs.cursor == DocCursor.hand ? MouseCursor.pointer : Docs.cursor == DocCursor.pen ? MouseCursor.crosshair : MouseCursor.default;
             moved => { Docs.pointer(PointerStep.drag, self.mouse-x, self.mouse-y, false, false); }
             double-clicked => { Docs.pointer(PointerStep.double, self.mouse-x, self.mouse-y, false, false); }
             pointer-event(event) => {

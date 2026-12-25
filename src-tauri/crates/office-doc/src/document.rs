@@ -309,9 +309,13 @@ impl Document {
     }
 
     pub fn set_page(&mut self, key: &str, value: &Json) {
+        self.change_page(|page| page.set(key, value));
+    }
+
+    pub(crate) fn change_page(&mut self, work: impl FnOnce(&mut Fields)) {
         self.transact(StepKind::Other, |document| {
             let mut page = Fields::clone(&document.page);
-            page.set(key, value);
+            work(&mut page);
             if page != *document.page {
                 if document.file.raw("page").is_none() {
                     document.file.put("page", RawValue::NULL.to_owned());

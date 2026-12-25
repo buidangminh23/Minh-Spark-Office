@@ -143,7 +143,9 @@ impl App {
     }
 
     fn leave_modes(&self) {
-        if self.is_brushing() {
+        if self.doc_screen.inking.is_on() {
+            self.stop_inking();
+        } else if self.is_brushing() {
             self.pick_brush();
         } else if self.docs().get_finding() {
             self.close_find();

@@ -79,7 +79,9 @@ impl View {
         for page in first..=last {
             self.paint_notes(painter, page, self.on_screen(self.page_left(), self.page_top(page)));
         }
+        self.paint_ink(painter.surface, true);
         self.paint_units(painter, places);
+        self.paint_ink(painter.surface, false);
         self.pictures.trim();
         if painter.caret && painter.document.selection().is_empty() {
             if let Some(caret) = self.caret(painter.document, painter.fonts) {

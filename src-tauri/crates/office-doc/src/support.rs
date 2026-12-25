@@ -1,5 +1,6 @@
 use crate::backdrop::is_unreadable;
 use crate::fields::Fields;
+use crate::ink;
 use crate::inline::Picture;
 use crate::node::{Kind, Node};
 use crate::vector;
@@ -55,7 +56,7 @@ pub fn check_picture(picture: &Picture, found: &mut Found) {
 
 pub fn check_page(page: &Fields, found: &mut Found) {
     note(found, &[
-        (page.has("ink"), Missing::Ink),
+        (ink::read(page).is_none(), Missing::Ink),
         (is_unreadable(page), Missing::Watermark),
     ]);
 }
