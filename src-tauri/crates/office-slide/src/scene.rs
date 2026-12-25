@@ -116,8 +116,9 @@ impl Scene<'_> {
         match element.kind {
             Kind::Shape => paint_shape(surface, at, element, place.width, place.height),
             Kind::Image => self.image(surface, at, element, place),
-            Kind::Table => paint_table(surface, at, element, self.fonts, self.page, (place.width, place.height)),
-            Kind::Text | Kind::Other => {}
+            Kind::Table => paint_table(surface, at, element, self.fonts, self.page),
+            Kind::Other => self.drawing(surface, at, element, place),
+            Kind::Text => {}
         }
         if let Some(body) = text {
             paint_text(surface, self.fonts, at, element, body);

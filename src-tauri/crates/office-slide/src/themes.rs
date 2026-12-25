@@ -40,7 +40,7 @@ pub fn theme(id: Option<&str>) -> &'static Theme {
     THEMES.iter().find(|theme| Some(theme.id) == id).unwrap_or(&THEMES[0])
 }
 
-fn is_dark(color: &str) -> bool {
+pub fn is_dark(color: &str) -> bool {
     let hex = color.trim();
     let Some(color) = Color::parse(hex).filter(|_| hex.starts_with('#') && hex.len() == 7) else { return false };
     (0.299 * f32::from(color.red) + 0.587 * f32::from(color.green) + 0.114 * f32::from(color.blue)) / 255.0 < DARK_LIMIT

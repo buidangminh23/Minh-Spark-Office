@@ -103,6 +103,9 @@ impl View {
         for line in self.selected_lines(painter.document, painter.fonts)? {
             painter.surface.fill(line, SELECTED_TEXT);
         }
+        if let Some(cells) = self.picked_cells(painter.document, painter.fonts) {
+            painter.surface.fill(cells, SELECTED_TEXT);
+        }
         let chosen: Vec<&Element> = slide.elements.iter().filter(|element| self.selection.contains(&element.id) && !element.is_hidden()).map(AsRef::as_ref).collect();
         let single = chosen.len() == 1;
         for element in &chosen {

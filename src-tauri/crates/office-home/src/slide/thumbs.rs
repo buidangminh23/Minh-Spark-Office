@@ -37,7 +37,16 @@ impl App {
         let rows = self.with_deck(|deck| {
             let count = deck.document.slide_count();
             let stale = |index: usize| if shown.len() == count { shown[index].clone() } else { Image::default() };
+            let sections = deck.document.sections();
+            let owner = |index: usize| deck.document.section_at(index).map(|section| section.id);
+            let named = |index: usize| {
+                sections.first()?;
+                let own = owner(index)?;
+                (index == 0 || owner(index - 1).as_ref() != Some(&own)).then(|| sections.iter().find(|section| section.id == own).map(|section| section.name.as_str())).flatten()
+            };
             let row = |index: usize| SlideThumb {
+                section: named(index).unwrap_or_default().into(),
+                remarks: deck.document.comment_count(index) as i32,
                 number: index as i32 + 1,
                 active: index == deck.view.slide(),
                 hidden: deck.document.is_slide_hidden(index),

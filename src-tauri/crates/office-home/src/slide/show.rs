@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::desk::menus::choice;
 use crate::{Act, Caret, PopupRow, Tools};
 use office_paint::Surface;
-use office_slide::{style_of, text_align, vertical_align, Bullet, Element, Kind, Painter, TextAlign, VerticalAlign};
+use office_slide::{style_of, vertical_align, Bullet, CellLook, Element, Kind, Painter, TextAlign, TextLook, VerticalAlign};
 use slint::ComponentHandle;
 use std::time::Duration;
 
@@ -20,16 +20,18 @@ fn part_seen(full: f32, seen: f32) -> f32 {
     if seen > 0.0 && full > seen { seen / full } else { 1.0 }
 }
 
-fn text_tools(tools: &mut Tools, element: &Element) {
-    let style = style_of(element);
-    let (align, vertical, bullet) = (text_align(element), vertical_align(element), element.bullet());
+fn text_tools(tools: &mut Tools, element: &Element, look: &TextLook) {
+    let (style, align) = (&look.style, look.align);
+    let (vertical, bullet) = (vertical_align(element), element.bullet());
+    tools.superscript = look.raise > 0.0;
+    tools.subscript = look.raise < 0.0;
     tools.bold = style.bold;
     tools.italic = style.italic;
     tools.underline = style.underline;
     tools.strike = style.strike;
     tools.font = style.family.split(',').next().unwrap_or_default().trim_matches(['\'', '"', ' ']).into();
     tools.size = short(f64::from(style.size)).into();
-    tools.spacing = element.line_height().map(short).unwrap_or_default().into();
+    tools.spacing = look.line_height.map(short).unwrap_or_default().into();
     tools.left = align == TextAlign::Left;
     tools.center = align == TextAlign::Center;
     tools.right = align == TextAlign::Right;
@@ -41,12 +43,30 @@ fn text_tools(tools: &mut Tools, element: &Element) {
     tools.bullets = bullet.is_some() && !tools.numbers;
 }
 
+fn cell_tools(tools: &mut Tools, look: &CellLook) {
+    tools.bold = look.bold;
+    tools.size = short(look.size).into();
+    tools.font = look.font.split(',').next().unwrap_or_default().trim_matches(['\'', '"', ' ']).into();
+    tools.left = look.align == TextAlign::Left;
+    tools.center = look.align == TextAlign::Center;
+    tools.right = look.align == TextAlign::Right;
+    tools.top = look.vertical == VerticalAlign::Top;
+    tools.middle = look.vertical == VerticalAlign::Middle;
+    tools.bottom = look.vertical == VerticalAlign::Bottom;
+}
+
 fn context_of(deck: &Deck) -> Option<usize> {
-    match deck.picked().first()?.kind {
+    let first = deck.picked().into_iter().next()?;
+    match first.kind {
         Kind::Shape => Some(0),
         Kind::Image => Some(1),
         Kind::Table => Some(2),
-        Kind::Text | Kind::Other => None,
+        Kind::Text => None,
+        Kind::Other => Some(match first.fields.text("type").as_deref() {
+            Some("chart") => 3,
+            Some("smartart") => 4,
+            _ => 5,
+        }),
     }
 }
 
@@ -85,6 +105,7 @@ impl App {
         self.put_context(self.with_deck(|deck| context_of(deck)).flatten());
         self.show_slide_place();
         self.show_slides();
+        self.show_pane();
         self.thumbs_soon(THUMB_WAIT);
     }
 
@@ -95,8 +116,14 @@ impl App {
         if let Some(first) = picked.first() {
             tools.locked = picked.iter().all(|element| element.is_locked());
             tools.shadow = first.has_shadow();
+            tools.painter = self.slides_screen.brush.borrow().is_some();
+            if let Some(look) = self.with_deck(|deck| deck.view.cell_look(&deck.document)).flatten() {
+                cell_tools(&mut tools, &look);
+            }
             if let Some(element) = picked.iter().find(|element| element.holds_text()) {
-                text_tools(&mut tools, element);
+                if let Some(look) = self.with_deck(|deck| deck.view.text_look(element)) {
+                    text_tools(&mut tools, element, &look);
+                }
             }
         }
         slides.set_picked(picked.len() as i32);

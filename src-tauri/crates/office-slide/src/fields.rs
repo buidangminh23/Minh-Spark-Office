@@ -16,6 +16,10 @@ impl Fields {
         Ok(serde_json::from_str(json)?)
     }
 
+    pub fn keys(&self) -> impl Iterator<Item = &str> {
+        self.0.iter().map(|(name, _)| name.as_ref())
+    }
+
     pub fn raw(&self, key: &str) -> Option<&Raw> {
         self.0.iter().rev().find(|(name, _)| name.as_ref() == key).map(|(_, raw)| raw)
     }

@@ -1,6 +1,6 @@
 use crate::arrange::{clamped_shift, tenth, Shifts};
 use crate::document::{Document, Grouping};
-use crate::element::{Element, ElementId, Frame};
+use crate::element::{Element, ElementId, Frame, Kind};
 use crate::error::SlideError;
 use crate::scene::box_of;
 use crate::shape_paint::line_thickness;
@@ -161,12 +161,19 @@ impl View {
         let hit = self.hit(document, pointer.x, pointer.y);
         document.close_group();
         match &hit {
-            Hit::Text(_) => {
-                self.place_caret(document, fonts, pointer)?;
+            Hit::Text(id) => {
+                let is_cell = self.editing.as_ref().is_some_and(|editing| editing.cell.is_some());
+                if !is_cell || !self.press_cell(document, fonts, id, pointer)? {
+                    self.place_caret(document, fonts, pointer)?;
+                }
                 self.gesture = Some(Gesture::Text);
             }
             Hit::Element(id) if pointer.clicks == 2 && document.element(self.slide, id)?.holds_text() => {
                 self.begin_text(document, fonts, id)?;
+                self.gesture = Some(Gesture::Text);
+            }
+            Hit::Element(id) if pointer.clicks == 2 && document.element(self.slide, id)?.kind == Kind::Table && !document.element(self.slide, id)?.is_locked() => {
+                self.press_cell(document, fonts, id, pointer)?;
                 self.gesture = Some(Gesture::Text);
             }
             Hit::Element(id) => self.press_element(document, id, pointer)?,

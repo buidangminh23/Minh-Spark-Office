@@ -3,6 +3,7 @@ use crate::error::SlideError;
 use crate::fields::{raw, Fields};
 use crate::ids::stamp;
 use crate::layout_table::template;
+use crate::ranges::MARKS;
 use crate::slide::Slide;
 use crate::themes::Look;
 
@@ -63,6 +64,21 @@ fn recolor(fields: &mut Fields, key: &str, from: &Look, to: &Look) -> Result<(),
     }
 }
 
+fn restyled_marks(fields: &mut Fields, from: &Look, to: &Look) -> Result<(), SlideError> {
+    let Some(mut marks) = fields.get::<Vec<Option<Fields>>>(MARKS).filter(|marks| !marks.is_empty()) else { return Ok(()) };
+    let normal = |font: &str| font.trim().to_lowercase();
+    for mark in marks.iter_mut().flatten() {
+        recolor(mark, "color", from, to)?;
+        let face = mark.text("fontFamily").map(|font| normal(&font));
+        if face == Some(normal(&from.body_font)) {
+            mark.set("fontFamily", &to.body_font)?;
+        } else if face == Some(normal(&from.title_font)) {
+            mark.set("fontFamily", &to.title_font)?;
+        }
+    }
+    fields.set(MARKS, &marks)
+}
+
 fn restyled_element(element: &Element, from: &Look, to: &Look) -> Result<Element, SlideError> {
     let mut fields = element.fields.clone();
     for key in ["color", "fill", "stroke", "tableHeaderColor"] {
@@ -76,5 +92,6 @@ fn restyled_element(element: &Element, from: &Look, to: &Look) -> Result<Element
             fields.set("fontFamily", font)?;
         }
     }
+    restyled_marks(&mut fields, from, to)?;
     Element::new(fields)
 }

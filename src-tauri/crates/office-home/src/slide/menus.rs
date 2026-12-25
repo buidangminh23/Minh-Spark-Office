@@ -1,3 +1,4 @@
+use super::tools::tool;
 use crate::app::App;
 use crate::desk::menus::{choice, Line, Menu, COLORS};
 use crate::{Act, Popup, PopupRow};
@@ -99,16 +100,16 @@ pub(super) fn short(value: f64) -> String {
     rounded.to_string()
 }
 
-fn indexed<T>(rows: &[(T, &str)], act: Act, app: &App) -> Vec<PopupRow> {
+pub(super) fn indexed<T>(rows: &[(T, &str)], act: Act, app: &App) -> Vec<PopupRow> {
     rows.iter().zip(0..).map(|((_, label), index)| choice(&app.text.t(label), act, &index.to_string(), false)).collect()
 }
 
 impl App {
-    fn lines(&self, lines: &[Line]) -> Vec<PopupRow> {
+    pub(super) fn lines(&self, lines: &[Line]) -> Vec<PopupRow> {
         lines.iter().map(|line| self.line_row(line, "")).collect()
     }
 
-    fn picked_number(&self, read: impl Fn(&Element) -> Option<f64>) -> Option<f64> {
+    pub(super) fn picked_number(&self, read: impl Fn(&Element) -> Option<f64>) -> Option<f64> {
         self.with_deck(|deck| deck.picked().first().and_then(|element| read(element))).flatten()
     }
 
@@ -125,7 +126,7 @@ impl App {
         match popup {
             Popup::Font => FONTS.iter().map(|name| choice(name, Act::Font, name, tools.font == *name)).collect(),
             Popup::Size => self.size_rows(),
-            Popup::LineHeight => LINE_HEIGHTS.iter().map(|height| choice(height, Act::LineHeight, height, tools.spacing == *height)).collect(),
+            Popup::LineHeight => LINE_HEIGHTS.iter().map(|height| choice(height, Act::LineHeight, height, tools.spacing == *height)).chain(self.lines(&[Rule, tool("Tùy chọn giãn dòng…", "paragraph")])).collect(),
             Popup::Layouts => indexed(&LAYOUTS, Act::NewSlide, self),
             Popup::Order => indexed(&ORDERS, Act::Order, self),
             Popup::AlignObjects => [indexed(&ALIGNS, Act::AlignObjects, self), self.lines(SPREADS)].concat(),
@@ -144,7 +145,7 @@ impl App {
             Popup::Outline => self.lines(&[Do("Không viền", Act::Outline, "")]),
             Popup::Highlight => self.lines(&[Do("Bỏ tô sáng", Act::Highlight, "")]),
             Popup::Background => self.lines(&[Title("Trang chiếu này"), Do("Dùng nền này cho mọi trang", Act::BackgroundAll, "")]),
-            _ => Vec::new(),
+            _ => self.tool_rows(popup),
         }
     }
 

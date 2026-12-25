@@ -3,23 +3,29 @@ use crate::dates::{date_text, DEFAULT_DATE};
 use crate::document::SLIDE_HEIGHT;
 use crate::element::{Element, Kind};
 use crate::fields::Fields;
-use crate::links::{links_of, Link};
 use crate::markers::Bullet;
+use crate::ranges::{amount, lines_of};
+use crate::runs::{runs_of, Runs};
+use crate::turn::{Direction, Turn};
 use crate::typing::{TextAlign, VerticalAlign};
 use chrono::Local;
-use office_paint::{Alignment, Color, Fonts, Rect, Span, TextBlock, TextDetail, TextOptions, TextStyle};
+use office_paint::{Alignment, Color, Flow, Fonts, Paragraph, Rect, Run, Stack, TextBlock, TextDetail, TextOptions, TextStyle};
+use std::ops::Range;
+use unicode_segmentation::UnicodeSegmentation;
 
 const DEFAULT_FONT: &str = "Segoe UI, sans-serif";
 const PLACEHOLDER: &str = "Bấm đúp để nhập văn bản";
 const PLACEHOLDER_COLOR: Color = Color::rgb(148, 163, 184);
 const TEXT_COLOR: Color = Color::rgb(30, 41, 59);
-const LINK_COLOR: Color = Color::rgb(5, 99, 193);
 const PADDING: f32 = 8.0;
 const INDENT_STEP: f32 = 28.0;
 const BULLET_ROOM: f32 = 26.0;
 const MARKER_WIDTH: f32 = 16.0;
 pub const INHERITED_LINE_HEIGHT: f32 = 1.5;
 const NARROWEST: f32 = 1.0;
+const COLUMN_GAP: f32 = 24.0;
+const MOST_COLUMNS: f64 = 16.0;
+const UPRIGHT_STEP: f32 = 1.2;
 
 struct Defaults {
     size: f64,
@@ -45,6 +51,10 @@ pub struct TextBody {
     pub y: f32,
     pub text: String,
     pub markers: Vec<Marker>,
+    pub are_highlighted: bool,
+    pub turn: Option<Turn>,
+    highlights: Vec<(Range<usize>, Color)>,
+    column: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -127,36 +137,48 @@ pub fn line_starts(text: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
-fn links(element: &Element, text: &str, base: &TextStyle) -> Vec<Span> {
-    let span = |link: Link| {
-        let color = link.fields.text("color").and_then(|text| color(&text)).unwrap_or(LINK_COLOR);
-        let plain = link.fields.raw("underline").is_some_and(|raw| raw.get() == "false");
-        Span { range: link.range, style: TextStyle { color, underline: !plain || base.underline, ..base.clone() } }
-    };
-    links_of(&element.fields, text).into_iter().map(span).collect()
-}
-
 struct Setting<'a> {
     style: &'a TextStyle,
-    options: TextOptions,
     detail: TextDetail,
+    line_height: f32,
     scale: f32,
 }
 
-fn markers(element: &Element, fonts: &mut Fonts, body: &TextBody, setting: &Setting, left: f32) -> Vec<Marker> {
+fn markers(element: &Element, fonts: &mut Fonts, body: &TextBody, setting: &Setting, lines: &[Option<Fields>]) -> Vec<Marker> {
     let scale = setting.scale;
     let bullet = Bullet::read(element.fields.text("bulletStyle").as_deref());
     let format = element.fields.text("fieldFormat");
-    let lines = line_starts(&body.text).filter(|(_, line)| !line.trim().is_empty());
-    let place = |(index, (start, _)): (usize, (usize, &str))| {
-        let options = TextOptions { width: None, align: Alignment::Start, ..setting.options };
+    let filled = line_starts(&body.text).enumerate().filter(|(_, (_, line))| !line.trim().is_empty());
+    let place = |(index, (at, (start, _))): (usize, (usize, (usize, &str)))| {
+        let options = TextOptions { width: None, align: Alignment::Start, line_height: Some(setting.line_height) };
         let block = fonts.layout_with(&bullet.marker(format.as_deref(), index as u32), setting.style, &[], options, setting.detail, scale);
-        let line = body.block.layout().lines().find(|line| line.text_range().end > start)?;
+        let (row, line) = body.block.layout().lines().enumerate().find(|(_, line)| line.text_range().end > start)?;
         let baseline = |block: &TextBlock| block.layout().lines().next().map_or(0.0, |line| line.metrics().baseline);
-        let y = body.y + (line.metrics().baseline - baseline(&block)) / scale;
-        Some(Marker { x: left + MARKER_WIDTH - block.width(), y, block })
+        let y = body.y + (line.metrics().baseline - baseline(&block)) / scale + body.block.line_shift(row).1;
+        let (own, left) = (lines[at].as_ref(), body.x + body.block.column_left(row));
+        let indent = indent_of(element, own);
+        let is_reversed = own.is_some_and(|line| line.flag("rtl"));
+        let x = if is_reversed { left + body.column - indent - MARKER_WIDTH } else { left + indent + MARKER_WIDTH - block.width() };
+        Some(Marker { x, y, block })
     };
-    lines.enumerate().filter_map(place).collect()
+    filled.enumerate().filter_map(place).collect()
+}
+
+fn indent_of(element: &Element, line: Option<&Fields>) -> f32 {
+    let level = line.and_then(|line| amount(line, "indentLevel")).or_else(|| element.fields.number("indentLevel")).unwrap_or(0.0);
+    level as f32 * INDENT_STEP
+}
+
+fn paragraph(element: &Element, line: Option<&Fields>, line_height: f32) -> Paragraph {
+    let read = |key: &str| line.and_then(|line| amount(line, key)).map(|value| value as f32);
+    let align = line.and_then(|line| TextAlign::read(line.text("textAlign").as_deref())).unwrap_or_else(|| text_align(element));
+    let inset = indent_of(element, line) + if element.fields.flag("isBullet") { BULLET_ROOM } else { 0.0 };
+    let (left, right) = if line.is_some_and(|line| line.flag("rtl")) { (0.0, inset) } else { (inset, 0.0) };
+    Paragraph { align: alignment(align), line_height: read("lineHeight").unwrap_or(line_height), left, right, before: read("spaceBefore").unwrap_or(0.0), after: read("spaceAfter").unwrap_or(0.0) }
+}
+
+fn columns(fields: &Fields) -> usize {
+    fields.number("textColumns").filter(|columns| *columns > 1.0).map_or(1, |columns| columns.min(MOST_COLUMNS) as usize)
 }
 
 pub fn alignment(align: TextAlign) -> Alignment {
@@ -169,6 +191,10 @@ pub fn alignment(align: TextAlign) -> Alignment {
 }
 
 impl TextBody {
+    pub(crate) fn plain(block: TextBlock, (x, y): (f32, f32), text: String, column: f32) -> Self {
+        Self { block, x, y, text, markers: Vec::new(), highlights: Vec::new(), are_highlighted: false, column, turn: None }
+    }
+
     pub fn of(element: &Element, fonts: &mut Fonts, page: Page, editing: bool) -> Option<Self> {
         if !element.holds_text() {
             return None;
@@ -182,29 +208,35 @@ impl TextBody {
             text = element.fields.text("placeholder").unwrap_or_else(|| PLACEHOLDER.to_owned());
             (style.italic, style.color) = (true, PLACEHOLDER_COLOR);
         }
-        Some(Self::laid_out(element, fonts, page, text, &style))
+        Some(Self::laid_out(element, fonts, page, text, &style, editing))
     }
 
-    fn laid_out(element: &Element, fonts: &mut Fonts, page: Page, text: String, style: &TextStyle) -> Self {
+    fn laid_out(element: &Element, fonts: &mut Fonts, page: Page, text: String, style: &TextStyle, editing: bool) -> Self {
         let (fields, defaults) = (&element.fields, defaults(element));
         let frame = element.frame();
         let area = text_box(element, frame.width as f32 / 100.0 * page.width, frame.height as f32 / 100.0 * SLIDE_HEIGHT);
-        let indent = fields.number("indentLevel").unwrap_or(0.0) as f32 * INDENT_STEP;
-        let bulleted = fields.flag("isBullet");
-        let left = indent + if bulleted { BULLET_ROOM } else { 0.0 };
+        let direction = Direction::of(fields).filter(|direction| !editing || *direction != Direction::Stacked);
+        let turn = direction.filter(|direction| *direction != Direction::Stacked).map(|direction| Turn { area, direction });
+        let room = turn.map_or(area, |_| Rect::new(0.0, 0.0, area.height.max(NARROWEST), area.width));
+        let lines = lines_of(fields, &text);
         let line_height = fields.number("lineHeight").filter(|height| *height > 0.0).map_or(defaults.line_height, |height| height as f32);
-        let options = TextOptions { width: Some((area.width - left).max(NARROWEST)), align: alignment(text_align(element)), line_height: Some(line_height) };
         let detail = TextDetail { weight: Some(weight(fields, defaults.weight)), letter_spacing: fields.number("letterSpacing").unwrap_or(0.0) as f32 };
-        let block = fonts.layout_with(&text, style, &links(element, &text, style), options, detail, page.scale);
-        let slack = area.height - block.height();
-        let y = area.y + match vertical_align(element) {
-            VerticalAlign::Top => 0.0,
-            VerticalAlign::Middle => slack / 2.0,
-            VerticalAlign::Bottom => slack,
-        };
-        let mut body = Self { block, x: area.x + left, y, text, markers: Vec::new() };
-        if bulleted {
-            body.markers = markers(element, fonts, &body, &Setting { style, options, detail, scale: page.scale }, area.x + indent);
+        let Runs { shown, runs, highlights, are_highlighted } = runs_of(element, &text, (style, detail.weight.unwrap_or(defaults.weight)), &lines);
+        let setting = Setting { style, detail, line_height, scale: page.scale };
+        if direction == Some(Direction::Stacked) {
+            let (block, x) = stacked(element, fonts, &setting, &Upright { text: &shown, runs: &runs, area });
+            return Self { block, x, y: area.y, text, markers: Vec::new(), highlights: Vec::new(), are_highlighted, column: area.width, turn: None };
+        }
+        let paragraphs: Vec<Paragraph> = lines.iter().map(|line| paragraph(element, line.as_ref(), line_height)).collect();
+        let count = columns(fields);
+        let column = ((room.width - COLUMN_GAP * (count - 1) as f32) / count as f32).max(NARROWEST);
+        let flow = Flow { text: &shown, base: style, detail, runs: &runs, paragraphs: &paragraphs, width: column };
+        let block = fonts.flow(&flow, page.scale).into_columns(count, COLUMN_GAP, room.height);
+        let vertical = if count > 1 { VerticalAlign::Top } else { vertical_align(element) };
+        let y = room.y + (room.height - block.height()) * vertical.share();
+        let mut body = Self { block, x: room.x, y, text, markers: Vec::new(), highlights, are_highlighted, column, turn };
+        if fields.flag("isBullet") {
+            body.markers = markers(element, fonts, &body, &setting, &lines);
         }
         body
     }
@@ -213,14 +245,69 @@ impl TextBody {
         let scale = self.block.scale();
         let area = |(start, line): (usize, &str)| {
             let end = start + line.len();
-            let lines = self.block.layout().lines().filter(|row| row.text_range().start < end.max(start + 1) && row.text_range().end > start);
-            let rows = lines.map(|row| {
-                let metrics = row.metrics();
+            let lines = self.block.layout().lines().enumerate().filter(|(_, row)| row.text_range().start < end.max(start + 1) && row.text_range().end > start);
+            let rows = lines.map(|(index, row)| {
+                let (metrics, shift) = (row.metrics(), self.block.line_shift(index));
                 let (top, bottom) = (metrics.content_block_min_coord, metrics.content_block_max_coord);
-                Rect::new(self.x + metrics.offset / scale, self.y + top / scale, metrics.advance / scale, (bottom - top) / scale)
+                Rect::new(self.x + shift.0 + metrics.offset / scale, self.y + shift.1 + top / scale, metrics.advance / scale, (bottom - top) / scale)
             });
             rows.collect::<Vec<_>>()
         };
         line_starts(&self.text).filter(|(_, line)| !line.is_empty()).flat_map(area).collect()
     }
+
+    pub fn highlighted(&self) -> impl Iterator<Item = (Rect, Color)> + '_ {
+        let place = move |(range, color): &(Range<usize>, Color)| {
+            let color = *color;
+            self.block.spots(range.clone()).into_iter().map(move |spot| (Rect::new(self.x + spot.x, self.y + spot.y, spot.width, spot.height), color))
+        };
+        self.highlights.iter().flat_map(place)
+    }
+
+    pub fn placed(&self, spot: Rect) -> Rect {
+        self.turn.map_or(spot, |turn| turn.placed(spot))
+    }
+
+    pub fn inside(&self, x: f32, y: f32) -> (f32, f32) {
+        let (x, y) = self.turn.map_or((x, y), |turn| turn.inside(x, y));
+        self.block.point(x - self.x, y - self.y)
+    }
+}
+
+struct Upright<'a> {
+    text: &'a str,
+    runs: &'a [Run],
+    area: Rect,
+}
+
+fn stacked(element: &Element, fonts: &mut Fonts, setting: &Setting, upright: &Upright) -> (TextBlock, f32) {
+    let (mut text, mut places, mut starts, mut cells) = (String::new(), Vec::new(), Vec::new(), 0);
+    for line in upright.text.split_inclusive('\n') {
+        starts.push(cells);
+        for (at, letter) in line.trim_end_matches('\n').grapheme_indices(true).map(|(at, letter)| (line.as_ptr() as usize - upright.text.as_ptr() as usize + at, letter)) {
+            places.push((at, text.len()));
+            text.push_str(letter);
+            text.push('\n');
+            cells += 1;
+        }
+    }
+    text.pop();
+    let place = |at: usize| places.partition_point(|(from, _)| *from < at);
+    let moved = |run: &Run| {
+        let (first, last) = (place(run.range.start), place(run.range.end));
+        let start = places.get(first)?.1;
+        Some(Run { range: start..places.get(last).map_or(text.len(), |place| place.1), ..run.clone() })
+    };
+    let runs: Vec<Run> = upright.runs.iter().filter_map(moved).collect();
+    let paragraphs = vec![Paragraph { align: Alignment::Center, line_height: UPRIGHT_STEP, left: 0.0, right: 0.0, before: 0.0, after: 0.0 }; cells.max(1)];
+    let largest = runs.iter().map(|run| run.style.size).fold(setting.style.size, f32::max);
+    let flow = Flow { text: &text, base: setting.style, detail: setting.detail, runs: &runs, paragraphs: &paragraphs, width: largest * setting.line_height };
+    let along = match text_align(element) {
+        TextAlign::Center => 0.5,
+        TextAlign::Right => 1.0,
+        TextAlign::Left | TextAlign::Justify => 0.0,
+    };
+    let block = fonts.flow(&flow, setting.scale).into_stack(&Stack { starts: &starts, height: upright.area.height, along });
+    let x = upright.area.x + (upright.area.width - block.width()) * (1.0 - vertical_align(element).share());
+    (block, x)
 }
