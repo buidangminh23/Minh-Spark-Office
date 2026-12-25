@@ -61,12 +61,14 @@ async function main() {
   options.version = target;
   const startIndex = options.from ? STEPS.indexOf(options.from) : 0;
   if (startIndex < 0) throw new Error(`--from must be one of: ${STEPS.join(', ')}`);
-  const runs = (step) => STEPS.indexOf(step) >= startIndex;
+  const endIndex = options.to ? STEPS.indexOf(options.to) : STEPS.length - 1;
+  if (endIndex < startIndex) throw new Error(`--to must be ${STEPS.slice(startIndex).join(', ')}`);
+  const runs = (step) => STEPS.indexOf(step) >= startIndex && STEPS.indexOf(step) <= endIndex;
 
   heading(`Office 23 desktop release ${current} -> ${target}`);
   preflight({ checkClean: startIndex === 0 });
   if (options.dryRun) {
-    console.log(`Dry run: would run ${STEPS.slice(startIndex).join(' -> ')}`);
+    console.log(`Dry run: would run ${STEPS.slice(startIndex, endIndex + 1).join(' -> ')}`);
     return;
   }
 
@@ -83,17 +85,22 @@ async function main() {
   if (runs('deploy')) deploy(target);
   if (runs('verify')) await verify(target);
   if (runs('push')) push(target);
+  if (endIndex < STEPS.length - 1) {
+    heading(`Stopped after ${options.to}: ${target} is not released; resume with --version ${target} --from ${STEPS[endIndex + 1]}`);
+    return;
+  }
   heading(`Released ${target}: web and installers are live and verified`);
 }
 
 function parseArgs(argv) {
-  const parsed = { version: null, from: null, dryRun: false };
+  const parsed = { version: null, from: null, to: null, dryRun: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--version') parsed.version = argv[++index];
     else if (arg === '--from') parsed.from = argv[++index];
+    else if (arg === '--to') parsed.to = argv[++index];
     else if (arg === '--dry-run') parsed.dryRun = true;
-    else throw new Error(`Unknown argument ${arg}. Use --version x.y.z, --from <step>, --dry-run`);
+    else throw new Error(`Unknown argument ${arg}. Use --version x.y.z, --from <step>, --to <step>, --dry-run`);
   }
   return parsed;
 }
