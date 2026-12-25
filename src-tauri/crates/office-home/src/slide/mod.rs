@@ -4,20 +4,26 @@ mod comment_tools;
 mod deck_tools;
 mod design_tools;
 mod draw_tools;
+mod effect_tools;
 mod forms;
 mod format;
 mod keys;
 mod menus;
 mod pane;
+mod pen_tools;
 mod picture_tools;
 mod pointer;
+mod preview;
 mod present;
 mod ribbon;
+mod setup_tools;
 mod show;
+mod show_marks;
 mod show_tools;
 mod table_tools;
 mod text_tools;
 mod thumbs;
+mod timing_tools;
 mod tools;
 
 pub(crate) use act::{connect, image_type};
@@ -31,7 +37,9 @@ use office_core::FileKind;
 use office_paint::Fonts;
 use office_slide::{Aspect, Brush, Document, Element, ElementId, Opened, Pictures, Slide, SlideError, View};
 use pane::Pane;
+use pen_tools::Pen;
 use present::Show;
+use preview::Playing;
 use slint::{ComponentHandle, Image, Timer, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -119,6 +127,12 @@ pub(crate) struct Screen {
     copied: RefCell<Option<Copied>>,
     brush: RefCell<Option<Brush>>,
     show: RefCell<Option<Show>>,
+    stage: Cell<(f32, f32)>,
+    playing: Timer,
+    preview: RefCell<Option<Playing>>,
+    pen: Pen,
+    grid: Cell<bool>,
+    ruler: Cell<bool>,
     pane: Pane,
 }
 
@@ -166,6 +180,8 @@ impl App {
     }
 }
 
+#[cfg(test)]
+mod show_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

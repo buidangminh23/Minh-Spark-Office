@@ -10,11 +10,12 @@ pub(super) enum Side {
     Nothing,
     Found,
     Comments,
+    Effects,
 }
 
 #[derive(Default)]
 pub(super) struct Pane {
-    side: Cell<Side>,
+    pub side: Cell<Side>,
     pub picked: RefCell<String>,
     pub wanted: RefCell<(String, bool)>,
     pub rows: Rc<VecModel<PaneRow>>,
@@ -46,6 +47,7 @@ impl App {
             Side::Nothing => return,
             Side::Found => self.found_pane(),
             Side::Comments => self.comment_pane(),
+            Side::Effects => self.effect_pane(),
         };
         let slides = self.slides();
         slides.set_pane_title(shown.title.into());
@@ -67,6 +69,10 @@ impl App {
             Side::Nothing => return,
             Side::Found => return self.pick_slide(value.parse().unwrap_or_default()),
             Side::Comments => self.show_popup(Popup::SlideComments, x, y),
+            Side::Effects => {
+                self.select_effect(value);
+                self.show_popup(Popup::SlideAnimations, x, y);
+            }
         }
         self.show_pane();
     }

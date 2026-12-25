@@ -1,6 +1,6 @@
 import { PointerStep } from "sheet-state.slint";
 
-export enum SlideCursor { arrow, move, text, turn, falling, rising, tall, wide }
+export enum SlideCursor { arrow, move, text, turn, falling, rising, tall, wide, pen }
 export enum SlideStep { next, back, first, last, leave }
 
 export struct SlideThumb {
@@ -46,6 +46,17 @@ export global Slides {
     in property <bool> sorting;
     in property <bool> showing;
     in property <bool> ended;
+    in property <bool> presenter;
+    in property <bool> over-link;
+    in property <bool> clock-running;
+    in property <int> blank;
+    in property <int> show-tool;
+    in property <color> laser-color: #ff0033;
+    in property <image> next-picture;
+    in property <string> show-place;
+    in property <string> show-steps;
+    in property <string> show-notes;
+    in property <string> show-clock;
     in property <bool> pane-shown;
     in property <string> pane-title;
     in property <string> pane-empty;
@@ -70,7 +81,12 @@ export global Slides {
     callback key(string, bool, bool, bool) -> bool;
     callback show-key(string) -> bool;
     callback step-show(SlideStep);
-    callback show-resized();
+    callback show-button(string);
+    callback show-pointer(PointerStep, length, length);
+    callback show-hover(length, length);
+    callback show-resized(length, length);
     callback pane-pick(string, length, length);
     callback pane-tool(string);
+
+    public function open-link(address: string) { Platform.open-url(address); }
 }

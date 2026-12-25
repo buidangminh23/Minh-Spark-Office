@@ -123,8 +123,8 @@ impl Showing {
         self.plan.order[self.at]
     }
 
-    pub fn place(&self) -> usize {
-        self.at
+    pub fn steps(&self) -> (usize, usize) {
+        self.playback.steps()
     }
 
     pub fn is_ended(&self) -> bool {
@@ -141,6 +141,10 @@ impl Showing {
     }
 
     fn keep_time(&mut self, now: f64) {
+        if self.is_ended {
+            self.entered = now;
+            return;
+        }
         let (index, spent) = (self.slide_index(), now - self.entered);
         match self.times.iter_mut().find(|(slide, _)| *slide == index) {
             Some((_, total)) => *total += spent,
@@ -150,9 +154,7 @@ impl Showing {
     }
 
     pub fn finish(mut self, now: f64) -> Vec<(usize, f64)> {
-        if !self.is_ended {
-            self.keep_time(now);
-        }
+        self.keep_time(now);
         self.times
     }
 

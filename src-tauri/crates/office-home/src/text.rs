@@ -146,6 +146,8 @@ mod tests {
             include_str!("slide/text_tools.rs"),
             include_str!("slide/tools.rs"),
             include_str!("../ui/slide-state.slint"),
+            include_str!("../ui/slide-pane.slint"),
+            include_str!("../ui/slide-show.slint"),
             include_str!("slide/draw_tools.rs"),
             include_str!("slide/comment_tools.rs"),
             include_str!("slide/deck_tools.rs"),
@@ -154,6 +156,12 @@ mod tests {
             include_str!("slide/picture_tools.rs"),
             include_str!("slide/show_tools.rs"),
             include_str!("slide/table_tools.rs"),
+            include_str!("slide/effect_tools.rs"),
+            include_str!("slide/pen_tools.rs"),
+            include_str!("slide/preview.rs"),
+            include_str!("slide/setup_tools.rs"),
+            include_str!("slide/show_marks.rs"),
+            include_str!("slide/timing_tools.rs"),
             include_str!("slide/thumbs.rs"),
         ];
         let english = Translator::new(Language::English);

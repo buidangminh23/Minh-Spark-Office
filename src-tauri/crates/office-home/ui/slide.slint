@@ -5,6 +5,7 @@ import { Editor, Act, Ask, Popup } from "editor-state.slint";
 import { PointerStep } from "sheet-state.slint";
 import { Slides, SlideThumb, SlideCursor, SlideStep } from "slide-state.slint";
 import { SlidePane } from "slide-pane.slint";
+import { ShowLayer } from "slide-show.slint";
 import { Ink, IconButton, Scroller, Toggle, Typist } from "editor-parts.slint";
 
 component ThumbCard inherits Rectangle {
@@ -260,7 +261,7 @@ component Stage inherits Rectangle {
             typed(text) => { Slides.typed(text); }
         }
         TouchArea {
-            mouse-cursor: Slides.cursor == SlideCursor.move ? MouseCursor.move : Slides.cursor == SlideCursor.text ? MouseCursor.text : Slides.cursor == SlideCursor.turn ? MouseCursor.grab : Slides.cursor == SlideCursor.falling ? MouseCursor.nwse-resize : Slides.cursor == SlideCursor.rising ? MouseCursor.nesw-resize : Slides.cursor == SlideCursor.tall ? MouseCursor.ns-resize : Slides.cursor == SlideCursor.wide ? MouseCursor.ew-resize : MouseCursor.default;
+            mouse-cursor: Slides.cursor == SlideCursor.move ? MouseCursor.move : Slides.cursor == SlideCursor.text ? MouseCursor.text : Slides.cursor == SlideCursor.turn ? MouseCursor.grab : Slides.cursor == SlideCursor.falling ? MouseCursor.nwse-resize : Slides.cursor == SlideCursor.rising ? MouseCursor.nesw-resize : Slides.cursor == SlideCursor.tall ? MouseCursor.ns-resize : Slides.cursor == SlideCursor.wide ? MouseCursor.ew-resize : Slides.cursor == SlideCursor.pen ? MouseCursor.crosshair : MouseCursor.default;
             changed mouse-x => { if (!self.pressed) { Slides.hover(self.mouse-x, self.mouse-y); } }
             changed mouse-y => { if (!self.pressed) { Slides.hover(self.mouse-x, self.mouse-y); } }
             moved => { Slides.pointer(PointerStep.drag, self.mouse-x, self.mouse-y, false); }
@@ -296,24 +297,4 @@ export component SlideBody inherits Rectangle {
     StatusBar { y: parent.height - 28px; height: 28px; }
 }
 
-export component ShowLayer inherits Rectangle {
-    background: black;
-    changed width => { Slides.show-resized(); }
-    changed height => { Slides.show-resized(); }
-    init => { keys.focus(); }
-    keys := FocusScope {
-        key-pressed(event) => { return Slides.show-key(event.text) ? accept : reject; }
-        if !Slides.ended: Image { width: parent.width; height: parent.height; source: Slides.picture; image-fit: contain; }
-        if Slides.ended: Label { text: Words.t("Hết bài trình chiếu. Bấm để thoát."); color: white; font-size: 18px; horizontal-alignment: center; }
-        TouchArea {
-            mouse-cursor: Slides.ended ? MouseCursor.default : MouseCursor.none;
-            pointer-event(event) => {
-                if (event.kind == PointerEventKind.down) {
-                    keys.focus();
-                    Slides.step-show(event.button == PointerEventButton.right ? SlideStep.back : SlideStep.next);
-                }
-            }
-            scroll-event(event) => { Slides.step-show(event.delta-y > 0px ? SlideStep.back : SlideStep.next); return accept; }
-        }
-    }
-}
+export { ShowLayer }

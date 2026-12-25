@@ -110,8 +110,8 @@ impl App {
                 slides.set_sorting(!slides.get_sorting());
                 Some(())
             }
-            Act::Present => return self.present(0),
-            Act::PresentHere => return self.present(self.with_deck(|deck| deck.view.slide()).unwrap_or_default()),
+            Act::Present => return self.present(None),
+            Act::PresentHere => return self.present(self.with_deck(|deck| deck.view.slide())),
             _ => return false,
         };
         self.show_deck();
@@ -209,8 +209,13 @@ pub(crate) fn connect(app: &Rc<App>) {
     slides.on_pane_tool(wire(app, |app, value: slint::SharedString| app.pane_tool(&value)));
     let run = wire(app, |app, (value, x, y): (slint::SharedString, f32, f32)| app.pane_pick(&value, (x, y)));
     slides.on_pane_pick(move |value, x, y| run((value, x, y)));
-    let run = wire(app, |app, ()| app.paint_soon());
-    slides.on_show_resized(move || run(()));
+    let run = wire(app, |app, size| app.resize_show(size));
+    slides.on_show_resized(move |width, height| run((width, height)));
+    let run = wire(app, |app, (step, x, y)| app.show_pointer(step, (x, y)));
+    slides.on_show_pointer(move |step, x, y| run((step, x, y)));
+    let run = wire(app, |app, at| app.hover_show(at));
+    slides.on_show_hover(move |x, y| run((x, y)));
+    slides.on_show_button(wire(app, |app, value: slint::SharedString| app.show_button(&value)));
     slides.on_step_show(wire(app, App::step_show));
     let weak = Rc::downgrade(app);
     slides.on_key(move |text, control, shift, alt| weak.upgrade().is_some_and(|app| app.slide_key(&text, control, shift, alt)));

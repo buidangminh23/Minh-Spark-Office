@@ -6,6 +6,8 @@ const SETTINGS: &str = "showSettings";
 const KIOSK: &str = "kiosk";
 const WINDOWED: &str = "window";
 const SPEAKER: &str = "speaker";
+const PEN: &str = "#EF4444";
+const LASER: &str = "#FF0033";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ShowKind {
@@ -24,6 +26,8 @@ pub struct ShowSettings {
     pub custom: Option<String>,
     pub uses_timings: bool,
     pub presenter: bool,
+    pub pen: String,
+    pub laser: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -75,6 +79,8 @@ impl Document {
             custom: saved.text("customShowId"),
             uses_timings: saved.get::<bool>("useTimings").unwrap_or_else(|| saved.text("advance").as_deref() != Some("manual")),
             presenter: saved.flag("usePresenterView"),
+            pen: saved.text("penColor").unwrap_or_else(|| PEN.to_owned()),
+            laser: saved.text("laserColor").unwrap_or_else(|| LASER.to_owned()),
         }
     }
 
@@ -84,6 +90,11 @@ impl Document {
             saved.set("showType", wanted.kind.name())?;
             for (key, on) in [("loop", wanted.loops), ("withoutAnimation", wanted.without_effects), ("useTimings", wanted.uses_timings), ("usePresenterView", wanted.presenter)] {
                 saved.set(key, &on)?;
+            }
+            for (key, color, usual) in [("penColor", &wanted.pen, PEN), ("laserColor", &wanted.laser, LASER)] {
+                if color != usual || saved.raw(key).is_some() {
+                    saved.set(key, color)?;
+                }
             }
             saved.set("advance", if wanted.uses_timings { "timings" } else { "manual" })?;
             for (key, page) in [("rangeFrom", wanted.range.0), ("rangeTo", wanted.range.1)] {

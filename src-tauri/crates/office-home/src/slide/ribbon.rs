@@ -101,7 +101,7 @@ const INSERT: &[Group] = &[
     group("Liên kết", &[opens("Liên kết ▾", "link-2", SKY, Popup::SlideLinks), tool("Nhận xét", "message-square", GOLD, "comment:add")]),
 ];
 
-const DRAW: &[Group] = &[group("Công cụ vẽ", &[web("Bút vẽ", "pen", INK), web("Dạ quang", "highlighter", GOLD), web("Tẩy nét", "eraser", RED)]), group("Hình vẽ", &[SHAPES])];
+const DRAW: &[Group] = &[group("Công cụ vẽ", &[tool("Chọn", "mouse-pointer-click", SLATE, "pen:0"), tool("Bút vẽ", "pen", INK, "pen:1"), tool("Dạ quang", "highlighter", GOLD, "pen:2"), tool("Tẩy nét", "eraser", RED, "pen:3"), opens("Màu và cỡ nét ▾", "palette", ORANGE, Popup::SlidePen)]), group("Hình vẽ", &[SHAPES])];
 
 const DESIGN: &[Group] = &[
     group("Bộ chủ đề", &[opens("Đổi chủ đề ▾", "palette", ORANGE, Popup::SlideThemes), opens("Biến thể ▾", "swatch-book", VIOLET, Popup::SlideVariants), opens("Bộ màu ▾", "paintbrush", RED, Popup::SlidePalettes), opens("Bộ phông ▾", "type", BLUE, Popup::SlideFonts)]),
@@ -110,18 +110,18 @@ const DESIGN: &[Group] = &[
 ];
 
 const TRANSITIONS: &[Group] = &[
-    group("Chuyển tiếp tới trang chiếu này", &[web("Chọn hiệu ứng", "sparkles", ORANGE), web("Hướng và thời gian", "sliders-horizontal", BLUE), web("Âm thanh", "volume-2", TEAL)]),
-    group("Xem trước", &[web("Xem trước", "play", GREEN)]),
+    group("Chuyển tiếp tới trang chiếu này", &[opens("Chọn hiệu ứng ▾", "sparkles", ORANGE, Popup::SlideTransition), opens("Hướng và thời gian ▾", "sliders-horizontal", BLUE, Popup::SlideWays), opens("Âm thanh ▾", "volume-2", TEAL, Popup::SlideSounds), tool("Áp dụng tất cả", "copy-check", SLATE, "passing-spread")]),
+    group("Xem trước", &[tool("Xem trước", "play", GREEN, "passing-play")]),
 ];
 
 const ANIMATIONS: &[Group] = &[
-    group("Hoạt hình đối tượng", &[web("Thêm hoạt hình", "sparkles", ORANGE), web("Ngăn hoạt hình", "list-video", VIOLET), web("Định thời gian", "sliders-horizontal", BLUE)]),
-    group("Xem trước", &[web("Xem trước", "play", GREEN)]),
+    group("Hoạt hình đối tượng", &[opens("Thêm hoạt hình ▾", "sparkles", ORANGE, Popup::SlideAnimation), tool("Ngăn hoạt hình", "list-video", VIOLET, "effect-pane"), opens("Định thời gian ▾", "sliders-horizontal", BLUE, Popup::SlideAnimations)]),
+    group("Xem trước", &[tool("Xem trước", "play", GREEN, "effect-play")]),
 ];
 
 const SHOW: &[Group] = &[
-    group("Bắt đầu trình chiếu", &[large("Từ đầu (F5)", "play", ORANGE, Act::Present), large("Từ trang này", "tv", BLUE, Act::PresentHere), web("Chế độ diễn giả", "users", VIOLET)]),
-    group("Thiết lập", &[large("Ẩn trang chiếu", "eye-off", SLATE, Act::HideSlide), opens("Bài chiếu tuỳ biến ▾", "list-filter", TEAL, Popup::SlideShows), web("Diễn tập thời gian", "timer", AMBER)]),
+    group("Bắt đầu trình chiếu", &[large("Từ đầu (F5)", "play", ORANGE, Act::Present), large("Từ trang này", "tv", BLUE, Act::PresentHere), tool("Chế độ diễn giả", "users", VIOLET, "presenter")]),
+    group("Thiết lập", &[large("Ẩn trang chiếu", "eye-off", SLATE, Act::HideSlide), opens("Bài chiếu tuỳ biến ▾", "list-filter", TEAL, Popup::SlideShows), opens("Thiết lập trình chiếu ▾", "sliders-horizontal", SLATE, Popup::SlideSetup), tool("Diễn tập thời gian", "timer", AMBER, "rehearse")]),
 ];
 
 const RECORD: &[Group] = &[group("Ghi", &[web("Ghi bài thuyết trình", "circle", RED), web("Camera", "camera", BLUE), web("Quay màn hình", "tv", VIOLET)]), group("Xuất", &[web("Xuất video", "download", ORANGE)])];
@@ -141,7 +141,7 @@ const VIEW: &[Group] = &[
         lower: &[],
         after: &[],
     },
-    group("Hiển thị", &[web("Thước kẻ", "pencil-ruler", SLATE), web("Đường lưới", "grid-3x3", TEAL), tool("Trang chủ mẫu", "layers", VIOLET, "master")]),
+    group("Hiển thị", &[tool("Thước kẻ", "pencil-ruler", SLATE, "guide:ruler"), tool("Đường lưới", "grid-3x3", TEAL, "guide:grid"), tool("Trang chủ mẫu", "layers", VIOLET, "master")]),
 ];
 
 pub(crate) const RIBBON: [&[Group]; 11] = [FILE, HOME, INSERT, DRAW, DESIGN, TRANSITIONS, ANIMATIONS, SHOW, RECORD, REVIEW, VIEW];
