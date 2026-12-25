@@ -29,7 +29,7 @@ pub struct Prepared {
     pub underlines: Vec<Underline>,
 }
 
-fn same_size(letter: char, mut other: impl Iterator<Item = char>) -> char {
+pub(crate) fn same_size(letter: char, mut other: impl Iterator<Item = char>) -> char {
     match (other.next(), other.next()) {
         (Some(only), None) if only.len_utf8() == letter.len_utf8() => only,
         _ => letter,
