@@ -36,11 +36,15 @@ impl App {
         self.slides_screen.pane.side.set(side);
         self.slides_screen.pane.picked.take();
         self.slides().set_pane_shown(side != Side::Nothing);
+        if side != Side::Nothing {
+            self.slides().set_comparing(false);
+        }
         self.show_deck();
     }
 
     pub(super) fn toggle_pane(&self, side: Side) {
-        self.open_pane(if self.slides_screen.pane.side.get() == side { Side::Nothing } else { side });
+        let is_seen = self.slides_screen.pane.side.get() == side && !self.slides().get_comparing();
+        self.open_pane(if is_seen { Side::Nothing } else { side });
     }
 
     pub(super) fn show_pane(&self) {

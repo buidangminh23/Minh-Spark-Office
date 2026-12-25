@@ -68,7 +68,7 @@ export component CompareView inherits Rectangle {
             Label { text: Words.t("Chọn trang so sánh:"); font-size: 12.5px; font-weight: 600; color: Ink.text; }
             VerticalLayout {
                 alignment: center;
-                picker := PlainButton { label: Slides.compared-name + " ▾"; clicked => { Editor.show-popup(Popup.slide-compared, self.absolute-position.x, self.absolute-position.y + self.height + 4px); } }
+                picker := PlainButton { icon: @image-url("icons/chevron-down.svg"); label: Slides.compared-name; clicked => { Editor.show-popup(Popup.slide-compared, self.absolute-position.x, self.absolute-position.y + self.height + 4px); } }
             }
             Rectangle { horizontal-stretch: 1; }
             VerticalLayout { alignment: center; Toggle { text: Words.t("Song song"); on: !Slides.overlaid; clicked => { Editor.act(Act.slide-tool, "compare:beside"); } } }

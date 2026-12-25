@@ -95,6 +95,13 @@ fn the_deck_is_compared_with_how_it_was_opened() {
     assert!(slides.get_sorting() && !slides.get_comparing());
     tool(&bench, "compare");
     assert!(!slides.get_sorting() && slides.get_comparing());
+    tool(&bench, "access");
+    assert!(slides.get_pane_shown() && !slides.get_comparing());
+    tool(&bench, "compare");
+    tool(&bench, "access");
+    assert!(slides.get_pane_shown() && !slides.get_comparing());
+    tool(&bench, "access");
+    assert!(!slides.get_pane_shown());
 }
 
 #[test]
