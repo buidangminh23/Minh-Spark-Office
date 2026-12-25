@@ -166,7 +166,7 @@ mod tests {
     use crate::SOUNDS;
 
     fn samples(sound: &str, loops: bool) -> Vec<i16> {
-        sound_wave(sound, loops).unwrap()[HEADER..].chunks_exact(2).map(|pair| i16::from_le_bytes([pair[0], pair[1]])).collect()
+        sound_wave(sound, loops).unwrap()[HEADER..].as_chunks::<2>().0.iter().map(|pair| i16::from_le_bytes(*pair)).collect()
     }
 
     fn crossings(samples: &[i16]) -> usize {
