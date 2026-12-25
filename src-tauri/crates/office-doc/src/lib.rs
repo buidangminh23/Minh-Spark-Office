@@ -1,3 +1,6 @@
+mod arrange;
+mod backdrop;
+mod breaks;
 mod cells;
 mod clip;
 mod cut;
@@ -10,6 +13,7 @@ mod flow;
 mod format;
 mod html;
 mod inline;
+mod linenumbers;
 mod lists;
 mod locate;
 mod look;
@@ -34,6 +38,7 @@ mod units;
 mod view;
 mod write;
 
+pub use breaks::BreakKind;
 pub use clip::Clip;
 pub use document::{Document, Opened, Selection};
 pub use error::DocError;
@@ -54,6 +59,8 @@ pub use view::{View, MAX_ZOOM, MIN_ZOOM};
 
 #[cfg(test)]
 mod fuzz_tests;
+#[cfg(test)]
+mod page_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

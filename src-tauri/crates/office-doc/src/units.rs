@@ -1,3 +1,4 @@
+use crate::breaks::{BreakKind, Turn};
 use crate::inline::Picture;
 use crate::look::Border;
 use crate::node::Node;
@@ -22,6 +23,7 @@ pub struct Unit {
     pub marker: Option<Marker>,
     pub keep_next: bool,
     pub break_before: bool,
+    pub numbered: bool,
     pub body: UnitBody,
 }
 
@@ -29,7 +31,7 @@ pub enum UnitBody {
     Text(TextUnit),
     Row(RowUnit),
     Rule,
-    PageBreak,
+    PageBreak(BreakKind),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -121,7 +123,9 @@ pub struct UnitSize {
     pub lines: Box<[f32]>,
     pub keep_next: bool,
     pub break_before: bool,
-    pub breaks_after: bool,
+    pub turn: Option<Turn>,
+    pub numbered: bool,
+    pub starts_section: bool,
     pub repeats: Option<bool>,
     pub table: usize,
 }
@@ -148,13 +152,16 @@ impl Unit {
             UnitBody::Row(row) => Some(row),
             _ => None,
         };
+        let broken = if let UnitBody::PageBreak(kind) = &self.body { Some(*kind) } else { None };
         UnitSize {
             gap: self.gap,
             height: self.height,
             lines,
             keep_next: self.keep_next,
             break_before: self.break_before,
-            breaks_after: matches!(self.body, UnitBody::PageBreak),
+            turn: broken.and_then(BreakKind::turn),
+            numbered: self.numbered,
+            starts_section: broken.is_some_and(BreakKind::starts_section),
             repeats: row.map(|row| row.repeats),
             table: row.map_or(0, |row| row.table),
         }

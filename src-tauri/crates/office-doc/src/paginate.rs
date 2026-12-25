@@ -1,3 +1,4 @@
+use crate::breaks::Turn;
 use crate::units::{Measure, UnitSize};
 use std::ops::Range;
 
@@ -10,6 +11,7 @@ pub struct Place {
     pub slot: usize,
     pub unit: usize,
     pub page: usize,
+    pub column: usize,
     pub y: f32,
     pub height: f32,
     pub skip: f32,
@@ -21,6 +23,8 @@ pub struct Place {
 pub struct Frame {
     pub top: f32,
     pub bottom: f32,
+    pub columns: usize,
+    pub first_number: usize,
 }
 
 struct Next<'a> {
@@ -36,6 +40,7 @@ struct Paginator<'a> {
     measures: &'a [&'a Measure],
     places: Vec<Place>,
     page: usize,
+    column: usize,
     y: f32,
     fresh: bool,
 }
@@ -61,7 +66,7 @@ fn sequence<'a>(measures: &'a [&'a Measure]) -> Vec<Next<'a>> {
 
 pub fn paginate(measures: &[&Measure], frame: Frame) -> (Vec<Place>, usize) {
     let items = sequence(measures);
-    let mut paginator = Paginator { frame, measures, places: Vec::with_capacity(items.len() + items.len() / 8), page: 0, y: frame.top, fresh: true };
+    let mut paginator = Paginator { frame, measures, places: Vec::with_capacity(items.len() + items.len() / 8), page: 0, column: 0, y: frame.top, fresh: true };
     for (at, item) in items.iter().enumerate() {
         paginator.put(item, items.get(at + 1));
     }
@@ -83,13 +88,33 @@ fn fitting(lines: &[f32], from: usize, skip: f32, room: f32, strict: bool) -> us
 
 impl Paginator<'_> {
     fn turn(&mut self) {
-        self.page += 1;
+        if self.column + 1 < self.frame.columns {
+            self.column += 1;
+        } else {
+            (self.page, self.column) = (self.page + 1, 0);
+        }
         self.y = self.frame.top;
         self.fresh = true;
     }
 
+    fn turn_page(&mut self) {
+        self.column = self.frame.columns;
+        self.turn();
+    }
+
+    fn turn_after(&mut self, turn: Turn) {
+        if turn == Turn::Column {
+            return self.turn();
+        }
+        self.turn_page();
+        let even = (self.frame.first_number + self.page).is_multiple_of(2);
+        if (turn == Turn::Even && !even) || (turn == Turn::Odd && even) {
+            self.turn_page();
+        }
+    }
+
     fn push(&mut self, item: &Next, height: f32, skip: f32, lines: Range<usize>) {
-        self.places.push(Place { slot: item.slot, unit: item.index, page: self.page, y: self.y, height, skip, lines, repeated: false });
+        self.places.push(Place { slot: item.slot, unit: item.index, page: self.page, column: self.column, y: self.y, height, skip, lines, repeated: false });
         self.y += height;
         self.fresh = false;
     }
@@ -98,7 +123,7 @@ impl Paginator<'_> {
         let gap = if self.fresh { item.kept } else { item.gap };
         let top = self.y + gap;
         if item.size.break_before && top > self.frame.top + BREAK_SLACK && !self.fresh {
-            self.turn();
+            self.turn_page();
         }
         self.y += if self.fresh { item.kept } else { item.gap };
         let after = next.filter(|_| item.size.keep_next).map_or(0.0, |next| next.gap + next.size.height.min(HEADING_ROOM));
@@ -110,8 +135,8 @@ impl Paginator<'_> {
         } else {
             self.split(item);
         }
-        if item.size.breaks_after {
-            self.turn();
+        if let Some(turn) = item.size.turn {
+            self.turn_after(turn);
         }
     }
 
@@ -156,7 +181,7 @@ impl Paginator<'_> {
             return;
         }
         for (offset, unit) in units[first..first + count].iter().enumerate() {
-            self.places.push(Place { slot: item.slot, unit: first + offset, page: self.page, y: self.y, height: unit.height, skip: 0.0, lines: 0..1, repeated: true });
+            self.places.push(Place { slot: item.slot, unit: first + offset, page: self.page, column: self.column, y: self.y, height: unit.height, skip: 0.0, lines: 0..1, repeated: true });
             self.y += unit.height;
         }
     }

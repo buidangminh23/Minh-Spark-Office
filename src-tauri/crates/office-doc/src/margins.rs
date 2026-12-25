@@ -27,7 +27,7 @@ fn zones(text: &str) -> [String; 3] {
 
 impl PageLines<'_> {
     fn number(&self, index: usize) -> usize {
-        self.page.number("pageNumberStart").map_or(1, |start| start.max(0.0) as usize) + index
+        self.sheet.first_number + index
     }
 
     fn total(&self) -> usize {
@@ -103,7 +103,7 @@ impl PageLines<'_> {
                 let align = [Alignment::Left, Alignment::Center, Alignment::Right][zone];
                 let options = TextOptions { width: Some(width), align, line_height: Some(LINE / SIZE) };
                 let block = fonts.layout(text, &style, &[], options, surface.scale());
-                fonts.draw(surface, &block, x + sheet.left + zone as f32 * (width + ZONE_GAP), y + offset);
+                fonts.draw(surface, &block, x + sheet.left_of(index) + zone as f32 * (width + ZONE_GAP), y + offset);
             }
         }
     }

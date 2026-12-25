@@ -110,7 +110,7 @@ fn a_new_document_is_the_one_the_web_makes() {
 fn unsupported_content_asks_for_the_full_editor() {
     let paragraph = json!([{"type": "paragraph"}]);
     assert!(missing(paragraph.clone(), json!({})).is_empty());
-    assert_eq!(missing(paragraph.clone(), json!({"columns": 2})), [Missing::Columns]);
+    assert_eq!(missing(paragraph.clone(), json!({"trackLock": "x"})), [Missing::Protection]);
     assert_eq!(missing(json!([{"type": "paragraph", "content": [{"type": "text", "text": "a", "marks": [{"type": "insertion"}]}]}]), json!({})), [Missing::TrackedChanges]);
     assert!(!missing(json!([{"type": "somethingNew"}]), json!({})).is_empty());
     assert!(!missing(json!([{"type": "bulletList", "content": [{"type": "paragraph"}]}]), json!({})).is_empty());

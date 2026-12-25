@@ -1,4 +1,4 @@
-use crate::Path;
+use crate::breaks::BreakKind;
 use crate::document::{Document, Selection};
 use crate::flow::QUOTE_BAR;
 use crate::inline::Picture;
@@ -7,7 +7,7 @@ use crate::margins::PageLines;
 use crate::paginate::Place;
 use crate::pictures::Pictures;
 use crate::sheet::{PageBorder, Sheet};
-use crate::tree::{self, Position};
+use crate::tree::{self, Path, Position};
 use crate::units::{Marker, MarkerShape, PieceBody, RowUnit, TextUnit, Unit, UnitBody, Words};
 use crate::view::{View, PAGE_GAP};
 use office_paint::tiny_skia::{PathBuilder, Stroke, Transform};
@@ -26,7 +26,10 @@ const QUOTE_INK: Color = Color::rgb(0x2b, 0x57, 0x9a);
 const RULE: Color = Color::rgb(0xc8, 0xce, 0xd8);
 const BREAK_LINE: Color = Color::rgb(0x9a, 0xa6, 0xbc);
 const BREAK_INK: Color = Color::rgb(0x7d, 0x88, 0x9b);
-const BREAK_LABEL: &str = "NGẮT TRANG (PAGE BREAK)";
+const SECTION_LINE: Color = Color::rgb(0xb6, 0xc0, 0xcf);
+const SECTION_LABEL_SIZE: f32 = 9.0;
+const SECTION_DASH: f32 = 3.0;
+const COLUMN_LINE: Color = Color::rgb(0xe1, 0xe5, 0xee);
 const BREAK_LABEL_SIZE: f32 = 10.0;
 const DASH: f32 = 6.0;
 const CHECK_SIZE: f32 = 13.0;
@@ -79,6 +82,7 @@ impl View {
         let slots = self.slots_in(&places);
         self.ensure(slots.clone(), painter.fonts);
         self.forget(slots);
+        self.paint_line_numbers(painter, &places);
         self.paint_units(painter, places);
         self.pictures.trim();
         if painter.caret && painter.document.selection().is_empty() {
@@ -93,6 +97,9 @@ impl View {
         let bottom = self.scrolled().1 + height + f64::from(PAGE_GAP);
         let start = self.places.partition_point(|place| place.page < pages.start);
         let end = self.places.partition_point(|place| place.page < pages.end);
+        if self.sheet.columns > 1 {
+            return start..end;
+        }
         let shown = &self.places[start..end];
         let above = shown.partition_point(|place| self.page_top(place.page) + f64::from(place.y + place.height) < top);
         let within = shown.partition_point(|place| self.page_top(place.page) + f64::from(place.y) < bottom);
@@ -104,7 +111,7 @@ impl View {
         last.map_or(above.len(), |last| above.partition_point(|place| (place.slot, place.page) < (last.slot, last.page)))
     }
 
-    fn paint_page(&self, painter: &mut Painter, page: usize) {
+    fn paint_page(&mut self, painter: &mut Painter, page: usize) {
         let (x, y) = self.on_screen(self.page_left(), self.page_top(page));
         let area = Rect::new(x, y, self.sheet.width, self.sheet.height);
         for ring in 0..SHADOW_RINGS {
@@ -113,9 +120,37 @@ impl View {
             painter.surface.frame(shadow, 1, SHADOW.with_alpha((SHADOW_RINGS - ring) * 4));
         }
         painter.surface.fill(area, self.sheet.color);
+        self.sheet.backdrop.paint_pattern(painter.surface, area);
         paint_page_border(painter.surface, &self.sheet, area);
+        self.sheet.backdrop.paint_watermark(painter.fonts, painter.surface, &mut self.pictures, area);
+        self.paint_column_lines(painter.surface, page, (x, y));
         let lines = PageLines { page: painter.document.page(), sheet: &self.sheet, title: &self.title, pages: self.page_count() };
         lines.paint(painter.fonts, painter.surface, page, (x, y));
+    }
+
+    fn paint_column_lines(&self, surface: &mut Surface, page: usize, (x, y): (f32, f32)) {
+        let sheet = &self.sheet;
+        if sheet.columns < 2 || !sheet.column_line {
+            return;
+        }
+        let end = self.places.partition_point(|place| place.page <= page);
+        let used = self.places[..end].last().filter(|place| place.page == page).map_or(0, |place| place.column);
+        for column in 1..=used {
+            let line = x + sheet.left_of(page) + sheet.column_left(column) - sheet.column_gap / 2.0;
+            surface.vertical(line, y + sheet.top, sheet.content_bottom() - sheet.top, (surface.scale().round() as i32).max(1), COLUMN_LINE);
+        }
+    }
+
+    fn paint_line_numbers(&self, painter: &mut Painter, places: &Range<usize>) {
+        let Some(numbers) = self.sheet.numbers else { return };
+        for index in places.clone() {
+            let place = &self.places[index];
+            let Some(unit) = self.slots[place.slot].laid.as_ref().and_then(|laid| laid.units.get(place.unit)) else { continue };
+            let Some(text) = unit.text().filter(|_| unit.numbered) else { continue };
+            let origin = self.origin(place);
+            let (x, y) = self.on_screen(origin.0, origin.1);
+            numbers.paint(painter.fonts, painter.surface, text, (place, self.line_starts[index], x, y));
+        }
     }
 
     fn paint_units(&mut self, painter: &mut Painter, places: Range<usize>) {
@@ -258,7 +293,7 @@ impl Ink<'_, '_> {
                 }
                 shown.inside(row).for_each(|inner| self.background(&inner));
             }
-            UnitBody::Rule | UnitBody::PageBreak => {}
+            UnitBody::Rule | UnitBody::PageBreak(_) => {}
         }
     }
 
@@ -266,7 +301,9 @@ impl Ink<'_, '_> {
         match &shown.unit.body {
             UnitBody::Text(text) => self.text(shown, text),
             UnitBody::Rule => self.surface.horizontal(shown.x, shown.y, shown.unit.width, (self.surface.scale().round() as i32).max(1), RULE),
-            UnitBody::PageBreak => self.page_break(shown),
+            UnitBody::PageBreak(BreakKind::Wrap) => {}
+            UnitBody::PageBreak(BreakKind::Page) => self.page_break(shown),
+            UnitBody::PageBreak(kind) => self.section_break(shown, *kind),
             UnitBody::Row(row) => {
                 let scale = self.surface.scale();
                 for cell in &row.cells {
@@ -298,11 +335,20 @@ impl Ink<'_, '_> {
             self.surface.horizontal(shown.x + start, shown.y + 1.0, length, thickness, BREAK_LINE);
         }
         let style = TextStyle { size: BREAK_LABEL_SIZE, bold: true, color: BREAK_INK, ..TextStyle::default() };
-        let block = self.fonts.layout(BREAK_LABEL, &style, &[], TextOptions { align: Alignment::Left, ..TextOptions::default() }, self.surface.scale());
+        let block = self.fonts.layout(BreakKind::Page.label(), &style, &[], TextOptions { align: Alignment::Left, ..TextOptions::default() }, self.surface.scale());
         let x = shown.x + (shown.unit.width - block.width()) / 2.0;
         let y = shown.y + 1.0 - block.height() / 2.0;
         self.surface.fill(Rect::new(x - 8.0, y, block.width() + 16.0, block.height()), Color::WHITE);
         self.fonts.draw(self.surface, &block, x, y);
+    }
+
+    fn section_break(&mut self, shown: &Shown, kind: BreakKind) {
+        for (start, length) in dashes(shown.unit.width, SECTION_DASH) {
+            self.surface.horizontal(shown.x + start, shown.y, length, (self.surface.scale().round() as i32).max(1), SECTION_LINE);
+        }
+        let style = TextStyle { size: SECTION_LABEL_SIZE, color: BREAK_INK, ..TextStyle::default() };
+        let block = self.fonts.layout(kind.label(), &style, &[], TextOptions::default(), self.surface.scale());
+        self.fonts.draw(self.surface, &block, shown.x + (shown.unit.width - block.width()) / 2.0, shown.y + 2.0);
     }
 
     fn text(&mut self, shown: &Shown, text: &TextUnit) {

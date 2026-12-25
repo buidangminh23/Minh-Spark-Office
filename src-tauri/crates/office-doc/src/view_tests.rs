@@ -7,45 +7,45 @@ use std::time::Instant;
 const WIDTH: u32 = 900;
 const HEIGHT: u32 = 700;
 
-struct Screen {
-    fonts: Fonts,
-    view: View,
+pub struct Screen {
+    pub fonts: Fonts,
+    pub view: View,
     pixels: Vec<u8>,
 }
 
 impl Screen {
-    fn new(document: &Document) -> Self {
+    pub fn new(document: &Document) -> Self {
         let mut fonts = Fonts::new();
         let mut view = View::new(document, &mut fonts, "Mẫu.docx");
         view.resize(WIDTH as f32, HEIGHT as f32);
         Self { fonts, view, pixels: vec![0; (WIDTH * HEIGHT * 4) as usize] }
     }
 
-    fn paint(&mut self, document: &Document) {
+    pub fn paint(&mut self, document: &Document) {
         let mut surface = Surface::new(&mut self.pixels, WIDTH, HEIGHT, self.view.scale());
         self.view.paint(&mut Painter { document, fonts: &mut self.fonts, surface: &mut surface, caret: true });
     }
 
-    fn pixel(&self, x: f32, y: f32) -> [u8; 3] {
+    pub fn pixel(&self, x: f32, y: f32) -> [u8; 3] {
         let at = (y as usize * WIDTH as usize + x as usize) * 4;
         [self.pixels[at], self.pixels[at + 1], self.pixels[at + 2]]
     }
 
-    fn count(&self, area: Rect, wanted: impl Fn([u8; 3]) -> bool) -> usize {
+    pub fn count(&self, area: Rect, wanted: impl Fn([u8; 3]) -> bool) -> usize {
         (area.y as u32..area.bottom() as u32).flat_map(|y| (area.x as u32..area.right() as u32).map(move |x| (x, y))).filter(|(x, y)| wanted(self.pixel(*x as f32, *y as f32))).count()
     }
 
-    fn caret(&mut self, document: &Document) -> Rect {
+    pub fn caret(&mut self, document: &Document) -> Rect {
         self.view.caret(document, &mut self.fonts).unwrap()
     }
 }
 
-const PAGE_X: f32 = 53.0;
-const PAGE_Y: f32 = 24.0;
-const TEXT_X: f32 = PAGE_X + 96.0;
-const TEXT_Y: f32 = PAGE_Y + 96.0;
+pub const PAGE_X: f32 = 53.0;
+pub const PAGE_Y: f32 = 24.0;
+pub const TEXT_X: f32 = PAGE_X + 96.0;
+pub const TEXT_Y: f32 = PAGE_Y + 96.0;
 
-fn dark(pixel: [u8; 3]) -> bool {
+pub fn dark(pixel: [u8; 3]) -> bool {
     pixel.iter().all(|part| *part < 110)
 }
 

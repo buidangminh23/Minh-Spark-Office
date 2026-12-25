@@ -90,6 +90,7 @@ impl Flow<'_> {
         let placed = self.emit(room.x + look.left, width, height, UnitBody::Text(unit));
         placed.keep_next = node.kind == Kind::Heading || node.flag("keepNext");
         placed.break_before = node.flag("pageBreakBefore");
+        placed.numbered = !node.flag("noLineNumbers");
         self.margin(look.after);
     }
 

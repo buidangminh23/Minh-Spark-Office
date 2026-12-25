@@ -1,4 +1,7 @@
+use crate::arrange::Vertical;
+use crate::backdrop::Backdrop;
 use crate::fields::Fields;
+use crate::linenumbers::LineNumbers;
 use crate::look::{color, StyleDef, INK, POINT};
 use office_paint::{Color, TextStyle};
 use serde_json::Value as Json;
@@ -8,6 +11,8 @@ const BODY_POINTS: f32 = 12.0;
 const MARGIN: f32 = 96.0;
 const PER_MILLIMETRE: f32 = 96.0 / 25.4;
 const BORDER_WIDTH: i32 = 2;
+const COLUMN_GAP: f32 = 32.0;
+const MOST_COLUMNS: f64 = 12.0;
 
 const PAPERS: [(&str, f32, f32); 35] = [
     ("A4", 210.0, 297.0),
@@ -94,6 +99,14 @@ pub struct Sheet {
     pub color: Color,
     pub border: Option<(PageBorder, Color, i32)>,
     pub text: TextStyle,
+    pub backdrop: Backdrop,
+    pub numbers: Option<LineNumbers>,
+    pub vertical: Vertical,
+    pub columns: usize,
+    pub column_gap: f32,
+    pub column_line: bool,
+    pub mirrored: bool,
+    pub first_number: usize,
     styles: HashMap<String, StyleDef>,
 }
 
@@ -135,6 +148,14 @@ impl Sheet {
                 color: INK,
                 ..TextStyle::default()
             },
+            backdrop: Backdrop::read(page),
+            numbers: LineNumbers::read(page),
+            vertical: page.text("verticalAlign").map(|name| Vertical::parse(&name)).unwrap_or_default(),
+            columns: page.number("columns").map_or(1, |columns| columns.clamp(1.0, MOST_COLUMNS) as usize),
+            column_gap: page.number("columnGap").map_or(COLUMN_GAP, |gap| gap.max(0.0) as f32),
+            column_line: page.raw("columnLine") != Some("false"),
+            mirrored: page.flag("mirrorMargins"),
+            first_number: page.number("pageNumberStart").map_or(1, |start| start.max(0.0) as usize),
             styles: read_styles(page),
         }
     }
@@ -145,6 +166,18 @@ impl Sheet {
 
     pub fn content_width(&self) -> f32 {
         (self.width - self.left - self.right).max(1.0)
+    }
+
+    pub fn column_width(&self) -> f32 {
+        ((self.content_width() - self.column_gap * (self.columns - 1) as f32) / self.columns as f32).max(1.0)
+    }
+
+    pub fn column_left(&self, column: usize) -> f32 {
+        column as f32 * (self.column_width() + self.column_gap)
+    }
+
+    pub fn left_of(&self, page: usize) -> f32 {
+        if self.mirrored && !page.is_multiple_of(2) { self.right } else { self.left }
     }
 
     pub fn content_bottom(&self) -> f32 {

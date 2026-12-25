@@ -126,7 +126,7 @@ impl Spot<'_> {
 
 impl View {
     pub(crate) fn origin(&self, place: &Place) -> (f64, f64) {
-        (self.content_left(), self.page_top(place.page) + f64::from(place.y - place.skip))
+        (self.content_left(place.page) + f64::from(self.sheet.column_left(place.column)), self.page_top(place.page) + f64::from(place.y - place.skip))
     }
 
     pub(crate) fn places_of(&self, slot: usize) -> Range<usize> {

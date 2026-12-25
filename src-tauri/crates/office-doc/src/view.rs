@@ -1,3 +1,4 @@
+use crate::arrange::arrange;
 use crate::document::{Document, Selection};
 use crate::fields::Fields;
 use crate::flow::{Flow, Room, Tools};
@@ -39,6 +40,7 @@ pub struct View {
     pub(crate) sheet: Sheet,
     pub(crate) slots: Vec<Slot>,
     pub(crate) places: Vec<Place>,
+    pub(crate) line_starts: Vec<usize>,
     pages: usize,
     pub(crate) pictures: Pictures,
     laid_scale: f32,
@@ -67,6 +69,7 @@ impl View {
             sheet: Sheet::read(document.page()),
             slots: Vec::new(),
             places: Vec::new(),
+            line_starts: Vec::new(),
             pages: 1,
             pictures: Pictures::default(),
             laid_scale: 1.0,
@@ -94,9 +97,17 @@ impl View {
         self.seen = Some(document.revision());
         self.update_slots(document.blocks(), fonts);
         self.pictures.trim();
-        let measures: Vec<&Measure> = self.slots.iter().map(|slot| &slot.measure).collect();
-        (self.places, self.pages) = paginate(&measures, Frame { top: self.sheet.top, bottom: self.sheet.content_bottom() });
+        self.place_units();
         self.settle();
+    }
+
+    fn place_units(&mut self) {
+        let sheet = &self.sheet;
+        let measures: Vec<&Measure> = self.slots.iter().map(|slot| &slot.measure).collect();
+        let frame = Frame { top: sheet.top, bottom: sheet.content_bottom(), columns: sheet.columns, first_number: sheet.first_number };
+        (self.places, self.pages) = paginate(&measures, frame);
+        arrange(&mut self.places, &measures, frame, (sheet.vertical, sheet.height));
+        self.line_starts = sheet.numbers.map(|numbers| numbers.count(&self.places, &measures)).unwrap_or_default();
     }
 
     fn update_slots(&mut self, blocks: &[Arc<Node>], fonts: &mut Fonts) {
@@ -117,7 +128,7 @@ impl View {
     }
 
     fn lay(&mut self, node: &Arc<Node>, old: Option<Slot>, fonts: &mut Fonts) -> Laid {
-        let room = Room::page(self.sheet.content_width());
+        let room = Room::page(self.sheet.column_width());
         let tools = Tools { sheet: &self.sheet, fonts, pictures: &mut self.pictures, scale: self.laid_scale };
         let mut flow = Flow::new(tools, Path::new());
         flow.reuse(old);
@@ -233,8 +244,8 @@ impl View {
         (self.visible().0.max(self.extent().0) - f64::from(self.sheet.width)) / 2.0
     }
 
-    pub(crate) fn content_left(&self) -> f64 {
-        self.page_left() + f64::from(self.sheet.left)
+    pub(crate) fn content_left(&self, page: usize) -> f64 {
+        self.page_left() + f64::from(self.sheet.left_of(page))
     }
 
     pub(crate) fn on_screen(&self, x: f64, y: f64) -> (f32, f32) {

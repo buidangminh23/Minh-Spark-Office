@@ -1,4 +1,6 @@
+use crate::breaks::BreakKind;
 use crate::document::{Document, StepKind};
+use crate::fields::Fields;
 use crate::inline::Inline;
 use crate::lists::{unquote, Group};
 use crate::node::{Kind, Node};
@@ -130,9 +132,16 @@ impl Document {
     }
 
     pub fn insert_page_break(&mut self) {
+        self.insert_break(BreakKind::Page);
+    }
+
+    pub fn insert_break(&mut self, kind: BreakKind) {
         let in_cell = tree::enclosing(&self.blocks, &self.selection.head.path, Kind::is_cell).is_some();
         if !in_cell {
-            self.transact(StepKind::Other, |document| document.insert_block(Node::leaf(Kind::PageBreak)));
+            self.transact(StepKind::Other, |document| {
+                let node = Node::leaf(Kind::PageBreak);
+                document.insert_block(if kind == BreakKind::Page { node } else { node.with(Fields::from([("kind", kind.name().into())])) });
+            });
         }
     }
 }

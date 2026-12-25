@@ -1,3 +1,4 @@
+use crate::backdrop::is_unreadable;
 use crate::fields::Fields;
 use crate::inline::Picture;
 use crate::marks::MarkKind;
@@ -11,7 +12,6 @@ pub enum Missing {
     TextBox,
     Shape,
     Columns,
-    SectionBreak,
     Equation,
     SmartChip,
     Reference,
@@ -26,11 +26,8 @@ pub enum Missing {
     Protection,
     Ink,
     Watermark,
-    LineNumbers,
     Hyphenation,
-    VerticalAlignment,
     HeadingNumbers,
-    Background,
     PageEffect,
     DropCap,
     VerticalText,
@@ -93,7 +90,6 @@ pub fn check_block(kind: Kind, attrs: &Fields, found: &mut Found) {
         (attrs.has("insertedBreak") || attrs.has("deletedBreak"), Missing::TrackedChanges),
         (attrs.has("locked"), Missing::Protection),
         (attrs.has("dropCap"), Missing::DropCap),
-        (kind == Kind::PageBreak && is_not(attrs, "kind", &["page"]), Missing::SectionBreak),
         (kind.is_cell() && attrs.has("textDirection"), Missing::VerticalText),
         (is_numbered_by_label(attrs), Missing::ListNumbering),
         (kind == Kind::Table && is_not(attrs, "autofit", &["window", "fixed"]), Missing::AutomaticTable),
@@ -121,15 +117,11 @@ pub fn check_picture(picture: &Picture, found: &mut Found) {
 
 pub fn check_page(page: &Fields, found: &mut Found) {
     note(found, &[
-        (page.number("columns").is_some_and(|columns| columns > 1.0), Missing::Columns),
         (page.has("ink"), Missing::Ink),
         (page.has("protectHash") || page.has("protectMode") || page.has("trackLock"), Missing::Protection),
-        (page.has("watermark"), Missing::Watermark),
-        (page.has("lineNumbers"), Missing::LineNumbers),
+        (is_unreadable(page), Missing::Watermark),
         (page.has("hyphenate") || is_not(page, "hyphenMode", &["none", "manual"]), Missing::Hyphenation),
-        (is_not(page, "verticalAlign", &["top"]), Missing::VerticalAlignment),
         (is_not(page, "headingNumbers", &["none"]), Missing::HeadingNumbers),
-        (page.has("background"), Missing::Background),
         (is_not(page, "effect", &["none"]), Missing::PageEffect),
     ]);
 }

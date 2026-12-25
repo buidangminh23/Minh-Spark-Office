@@ -1,3 +1,4 @@
+use crate::breaks::BreakKind;
 use crate::format::TextAlign;
 use crate::look::{Surroundings, INK};
 use crate::markers::{Bullet, ListPlace};
@@ -20,7 +21,6 @@ const QUOTE_PAD: (f32, f32) = (16.0, 6.0);
 pub const QUOTE_BAR: f32 = 3.0;
 const RULE_MARGIN: f32 = 24.0;
 const RULE_HEIGHT: f32 = 1.0;
-const BREAK_HEIGHT: f32 = 2.0;
 
 pub struct Tools<'a> {
     pub sheet: &'a Sheet,
@@ -121,14 +121,17 @@ impl<'a> Flow<'a> {
         let bands = self.bands(gap);
         let marker = if matches!(body, UnitBody::Text(_)) { self.marker.take() } else { None };
         let at = self.units.len();
-        self.units.push(Unit { path: self.path.clone(), gap, x, width, height, bands, marker, keep_next: false, break_before: false, body });
+        self.units.push(Unit { path: self.path.clone(), gap, x, width, height, bands, marker, keep_next: false, break_before: false, numbered: false, body });
         &mut self.units[at]
     }
 
     pub fn node(&mut self, node: &Node, room: &Room) {
         match node.kind {
-            Kind::Rule => self.line(room, RULE_HEIGHT, UnitBody::Rule),
-            Kind::PageBreak => self.line(room, BREAK_HEIGHT, UnitBody::PageBreak),
+            Kind::Rule => self.line(room, (RULE_MARGIN, RULE_HEIGHT), UnitBody::Rule),
+            Kind::PageBreak => {
+                let kind = BreakKind::of(node);
+                self.line(room, (kind.margin(), kind.height()), UnitBody::PageBreak(kind));
+            }
             Kind::Quote => self.quote(node, room),
             Kind::Table => self.table(node, room),
             kind if kind.is_list() => self.list(node, room),
@@ -145,10 +148,10 @@ impl<'a> Flow<'a> {
         }
     }
 
-    fn line(&mut self, room: &Room, height: f32, body: UnitBody) {
-        self.margin(RULE_MARGIN);
+    fn line(&mut self, room: &Room, (margin, height): (f32, f32), body: UnitBody) {
+        self.margin(margin);
         self.emit(room.x, room.width, height, body);
-        self.margin(RULE_MARGIN);
+        self.margin(margin);
     }
 
     fn quote(&mut self, node: &Node, room: &Room) {
