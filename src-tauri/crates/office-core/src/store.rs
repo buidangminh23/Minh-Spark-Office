@@ -1,6 +1,7 @@
 use crate::codec::{parse_versions, write_versions, Packed, Record, Version};
 use crate::error::{CoreError, Result};
 use crate::model::{local_time_label, new_uuid, now_ms, valid_id, FileKind, FileMeta, ImportManifest, ImportProgress, ImportedFile, MetaPatch, Scope, ScopeImport, VersionInfo, WebChore, MAX_VERSIONS};
+use crate::originals::{self, Original};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -326,6 +327,7 @@ impl Store {
             SCHEMA_VERSION => {}
             _ => return Err(CoreError::new("store/newer-version", version.to_string())),
         }
+        originals::prepare(&transaction)?;
         transaction.commit()?;
         Ok(Self { connection })
     }
@@ -544,8 +546,30 @@ impl Store {
 
     pub fn push_chore(&mut self, chore: &WebChore) -> Result<()> {
         let text = serde_json::to_string(chore).map_err(|_| CoreError::invalid_data("chore"))?;
-        self.connection.execute("INSERT INTO chores (chore) VALUES (?1)", [text])?;
-        Ok(())
+        self.write(|transaction| {
+            transaction.execute("INSERT INTO chores (chore) VALUES (?1)", [text])?;
+            match chore {
+                WebChore::CopySource { from, to } => originals::copy(transaction, from, to),
+                WebChore::RemoveSource { id } => originals::remove(transaction, id),
+                WebChore::AutoSave { .. } => Ok(()),
+            }
+        })
+    }
+
+    pub fn save_original(&mut self, id: &str, name: &str, bytes: &[u8]) -> Result<()> {
+        originals::save(&self.connection, id, name, bytes)
+    }
+
+    pub fn original(&self, id: &str) -> Result<Option<Original>> {
+        originals::load(&self.connection, id)
+    }
+
+    pub fn copy_original(&mut self, from: &str, to: &str) -> Result<()> {
+        originals::copy(&self.connection, from, to)
+    }
+
+    pub fn remove_original(&mut self, id: &str) -> Result<()> {
+        originals::remove(&self.connection, id)
     }
 
     pub fn chores(&self) -> Result<Vec<(i64, WebChore)>> {

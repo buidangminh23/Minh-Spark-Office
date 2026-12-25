@@ -8,6 +8,7 @@ mod json_shape;
 mod listen;
 mod messages;
 mod model;
+mod originals;
 mod pairing;
 mod remote;
 mod store;
@@ -21,6 +22,7 @@ pub use model::{
     now_ms, valid_id, CoreEvent, FileKind, FileMeta, ImportManifest, ImportProgress, ImportedFile, ImportedPending, MetaPatch, Scope, ScopeImport, Session, SignIn, SignInEvent, SyncState,
     SyncStatus, VersionInfo, WebChore, WebSession,
 };
+pub use originals::Original;
 
 use auth::Auth;
 use codec::{parse_versions, Packed, Record};
@@ -345,6 +347,22 @@ impl Core {
 
     pub fn finish_web_chore(&self, id: i64) -> Result<()> {
         self.store().finish_chore(id)
+    }
+
+    pub fn save_original(&self, id: &str, name: &str, bytes: &[u8]) -> Result<()> {
+        self.store().save_original(id, name, bytes)
+    }
+
+    pub fn original(&self, id: &str) -> Result<Option<Original>> {
+        self.store().original(id)
+    }
+
+    pub fn copy_original(&self, from: &str, to: &str) -> Result<()> {
+        self.store().copy_original(from, to)
+    }
+
+    pub fn remove_original(&self, id: &str) -> Result<()> {
+        self.store().remove_original(id)
     }
 
     pub fn session(&self) -> Option<Session> {

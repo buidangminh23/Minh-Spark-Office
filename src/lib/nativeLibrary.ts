@@ -53,9 +53,11 @@ export function rememberLibraryReady(storage: Pick<Storage, 'setItem'> = localSt
   storage.setItem(READY_KEY, '1');
 }
 
-export function frameCall(op: string, fields: Record<string, unknown>, sections: readonly (string | null)[]): Uint8Array {
+type Section = string | Uint8Array | null;
+
+export function frameCall(op: string, fields: Record<string, unknown>, sections: readonly Section[]): Uint8Array {
   const encoder = new TextEncoder();
-  const bodies = sections.map((section) => (section === null ? null : encoder.encode(section)));
+  const bodies = sections.map((section) => (typeof section === 'string' ? encoder.encode(section) : section));
   const header = encoder.encode(JSON.stringify({ ...fields, op, sizes: bodies.map((body) => body?.length ?? null) }));
   const total = bodies.reduce((sum, body) => sum + (body?.length ?? 0), HEADER_LENGTH_BYTES + header.length);
   const frame = new Uint8Array(total);
@@ -70,7 +72,7 @@ export function frameCall(op: string, fields: Record<string, unknown>, sections:
   return frame;
 }
 
-export async function callLibrary<T = null>(op: string, fields: Record<string, unknown> = {}, sections: readonly (string | null)[] = []): Promise<T> {
+export async function callLibrary<T = null>(op: string, fields: Record<string, unknown> = {}, sections: readonly Section[] = []): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/core');
   try {
     return await invoke<T>('library', frameCall(op, fields, sections));
