@@ -16,6 +16,7 @@ mod percent;
 mod read;
 mod rels;
 mod shape_names;
+mod show_file;
 mod sizes;
 mod symbols;
 mod theme;
@@ -24,6 +25,7 @@ mod write;
 pub mod xml;
 
 pub use error::DeckError;
+pub use show_file::as_show;
 
 use js::{Fields, Lookup, Object};
 use package::Package;

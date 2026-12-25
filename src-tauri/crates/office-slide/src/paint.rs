@@ -78,6 +78,7 @@ impl View {
             offset: (device(area.x) - left, device(area.y) - top),
             size,
             editing: self.editing.as_ref().map(|editing| editing.id.clone()),
+            tone: self.tone(),
         };
         if self.shown.as_ref().is_none_or(|(shown, _)| *shown != key) {
             let bitmap = self.render(painter, &key)?;
@@ -95,7 +96,7 @@ impl View {
         let page = Page { scale: key.scale, ..self.page() };
         let mut scene = Scene { document: painter.document, fonts: painter.fonts, pictures: painter.pictures, page, editing: key.editing.as_ref() };
         scene.paint(&mut bitmap.surface(key.scale), (key.offset.0 as f32 / key.scale, key.offset.1 as f32 / key.scale), slide);
-        Ok(bitmap)
+        Ok(key.tone.applied(bitmap))
     }
 
     fn paint_chrome(&self, painter: &mut Painter) -> Result<(), SlideError> {
