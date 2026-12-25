@@ -235,6 +235,62 @@ export component Scroller inherits Rectangle {
     }
 }
 
+export component Area inherits Rectangle {
+    in property <string> label;
+    in property <int> lines: 6;
+    in-out property <string> text <=> input.text;
+    callback edited(string);
+    callback cancelled;
+    public function start() { input.focus(); }
+    private property <length> spare: min(0px, flick.height - flick.content-height);
+    height: root.lines * 18px + 14px;
+    border-radius: 6px;
+    border-width: input.has-focus ? 1.5px : 1px;
+    border-color: input.has-focus ? Ink.accent : #cbd5e1;
+    background: white;
+    clip: true;
+    flick := Flickable {
+        x: 2px;
+        y: 2px;
+        width: root.width - 19px;
+        height: root.height - 4px;
+        interactive: false;
+        content-height: max(self.height, input.preferred-height + 10px);
+        input := TextInput {
+            x: 8px;
+            y: 5px;
+            width: flick.width - 16px;
+            height: max(flick.height - 10px, self.preferred-height);
+            single-line: false;
+            wrap: word-wrap;
+            font-size: 13px;
+            color: Ink.text;
+            accessible-role: text-input;
+            accessible-label: root.label;
+            edited => { root.edited(self.text); }
+            cursor-position-changed(at) => {
+                if (at.y + flick.content-y < 0px) { flick.content-y = min(0px, -at.y); }
+                if (at.y + 28px + flick.content-y > flick.height) { flick.content-y = max(root.spare, flick.height - at.y - 28px); }
+            }
+            key-pressed(event) => {
+                if (event.text == Key.Escape) { root.cancelled(); return accept; }
+                return reject;
+            }
+        }
+    }
+    Scroller {
+        x: root.width - 16px;
+        y: 2px;
+        width: 14px;
+        height: root.height - 4px;
+        upright: true;
+        at: root.spare < 0px ? flick.content-y / root.spare : 0;
+        page: flick.height / flick.content-height;
+        moved(at) => { flick.content-y = root.spare * at; }
+        stepped(across, down) => { flick.content-y = clamp(flick.content-y + down, root.spare, 0px); }
+    }
+}
+
 export component Typist inherits Rectangle {
     in property <string> name;
     in property <length> size: 14px;

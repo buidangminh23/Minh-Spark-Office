@@ -79,7 +79,9 @@ impl View {
         for page in first..=last {
             self.paint_notes(painter, page, self.on_screen(self.page_left(), self.page_top(page)));
         }
+        self.paint_ink(painter.surface, true);
         self.paint_units(painter, places);
+        self.paint_ink(painter.surface, false);
         self.pictures.trim();
         if painter.caret && painter.document.selection().is_empty() {
             if let Some(caret) = self.caret(painter.document, painter.fonts) {
@@ -104,7 +106,8 @@ impl View {
     }
 
     fn reaches(&self, place: &Place, top: f64) -> bool {
-        let reach = self.slots[place.slot].measure.units[place.unit].reach;
+        let size = &self.slots[place.slot].measure.units[place.unit];
+        let reach = size.reach.max(size.over);
         reach > place.height + place.skip && self.page_top(place.page) + f64::from(place.y - place.skip + reach) >= top
     }
 
@@ -287,12 +290,8 @@ impl Ink<'_, '_> {
                     self.surface.fill(area, fill);
                 }
             }
-            UnitBody::Row(row) => {
-                for cell in &row.cells {
-                    self.cell_fill(cell, Rect::new(shown.x + cell.x, shown.y, cell.width, cell.height));
-                }
-                shown.inside(row).for_each(|inner| self.background(&inner));
-            }
+            UnitBody::Row(row) if row.layer.is_none() => self.row_below(shown, row),
+            UnitBody::Row(_) => {}
             UnitBody::Rule | UnitBody::PageBreak(_) | UnitBody::Card(_) => {}
         }
     }
@@ -305,13 +304,8 @@ impl Ink<'_, '_> {
             UnitBody::PageBreak(BreakKind::Wrap) => {}
             UnitBody::PageBreak(BreakKind::Page) => self.page_break(shown),
             UnitBody::PageBreak(kind) => self.section_break(shown, *kind),
-            UnitBody::Row(row) => {
-                for cell in &row.cells {
-                    self.cell_edges(cell, Rect::new(shown.x + cell.x, shown.y, cell.width, cell.height));
-                }
-                shown.inside(row).for_each(|inner| self.foreground(&inner));
-                row.cells.iter().filter(|cell| cell.turn.is_some()).for_each(|cell| self.turned(shown, cell));
-            }
+            UnitBody::Row(row) if row.layer.is_none() => self.row_above(shown, row),
+            UnitBody::Row(_) => {}
         }
         if let (Some(_), None) = (self.selected(&shown.path), shown.unit.text()) {
             if shown.unit.row().is_none() {
@@ -322,9 +316,33 @@ impl Ink<'_, '_> {
         }
     }
 
+    fn row_below(&mut self, shown: &Shown, row: &RowUnit) {
+        let effect = std::mem::replace(&mut self.effect, Effect::None);
+        for drawn in &row.art {
+            self.picture(&drawn.picture, Rect::new(shown.x + drawn.area.x, shown.y + drawn.area.y, drawn.area.width, drawn.area.height));
+        }
+        self.effect = effect;
+        for cell in &row.cells {
+            self.cell_fill(cell, Rect::new(shown.x + cell.x, shown.y, cell.width, cell.height));
+        }
+        shown.inside(row).for_each(|inner| self.background(&inner));
+    }
+
+    fn row_above(&mut self, shown: &Shown, row: &RowUnit) {
+        for cell in &row.cells {
+            self.cell_edges(cell, Rect::new(shown.x + cell.x, shown.y, cell.width, cell.height));
+        }
+        shown.inside(row).for_each(|inner| self.foreground(&inner));
+        row.cells.iter().filter(|cell| cell.turn.is_some()).for_each(|cell| self.turned(shown, cell));
+    }
+
     pub fn layer(&mut self, shown: &Shown, layer: Layer) {
         match &shown.unit.body {
             UnitBody::Text(_) => self.afloat(shown, layer),
+            UnitBody::Row(row) if row.layer == Some(layer) => {
+                self.row_below(shown, row);
+                self.row_above(shown, row);
+            }
             UnitBody::Row(row) => shown.inside(row).for_each(|inner| self.layer(&inner, layer)),
             _ => {}
         }

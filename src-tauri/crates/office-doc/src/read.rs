@@ -4,6 +4,7 @@ use crate::fields::Fields;
 use crate::inline::{Inline, Picture, Piece, BREAK, OBJECT};
 use crate::marks::{Mark, MarkKind, Marks};
 use crate::node::{Attrs, Blocks, Body, Kind, Node};
+use crate::shapeflow;
 use crate::support::{self, Found, Missing};
 use serde_json::value::RawValue;
 use std::collections::HashMap;
@@ -68,14 +69,14 @@ impl Reader {
         let fields = Fields::parse(raw)?;
         let name = fields.text("type").unwrap_or_default();
         let Some(kind) = Kind::parse(&name).filter(|_| depth < DEEPEST) else {
-            self.found.insert(if name == "text" || depth >= DEEPEST { Missing::Structure } else { support::unknown_node(&name) });
+            self.found.insert(if name == "text" || depth >= DEEPEST { Missing::Structure } else { Missing::Unknown });
             return Ok(None);
         };
         let attrs = self.attrs(Some(kind), fields.raw("attrs"))?;
         let body = self.body(kind, fields.raw("content"), depth)?;
         let node = Node { kind, attrs, rest: others(&fields, &NODE_KEYS[..3]), body };
         if kind.is_box() {
-            support::check_box(&node, &mut self.found);
+            shapeflow::check(&node, &mut self.found);
         }
         Ok(Some(Arc::new(node)))
     }
@@ -126,7 +127,7 @@ impl Reader {
                     inline.push(OBJECT.encode_utf8(&mut [0; 4]), Piece::Atom(Arc::new(atom)), marks, others(fields, &["type", "marks", "attrs"]));
                     return Ok(());
                 }
-                self.found.insert(if Kind::parse(&name).is_some() { Missing::Structure } else { support::unknown_node(&name) });
+                self.found.insert(if Kind::parse(&name).is_some() { Missing::Structure } else { Missing::Unknown });
             }
         }
         Ok(())

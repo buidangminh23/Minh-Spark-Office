@@ -1,6 +1,9 @@
 use crate::document::{Document, Selection, StepKind};
+use crate::fields::Fields;
 use crate::inline::{Inline, OBJECT};
+use crate::margins::MarginOf;
 use crate::tree::{self, Position};
+use serde_json::Value as Json;
 use std::ops::Range;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -19,6 +22,7 @@ pub struct Counts {
     pub paragraphs: usize,
 }
 
+const MARGINS: [(MarginOf, &str); 3] = [(MarginOf::Every, ""), (MarginOf::First, "differentFirstPage"), (MarginOf::Even, "differentOddEven")];
 const BASES: [(&str, char); 7] = [
     ("àáảãạăằắẳẵặâầấẩẫậ", 'a'),
     ("èéẻẽẹêềếểễệ", 'e'),
@@ -84,6 +88,21 @@ impl Query {
     }
 }
 
+fn margin_keys(page: &Fields) -> impl Iterator<Item = &'static str> + use<'_> {
+    MARGINS.into_iter().filter(|entry| entry.1.is_empty() || page.flag(entry.1)).flat_map(|entry| entry.0.keys())
+}
+
+fn replace_in_margins(page: &mut Fields, query: &Query, with: &str) {
+    for key in margin_keys(page).collect::<Vec<_>>() {
+        let Some(mut text) = page.text(key) else { continue };
+        let found = query.matches(&text);
+        found.iter().rev().for_each(|range| text.replace_range(range.clone(), with));
+        if !found.is_empty() {
+            page.set(key, &Json::from(text));
+        }
+    }
+}
+
 impl Document {
     pub fn find(&self, query: &Query) -> Vec<Selection> {
         let end = [usize::MAX];
@@ -101,10 +120,21 @@ impl Document {
         self.replace_each(std::slice::from_ref(found), text);
     }
 
+    pub fn found_in_margins(&self, query: &Query) -> usize {
+        let page = self.page();
+        margin_keys(page).filter_map(|key| page.text(key)).map(|text| query.matches(&text).len()).sum()
+    }
+
     pub fn replace_all(&mut self, query: &Query, text: &str) -> usize {
         let found = self.find(query);
-        self.replace_each(&found, text);
-        found.len()
+        let in_margins = self.found_in_margins(query);
+        self.as_one(|document| {
+            document.replace_each(&found, text);
+            if in_margins > 0 {
+                document.change_page(|page| replace_in_margins(page, query, text));
+            }
+        });
+        found.len() + in_margins
     }
 
     fn replace_each(&mut self, found: &[Selection], text: &str) {

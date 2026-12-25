@@ -83,6 +83,7 @@ impl App {
         let Some((mut tools, style, context, zoom)) = shown else { return };
         tools.block_style = self.shown_style(&style).into();
         tools.painter = self.is_brushing();
+        (tools.marker, tools.eraser) = (self.doc_screen.inking.is_marking(), self.doc_screen.inking.is_rubbing());
         self.editor().set_zoom((zoom * FULL).round() as i32);
         self.editor().set_tools(tools);
         self.put_context(context);

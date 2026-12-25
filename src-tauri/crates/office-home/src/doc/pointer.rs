@@ -18,7 +18,7 @@ fn is_link(address: &str) -> bool {
 }
 
 impl App {
-    fn place_in_doc(&self) -> (f32, f32) {
+    pub(super) fn place_in_doc(&self) -> (f32, f32) {
         let (x, y) = self.doc_screen.pointer.get();
         let zoom = self.with_writing(|writing| writing.view.zoom()).unwrap_or(1.0);
         (x / zoom, y / zoom)
@@ -26,6 +26,9 @@ impl App {
 
     pub(super) fn hover_doc(&self, x: f32, y: f32, control: bool) {
         self.doc_screen.pointer.set((x, y));
+        if self.doc_screen.inking.is_on() {
+            return self.docs().set_cursor(DocCursor::Pen);
+        }
         let (x, y) = self.place_in_doc();
         let cursor = self.with_page(|writing, fonts| {
             let leads = control && writing.view.link_at(&writing.document, fonts, x, y).is_some();
@@ -43,7 +46,7 @@ impl App {
 
     pub(super) fn doc_pointer(&self, step: PointerStep, at: (f32, f32), shift: bool, control: bool) {
         self.doc_screen.pointer.set(at);
-        if self.docs().get_reading() && (step == PointerStep::Context || self.on_checkbox()) {
+        if self.ink_pointer(step) || self.docs().get_reading() && (step == PointerStep::Context || self.on_checkbox()) {
             return;
         }
         match step {

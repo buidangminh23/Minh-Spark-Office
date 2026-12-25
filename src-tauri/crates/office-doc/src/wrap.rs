@@ -17,7 +17,7 @@ pub enum Wrap {
     Line,
     Side { right: bool, around: [f32; 4] },
     Band { above: f32, below: f32, left: f32 },
-    Over { behind: bool, shift: (f32, f32) },
+    Over { behind: bool, shift: (f32, f32), column: bool },
     Hidden,
 }
 
@@ -48,7 +48,7 @@ impl Wrap {
         let (x, y) = (number("offsetX"), number("offsetY"));
         let gap = attrs.number("wrapGap").filter(|gap| *gap != 0.0).map_or_else(|| usual_gap(&wrap), |gap| gap as f32);
         match wrap.as_str() {
-            "front" | "behind" => Self::Over { behind: wrap == "behind", shift: (x, y) },
+            "front" | "behind" => Self::Over { behind: wrap == "behind", shift: (x, y), column: attrs.text("position").as_deref() == Some("column") },
             "topBottom" => Self::Band { above: gap + y, below: gap, left: x },
             _ if align == "right" => Self::Side { right: true, around: [y, -x, gap, gap] },
             _ => Self::Side { right: false, around: [y, gap, gap, x] },
@@ -99,8 +99,9 @@ impl Flow<'_> {
                 put(Layer::Side, x - left + pad, down - top, size);
                 self.around = crate::floats::shapes(&self.floats, (left, room), top);
             }
-            Wrap::Over { behind, shift } => {
+            Wrap::Over { behind, shift, column } => {
                 let size = self.picture_size(picture, room);
+                let (x, y) = if column { (0.0, 0.0) } else { (x, y) };
                 put(if behind { Layer::Behind } else { Layer::Front }, x + shift.0, y + shift.1, size);
             }
             Wrap::Line | Wrap::Band { .. } | Wrap::Hidden => {}

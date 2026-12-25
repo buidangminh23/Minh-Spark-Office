@@ -146,7 +146,7 @@ impl App {
             },
             move |app, older: std::result::Result<Option<String>, String>| match older {
                 Ok(_) if *app.desk.current.borrow() != asked => {}
-                Ok(Some(older)) => app.show_compared(&name, &older),
+                Ok(Some(older)) => app.show_differences(&name, &older),
                 Ok(None) => app.offer_web(COMPARE),
                 Err(error) => {
                     eprintln!("history: {error}");

@@ -1,5 +1,6 @@
 use super::act::IMAGE_ENDINGS;
 use super::drawing::{shape_source, shapes};
+use super::figureforms::Figure;
 use super::page::{is_color, picked, whole};
 use super::wordart::{word_art_source, BENDS, USUAL_SIZE};
 use crate::app::App;
@@ -12,6 +13,7 @@ use serde_json::{json, Map, Value};
 const FILL: &str = "#dbe6fb";
 const STROKE: &str = "#2b579a";
 const INK: &str = "#1f2430";
+const FULL_WIDTH: &str = "100%";
 const ART_FONT: &str = "Arial";
 const SMALLEST_ART: f64 = 12.0;
 const LARGEST_ART: f64 = 200.0;
@@ -20,6 +22,7 @@ const LEAST_WIDTH: f64 = 5.0;
 const LEAST_BOX: f64 = 15.0;
 const WHOLE: f64 = 100.0;
 const TURN: f64 = 360.0;
+const MOST_SHIFT: i64 = 5000;
 const BOX_PLACES: [(&str, &str); 4] = [("Rộng hết dòng", "full"), ("Giữa trang", "center"), ("Trái, chữ bao quanh", "left"), ("Phải, chữ bao quanh", "right")];
 
 fn text_box(name: &str) -> Value {
@@ -73,6 +76,9 @@ impl App {
     }
 
     fn change_doc_picture(&self, value: &str) {
+        if self.change_figure(value) {
+            return;
+        }
         let (key, wanted) = value.split_once('=').unwrap_or((value, ""));
         match key {
             "shape" => return self.ask_doc_shape(json!({"kind": "shape", "id": wanted, "fill": FILL, "stroke": STROKE, "text": ""}), false),
@@ -110,22 +116,31 @@ impl App {
         if words.is_empty() { self.text.t("Chữ nghệ thuật") } else { words }
     }
 
-    fn put_doc_drawing(&self, (source, alt): (String, &str), spec: &Value, again: bool) {
+    pub(super) fn put_doc_drawing(&self, (source, alt): (String, &str), spec: &Value, again: bool) {
         let attrs = [("src", source.into()), ("alt", alt.into()), ("meta", Value::from(spec.to_string()))];
         if again {
             let changes = attrs.map(|(key, value)| (key.to_owned(), value));
             return self.change_doc(|document| document.change_picture(&Map::from_iter(changes)));
         }
+        let mut attrs = Fields::from(attrs);
+        if spec["kind"].as_str().and_then(Figure::of).is_some() {
+            attrs.set("width", &FULL_WIDTH.into());
+        }
         self.change_doc(|document| {
-            document.insert_picture(Fields::from(attrs));
+            document.insert_picture(attrs);
             document.pick_picture_before();
         });
     }
 
-    pub(super) fn edit_doc_drawing(&self) -> bool {
+    pub(super) fn doc_drawing_spec(&self) -> Option<Value> {
         let meta = self.doc_picture_attr("meta").and_then(|meta| serde_json::from_str::<Value>(meta.as_str()?).ok());
-        let Some(spec) = meta.filter(Value::is_object) else { return false };
+        meta.filter(Value::is_object)
+    }
+
+    pub(super) fn edit_doc_drawing(&self) -> bool {
+        let Some(spec) = self.doc_drawing_spec() else { return false };
         match spec["kind"].as_str() {
+            Some(name) if Figure::of(name).is_some_and(|figure| figure.is_known(&spec)) => self.ask_figure(spec, true),
             Some("shape") => self.ask_doc_shape(spec, true),
             Some("wordart") => self.ask_doc_word_art(spec, true),
             _ => return false,
@@ -243,10 +258,32 @@ impl App {
             return self.change_doc(|document| document.split_into_columns(count));
         }
         match value {
+            "format" if self.in_word_shape() => self.ask_shape_place(),
             "format" => self.ask_text_box(),
-            "remove" => self.change_doc(|document: &mut Document| document.remove_holder(Kind::TextBox)),
+            "remove" => self.change_doc(|document: &mut Document| document.remove_shape()),
             _ => self.put_content(&text_box(value)),
         }
+    }
+
+    fn in_word_shape(&self) -> bool {
+        self.with_writing(|writing| writing.document.shape_holder().is_some()) == Some(true)
+    }
+
+    fn ask_shape_place(&self) {
+        let Some((x, y)) = self.with_writing(|writing| writing.document.shape_place()).flatten() else {
+            return self.fail("Hình này nằm trong dòng chữ nên không dời được.");
+        };
+        self.ask_form(Form {
+            title: "Vị trí hình".into(),
+            text: String::new(),
+            agree: "Áp dụng",
+            fields: vec![text_field("Lệch ngang (px)", &x.to_string()), text_field("Lệch dọc (px)", &y.to_string())],
+            submit: Box::new(|app, fields| {
+                let shift = |index: usize| fields[index].value.trim().parse::<i64>().ok().filter(|shift| shift.abs() <= MOST_SHIFT);
+                let (Some(x), Some(y)) = (shift(0), shift(1)) else { return Err(app.text.t("Nhập số nguyên từ -5000 đến 5000.")) };
+                Ok(Box::new(move |app| app.change_doc(|document| document.move_shape((x, y)))))
+            }),
+        });
     }
 
     fn ask_text_box(&self) {

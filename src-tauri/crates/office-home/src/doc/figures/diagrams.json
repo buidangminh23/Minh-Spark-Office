@@ -1,0 +1,41 @@
+{
+  "kinds": [
+    {"id": "list", "label": "Danh sách ngang", "group": "", "title": ""},
+    {"id": "vlist", "label": "Danh sách dọc", "group": "", "title": ""},
+    {"id": "process", "label": "Quy trình", "group": "", "title": ""},
+    {"id": "cycle", "label": "Chu kỳ", "group": "", "title": ""},
+    {"id": "hierarchy", "label": "Phân cấp", "group": "", "title": ""},
+    {"id": "relationship", "label": "Quan hệ", "group": "", "title": ""},
+    {"id": "matrix", "label": "Ma trận", "group": "", "title": ""},
+    {"id": "pyramid", "label": "Kim tự tháp", "group": "", "title": ""},
+    {"id": "timeline", "label": "Dòng thời gian", "group": "", "title": ""},
+    {"id": "chevron", "label": "Danh sách mũi tên", "group": "", "title": ""},
+    {"id": "bending", "label": "Quy trình uốn khúc", "group": "", "title": ""},
+    {"id": "steps", "label": "Bậc thang", "group": "", "title": ""},
+    {"id": "funnel", "label": "Phễu", "group": "", "title": ""},
+    {"id": "target", "label": "Mục tiêu đồng tâm", "group": "", "title": ""},
+    {"id": "radial", "label": "Toả tròn", "group": "", "title": ""},
+    {"id": "compare", "label": "So sánh hai bên", "group": "", "title": ""},
+    {"id": "grid", "label": "Lưới khối", "group": "", "title": ""},
+    {"id": "growth", "label": "Tăng trưởng", "group": "", "title": ""},
+    {"id": "gear", "label": "Bánh răng", "group": "", "title": ""},
+    {"id": "balance", "label": "Cán cân", "group": "", "title": ""},
+    {"id": "circles", "label": "Quy trình vòng tròn", "group": "", "title": ""},
+    {"id": "stacked", "label": "Các lớp xếp chồng", "group": "", "title": ""}
+  ],
+  "palettes": [
+    {"id": "blue", "label": "Xanh dương", "colors": ["#2b579a", "#3f73c2", "#5b8def", "#7ea6f4"]},
+    {"id": "green", "label": "Xanh lục", "colors": ["#107c41", "#2e9960", "#4cb07a", "#6fc596"]},
+    {"id": "orange", "label": "Cam", "colors": ["#c2410c", "#ea580c", "#f97316", "#fb923c"]},
+    {"id": "purple", "label": "Tím", "colors": ["#5b21b6", "#7c3aed", "#8b5cf6", "#a78bfa"]},
+    {"id": "gray", "label": "Xám", "colors": ["#334155", "#475569", "#64748b", "#94a3b8"]},
+    {"id": "colorful", "label": "Nhiều màu", "colors": ["#2b579a", "#d97706", "#107c41", "#b91c1c", "#7c3aed"]},
+    {"id": "office", "label": "Office", "colors": ["#4472c4", "#ed7d31", "#a5a5a5", "#ffc000", "#5b9bd5", "#70ad47"]},
+    {"id": "red", "label": "Đỏ", "colors": ["#991b1b", "#b91c1c", "#dc2626", "#ef4444"]},
+    {"id": "teal", "label": "Xanh ngọc", "colors": ["#115e59", "#0f766e", "#0d9488", "#14b8a6"]},
+    {"id": "pink", "label": "Hồng", "colors": ["#9d174d", "#be185d", "#db2777", "#ec4899"]},
+    {"id": "navy", "label": "Xanh đậm", "colors": ["#0f172a", "#1e293b", "#1e3a8a", "#1d4ed8"]},
+    {"id": "warm", "label": "Ấm", "colors": ["#b45309", "#d97706", "#dc2626", "#9a3412", "#ca8a04"]},
+    {"id": "pastel", "label": "Pastel", "colors": ["#6d8fd6", "#5fb3a1", "#e0a050", "#d47a8f", "#9d86d0"]}
+  ]
+}

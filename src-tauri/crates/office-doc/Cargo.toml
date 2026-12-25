@@ -10,10 +10,11 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 html5ever = "0.39"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 markup5ever_rcdom = "0.39"
+office-deck = { path = "../office-deck" }
 office-paint = { path = "../office-paint" }
 parley = "0.12"
 resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
-serde = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
 unicode-segmentation = "1"

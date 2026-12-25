@@ -229,7 +229,7 @@ impl App {
             move |_| file_text(&read, &bytes),
             move |app, older| match older {
                 Ok(_) if *app.desk.current.borrow() != asked => {}
-                Ok(older) => app.show_compared(&name, &older),
+                Ok(older) => app.show_differences(&name, &older),
                 Err(error) => {
                     eprintln!("compare: {error}");
                     app.fail("Không đọc được tệp để so sánh.");
@@ -238,7 +238,7 @@ impl App {
         );
     }
 
-    pub(crate) fn show_compared(&self, name: &str, older: &str) {
+    pub(crate) fn show_differences(&self, name: &str, older: &str) {
         let Some(found) = self.with_writing(|writing| writing.document.differences_from(older)) else { return };
         let of = self.desk.current.borrow().clone();
         self.doc_screen.pane.picked.take();

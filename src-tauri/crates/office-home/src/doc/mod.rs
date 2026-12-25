@@ -2,12 +2,16 @@ mod act;
 mod checks;
 mod clip;
 mod covers;
+mod designmenus;
 mod drawing;
 mod equations;
+mod figureforms;
+mod figures;
 mod find;
 mod format;
 mod forms;
 mod guardforms;
+mod inking;
 mod keys;
 mod mailforms;
 mod menus;
@@ -25,6 +29,7 @@ mod reviewpane;
 mod ribbon;
 mod show;
 mod speech;
+mod tabletools;
 mod templates;
 mod viewtools;
 mod wordart;
@@ -111,6 +116,7 @@ pub(crate) struct Screen {
     pane: reviewpane::Pane,
     aloud: RefCell<Option<speech::Aloud>>,
     turn: Cell<u64>,
+    inking: inking::Inking,
 }
 
 impl App {

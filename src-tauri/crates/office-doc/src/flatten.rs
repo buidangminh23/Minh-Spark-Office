@@ -87,6 +87,7 @@ impl Flattener<'_> {
                 flat.append(self.inline(inline));
                 Body::Text(flat)
             }
+            Body::Blocks(children) if node.kind == Kind::ShapeGroup => return self.children(children),
             Body::Blocks(children) => Body::Blocks(self.children(children)),
         };
         vec![Arc::new(Node { body, ..Node::clone(node) })]

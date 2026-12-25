@@ -93,17 +93,17 @@ const HOME: &[Group] = &[
 const INSERT: &[Group] = &[
     group("Trang", &[opens("Trang bìa ▾", "book-open", INDIGO, Popup::Covers), large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), large("Đường kẻ", "minus", SLATE, Act::Rule)]),
     group("Bảng", &[TABLE]),
-    group("Minh hoạ", &[PICTURE, opens("Hình ▾", "shapes", ORANGE, Popup::Shapes), web("Biểu đồ", "chart-column", BLUE), web("SmartArt", "workflow", VIOLET)]),
+    group("Minh hoạ", &[PICTURE, opens("Hình ▾", "shapes", ORANGE, Popup::Shapes), opens("Biểu đồ ▾", "chart-column", BLUE, Popup::Charts), opens("SmartArt ▾", "workflow", VIOLET, Popup::Diagrams)]),
     group("Liên kết", &[LINK, with(large("Dấu trang", "bookmark", AMBER, Act::DocForm), "bookmark"), with(large("Tham chiếu chéo", "link-2", BLUE, Act::DocForm), "refer"), with(large("Bình luận", "message-square", GOLD, Act::DocReview), "comment-new")]),
     group("Đầu & chân trang", &[opens("Đầu và chân trang ▾", "panel-top", SLATE, Popup::PageHeaders), opens("Số trang ▾", "hash", SLATE, Popup::PageNumber)]),
     group("Văn bản", &[opens("Hộp chữ ▾", "text-cursor-input", INDIGO, Popup::TextBoxes), opens("Chữ cái lớn ▾", "type", TEAL, Popup::DropCap), opens("WordArt ▾", "type", ORANGE, Popup::WordArt), opens("Dòng chữ ký ▾", "signature", BLUE, Popup::Signatures), opens("Ngày & giờ ▾", "calendar", TEAL, Popup::Dates), opens("Chip thông minh ▾", "layout-template", GREEN, Popup::Chips)]),
     group("Ký hiệu", &[opens("Công thức ▾", "sigma", INDIGO, Popup::Equations), opens("Ký hiệu ▾", "omega", DEEP_TEAL, Popup::Symbols)]),
 ];
 
-const DRAW: &[Group] = &[group("Công cụ vẽ", &[web("Bút vẽ", "pen", INK), web("Dạ quang", "highlighter", GOLD), web("Tẩy nét", "eraser", RED)])];
+const DRAW: &[Group] = &[group("Công cụ vẽ", &[opens("Bút vẽ ▾", "pen", INK, Popup::Pens), large("Dạ quang", "highlighter", GOLD, Act::DocMarker), large("Tẩy nét", "eraser", RED, Act::DocEraser)])];
 
 const DESIGN: &[Group] = &[
-    group("Định dạng tài liệu", &[web("Đổi chủ đề", "palette", ORANGE), web("Bộ màu", "paintbrush", RED), web("Bộ phông", "type", BLUE), web("Giãn đoạn", "unfold-vertical", TEAL)]),
+    group("Định dạng tài liệu", &[opens("Đổi chủ đề ▾", "palette", ORANGE, Popup::Themes), opens("Bộ màu ▾", "paintbrush", RED, Popup::ThemeColors), opens("Bộ phông ▾", "type", BLUE, Popup::ThemeFonts), opens("Giãn đoạn ▾", "unfold-vertical", TEAL, Popup::Gaps)]),
     group("Nền trang", &[opens("Hình mờ ▾", "stamp", SLATE, Popup::Watermark), opens("Màu trang ▾", "paint-bucket", AMBER, Popup::PageColor), with(large("Viền trang", "square", VIOLET, Act::PageForm), "border")]),
 ];
 
@@ -162,7 +162,7 @@ const ON_TABLE: &[Group] = &[
         after: &[],
     },
     group("Xoá", &[large("Xoá hàng", "rows-3", RED, Act::DeleteRow), large("Xoá cột", "columns-3", RED, Act::DeleteColumn), large("Xoá bảng", "trash-2", RED, Act::DeleteTable)]),
-    group("Kiểu bảng", &[opens("Màu nền ô ▾", "paint-bucket", AMBER, Popup::Fill), web("Viền và kiểu bảng", "table-properties", GREEN), web("Gộp ô", "group", VIOLET)]),
+    group("Kiểu bảng", &[opens("Màu nền ô ▾", "paint-bucket", AMBER, Popup::Fill), opens("Viền và kiểu bảng ▾", "table-properties", GREEN, Popup::TableLook), opens("Gộp ô ▾", "group", VIOLET, Popup::Merging)]),
 ];
 
 const ON_PICTURE: &[Group] = &[

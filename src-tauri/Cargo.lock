@@ -4983,6 +4983,7 @@ dependencies = [
  "html5ever",
  "image",
  "markup5ever_rcdom",
+ "office-deck",
  "office-paint",
  "parley",
  "resvg",

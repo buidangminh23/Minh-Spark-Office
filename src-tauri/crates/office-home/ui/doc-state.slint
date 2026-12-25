@@ -1,7 +1,7 @@
 import { PointerStep } from "sheet-state.slint";
 import { Caret, PaneRow, PaneTool } from "slide-state.slint";
 
-export enum DocCursor { arrow, text, hand }
+export enum DocCursor { arrow, text, hand, pen }
 
 export struct OutlineRow { label: string, level: int, block: int, on: bool }
 export struct RulerLine { start: length, length: length, near: length, far: length }

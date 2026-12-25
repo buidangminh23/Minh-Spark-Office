@@ -20,7 +20,7 @@ export enum Act {
     print, export-pdf, export-office, history,
     doc-cover, doc-mail, doc-panel, doc-reading, doc-ruler,
     page-setting, paragraph-setting, page-form, doc-break, text-effect, underline-style, watermark, page-color,
-    doc-add, doc-form, doc-refs, doc-go, doc-picture, doc-box, doc-review, doc-table, doc-theme,
+    doc-add, doc-form, doc-refs, doc-go, doc-picture, doc-box, doc-review, doc-table, doc-theme, doc-pen, doc-marker, doc-eraser,
     slide-tool,
 }
 
@@ -33,7 +33,7 @@ export enum Popup {
     block-style, spacing, margins, paper-size, insert-table, on-text, on-table,
     page-headers, page-number, watermark, page-color, page-columns, page-breaks, line-numbers, page-align, text-effect, underline-style, drop-cap,
     contents, notes, citations, sources, captions, index-marks, dates, symbols, signatures, chips,
-    text-boxes, word-art, picture-wrap, picture-frame, picture-size, picture-turn, equations, comments, tracking, accepting, rejecting, guarding, on-comment, on-change, on-fault, merging, table-look, themes, theme-colors, theme-fonts, gaps, covers,
+    text-boxes, word-art, picture-wrap, picture-frame, picture-size, picture-turn, equations, comments, tracking, accepting, rejecting, guarding, on-comment, on-change, on-fault, merging, table-look, themes, theme-colors, theme-fonts, gaps, covers, pens, charts, diagrams,
     slide-spacing, slide-case, slide-columns, slide-direction, slide-word-art, slide-themes, slide-variants, slide-palettes, slide-fonts, slide-size, slide-backdrop, slide-gradient, slide-picture, slide-crop, slide-table, slide-table-style, slide-rows,
     slide-charts, slide-chart-kind, slide-smart-art, slide-smart-kind, slide-icons, slide-symbols, slide-transition, slide-sounds, slide-animation, slide-animations, slide-comments, slide-links, slide-shows, slide-master, slide-sections, slide-pen, slide-ways, slide-setup, slide-fields, slide-templates, slide-compared,
 }
@@ -100,6 +100,7 @@ export struct FormField {
     secret: bool,
     choices: [string],
     picked: int,
+    lines: int,
     stacked: bool,
 }
 
@@ -118,6 +119,8 @@ export struct Tools {
     wrap: bool,
     merged: bool,
     painter: bool,
+    marker: bool,
+    eraser: bool,
     top: bool,
     middle: bool,
     bottom: bool,
@@ -207,7 +210,7 @@ export global Editor {
     }
     pure public function is-on(act: Act) -> bool {
         return (act == Act.bold && tools.bold) || (act == Act.italic && tools.italic) || (act == Act.underline && tools.underline) || (act == Act.strike && tools.strike)
-            || (act == Act.wrap && tools.wrap) || (act == Act.merge && tools.merged) || (act == Act.painter && tools.painter) || (act == Act.gridlines && tools.gridlines)
+            || (act == Act.wrap && tools.wrap) || (act == Act.merge && tools.merged) || (act == Act.painter && tools.painter) || (act == Act.doc-marker && tools.marker) || (act == Act.doc-eraser && tools.eraser) || (act == Act.gridlines && tools.gridlines)
             || (act == Act.top && tools.top) || (act == Act.middle && tools.middle) || (act == Act.bottom && tools.bottom)
             || (act == Act.left && tools.left) || (act == Act.center && tools.center) || (act == Act.right && tools.right)
             || (act == Act.freeze && tools.frozen) || (act == Act.formula-bar && formula-bar) || (act == Act.status-bar && status-bar)

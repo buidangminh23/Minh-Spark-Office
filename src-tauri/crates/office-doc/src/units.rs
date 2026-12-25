@@ -132,10 +132,18 @@ pub struct Underline {
     pub color: Color,
 }
 
+#[derive(Default)]
 pub struct RowUnit {
     pub cells: Vec<CellBox>,
     pub table: usize,
     pub repeats: bool,
+    pub art: Vec<Drawn>,
+    pub layer: Option<Layer>,
+}
+
+pub struct Drawn {
+    pub picture: Arc<Picture>,
+    pub area: Rect,
 }
 
 pub struct CellBox {
@@ -163,6 +171,7 @@ pub struct UnitSize {
     pub gap: f32,
     pub height: f32,
     pub reach: f32,
+    pub over: f32,
     pub lines: Box<[f32]>,
     pub notes: Vec<(usize, f32)>,
     pub keep_next: bool,
@@ -201,6 +210,7 @@ impl Unit {
             gap: self.gap,
             height: self.height,
             reach: self.reach.max(self.height),
+            over: row.map_or(0.0, RowUnit::over),
             lines,
             notes: Vec::new(),
             keep_next: self.keep_next,

@@ -1,3 +1,4 @@
+use crate::page_tests::sheet;
 use crate::*;
 use serde_json::{json, Value};
 
@@ -420,6 +421,19 @@ fn find_ignores_accents_on_request() {
     assert!(document.undo() && !document.can_undo());
     let decomposed = paragraphs(&["cu\u{302}\u{301}c"]);
     assert_eq!(decomposed.find(&Query { text: "cuc".into(), ..Query::default() })[0].head.offset, 7);
+}
+
+#[test]
+fn find_and_replace_reach_the_headers_in_use() {
+    let mut document = sheet(json!([{"type": "paragraph", "content": [{"type": "text", "text": "Mẫu một"}]}]), json!({"header": "Công ty mẫu", "footer": "mẫu, Mẫu", "headerFirst": "mẫu ẩn", "headerEven": "mẫu chẵn", "differentOddEven": true}));
+    let bytes = document.bytes().unwrap();
+    let query = Query { text: "mẫu".into(), ..Query::default() };
+    assert_eq!((document.find(&query).len(), document.found_in_margins(&query)), (1, 4));
+    assert_eq!(document.replace_all(&query, "thử"), 5);
+    let page = document.page();
+    let texts = ["header", "footer", "headerFirst", "headerEven"].map(|key| page.text(key).unwrap());
+    assert_eq!(texts, ["Công ty thử", "thử, thử", "mẫu ẩn", "thử chẵn"]);
+    undone(&mut document, &bytes);
 }
 
 #[test]

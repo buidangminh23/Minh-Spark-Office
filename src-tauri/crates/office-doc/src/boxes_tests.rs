@@ -125,3 +125,22 @@ fn a_column_section_longer_than_a_page_goes_on() {
     screen.paint(&document);
     assert_eq!((screen.view.places.len(), screen.view.page_count()), (3, 3));
 }
+
+#[test]
+fn a_hidden_box_takes_no_room_and_is_kept() {
+    let mut document = sheet(json!([para("trước"), boxed(json!({"hidden": true, "fill": "#ff0000"}), "ẩn"), para("sau")]), json!({}));
+    let bytes = document.bytes().unwrap();
+    let mut screen = Screen::new(&document);
+    screen.paint(&document);
+    assert_eq!(screen.count(Rect::new(TEXT_X, TEXT_Y, TEXT_WIDTH, 300.0), |pixel| pixel == [255, 0, 0]), 0);
+    for step in [Motion::Down, Motion::Right, Motion::Up, Motion::Left] {
+        place(&mut document, &[0], 0);
+        screen.view.move_caret(&mut document, &mut screen.fonts, step, false);
+        screen.paint(&document);
+    }
+    place(&mut document, &[1, 0], 0);
+    document.type_text("x");
+    screen.paint(&document);
+    assert!(String::from_utf8(document.bytes().unwrap()).unwrap().contains(r#""hidden":true"#));
+    undone(&mut document, &bytes);
+}

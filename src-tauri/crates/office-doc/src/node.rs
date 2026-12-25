@@ -32,9 +32,10 @@ pub enum Kind {
     Video,
     TextBox,
     Columns,
+    ShapeGroup,
 }
 
-const NAMES: [(Kind, &str); 24] = [
+const NAMES: [(Kind, &str); 25] = [
     (Kind::Paragraph, "paragraph"),
     (Kind::Heading, "heading"),
     (Kind::CodeBlock, "codeBlock"),
@@ -59,6 +60,7 @@ const NAMES: [(Kind, &str); 24] = [
     (Kind::Video, "videoEmbed"),
     (Kind::TextBox, "textBox"),
     (Kind::Columns, "columnSection"),
+    (Kind::ShapeGroup, "shapeGroup"),
 ];
 
 impl Kind {
@@ -95,7 +97,7 @@ impl Kind {
     }
 
     pub fn is_box(self) -> bool {
-        matches!(self, Self::TextBox | Self::Columns)
+        matches!(self, Self::TextBox | Self::Columns | Self::ShapeGroup)
     }
 
     pub fn isolates(self) -> bool {
@@ -116,6 +118,7 @@ impl Kind {
             Self::BulletList | Self::OrderedList => child == Self::ListItem,
             Self::Table => child == Self::Row,
             Self::Row => child.is_cell(),
+            Self::ShapeGroup => child == Self::TextBox,
             _ => !child.is_item() && !child.is_cell() && child != Self::Row,
         }
     }
