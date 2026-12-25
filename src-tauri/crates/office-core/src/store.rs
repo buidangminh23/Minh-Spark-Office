@@ -432,6 +432,22 @@ impl Store {
         })
     }
 
+    pub fn version_infos(&self, scope: &Scope, id: &str) -> Result<Vec<VersionInfo>> {
+        let mut statement = self.connection.prepare_cached("SELECT id, timestamp, label FROM versions WHERE scope = ?1 AND file_id = ?2 ORDER BY position DESC")?;
+        let infos = statement
+            .query_map([scope.key().as_str(), id], |row| Ok(VersionInfo { id: row.get(0)?, file_id: id.to_owned(), timestamp: row.get(1)?, label: row.get(2)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(infos)
+    }
+
+    pub fn version_content(&self, scope: &Scope, id: &str, version_id: &str) -> Result<Option<Packed>> {
+        let content = self
+            .connection
+            .query_row("SELECT data FROM versions WHERE scope = ?1 AND file_id = ?2 AND id = ?3", [scope.key().as_str(), id, version_id], |row| row.get(0).map(Packed))
+            .optional()?;
+        Ok(content)
+    }
+
     pub fn versions(&self, scope: &Scope, id: &str) -> Result<Vec<Version>> {
         get_versions(&self.connection, &scope.key(), id)
     }

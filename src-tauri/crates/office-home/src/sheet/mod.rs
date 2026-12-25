@@ -37,7 +37,7 @@ pub(crate) static FACTS: Facts = Facts {
     preview: "",
     saved: "Đã lưu bảng tính",
     buttons: &[
-        header("Lịch sử", "history"),
+        Button { act: Act::History, ..header("Lịch sử", "history") },
         header("Hàm (fx)", "code-xml"),
         header("Biểu đồ", "chart-column"),
         Button { act: Act::Save, ..header("Lưu", "save") },

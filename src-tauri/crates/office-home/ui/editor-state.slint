@@ -17,7 +17,7 @@ export enum Act {
     new-slide, duplicate-slide, delete-slide, slide-up, slide-down, hide-slide, pick-slide, background, background-all, shape, shape-kind, outline, outline-width, outline-style,
     opacity, rotation, turn-by, flip-across, flip-down, radius, shadow, lock, align-objects, spread, order, group, ungroup, placement, sorter, present, present-here, delete,
     block-style, spacing, checklist, quote, subscript, superscript, link, unlink, insert-table, insert-row, insert-column, delete-row, delete-column, delete-table, page-break, rule, margins, orientation, paper-size, word-count,
-    print, export-pdf, export-office,
+    print, export-pdf, export-office, history,
     page-setting, paragraph-setting, page-form, doc-break, text-effect, underline-style, watermark, page-color,
     doc-add, doc-form, doc-refs, doc-go,
     slide-tool,
@@ -26,7 +26,7 @@ export enum Act {
 export enum Kind { doc, sheet, slide, pdf }
 
 export enum Popup {
-    none, exports, paste, font, size, borders, fill, ink, merge, number, style, table, insert, delete, cells, total, filling, clear, freeze,
+    none, exports, doc-templates, paste, font, size, borders, fill, ink, merge, number, style, table, insert, delete, cells, total, filling, clear, freeze,
     sheets, tab-color, on-cell, on-row, on-column, on-tab, zoom,
     highlight, line-height, bullets, numbers, layouts, shapes, shape-kind, order, align-objects, shape-fill, outline, outline-width, outline-style, background, opacity, rotation, radius, on-object, on-thumb,
     block-style, spacing, margins, paper-size, insert-table, on-text, on-table,

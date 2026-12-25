@@ -283,6 +283,15 @@ impl Core {
         versions_json(&versions, file_id)
     }
 
+    pub fn version_infos(&self, scope: &Scope, file_id: &str) -> Result<Vec<VersionInfo>> {
+        self.store().version_infos(scope, file_id)
+    }
+
+    pub fn version_content(&self, scope: &Scope, file_id: &str, version_id: &str) -> Result<Option<Vec<u8>>> {
+        let content = self.store().version_content(scope, file_id, version_id)?;
+        content.map(|content| content.unpack()).transpose()
+    }
+
     pub fn save_version(&self, scope: &Scope, file_id: &str, content: &[u8], label: Option<&str>) -> Result<VersionInfo> {
         let content = Packed::from_json(content)?;
         let version = self.store().save_version(scope, file_id, content, label)?;

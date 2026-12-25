@@ -1881,5 +1881,20 @@
   "Ảnh từng trang (.png)": "Picture of each page (.png)",
   "Định dạng khác…": "Other formats…",
   "Định dạng khác ▾": "Other formats ▾",
-  "Xuất định dạng khác": "Export to other formats"
+  "Xuất định dạng khác": "Export to other formats",
+  "Việc cần làm": "Action",
+  "Lưu phiên bản mới": "Save a new version",
+  "Xoá phiên bản": "Delete version",
+  "Phiên bản": "Version",
+  "Tên phiên bản mới": "New version name",
+  "Chưa có phiên bản nào.": "No versions yet.",
+  "Thực hiện": "Go",
+  "Đã lưu phiên bản": "Version saved",
+  "Đã khôi phục “{0}”": "Restored “{0}”",
+  "So sánh phiên bản": "Compare versions",
+  "Báo cáo hoạt động": "Activity report",
+  "Công văn hành chính": "Official letter",
+  "Hợp đồng dịch vụ": "Service contract",
+  "Sơ yếu lý lịch (CV)": "Resume (CV)",
+  "Thư cá nhân": "Personal letter"
 }

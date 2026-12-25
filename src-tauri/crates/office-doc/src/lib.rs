@@ -103,6 +103,7 @@ pub use view::{View, MAX_ZOOM, MIN_ZOOM};
 
 #[cfg(test)]
 mod export_tests;
+#[cfg(test)]
 mod boxes_tests;
 #[cfg(test)]
 mod picture_tests;

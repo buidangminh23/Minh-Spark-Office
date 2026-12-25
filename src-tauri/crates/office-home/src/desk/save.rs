@@ -1,3 +1,4 @@
+use super::history;
 use crate::actions::MAX_REQUESTS;
 use crate::app::App;
 use crate::messages::ACTION_FAILED;
@@ -37,6 +38,9 @@ fn write(core: &Core, draft: Draft) -> Result<FileMeta> {
     }
     let saved = FileMeta { updated_at: now_ms(), size: bytes.len() as f64, ..stored.unwrap_or(meta) };
     core.save_file(&scope, saved.clone(), Some(&bytes))?;
+    if let Err(error) = history::keep_regularly(core, &scope, (&saved, &bytes)) {
+        eprintln!("history: {}", error.code());
+    }
     Ok(saved)
 }
 

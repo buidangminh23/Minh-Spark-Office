@@ -3,6 +3,7 @@ mod clipboard;
 mod moves;
 mod export;
 mod files;
+mod history;
 mod import;
 pub(crate) mod menus;
 mod paper;
@@ -330,12 +331,13 @@ impl App {
     }
 
     fn common_act(&self, act: Act, value: &str) -> bool {
-        if !matches!(act, Act::Full | Act::Blank | Act::Home | Act::PickTab | Act::Close | Act::Save | Act::AutoSave | Act::FullScreen) {
+        if !matches!(act, Act::Full | Act::Blank | Act::Home | Act::PickTab | Act::Close | Act::Save | Act::AutoSave | Act::FullScreen | Act::History) {
             return false;
         }
         self.commit_entry();
         match act {
             Act::Full => self.offer_web(value),
+            Act::Blank if !value.is_empty() => self.new_doc_from(value),
             Act::Blank => {
                 if let Some(facts) = self.with_tab(|tab| tab.paper.facts()) {
                     self.request(vec![facts.request.to_owned()]);
@@ -348,6 +350,7 @@ impl App {
                 self.reach(Goal::Drop(id));
             }
             Act::Save => self.save_now(),
+            Act::History => self.show_history(),
             Act::AutoSave => self.toggle_auto_save(),
             _ => self.home.window().set_fullscreen(!self.home.window().is_fullscreen()),
         }

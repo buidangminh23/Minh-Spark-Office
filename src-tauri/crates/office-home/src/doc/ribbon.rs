@@ -16,8 +16,8 @@ const TABLE: Item = opens("Bảng ▾", "table", BLUE, Popup::InsertTable);
 const LINK: Item = large("Liên kết", "link-2", SKY, Act::Link);
 
 const FILE: &[Group] = &[
-    group("Khởi tạo & Nhập", &[web("Kho mẫu", "sparkles", ORANGE), large("Tạo trắng", "file-plus", SKY, Act::Blank), large("Nhập tệp", "upload", INDIGO, Act::ImportFile)]),
-    group("Lưu trữ", &[large("Lưu ngay", "save", GREEN, Act::Save), web("Lịch sử", "history", BLUE)]),
+    group("Khởi tạo & Nhập", &[opens("Kho mẫu ▾", "sparkles", ORANGE, Popup::DocTemplates), large("Tạo trắng", "file-plus", SKY, Act::Blank), large("Nhập tệp", "upload", INDIGO, Act::ImportFile)]),
+    group("Lưu trữ", &[large("Lưu ngay", "save", GREEN, Act::Save), large("Lịch sử", "history", BLUE, Act::History)]),
     group("Kết xuất đa định dạng", &[large("Word .docx", "download", BLUE, Act::ExportOffice), large("PDF", "file-text", RED, Act::ExportPdf), opens("Định dạng khác ▾", "file-code", VIOLET, Popup::Exports), large("In", "printer", SLATE, Act::Print)]),
     group("Đóng", &[large("Đóng", "x", SLATE, Act::Close)]),
 ];

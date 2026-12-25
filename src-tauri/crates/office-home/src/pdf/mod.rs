@@ -32,7 +32,7 @@ pub(crate) static FACTS: Facts = Facts {
     saved: "Đã lưu tài liệu PDF",
     buttons: &[
         Button { act: Act::ImportFile, ..header("Mở tệp PDF", "upload") },
-        header("Lịch sử", "history"),
+        Button { act: Act::History, ..header("Lịch sử", "history") },
         Button { act: Act::Save, ..header("Lưu", "save") },
         Button { act: Act::ExportFile, filled: true, ..header("Tải xuống PDF", "download") },
         Button { act: Act::Print, ..header("In", "printer") },

@@ -23,7 +23,7 @@ const FILE: &[Group] = &[
     group(
         "Thông tin",
         &[
-            tip(web("Lịch sử phiên bản", "history", VIOLET), "Xem và xoá các phiên bản đã lưu"),
+            tip(large("Lịch sử phiên bản", "history", VIOLET, Act::History), "Xem và xoá các phiên bản đã lưu"),
             tip(web("Lưu bản chụp", "camera", GREEN), "Lưu một bản chụp của tài liệu vào lịch sử"),
             tip(large("Thuộc tính", "info", DEEP_TEAL, Act::Properties), "Sửa tiêu đề, tác giả, chủ đề và từ khoá lưu trong tệp PDF"),
         ],
