@@ -134,7 +134,11 @@ fn write(fields: &mut Fields, key: &str, text: &str, formats: Vec<Format>) -> Re
         format.set(TEXT, &text[range])?;
         written.push(format);
     }
-    if written.is_empty() && fields.raw(key).is_none() { Ok(()) } else { fields.set(key, &written) }
+    if written.is_empty() {
+        fields.remove(key);
+        return Ok(());
+    }
+    fields.set(key, &written)
 }
 
 pub fn write_marks(fields: &mut Fields, text: &str, marks: Vec<Format>) -> Result<(), SlideError> {

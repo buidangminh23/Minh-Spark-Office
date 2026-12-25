@@ -211,3 +211,49 @@ fn a_tool_chosen_from_the_keyboard_gives_typing_back_to_the_page() {
     assert_ne!(editor.get_ask(), Ask::None);
     assert_eq!(editor.get_focus_turn(), turn + 1, "a question keeps the keyboard");
 }
+
+fn field(bench: &Bench, key: &str) -> Option<String> {
+    bench.app.with_deck(|deck| deck.picked()[0].fields.raw(key).map(|raw| raw.get().to_owned())).unwrap()
+}
+
+#[test]
+fn the_text_tools_reach_the_picked_box_and_its_selected_letters() {
+    let (bench, id) = deck();
+    bench.act(Act::InsertText, "");
+    bench.app.slides().invoke_typed("doanh thu quý".into());
+    bench.app.slides().invoke_key(SharedString::from(Key::LeftArrow), false, true, false);
+    bench.app.slides().invoke_key(SharedString::from(Key::LeftArrow), false, true, false);
+    bench.act(Act::Bold, "");
+    assert!(bench.app.editor().get_tools().bold && field(&bench, "textMarks").unwrap().contains(r#""text":"uý""#));
+    bench.act(Act::Superscript, "");
+    assert!(bench.app.editor().get_tools().superscript);
+    assert!(key(&bench, Key::Escape));
+    for value in ["columns:2", "direction:rotate-90", "spacing:3", "caps:small", "case:2"] {
+        bench.act(Act::SlideTool, value);
+    }
+    assert_eq!(texts(&bench).last().unwrap(), "DOANH THU QUÝ");
+    let read = |key: &str| field(&bench, key).unwrap_or_default();
+    assert_eq!([read("textColumns"), read("textDirection"), read("letterSpacing"), read("textCaps")], ["2", "\"rotate-90\"", "3", "\"small\""]);
+    bench.act(Act::ClearFormat, "");
+    assert_eq!((field(&bench, "textMarks"), field(&bench, "textCaps")), (None, None));
+    bench.act(Act::Save, "");
+    assert_eq!(stored(&bench, &id).slide(0).unwrap().elements.last().unwrap().text(), "DOANH THU QUÝ");
+}
+
+#[test]
+fn a_look_is_copied_to_the_next_object() {
+    let (bench, _) = deck();
+    bench.act(Act::Shape, "rectangle");
+    bench.act(Act::Fill, "#16a34a");
+    bench.act(Act::Painter, "");
+    assert!(bench.app.editor().get_tools().painter);
+    bench.act(Act::Shape, "circle");
+    let area = bench.app.with_deck(|deck| deck.view.area_of(&deck.picked()[0])).unwrap();
+    let (x, y) = (area.x + area.width / 2.0, area.y + area.height / 2.0);
+    bench.app.slides().invoke_pointer(PointerStep::Press, x, y, false);
+    bench.app.slides().invoke_pointer(PointerStep::Release, x, y, false);
+    assert_eq!(field(&bench, "fill").unwrap(), "\"#16A34A\"");
+    assert!(!bench.app.editor().get_tools().painter);
+    bench.act(Act::SlideTool, "word-art:0");
+    assert_eq!(field(&bench, "wordArt").unwrap(), "\"fill-dark\"");
+}

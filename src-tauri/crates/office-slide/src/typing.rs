@@ -48,6 +48,7 @@ pub enum TextChange {
     Shadow(bool),
     WordArt(usize),
     Case(TextCase),
+    Raise(f64),
     Padding(f64),
     Clear,
 }
@@ -160,7 +161,7 @@ impl TextChange {
             Self::Shadow(on) => fields.set("textShadow", on),
             Self::WordArt(index) => WORD_ARTS.get(*index).map_or(Ok(()), |art| art.write(fields)),
             Self::Padding(padding) => fields.set_number("padding", padding.max(0.0)),
-            Self::Case(_) => Ok(()),
+            Self::Case(_) | Self::Raise(_) => Ok(()),
             Self::Clear => clear(fields),
         }
     }

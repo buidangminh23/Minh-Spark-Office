@@ -8,7 +8,9 @@ mod pointer;
 mod present;
 mod ribbon;
 mod show;
+mod text_tools;
 mod thumbs;
+mod tools;
 
 pub(crate) use act::{connect, image_type};
 pub(crate) use ribbon::{CONTEXTS, RIBBON};
@@ -19,7 +21,7 @@ use crate::{Act, Kind, SlideThumb, Slides};
 use clip::Copied;
 use office_core::FileKind;
 use office_paint::Fonts;
-use office_slide::{Aspect, Document, Element, ElementId, Opened, Pictures, Slide, SlideError, View};
+use office_slide::{Aspect, Brush, Document, Element, ElementId, Opened, Pictures, Slide, SlideError, View};
 use present::Show;
 use slint::{ComponentHandle, Image, Timer, VecModel};
 use std::cell::{Cell, RefCell};
@@ -106,6 +108,7 @@ pub(crate) struct Screen {
     pictures: RefCell<Pictures>,
     painting: Timer,
     copied: RefCell<Option<Copied>>,
+    brush: RefCell<Option<Brush>>,
     show: RefCell<Option<Show>>,
 }
 

@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::desk::menus::choice;
 use crate::{Act, Caret, PopupRow, Tools};
 use office_paint::Surface;
-use office_slide::{style_of, text_align, vertical_align, Bullet, Element, Kind, Painter, TextAlign, VerticalAlign};
+use office_slide::{style_of, vertical_align, Bullet, Element, Kind, Painter, TextAlign, TextLook, VerticalAlign};
 use slint::ComponentHandle;
 use std::time::Duration;
 
@@ -20,16 +20,18 @@ fn part_seen(full: f32, seen: f32) -> f32 {
     if seen > 0.0 && full > seen { seen / full } else { 1.0 }
 }
 
-fn text_tools(tools: &mut Tools, element: &Element) {
-    let style = style_of(element);
-    let (align, vertical, bullet) = (text_align(element), vertical_align(element), element.bullet());
+fn text_tools(tools: &mut Tools, element: &Element, look: &TextLook) {
+    let (style, align) = (&look.style, look.align);
+    let (vertical, bullet) = (vertical_align(element), element.bullet());
+    tools.superscript = look.raise > 0.0;
+    tools.subscript = look.raise < 0.0;
     tools.bold = style.bold;
     tools.italic = style.italic;
     tools.underline = style.underline;
     tools.strike = style.strike;
     tools.font = style.family.split(',').next().unwrap_or_default().trim_matches(['\'', '"', ' ']).into();
     tools.size = short(f64::from(style.size)).into();
-    tools.spacing = element.line_height().map(short).unwrap_or_default().into();
+    tools.spacing = look.line_height.map(short).unwrap_or_default().into();
     tools.left = align == TextAlign::Left;
     tools.center = align == TextAlign::Center;
     tools.right = align == TextAlign::Right;
@@ -95,8 +97,11 @@ impl App {
         if let Some(first) = picked.first() {
             tools.locked = picked.iter().all(|element| element.is_locked());
             tools.shadow = first.has_shadow();
+            tools.painter = self.slides_screen.brush.borrow().is_some();
             if let Some(element) = picked.iter().find(|element| element.holds_text()) {
-                text_tools(&mut tools, element);
+                if let Some(look) = self.with_deck(|deck| deck.view.text_look(element)) {
+                    text_tools(&mut tools, element, &look);
+                }
             }
         }
         slides.set_picked(picked.len() as i32);

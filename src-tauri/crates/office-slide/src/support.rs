@@ -1,6 +1,7 @@
 use crate::background::{read_fill, Fill};
 use crate::color::color;
 use crate::document::Document;
+use crate::drawings::is_drawn;
 use crate::element::{Element, Kind};
 use crate::fields::Fields;
 use crate::pictures::is_readable;
@@ -10,20 +11,6 @@ use crate::svg_path::read_path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Missing {
-    Charts,
-    SmartArt,
-    Equations,
-    Ink,
-    Models,
-    Video,
-    Audio,
-    Timers,
-    Polls,
-    Icons,
-    Zooms,
-    Cameos,
-    Objects,
-    Code,
     Backgrounds,
     Pictures,
     Shapes,
@@ -32,26 +19,6 @@ pub enum Missing {
 }
 
 const COLORS: [&str; 10] = ["color", "fill", "stroke", "shadowColor", "highlight", "textOutline", "textGlow", "tableBorderColor", "tableHeaderColor", "tableHeaderTextColor"];
-
-fn missing_kind(kind: Option<&str>) -> Missing {
-    match kind {
-        Some("chart") => Missing::Charts,
-        Some("smartart") => Missing::SmartArt,
-        Some("math") => Missing::Equations,
-        Some("ink") => Missing::Ink,
-        Some("3d") => Missing::Models,
-        Some("video") => Missing::Video,
-        Some("audio") => Missing::Audio,
-        Some("countdown") => Missing::Timers,
-        Some("poll") => Missing::Polls,
-        Some("icon") => Missing::Icons,
-        Some("zoom") => Missing::Zooms,
-        Some("cameo") => Missing::Cameos,
-        Some("object") => Missing::Objects,
-        Some("code") => Missing::Code,
-        _ => Missing::Other,
-    }
-}
 
 fn are_runs_readable(element: &Element) -> bool {
     let marks = marks_of(&element.fields, &element.text());
@@ -74,7 +41,7 @@ fn is_gradient_readable(text: Option<String>) -> bool {
 fn missing_in_element(element: &Element, found: &mut Vec<Missing>) {
     let fields = &element.fields;
     if element.kind == Kind::Other {
-        return found.push(missing_kind(fields.text("type").as_deref()));
+        return found.extend((!is_drawn(element)).then_some(Missing::Other));
     }
     let holds_gradient = element.kind == Kind::Shape && fields.text("fillType").as_deref() == Some("gradient");
     let checks = [

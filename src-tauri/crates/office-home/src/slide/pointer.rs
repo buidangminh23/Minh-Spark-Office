@@ -80,6 +80,7 @@ impl App {
             deck.view.release(&mut deck.document);
             deck.document.revision()
         });
+        self.apply_brush();
         if now == Some(before) { self.show_deck() } else { self.touched() }
     }
 

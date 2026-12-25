@@ -19,6 +19,7 @@ pub struct TextLook {
     pub align: TextAlign,
     pub line_height: Option<f64>,
     pub indent: u32,
+    pub raise: f32,
 }
 
 impl TextLook {
@@ -26,10 +27,11 @@ impl TextLook {
         let mut style = style_of(element);
         let base = weight(&element.fields, if element.kind == crate::element::Kind::Shape { 600.0 } else { 400.0 });
         style.bold = base >= BOLD_FROM;
-        let mut look = Self { style, align: text_align(element), line_height: element.line_height(), indent: element.indent() };
+        let mut look = Self { style, align: text_align(element), line_height: element.line_height(), indent: element.indent(), raise: 0.0 };
         let Some(at) = at else { return look };
         let text = element.text();
         let run = look_at(element, &text, at, (&look.style, base));
+        look.raise = run.raise;
         look.style = TextStyle { bold: run.weight >= BOLD_FROM, ..run.style };
         let row = line_ranges(&text).take_while(|range| range.start <= at).count().saturating_sub(1);
         if let Some(line) = lines_of(&element.fields, &text).into_iter().nth(row).flatten() {
@@ -53,6 +55,8 @@ fn run_entry(change: &TextChange) -> Result<Option<Entry>, SlideError> {
         TextChange::Highlight(color) => ("highlight", Some(raw(&color.map_or_else(|| "none".to_owned(), crate::color::css))?)),
         TextChange::Font(font) => ("fontFamily", Some(raw(font)?)),
         TextChange::Size(size) => ("fontSize", Some(number(*size)?)),
+        TextChange::Raise(0.0) => ("baseline", None),
+        TextChange::Raise(raise) => ("baseline", Some(number(*raise)?)),
         TextChange::Caps(caps) => ("caps", caps.name().map(raw).transpose()?),
         _ => return Ok(None),
     }))
@@ -156,18 +160,30 @@ fn put_case(fields: &mut Fields, text: &str, range: &Range<usize>, change: &Text
     Ok(true)
 }
 
+fn format_whole(fields: &mut Fields, text: &str, change: &TextChange) -> Result<(), SlideError> {
+    if put_case(fields, text, &(0..text.len()), change)? {
+        return Ok(());
+    }
+    if let (TextChange::Raise(_), Some(entry)) = (change, run_entry(change)?) {
+        let marks = marked(marks_of(fields, text), &(0..text.len()), &entry);
+        return write_marks(fields, text, marks);
+    }
+    strip(fields, text, change)?;
+    change.write(fields)
+}
+
 impl Document {
     pub fn format_text(&mut self, slide: usize, ids: &[ElementId], change: &TextChange) -> Result<(), SlideError> {
+        self.format_all(slide, ids, std::slice::from_ref(change))
+    }
+
+    pub fn format_all(&mut self, slide: usize, ids: &[ElementId], changes: &[TextChange]) -> Result<(), SlideError> {
         self.edit(Grouping::Alone, slide, ids, |element, fields| {
             if !element.holds_text() {
                 return Ok(());
             }
             let text = element.text();
-            if put_case(fields, &text, &(0..text.len()), change)? {
-                return Ok(());
-            }
-            strip(fields, &text, change)?;
-            change.write(fields)
+            changes.iter().try_for_each(|change| format_whole(fields, &text, change))
         })
     }
 

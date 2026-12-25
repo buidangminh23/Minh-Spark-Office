@@ -12,7 +12,7 @@ pub const DECK: &str = concat!(
     r##"{"id":"b","type":"shape","shapeType":"rectangle","x":60,"y":20,"width":20,"height":30,"fill":"#0000FF","stroke":"transparent","groupId":"g","zIndex":12,"morphKey":"m-1"},"##,
     r##"{"id":"c","type":"shape","shapeType":"circle","x":82,"y":20,"width":10,"height":10,"fill":"#00FF00","groupId":"g"},"##,
     r##"{"id":"d","type":"table","x":10,"y":60,"width":40,"height":30,"tableRows":2,"tableCols":2,"tableData":[["Tên","Số"],["A","12"]],"tableHeaderRow":true},"##,
-    r##"{"id":"e","type":"chart","x":1,"y":1,"width":5,"height":5,"hidden":true,"chartSeries":[]}],"##,
+    r##"{"id":"e","type":"chart","x":1,"y":1,"width":5,"height":5,"hidden":true,"chartCategories":[],"chartSeries":[]}],"##,
     r##""notes":"Nhắc khách mời\nđọc tài liệu","transition":{"type":"morph","duration":0.70,"easing":"in"},"comments":[{"id":"k","elementId":"a","text":"?","replies":[{"id":"r"}]}],"rehearsal":12.340},"##,
     r##"{"id":"slide-2","layout":"blank","background":{"type":"gradient","value":"linear-gradient(90deg, #FF0000 0%, #0000FF 100%)"},"elements":[],"notes":""}],"watermark":{"enabled":false,"text":"MẪU"}},"comments":[{"id":"z"}],"savedBy":"web"}"##
 );

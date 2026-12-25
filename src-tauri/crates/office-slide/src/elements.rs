@@ -6,10 +6,12 @@ use crate::fields::Fields;
 use crate::ids::fresh;
 use crate::pictures::is_readable;
 use crate::shapes::SHAPES;
+use crate::words::WORD_ARTS;
 use office_paint::Color;
 
 const NEW_TEXT: &str = "Nhập nội dung văn bản tại đây";
 const NEW_TEXT_SIZE: f64 = 24.0;
+const WORD_ART_SIZE: f64 = 54.0;
 const NEW_IMAGE_RADIUS: f64 = 8.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,14 +39,14 @@ pub enum ElementChange {
     CornerRadius(f64),
 }
 
-fn placed(id: &str, kind: &str) -> Result<Fields, SlideError> {
+pub(crate) fn placed(id: &str, kind: &str) -> Result<Fields, SlideError> {
     let mut fields = Fields::default();
     fields.set("id", &fresh(id))?;
     fields.set("type", kind)?;
     Ok(fields)
 }
 
-fn put_frame(fields: &mut Fields, [x, y, width, height]: [f64; 4]) -> Result<(), SlideError> {
+pub(crate) fn put_frame(fields: &mut Fields, [x, y, width, height]: [f64; 4]) -> Result<(), SlideError> {
     fields.set_number("x", x)?;
     fields.set_number("y", y)?;
     fields.set_number("width", width)?;
@@ -63,6 +65,8 @@ fn toggle(fields: &mut Fields, key: &str) -> Result<(), SlideError> {
 impl ElementChange {
     fn write(&self, element: &Element, fields: &mut Fields) -> Result<(), SlideError> {
         match self {
+            Self::Fill(Some(color)) if fields.text("type").as_deref() == Some("icon") => fields.set("fill", &css(*color)),
+            Self::Outline(Some(color)) if fields.text("type").as_deref() == Some("ink") => fields.set("inkColor", &css(*color)),
             Self::Fill(_) | Self::Gradient(_) if element.kind != Kind::Shape => Ok(()),
             Self::Fill(None) => set_both(fields, ("fillType", "none"), ("fill", "transparent")),
             Self::Fill(Some(color)) => set_both(fields, ("fill", &css(*color)), ("fillType", "solid")),
@@ -96,7 +100,7 @@ impl LineStyle {
 }
 
 impl Document {
-    fn add(&mut self, slide: usize, fields: Fields) -> Result<ElementId, SlideError> {
+    pub(crate) fn add(&mut self, slide: usize, fields: Fields) -> Result<ElementId, SlideError> {
         let element = Element::new(fields)?;
         let id = element.id.clone();
         self.insert(slide, vec![element.into()])?;
@@ -112,6 +116,21 @@ impl Document {
         fields.set("fontFamily", &look.body_font)?;
         fields.set("color", &look.text)?;
         fields.set("textAlign", "left")?;
+        self.add(slide, fields)
+    }
+
+    pub fn add_word_art(&mut self, slide: usize, index: usize) -> Result<ElementId, SlideError> {
+        let look = self.look();
+        let mut fields = placed("text", "text")?;
+        put_frame(&mut fields, [15.0, 38.0, 70.0, 22.0])?;
+        let named = [("text", "Nhập chữ nghệ thuật tại đây"), ("fontFamily", &look.title_font), ("color", &look.text), ("textAlign", "center"), ("verticalAlign", "middle"), ("name", "WordArt")];
+        for (key, value) in named {
+            fields.set(key, value)?;
+        }
+        fields.set_number("fontSize", WORD_ART_SIZE)?;
+        if let Some(art) = WORD_ARTS.get(index) {
+            art.write(&mut fields)?;
+        }
         self.add(slide, fields)
     }
 

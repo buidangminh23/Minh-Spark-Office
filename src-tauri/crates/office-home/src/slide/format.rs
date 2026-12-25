@@ -3,9 +3,11 @@ use super::Deck;
 use crate::app::App;
 use crate::Act;
 use office_paint::Color;
-use office_slide::{style_of, Bullet, Element, ElementChange, ElementId, LineStyle, SlideError, TextAlign, TextChange, VerticalAlign};
+use office_slide::{Bullet, Element, ElementChange, ElementId, LineStyle, SlideError, TextAlign, TextChange, TextLook, VerticalAlign};
 
 const HUNDRED: f64 = 100.0;
+const RAISED: f64 = 30.0;
+const LOWERED: f64 = -25.0;
 const DEEPEST_INDENT: u32 = 8;
 const FULL_TURN: f64 = 360.0;
 
@@ -14,9 +16,9 @@ fn next_size(size: f64, up: bool) -> f64 {
     if up { sizes.find(|known| *known > size + 0.5) } else { sizes.rfind(|known| *known < size - 0.5) }.unwrap_or(size)
 }
 
-fn text_change(act: Act, value: &str, first: &Element) -> Option<TextChange> {
-    let style = style_of(first);
-    let indent = first.indent();
+fn text_change(act: Act, value: &str, (first, look): (&Element, &TextLook)) -> Option<TextChange> {
+    let (style, indent) = (&look.style, look.indent);
+    let raised = |raise: f64| TextChange::Raise(if look.raise * raise as f32 > 0.0 { 0.0 } else { raise });
     let toggled = |bullet: Bullet| TextChange::Bullets((first.bullet().is_none_or(|had| (had == Bullet::Number) != (bullet == Bullet::Number))).then_some(bullet));
     Some(match act {
         Act::Bold => TextChange::Bold(!style.bold),
@@ -38,6 +40,9 @@ fn text_change(act: Act, value: &str, first: &Element) -> Option<TextChange> {
         Act::Bullets if value == "none" => TextChange::Bullets(None),
         Act::Bullets => TextChange::Bullets(Some(Bullet::read(Some(value)))),
         Act::Numbers => toggled(Bullet::Number),
+        Act::Superscript => raised(RAISED),
+        Act::Subscript => raised(LOWERED),
+        Act::ClearFormat => TextChange::Clear,
         Act::Indent => TextChange::Indent((indent + 1).min(DEEPEST_INDENT)),
         Act::Outdent => TextChange::Indent(indent.saturating_sub(1)),
         _ => return None,
@@ -87,12 +92,17 @@ impl App {
         self.on_picked(|deck, slide, ids| deck.document.change(slide, ids, change));
     }
 
+    pub(super) fn change_words(&self, change: &TextChange) {
+        self.on_picked(|deck, _, _| deck.view.format_text(&mut deck.document, change));
+    }
+
     pub(super) fn format_act(&self, act: Act, value: &str) -> bool {
-        let Some(first) = self.with_deck(|deck| deck.picked().into_iter().next()).flatten() else {
+        let first = self.with_deck(|deck| deck.picked().into_iter().next().map(|first| (deck.view.text_look(&first), first)));
+        let Some(Some((look, first))) = first else {
             return self.is_format(act) && !self.has_picked();
         };
-        if let Some(change) = text_change(act, value, &first) {
-            self.on_picked(|deck, slide, ids| deck.document.format_text(slide, ids, &change));
+        if let Some(change) = text_change(act, value, (&first, &look)) {
+            self.change_words(&change);
         } else if let Some(change) = object_change(act, value, &first) {
             self.change_picked(&change);
         } else {
@@ -105,7 +115,7 @@ impl App {
         use Act::*;
         matches!(
             act,
-            Bold | Italic | Underline | Strike | Ink | Highlight | Font | Size | Bigger | Smaller | Left | Center | Right | Justify | Top | Middle | Bottom | LineHeight | Bullets | Numbers | Indent | Outdent | Fill | Outline | OutlineWidth
+            Bold | Italic | Underline | Strike | Ink | Highlight | Font | Size | Bigger | Smaller | Left | Center | Right | Justify | Top | Middle | Bottom | LineHeight | Bullets | Numbers | Indent | Outdent | Superscript | Subscript | ClearFormat | Fill | Outline | OutlineWidth
                 | OutlineStyle | Opacity | Rotation | TurnBy | FlipAcross | FlipDown | Radius | Shadow
         )
     }

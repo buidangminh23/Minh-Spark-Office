@@ -38,6 +38,7 @@ fn control_act(text: &str, shift: bool) -> Option<(Act, &'static str)> {
         ("z", false) => Act::Undo,
         ("z", true) | ("y", _) => Act::Redo,
         ("c", false) => Act::Copy,
+        ("c", true) => Act::Painter,
         ("x", false) => Act::Cut,
         ("v", _) => Act::Paste,
         ("a", _) => Act::SelectAll,
