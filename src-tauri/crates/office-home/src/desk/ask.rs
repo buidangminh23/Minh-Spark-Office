@@ -5,6 +5,10 @@ use crate::{Ask, FormField};
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::path::{Path, PathBuf};
 
+const CHOICES_WIDTH: f32 = 402.0;
+const CHOICE_EXTRA: f32 = 30.0;
+const LETTER_WIDTH: f32 = 7.0;
+
 pub(crate) type Deed = Box<dyn FnOnce(&App)>;
 type Submit = Box<dyn Fn(&App, &[FormField]) -> Result<Deed, String>>;
 
@@ -29,6 +33,10 @@ pub(crate) fn text_field(label: &str, value: &str) -> FormField {
 
 pub(crate) fn choice_field(label: &str, choices: Vec<SharedString>) -> FormField {
     FormField { label: label.into(), choices: ModelRc::new(VecModel::from(choices)), ..FormField::default() }
+}
+
+fn is_too_wide(choices: &ModelRc<SharedString>) -> bool {
+    choices.iter().map(|choice| choice.chars().count() as f32 * LETTER_WIDTH + CHOICE_EXTRA).sum::<f32>() > CHOICES_WIDTH
 }
 
 fn agree_label(kind: Ask) -> &'static str {
@@ -57,7 +65,7 @@ impl App {
 
     pub(crate) fn ask_form(&self, form: Form) {
         self.commit_entry();
-        let translated = |field: FormField| FormField { label: self.text.t(&field.label).into(), ..field };
+        let translated = |field: FormField| FormField { label: self.text.t(&field.label).into(), stacked: is_too_wide(&field.choices), ..field };
         self.desk.fields.set_vec(form.fields.into_iter().map(translated).collect::<Vec<_>>());
         self.put(Ask::Form, Pending::Form(form.submit), (&form.title, &form.text, form.agree));
     }

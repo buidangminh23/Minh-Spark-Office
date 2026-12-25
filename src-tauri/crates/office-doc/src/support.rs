@@ -49,10 +49,6 @@ pub fn unknown_mark(name: &str) -> Missing {
     }
 }
 
-fn is_not(attrs: &Fields, key: &str, plain: &[&str]) -> bool {
-    attrs.has(key) && attrs.text(key).is_none_or(|value| !plain.contains(&value.as_str()))
-}
-
 fn note(found: &mut Found, checks: &[(bool, Missing)]) {
     found.extend(checks.iter().filter(|check| check.0).map(|check| check.1));
 }

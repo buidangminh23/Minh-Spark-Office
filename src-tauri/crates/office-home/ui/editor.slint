@@ -228,6 +228,45 @@ component PopupCard inherits Rectangle {
     }
 }
 
+component ChoiceList inherits Rectangle {
+    in property <[string]> choices;
+    in property <string> label;
+    in-out property <int> picked;
+    private property <length> line: 32px;
+    private property <length> full: choices.length * line;
+    height: min(root.full, 6 * line) + 2px;
+    border-radius: 7px;
+    border-width: 1px;
+    border-color: #d5dae3;
+    clip: true;
+    flick := Flickable {
+        x: 1px;
+        y: 1px;
+        width: root.width - (root.full > self.height ? 16px : 2px);
+        height: root.height - 2px;
+        content-height: root.full;
+        interactive: false;
+        for choice[at] in root.choices: Rectangle {
+            y: at * root.line;
+            height: root.line;
+            background: root.picked == at ? Ink.on : choice-touch.has-hover ? #f3f5f9 : white;
+            Label { x: 12px; width: parent.width - 24px; text: choice; font-size: 13px; font-weight: 500; color: root.picked == at ? Ink.deep : #374151; }
+            choice-touch := Press { label: choice; clicked => { root.picked = at; } }
+        }
+    }
+    if root.full > flick.height: Scroller {
+        x: root.width - 15px;
+        y: 1px;
+        width: 14px;
+        height: root.height - 2px;
+        upright: true;
+        at: -flick.content-y / (root.full - flick.height);
+        page: flick.height / root.full;
+        moved(at) => { flick.content-y = (flick.height - root.full) * at; }
+        stepped(across, down) => { flick.content-y = clamp(flick.content-y + down, flick.height - root.full, 0px); }
+    }
+}
+
 component AskCard inherits Rectangle {
     background: #0f172a59;
     private property <bool> typed: Editor.ask == Ask.form;
@@ -263,7 +302,8 @@ component AskCard inherits Rectangle {
                         accepted => { Editor.answer(true); }
                         cancelled => { Editor.cancel-ask(); }
                     }
-                    if field.choices.length > 0: HorizontalLayout {
+                    if field.stacked: ChoiceList { choices: field.choices; label: field.label; picked <=> field.picked; }
+                    if field.choices.length > 0 && !field.stacked: HorizontalLayout {
                         spacing: 6px;
                         alignment: start;
                         for choice[at] in field.choices: Rectangle {
