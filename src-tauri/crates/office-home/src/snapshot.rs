@@ -1,6 +1,6 @@
 use crate::app::App;
 use crate::{Act, Dialog, Editor, Home, OpenMenu, Popup, Sheets, Shell, SyncMode};
-use slint::{platform::WindowEvent, ComponentHandle, LogicalPosition, Timer};
+use slint::{platform::WindowEvent, ComponentHandle, LogicalPosition, Model, Timer};
 use std::{error::Error, fs::File, io::BufWriter, time::Duration};
 
 const PATH: &str = "NATIVE_HOME_SNAPSHOT";
@@ -90,6 +90,9 @@ fn popup(name: &str) -> Option<Popup> {
         "covers" => Popup::Covers,
         "templates" => Popup::DocTemplates,
         "ink" => Popup::Ink,
+        "quick-parts" => Popup::QuickParts,
+        "doc-icons" => Popup::DocIcons,
+        "page-headers" => Popup::PageHeaders,
         _ => return None,
     })
 }
@@ -160,6 +163,9 @@ fn show_sheet(home: &Home) {
             match tool {
                 "review" => editor.invoke_act(Act::DocReview, value.into()),
                 "picture" => editor.invoke_act(Act::DocPicture, value.into()),
+                "form" => editor.invoke_act(Act::DocForm, value.into()),
+                "part" => editor.invoke_act(Act::DocPart, value.into()),
+                "fill" => fill(&editor, value),
                 "slide" => editor.invoke_act(Act::SlideTool, value.into()),
                 "present" => editor.invoke_act(Act::Present, value.into()),
                 "show" => home.global::<crate::Slides>().invoke_show_button(value.into()),
@@ -170,6 +176,14 @@ fn show_sheet(home: &Home) {
         }
         drop(home.window().take_snapshot());
     });
+}
+
+fn fill(editor: &crate::Editor, value: &str) {
+    let fields = editor.get_fields();
+    let Some((index, words)) = value.split_once('=').and_then(|(at, words)| Some((at.parse::<usize>().ok()?, words))) else { return };
+    if let Some(field) = fields.row_data(index) {
+        fields.set_row_data(index, crate::FormField { value: words.into(), ..field });
+    }
 }
 
 fn point(home: &Home, place: &str) {
