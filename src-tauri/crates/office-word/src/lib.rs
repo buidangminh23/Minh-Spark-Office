@@ -13,6 +13,7 @@ mod svg;
 mod symbols;
 mod time;
 mod units;
+mod write;
 mod xml;
 
 pub use error::WordError;
@@ -26,4 +27,8 @@ pub struct Imported {
 
 pub fn read(bytes: &[u8]) -> Result<Imported, WordError> {
     read::read(bytes)
+}
+
+pub fn write(content: &[u8], title: &str, original: Option<&[u8]>) -> Result<Vec<u8>, WordError> {
+    write::write(content, title, original)
 }

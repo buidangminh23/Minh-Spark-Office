@@ -24,6 +24,9 @@ mod theme;
 mod vml;
 mod watermark;
 
+pub use look::HIGHLIGHTS;
+pub use watermark::{IMAGE_ID, TEXT_ID};
+
 use crate::error::WordError;
 use crate::json::Attrs;
 use crate::package::Package;

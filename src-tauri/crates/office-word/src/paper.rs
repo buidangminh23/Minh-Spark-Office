@@ -1,4 +1,5 @@
 const PX_PER_MM: f64 = 96.0 / 25.4;
+const TWIPS_PER_MM: f64 = 1440.0 / 25.4;
 
 const PAPERS: [(&str, f64, f64); 35] = [
     ("A4", 210.0, 297.0),
@@ -42,8 +43,17 @@ fn px(paper: &(&'static str, f64, f64)) -> (f64, f64) {
     ((paper.1 * PX_PER_MM).round(), (paper.2 * PX_PER_MM).round())
 }
 
+fn known(key: &str) -> &'static (&'static str, f64, f64) {
+    PAPERS.iter().find(|paper| paper.0 == key).unwrap_or(&PAPERS[0])
+}
+
 pub fn size_of(key: &str) -> (f64, f64) {
-    px(PAPERS.iter().find(|paper| paper.0 == key).unwrap_or(&PAPERS[0]))
+    px(known(key))
+}
+
+pub fn twips_of(key: &str) -> (f64, f64) {
+    let paper = known(key);
+    ((paper.1 * TWIPS_PER_MM).round(), (paper.2 * TWIPS_PER_MM).round())
 }
 
 pub fn closest(width: f64, height: f64) -> &'static str {

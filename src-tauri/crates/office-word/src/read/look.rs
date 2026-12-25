@@ -4,7 +4,7 @@ use crate::units::{decimal, hex_color, number, TWIPS_PER_PX};
 use crate::xml::Element;
 use serde_json::{Map, Value};
 
-const HIGHLIGHTS: [(&str, &str); 16] = [
+pub const HIGHLIGHTS: [(&str, &str); 16] = [
     ("yellow", "#ffff00"),
     ("green", "#00ff00"),
     ("cyan", "#00ffff"),
