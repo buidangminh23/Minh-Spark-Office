@@ -16,6 +16,10 @@ fn share(at: f32, full: f32, seen: f32) -> f32 {
     if full > seen { at / (full - seen) } else { 0.0 }
 }
 
+fn part_seen(full: f32, seen: f32) -> f32 {
+    if seen > 0.0 && full > seen { seen / full } else { 1.0 }
+}
+
 fn text_tools(tools: &mut Tools, element: &Element) {
     let style = style_of(element);
     let (align, vertical, bullet) = (text_align(element), vertical_align(element), element.bullet());
@@ -104,8 +108,8 @@ impl App {
         let slides = self.slides();
         let Some((at, full)) = self.with_deck(|deck| (deck.view.scroll(), deck.view.full_size())) else { return };
         let seen = self.slides_screen.size.get();
-        slides.set_page_x((seen.0 / full.0.max(1.0)).min(1.0));
-        slides.set_page_y((seen.1 / full.1.max(1.0)).min(1.0));
+        slides.set_page_x(part_seen(full.0, seen.0));
+        slides.set_page_y(part_seen(full.1, seen.1));
         slides.set_scroll_x(share(at.0, full.0, seen.0));
         slides.set_scroll_y(share(at.1, full.1, seen.1));
         let caret = self.with_type(|deck, fonts| {

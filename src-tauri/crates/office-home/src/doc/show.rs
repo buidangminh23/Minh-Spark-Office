@@ -15,6 +15,10 @@ fn share(at: f64, full: f64, seen: f64) -> f32 {
     if full > seen { (at / (full - seen)) as f32 } else { 0.0 }
 }
 
+fn part_seen(full: f64, seen: f64) -> f32 {
+    if seen > 0.0 && full > seen { (seen / full) as f32 } else { 1.0 }
+}
+
 fn text_tools(tools: &mut Tools, format: &Format) {
     let marked = |act: Act| MARKS.iter().any(|(own, kind)| *own == act && format.has(*kind));
     let aligned = |act: Act| ALIGNS.iter().any(|(own, align)| *own == act && format.align == Some(*align));
@@ -95,8 +99,8 @@ impl App {
         }) else {
             return;
         };
-        docs.set_page_x((seen.0 / full.0).min(1.0) as f32);
-        docs.set_page_y((seen.1 / full.1).min(1.0) as f32);
+        docs.set_page_x(part_seen(full.0, seen.0));
+        docs.set_page_y(part_seen(full.1, seen.1));
         docs.set_scroll_x(share(at.0, full.0, seen.0));
         docs.set_scroll_y(share(at.1, full.1, seen.1));
         docs.set_page(page as i32);

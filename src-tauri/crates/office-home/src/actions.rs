@@ -152,7 +152,7 @@ impl App {
             self.waiting.borrow_mut().extend(paths);
             return;
         }
-        if !paths.is_empty() && paths.iter().all(|path| is_pdf(path)) {
+        if !paths.is_empty() && opens_here(&paths) {
             return self.import_pdfs(paths);
         }
         self.request(paths.into_iter().filter_map(|path| Some(format!("import:{}", path.to_str()?))).collect());
@@ -340,6 +340,10 @@ fn follow_window(app: &Rc<App>) {
         }
         EventResult::Propagate
     });
+}
+
+pub fn opens_here(paths: &[PathBuf]) -> bool {
+    paths.iter().all(|path| is_pdf(path))
 }
 
 fn is_pdf(path: &Path) -> bool {

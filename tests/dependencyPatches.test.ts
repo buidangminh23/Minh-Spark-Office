@@ -41,3 +41,12 @@ describe('glib (GHSA-wrw7-89jp-8q8g)', () => {
     assert.doesNotMatch(body, /\n\s*&p,/);
   });
 });
+
+describe('softbuffer (one window picture on macOS)', () => {
+  const softbuffer = lockedPackages().filter((pkg) => pkg.name === 'softbuffer');
+
+  test('builds the vendored softbuffer that shares its frames with the window server', () => {
+    assert.deepEqual(softbuffer.map((pkg) => [pkg.version, pkg.source]), [['0.4.8', undefined]], 'the [patch.crates-io] softbuffer entry no longer applies: see src-tauri/third_party/README.md');
+    assert.match(read('src-tauri/third_party/softbuffer/src/backends/cg/frames.rs'), /IOSurfaceRef::new/);
+  });
+});

@@ -11,6 +11,7 @@ mod updates;
 
 use instance::{Claim, Server};
 use launch::{Launch, StartIn};
+use crate::open_files;
 use std::path::PathBuf;
 
 pub use editor::Editor;
@@ -52,12 +53,18 @@ fn editor_instead(launch: &Launch, server: Option<Server>) -> Option<Editor> {
     launch.ready.is_none().then(|| Editor::new(server, None, Vec::new()))
 }
 
+fn files_to_open() -> Vec<PathBuf> {
+    let message = instance::Message::from_environment();
+    open_files::launch_paths(message.args, &message.cwd)
+}
+
 fn start_home(launch: &Launch, server: Option<Server>, forced: bool) -> Option<Editor> {
-    let core = if launch.has_files { None } else { library::open_for_home(forced) };
+    let files = files_to_open();
+    let core = if office_home::opens_here(&files) { library::open_for_home(forced) } else { None };
     let Some(core) = core else {
         return editor_instead(launch, server);
     };
-    match home::run(core, server.as_ref(), launch.ready.clone()) {
+    match home::run(core, server.as_ref(), launch.ready.clone(), files) {
         Ok(()) => None,
         Err(error) => {
             eprintln!("home: {error}");

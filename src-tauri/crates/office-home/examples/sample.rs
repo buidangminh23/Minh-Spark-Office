@@ -30,5 +30,5 @@ fn main() -> Result<(), Box<dyn Error>> {
         let file = sample::files(now_ms()).into_iter().find(|file| file.kind == kind).ok_or("no sample of this kind")?;
         core.save_file(&Scope::Drafts, FileMeta { id: id.to_owned(), name: name.to_owned(), ..file }, Some(&content))?;
     }
-    run(Options { core, preferences, version: "0.0.0".to_owned(), launch: Box::new(|_| Ok(())), recovery: Recovery::default(), auto_save_changed: Box::new(|_| {}), shown: Box::new(|| {}) })
+    run(Options { core, preferences, version: "0.0.0".to_owned(), launch: Box::new(|_| Ok(())), recovery: Recovery::default(), files: Vec::new(), auto_save_changed: Box::new(|_| {}), shown: Box::new(|| {}) })
 }

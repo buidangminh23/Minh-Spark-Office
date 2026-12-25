@@ -53,7 +53,7 @@ impl App {
                 let pages = unique_pages(&app.ranges_in(&fields[0], count)?);
                 let (turned, angle) = (pages.len(), picked(&fields[1], &ANGLES));
                 Ok(Box::new(move |app| {
-                    app.change_file(move |file| rotate(file, angle, &pages), move |app| app.tell_with("Đã xoay {0} trang và lưu vào tệp", &[&turned.to_string()]));
+                    app.change_file(move |file| rotate(file, angle, &pages), move |app| app.tell_with("Đã xoay {0} trang", &[&turned.to_string()]));
                 }))
             }),
         });

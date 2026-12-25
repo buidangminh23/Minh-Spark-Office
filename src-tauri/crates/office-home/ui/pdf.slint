@@ -94,6 +94,11 @@ export component PdfBody inherits Rectangle {
             changed width => { Pdf.resized(self.width, self.height); }
             changed height => { Pdf.resized(self.width, self.height); }
             init => { Pdf.resized(self.width, self.height); }
+            settle := Timer {
+                interval: 1ms;
+                running: true;
+                triggered => { self.running = false; Pdf.resized(area.width, area.height); }
+            }
             Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Pdf.picture; image-fit: fill; }
             TouchArea {
                 private property <length> from-x;

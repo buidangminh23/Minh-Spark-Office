@@ -14,14 +14,14 @@ pub mod sample;
 mod snapshot;
 mod text;
 
-pub use actions::MAX_REQUESTS;
+pub use actions::{opens_here, MAX_REQUESTS};
 pub use app::{App, Launch};
 pub use prefs::Preferences;
 pub use desk::Recovery;
 
 use office_core::Core;
-use slint::ComponentHandle;
-use std::{error::Error, rc::Rc, time::Duration};
+use slint::{winit_030::WinitWindowAccessor, ComponentHandle};
+use std::{error::Error, path::PathBuf, rc::Rc, time::Duration};
 
 slint::include_modules!();
 
@@ -34,6 +34,7 @@ pub struct Options {
     pub version: String,
     pub launch: Launch,
     pub recovery: Recovery,
+    pub files: Vec<PathBuf>,
     pub auto_save_changed: Box<dyn Fn(bool)>,
     pub shown: Box<dyn FnOnce()>,
 }
@@ -52,13 +53,31 @@ fn build(options: Options, threaded: bool) -> Result<Rc<App>, slint::PlatformErr
     Ok(app)
 }
 
+fn fill_the_screen(home: &Home) -> Result<(), slint::EventLoopError> {
+    let home = home.as_weak();
+    slint::spawn_local(async move {
+        let Some(home) = home.upgrade() else { return };
+        match home.window().winit_window().await {
+            Ok(window) => window.set_maximized(true),
+            Err(error) => eprintln!("window: {error}"),
+        }
+    })
+    .map(drop)
+}
+
 pub fn run(mut options: Options) -> Result<(), Box<dyn Error>> {
     let shown = std::mem::replace(&mut options.shown, Box::new(|| {}));
+    let files = std::mem::take(&mut options.files);
     let app = build(options, true)?;
     let subscription = app.follow_core();
     snapshot::schedule(&app.home);
-    app.home.window().set_maximized(!snapshot::requested());
-    slint::Timer::single_shot(Duration::ZERO, shown);
+    if !snapshot::requested() {
+        fill_the_screen(&app.home)?;
+    }
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        App::with_current(|app| app.open_paths(files));
+        shown();
+    });
     let ended = app.home.run();
     drop(subscription);
     app::close();

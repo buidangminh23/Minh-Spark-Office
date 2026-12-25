@@ -11,6 +11,10 @@ fn share(at: f32, full: f32, seen: f32) -> f32 {
     if full > seen { at / (full - seen) } else { 0.0 }
 }
 
+fn part_seen(full: f32, seen: f32) -> f32 {
+    if seen > 0.0 && full > seen { seen / full } else { 1.0 }
+}
+
 impl App {
     pub(crate) fn fit_reader(&self) {
         let (width, height) = self.reader.size.get();
@@ -37,8 +41,8 @@ impl App {
     fn show_scrollers(&self) {
         let Some((at, full, seen)) = self.with_reader(|reader| (reader.view.offset(), reader.view.full_size(), reader.view.size())) else { return };
         let pages = self.pages();
-        pages.set_page_x((seen.0 / full.0).min(1.0));
-        pages.set_page_y((seen.1 / full.1).min(1.0));
+        pages.set_page_x(part_seen(full.0, seen.0));
+        pages.set_page_y(part_seen(full.1, seen.1));
         pages.set_scroll_x(share(at.0, full.0, seen.0));
         pages.set_scroll_y(share(at.1, full.1, seen.1));
     }

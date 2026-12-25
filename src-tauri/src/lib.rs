@@ -8,6 +8,8 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder, Wry};
 mod bundle_name;
 mod close_guard;
 mod desktop_auth;
+#[cfg(target_os = "macos")]
+mod large_blocks;
 #[cfg(desktop)]
 mod native;
 mod native_print;
@@ -19,6 +21,10 @@ mod printers;
 #[cfg(windows)]
 mod win_job;
 mod word_pages;
+
+#[cfg(target_os = "macos")]
+#[global_allocator]
+static ALLOCATOR: large_blocks::LargeBlocks = large_blocks::LargeBlocks;
 
 #[tauri::command]
 fn open_web_app() -> Result<(), String> {

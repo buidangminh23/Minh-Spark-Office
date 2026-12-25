@@ -25,3 +25,20 @@ copy loses the fix, or when nothing needs this copy any more.
 
 **Removing it:** once those crates depend on gtk 0.19 or later (glib 0.22), delete this folder and
 the `[patch.crates-io]` entry, then run `cargo update -p glib`.
+
+## softbuffer 0.4.8
+
+`softbuffer/` is softbuffer 0.4.8 as published on crates.io (SHA-256
+`aac18da81ebbf05109ab275b157c22a653bb3c12cf884450179942f81bcbf6c3`), without its benches and
+development dependencies, and with a new macOS presentation in `src/backends/cg/`.
+
+The published backend allocates a full frame for every present, wraps it in a `CGImage`, and lets
+Core Animation copy it. On a 3420 x 1910 window that kept three 25 MB copies of the same picture:
+the home screen used 99 to 119 MB and an open PDF 129 to 149 MB. `cg/frames.rs` draws into two
+`IOSurface` frames that the window server shows without a copy. The frame that is off screen is
+marked purgeable, so one frame counts towards the process, and the buffer age lets Slint repaint
+only what changed. The same windows use 50 MB and 80 MB. The Windows and Linux backends are
+unchanged.
+
+**Removing it:** once a softbuffer release accepted by Slint presents through `IOSurface` on macOS,
+delete this folder and its `[patch.crates-io]` entry, then run `cargo update -p softbuffer`.

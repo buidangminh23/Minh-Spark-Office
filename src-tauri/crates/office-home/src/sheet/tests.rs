@@ -24,7 +24,7 @@ pub(super) fn start(folder: &Path, core: &Core, launched: &Rc<RefCell<Vec<String
         sent.borrow_mut().extend(requests);
         Ok(())
     });
-    let options = Options { core: core.clone(), preferences: Preferences::default(), version: "1".to_owned(), launch, recovery: Recovery::new(folder.join("unsaved")), auto_save_changed: Box::new(|_| {}), shown: Box::new(|| {}) };
+    let options = Options { core: core.clone(), preferences: Preferences::default(), version: "1".to_owned(), launch, recovery: Recovery::new(folder.join("unsaved")), files: Vec::new(), auto_save_changed: Box::new(|_| {}), shown: Box::new(|| {}) };
     let app = build(options, false).unwrap();
     app.home.show().unwrap();
     app

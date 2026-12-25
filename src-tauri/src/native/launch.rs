@@ -17,7 +17,6 @@ pub enum StartIn {
 pub struct Launch {
     pub start: StartIn,
     pub ready: Option<String>,
-    pub has_files: bool,
 }
 
 impl Launch {
@@ -32,11 +31,7 @@ impl Launch {
         } else {
             StartIn::Automatic
         };
-        Self {
-            start,
-            ready: values(READY).find(|token| office_core::valid_id(token)),
-            has_files: args.iter().any(|argument| !argument.is_empty() && !argument.starts_with('-')),
-        }
+        Self { start, ready: values(READY).find(|token| office_core::valid_id(token)) }
     }
 }
 
@@ -62,7 +57,7 @@ mod tests {
         let mut args = editor_args(&requests);
         args.push(ready_arg("abc-1"));
         let launch = Launch::from_args(args.into_iter().map(OsString::from));
-        assert_eq!(launch, Launch { start: StartIn::Editor(requests), ready: Some("abc-1".into()), has_files: false });
+        assert_eq!(launch, Launch { start: StartIn::Editor(requests), ready: Some("abc-1".into()) });
     }
 
     #[test]
@@ -71,8 +66,7 @@ mod tests {
     }
 
     #[test]
-    fn a_normal_start_only_notices_files() {
-        assert!(!parse(&["-psn_0_1"]).has_files);
-        assert_eq!(parse(&["/a.docx"]), Launch { start: StartIn::Automatic, ready: None, has_files: true });
+    fn a_file_does_not_choose_where_to_start() {
+        assert_eq!(parse(&["/a.docx"]), Launch { start: StartIn::Automatic, ready: None });
     }
 }

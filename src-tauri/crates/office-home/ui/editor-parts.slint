@@ -33,6 +33,7 @@ export component PlainButton inherits Rectangle {
     in property <string> label;
     in property <bool> filled;
     in property <bool> compact;
+    in property <bool> bare;
     callback clicked;
     width: content.preferred-width + (compact ? 14px : 22px);
     height: 32px;
@@ -44,7 +45,7 @@ export component PlainButton inherits Rectangle {
         alignment: center;
         spacing: 6px;
         if root.icon.width > 0: VerticalLayout { alignment: center; Icon { size: 14px; tint: root.filled ? white : #374151; source: root.icon; } }
-        if root.label != "": Label { text: root.label; font-size: 13px; font-weight: 500; color: root.filled ? white : #374151; overflow: clip; }
+        if root.label != "" && !root.bare: Label { text: root.label; font-size: 13px; font-weight: 500; color: root.filled ? white : #374151; overflow: clip; }
     }
     touch := Press { label: root.label; clicked => { root.clicked(); } }
 }

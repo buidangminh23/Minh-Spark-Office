@@ -53,6 +53,8 @@ component Switch inherits Rectangle {
 }
 
 component Header inherits Rectangle {
+    private property <length> title-width: clamp(measure.preferred-width + 18px, 120px, 380px);
+    private property <bool> tight: root.width < root.title-width + 1000px;
     height: 48px;
     background: white;
     HorizontalLayout {
@@ -62,7 +64,7 @@ component Header inherits Rectangle {
         VerticalLayout { alignment: center; IconButton { label: Words.t("Trang chủ"); icon: @image-url("icons/arrow-left.svg"); clicked => { Editor.act(Act.home, ""); } } }
         VerticalLayout { alignment: center; Image { width: 28px; height: 28px; source: Theme.logos[Editor.logo(Editor.kind)]; } }
         Rectangle {
-            width: clamp(measure.preferred-width + 18px, 120px, 380px);
+            width: root.tight ? min(root.title-width, 200px) : root.title-width;
             height: 48px;
             measure := Label { visible: false; text: Editor.title; font-size: 14px; font-weight: 600; }
             Rectangle { height: 30px; border-radius: 6px; border-width: title.has-focus || title-touch.has-hover ? 1px : 0px; border-color: title.has-focus ? Ink.accent : #d5dae3; background: transparent; }
@@ -92,7 +94,7 @@ component Header inherits Rectangle {
                 changed name => { title.text = self.name; }
             }
         }
-        VerticalLayout { alignment: center; Label { text: Words.t("Tự động lưu"); font-size: 12.5px; color: #4b5563; overflow: clip; } }
+        if !root.tight: VerticalLayout { alignment: center; Label { text: Words.t("Tự động lưu"); font-size: 12.5px; color: #4b5563; overflow: clip; } }
         VerticalLayout { alignment: center; Switch { on: Editor.auto-save; toggled => { Editor.act(Act.auto-save, ""); } } }
         VerticalLayout {
             alignment: center;
@@ -115,7 +117,7 @@ component Header inherits Rectangle {
         Rectangle { horizontal-stretch: 1; }
         VerticalLayout { alignment: center; HorizontalLayout {
             spacing: 6px;
-            for button in Editor.buttons: PlainButton { label: button.label; filled: button.filled; icon: button.icon; clicked => { Editor.act(button.act, button.value); } }
+            for button in Editor.buttons: PlainButton { label: button.label; bare: root.tight && !button.filled; filled: button.filled; icon: button.icon; clicked => { Editor.act(button.act, button.value); } }
         } }
     }
 }

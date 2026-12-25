@@ -4,7 +4,7 @@ use crate::open_files;
 use office_core::Core;
 use office_home::{remote, Options, Preferences, Recovery};
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -61,7 +61,7 @@ fn remember_auto_save(path: &Path, on: bool) -> std::io::Result<()> {
     library::write(path, settings.to_string().as_bytes())
 }
 
-pub fn run(core: Core, server: Option<&Server>, ready: Option<String>) -> Result<(), Box<dyn Error>> {
+pub fn run(core: Core, server: Option<&Server>, ready: Option<String>, files: Vec<PathBuf>) -> Result<(), Box<dyn Error>> {
     let folder = library::folder().ok_or("no data directory")?;
     let preferences = Preferences::read(&library::home_file(&folder));
     let leaving = Arc::new(AtomicBool::new(false));
@@ -82,6 +82,7 @@ pub fn run(core: Core, server: Option<&Server>, ready: Option<String>) -> Result
         version: env!("CARGO_PKG_VERSION").to_owned(),
         launch: launcher(&core, &leaving, entry.clone()),
         recovery,
+        files,
         auto_save_changed: Box::new(move |on| {
             if let Err(error) = remember_auto_save(&settings, on) {
                 eprintln!("settings: {error}");

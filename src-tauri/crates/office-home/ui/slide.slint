@@ -239,6 +239,11 @@ component Stage inherits Rectangle {
         changed width => { Slides.resized(self.width, self.height); }
         changed height => { Slides.resized(self.width, self.height); }
         init => { Slides.resized(self.width, self.height); }
+        settle := Timer {
+            interval: 1ms;
+            running: true;
+            triggered => { self.running = false; Slides.resized(area.width, area.height); }
+        }
         Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Slides.picture; image-fit: fill; }
         typist := Typist {
             x: clamp(Slides.caret.x, 0px, area.width - 1px);
