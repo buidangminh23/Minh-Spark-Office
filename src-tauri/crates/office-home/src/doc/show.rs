@@ -68,6 +68,7 @@ impl App {
         let name = self.with_tab(|tab| tab.meta.name.clone()).unwrap_or_default();
         let shown = self.with_page(|writing, fonts| {
             writing.view.set_title(&name);
+            writing.show_merge();
             writing.view.refresh(&writing.document, fonts);
             let mut tools = Tools { fitted: writing.fitted, actual: !writing.fitted && writing.view.zoom() == 1.0, ..Tools::default() };
             let format = writing.document.format();

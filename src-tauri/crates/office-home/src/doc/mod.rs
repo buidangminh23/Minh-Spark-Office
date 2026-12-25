@@ -15,6 +15,10 @@ mod inking;
 mod keys;
 mod mailforms;
 mod menus;
+mod mergefinish;
+mod mergeforms;
+mod mergelist;
+mod mergepane;
 mod page;
 mod pagemenus;
 mod painter;
@@ -69,6 +73,7 @@ pub(crate) struct Writing {
     pub view: View,
     fitted: bool,
     tracked: bool,
+    merge: mergelist::Merge,
 }
 
 fn told(error: DocError) -> String {
@@ -78,7 +83,7 @@ fn told(error: DocError) -> String {
 impl Writing {
     fn new(document: Document) -> Self {
         let view = View::unlaid(&document, "");
-        Self { document, view, fitted: false, tracked: false }
+        Self { document, view, fitted: false, tracked: false, merge: mergelist::Merge::default() }
     }
 
     pub fn blank() -> Result<Self, String> {
@@ -90,6 +95,12 @@ impl Writing {
             Opened::Ready(document) => Ok(Some(Self::new(*document))),
             Opened::NeedsFullEditor(_) => Ok(None),
         }
+    }
+
+    fn show_merge(&mut self) {
+        let shown = self.merge.shown.zip(self.merge.list.as_ref());
+        let values = shown.map(|(position, list)| self.document.merge_preview(list, position));
+        self.view.show_merge(values, self.merge.lit);
     }
 
     pub fn swap(&mut self, mut document: Document) {
@@ -169,3 +180,5 @@ mod viewtools_tests;
 mod review_tests;
 #[cfg(test)]
 mod checks_tests;
+#[cfg(test)]
+mod merge_tests;

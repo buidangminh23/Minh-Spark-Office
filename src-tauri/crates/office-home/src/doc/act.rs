@@ -22,7 +22,7 @@ impl App {
             Act::InsertTable => self.put_table(value),
             Act::PageBreak => self.change_doc(Document::insert_page_break),
             Act::DocCover => self.change_cover(value),
-            Act::DocMail => self.ask_mail(value),
+            Act::DocMail => self.mail_act(value),
             Act::Rule => self.change_doc(Document::insert_rule),
             Act::InsertImage => self.pick_then("PNG, JPG, WebP", &IMAGE_ENDINGS, true, |app, files| {
                 for (name, bytes) in files {
