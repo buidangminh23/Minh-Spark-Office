@@ -1,10 +1,11 @@
 use super::pane::{Shown, Side};
 use super::tools::{heading, tool, tool_row};
+use super::{Deck, FACTS};
 use crate::app::App;
 use crate::desk::menus::Line;
-use crate::desk::{choice_field, text_field, Form};
+use crate::desk::{choice_field, text_field, Form, Paper, EDIT_FAILED};
 use crate::{FormField, PaneRow, Popup, PopupRow};
-use office_slide::{mail_address, today, web_address, ElementLink, HeaderFooter, LinkTarget, Master, DATE_FORMATS, LINK_KINDS};
+use office_slide::{mail_address, today, web_address, ElementLink, HeaderFooter, LinkTarget, Master, DATE_FORMATS, LINK_KINDS, TEMPLATES};
 use slint::SharedString;
 
 const LONGEST_ROW: usize = 70;
@@ -47,6 +48,7 @@ impl App {
                 Some(section) => deck.document.remove_sections(slide, Some(&section.id)),
                 None => Ok(()),
             }),
+            ("template", _) => self.new_from_template(given),
             ("link", _) => self.link_tool(given),
             _ => return self.custom_show_tool(name, given),
         }
@@ -56,9 +58,18 @@ impl App {
     pub(super) fn deck_rows(&self, popup: Popup) -> Vec<PopupRow> {
         match popup {
             Popup::SlideSections => self.lines(SECTIONS),
+            Popup::SlideTemplates => TEMPLATES.iter().map(|template| tool_row(&self.text.t(template.name), &format!("template:{}", template.id), false)).collect(),
             Popup::SlideLinks => self.link_rows(),
             Popup::SlideShows => self.custom_show_rows(),
             _ => Vec::new(),
+        }
+    }
+
+    fn new_from_template(&self, id: &str) {
+        let Some(template) = TEMPLATES.iter().find(|template| template.id == id) else { return };
+        match Deck::open(template.content.as_bytes()) {
+            Ok(Some(deck)) => self.add_document(format!("{}{}", self.text.t(template.name), FACTS.ending), Paper::Slide(Box::new(deck))),
+            Ok(None) | Err(_) => self.fail(EDIT_FAILED),
         }
     }
 

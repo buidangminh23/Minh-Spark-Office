@@ -194,3 +194,13 @@ fn a_double_click_types_into_the_cell_under_it() {
     assert!(data.ends_with(r#"["Ô 1,1","Ô 1,212"]]"#), "{data}");
     assert_eq!(count(&bench).0, 1);
 }
+
+#[test]
+fn a_new_deck_starts_from_a_template() {
+    let (bench, first) = deck();
+    assert_eq!(labels(&bench, Popup::SlideTemplates).len(), 2);
+    tool(&bench, "template:pitch");
+    let id = bench.app.desk.current.borrow().clone();
+    assert!(id != first && count(&bench).1 == 5);
+    assert_eq!(bench.app.editor().get_title(), "Kế hoạch phát triển & Báo cáo quý.pptx");
+}

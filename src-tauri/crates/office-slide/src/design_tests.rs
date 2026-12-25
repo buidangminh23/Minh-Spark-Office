@@ -38,10 +38,6 @@ fn a_theme_recolours_every_slide_and_can_be_undone() {
     assert!(text_of(&deck).contains(r#""futureSetting":{"depth":1.50"#));
     survives(&mut deck, &before);
 }
-    deck.redo();
-    let kept = text_of(&deck);
-    assert!(kept.contains(r#""futureSetting":{"depth":1.50"#));
-}
 
 #[test]
 fn colours_fonts_variants_and_effects_follow_the_theme() {
@@ -218,4 +214,17 @@ fn a_picture_is_corrected_cropped_and_put_back() {
     deck.change_picture(0, &id, &PictureChange::Source(other.clone())).unwrap();
     assert!(field(&deck, 0, "p", "src").unwrap().contains(&other));
     assert!(deck.change_picture(0, &id, &PictureChange::Source("https://example.com/a.png".into())).is_err());
+}
+
+#[test]
+fn every_template_opens_and_draws_here() {
+    for template in &crate::TEMPLATES {
+        let deck = open(template.content);
+        assert!(deck.slide_count() > 1, "{}", template.id);
+        for index in 0..deck.slide_count() {
+            let shot = crate::paint_tests::slide(&deck, index, 480, 270);
+            let first = shot.at(1, 1);
+            assert!((0..270).any(|y| (0..480).any(|x| shot.at(x, y) != first)), "{} {index}", template.id);
+        }
+    }
 }

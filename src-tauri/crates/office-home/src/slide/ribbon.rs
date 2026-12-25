@@ -29,7 +29,7 @@ const ARRANGE: Group = Group {
 const PLACE: Group = group("Kích thước", &[large("Kích thước…", "move-diagonal", SLATE, Act::Placement)]);
 
 const FILE: &[Group] = &[
-    group("Khởi tạo & Nhập", &[web("Kho mẫu", "sparkles", ORANGE), large("Tạo trắng", "file-plus", SKY, Act::Blank), web("Nhập tệp", "upload", INDIGO)]),
+    group("Khởi tạo & Nhập", &[opens("Kho mẫu ▾", "sparkles", ORANGE, Popup::SlideTemplates), large("Tạo trắng", "file-plus", SKY, Act::Blank), web("Nhập tệp", "upload", INDIGO)]),
     group("Lưu trữ", &[large("Lưu ngay", "save", GREEN, Act::Save), web("Lịch sử", "history", BLUE)]),
     group("Kết xuất đa định dạng", &[web("PowerPoint .pptx", "download", ORANGE), web("PDF", "file-text", RED), web("Ảnh .png", "image", VIOLET), web("In & PDF", "printer", SLATE)]),
     group("Đóng", &[large("Đóng", "x", SLATE, Act::Close)]),
