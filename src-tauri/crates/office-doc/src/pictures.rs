@@ -36,8 +36,8 @@ fn drawing(picture: &Picture) -> Option<&str> {
     picture.source().filter(|source| source.starts_with(vector::PREFIX))
 }
 
-fn bytes(picture: &Picture) -> Option<Vec<u8>> {
-    let (_, data) = picture.source()?.split_once(',')?;
+fn bytes(source: &str) -> Option<Vec<u8>> {
+    let (_, data) = source.split_once(',')?;
     STANDARD.decode(data).ok()
 }
 
@@ -55,7 +55,7 @@ fn dimensions(picture: &Picture) -> Option<(f32, f32)> {
     if let Some(source) = drawing(picture) {
         return vector::size(source);
     }
-    let bytes = bytes(picture)?;
+    let bytes = bytes(picture.source()?)?;
     let (decoder, orientation) = turned(&bytes)?;
     let (width, height) = decoder.dimensions();
     let sideways = matches!(orientation, Orientation::Rotate90 | Orientation::Rotate270 | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH);
@@ -63,14 +63,19 @@ fn dimensions(picture: &Picture) -> Option<(f32, f32)> {
     Some(if sideways { (height, width) } else { (width, height) })
 }
 
+pub(crate) fn upright(source: &str) -> Option<DynamicImage> {
+    let bytes = bytes(source)?;
+    let (decoder, orientation) = turned(&bytes)?;
+    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
+    Some(image)
+}
+
 fn decode(picture: &Picture, (width, height): (u32, u32)) -> Option<Bitmap> {
     if let Some(source) = drawing(picture) {
         return vector::draw(source, (width, height));
     }
-    let bytes = bytes(picture)?;
-    let (decoder, orientation) = turned(&bytes)?;
-    let mut image = DynamicImage::from_decoder(decoder).ok()?;
-    image.apply_orientation(orientation);
+    let mut image = upright(picture.source()?)?;
     if image.width() > width || image.height() > height {
         image = image.resize_exact(width.max(1), height.max(1), FilterType::Triangle);
     }

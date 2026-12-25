@@ -24,6 +24,7 @@ mod pointer;
 mod refforms;
 mod refmenus;
 mod refs;
+mod retouchform;
 mod review;
 mod reviewpane;
 mod ribbon;

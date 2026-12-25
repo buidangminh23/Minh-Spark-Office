@@ -135,7 +135,7 @@ const REVIEW: &[Group] = &[
     group("Soát lỗi", &[with(large("Chính tả & ngữ pháp", "square-check", GREEN, Act::DocReview), "faults"), large("Đếm từ", "hash", SLATE, Act::WordCount)]),
     group("Ngôn ngữ", &[web("Dịch", "languages", BLUE), with(large("Trợ năng", "accessibility", TEAL, Act::DocReview), "barriers")]),
     group("Bình luận & theo dõi", &[opens("Bình luận ▾", "message-square", GOLD, Popup::Comments), opens("Theo dõi thay đổi ▾", "file-pen", ORANGE, Popup::Tracking), opens("Chấp nhận ▾", "file-check", GREEN, Popup::Accepting), opens("Từ chối ▾", "x", RED, Popup::Rejecting), with(large("So sánh", "columns-3", VIOLET, Act::DocReview), "compare")]),
-    group("Bảo vệ", &[opens("Hạn chế sửa ▾", "eye", AMBER, Popup::Guarding), web("Đặt mật khẩu", "lock", RED)]),
+    group("Bảo vệ", &[opens("Hạn chế sửa ▾", "eye", AMBER, Popup::Guarding), with(large("Đặt mật khẩu", "lock", RED, Act::DocReview), "password")]),
 ];
 
 const VIEW: &[Group] = &[
@@ -163,6 +163,7 @@ const ON_TABLE: &[Group] = &[
     },
     group("Xoá", &[large("Xoá hàng", "rows-3", RED, Act::DeleteRow), large("Xoá cột", "columns-3", RED, Act::DeleteColumn), large("Xoá bảng", "trash-2", RED, Act::DeleteTable)]),
     group("Kiểu bảng", &[opens("Màu nền ô ▾", "paint-bucket", AMBER, Popup::Fill), opens("Viền và kiểu bảng ▾", "table-properties", GREEN, Popup::TableLook), opens("Gộp ô ▾", "group", VIOLET, Popup::Merging)]),
+    group("Dữ liệu", &[with(large("Sắp xếp", "list-filter", BLUE, Act::DocTable), "sort"), with(large("Công thức", "sigma", INDIGO, Act::DocTable), "sum"), with(large("Thành chữ", "file-text", SLATE, Act::DocTable), "to-text")]),
 ];
 
 const ON_PICTURE: &[Group] = &[
@@ -175,7 +176,7 @@ const ON_PICTURE: &[Group] = &[
     },
     group("Bố cục", &[with(large("Kéo tự do", "text-wrap", VIOLET, Act::DocPicture), "wrap=front"), opens("Bao chữ ▾", "text-wrap", VIOLET, Popup::PictureWrap), opens("Xoay ▾", "rotate-cw", TEAL, Popup::PictureTurn)]),
     group("Kích thước", &[opens("Cỡ ảnh ▾", "proportions", BLUE, Popup::PictureSize)]),
-    group("Kiểu ảnh", &[opens("Khung ▾", "square-round-corner", AMBER, Popup::PictureFrame), web("Sửa ảnh", "sliders-horizontal", TEAL), with(large("Thay ảnh", "replace", GREEN, Act::DocPicture), "replace")]),
+    group("Kiểu ảnh", &[opens("Khung ▾", "square-round-corner", AMBER, Popup::PictureFrame), with(large("Sửa ảnh", "sliders-horizontal", TEAL, Act::DocPicture), "edit"), with(large("Thay ảnh", "replace", GREEN, Act::DocPicture), "replace"), with(large("Đặt lại ảnh", "rotate-ccw", SLATE, Act::DocPicture), "reset")]),
     group("Ảnh", &[with(large("Định dạng", "image", SKY, Act::DocPicture), "format"), with(large("Xoá ảnh", "trash-2", RED, Act::DocPicture), "delete")]),
 ];
 

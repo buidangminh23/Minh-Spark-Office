@@ -69,7 +69,7 @@ impl App {
         self.with_writing(|writing| writing.document.picked_picture()?.attrs.json(key)).flatten()
     }
 
-    fn patch_doc_picture(&self, changes: Value) {
+    pub(super) fn patch_doc_picture(&self, changes: Value) {
         if let Value::Object(changes) = changes {
             self.change_doc(|document| document.change_picture(&changes));
         }
@@ -106,6 +106,8 @@ impl App {
             "size" => self.ask_doc_picture_size(),
             "format" => self.ask_doc_picture_format(),
             "replace" => self.replace_doc_picture(),
+            "edit" => self.ask_doc_retouch(),
+            "reset" => self.reset_doc_picture(),
             _ => self.change_doc(|document| document.backspace(Unit::Letter)),
         }
     }

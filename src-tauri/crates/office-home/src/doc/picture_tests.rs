@@ -1,6 +1,6 @@
 use super::tests::{stored, submit, write, writing};
 use crate::{Act, Popup};
-use office_doc::{Kind, Picture};
+use office_doc::{Fields, Kind, Picture};
 use serde_json::{json, Value};
 use slint::Model;
 use std::sync::Arc;
@@ -80,4 +80,30 @@ fn a_word_shape_is_moved_from_its_menu() {
     assert!(kept.contains(r#""offsetX":50"#) && kept.contains(r#""offsetY":-20"#) && kept.contains("ellipse"), "{kept}");
     bench.act(Act::DocBox, "remove");
     assert!(!bench.app.in_text_box());
+}
+
+const PIXEL_ROW: &str = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='20'%3E%3Crect width='40' height='20' fill='red'/%3E%3C/svg%3E";
+
+#[test]
+fn a_picture_is_edited_and_put_back() {
+    let (bench, id) = writing();
+    bench.app.change_doc(|document| {
+        document.insert_picture(Fields::from([("src", PIXEL_ROW.into()), ("width", 40.into()), ("height", 20.into())]));
+        document.pick_picture_before();
+    });
+    bench.act(Act::DocPicture, "edit");
+    submit(&bench, &["", "", "0, 0, 0, 60"]);
+    assert!(!bench.app.editor().get_ask_error().is_empty());
+    submit(&bench, &["", "", "25, 25, 0, 0", "50, 100, 100", "0, 0", "0"]);
+    let edited = picture(&bench, &id);
+    assert!(edited.source().unwrap().starts_with("data:image/png;base64,"));
+    assert_eq!((edited.attrs.text("originalSrc").as_deref(), edited.attrs.number("height")), (Some(PIXEL_ROW), None));
+    let once = edited.source().unwrap().to_owned();
+    bench.act(Act::DocPicture, "edit");
+    submit(&bench, &["", "", "0, 0, 0, 0", "100, 100, 100", "100, 0", "2"]);
+    let again = picture(&bench, &id);
+    assert!(again.source() != Some(once.as_str()) && again.attrs.text("originalSrc").as_deref() == Some(PIXEL_ROW));
+    bench.act(Act::DocPicture, "reset");
+    let back = picture(&bench, &id);
+    assert_eq!((back.source(), back.attrs.text("originalSrc")), (Some(PIXEL_ROW), None));
 }
