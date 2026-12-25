@@ -1,4 +1,5 @@
-use super::render::{deck_pdf, doc_pdf, doc_pictures, doc_plain, slide_picture, DeckPrint, Layout};
+use super::deck_paper::{deck_pdf, DeckPrint, Layout};
+use super::render::{doc_pdf, doc_pictures, doc_plain, slide_picture};
 use super::{choice_field, Form};
 use crate::app::App;
 use crate::{Act, FormField};
@@ -36,6 +37,11 @@ fn plain_file(content: &[u8], stem: &str, ending: &str, plain: Plain) -> Result<
     let mut file = if plain == Plain::Text { BYTE_ORDER_MARK.as_bytes().to_vec() } else { Vec::new() };
     file.extend(doc_plain(content, stem, plain)?);
     Ok((format!("{stem}.{ending}"), file))
+}
+
+fn layout_for(per_page: u32) -> i32 {
+    let holds = |layout: &Layout| matches!(layout, Layout::Handout(columns, rows) if columns * rows == per_page as usize);
+    LAYOUTS.iter().position(|(_, layout)| holds(layout)).unwrap_or_default() as i32
 }
 
 impl App {
@@ -121,7 +127,8 @@ impl App {
         let hidden = self.with_deck(|deck| (0..deck.document.slide_count()).filter(|index| deck.document.is_slide_hidden(*index)).count()).unwrap_or_default();
         let count = self.with_deck(|deck| deck.document.slide_count()).unwrap_or_default();
         let translated = |labels: &[&str]| labels.iter().map(|label| SharedString::from(self.text.t(label))).collect::<Vec<_>>();
-        let mut fields = vec![choice_field("Bố cục in", translated(&LAYOUTS.map(|entry| entry.0)))];
+        let usual = self.with_deck(|deck| deck.document.handout_master()).flatten().map_or(0, |master| layout_for(master.per_page));
+        let mut fields = vec![FormField { picked: usual, ..choice_field("Bố cục in", translated(&LAYOUTS.map(|entry| entry.0))) }];
         if hidden > 0 {
             fields.push(FormField { picked: i32::from(hidden == count), ..choice_field("In cả trang chiếu ẩn", translated(&["Không", "Có"])) });
         }

@@ -92,6 +92,7 @@ pub use charts::ChartKind;
 pub use clones::Clip;
 pub use comments::{Comment, CommentChange, Remark};
 pub use compare::{paint_marked, paint_overlaid, Compared};
+pub use dates::DEFAULT_DATE;
 pub use design::{background_styles, Effects, VARIANTS};
 pub use document::{Aspect, Document, Focus, Grouping, Opened, SLIDE_HEIGHT};
 pub use drawing_edits::{smart_rows, ChartTable};

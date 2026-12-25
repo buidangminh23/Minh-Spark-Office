@@ -1,5 +1,6 @@
 mod ask;
 mod clipboard;
+mod deck_paper;
 mod moves;
 mod export;
 mod files;
