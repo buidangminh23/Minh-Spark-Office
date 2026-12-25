@@ -213,6 +213,9 @@ impl Document {
 
 impl View {
     pub fn format_text(&self, document: &mut Document, change: &TextChange) -> Result<(), SlideError> {
+        if self.format_cells(document, change)? {
+            return Ok(());
+        }
         match (&self.editing, self.text_selection()) {
             (Some(editing), Some(range)) => document.format_range(self.slide, &editing.id, range, change),
             _ => document.format_text(self.slide, &self.selection, change),

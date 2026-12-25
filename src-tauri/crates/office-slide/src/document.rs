@@ -25,7 +25,15 @@ pub enum Aspect {
 }
 
 impl Aspect {
-    fn read(text: Option<&str>) -> Self {
+    pub const ALL: [(Self, &'static str); 5] = [
+        (Self::Wide, "Màn hình rộng (16:9)"),
+        (Self::Classic, "Chuẩn (4:3)"),
+        (Self::Laptop, "Màn hình 16:10"),
+        (Self::A4, "Giấy A4 (297 x 210 mm)"),
+        (Self::Square, "Vuông (1:1)"),
+    ];
+
+    pub fn read(text: Option<&str>) -> Self {
         match text {
             Some("4:3") => Self::Classic,
             Some("16:10") => Self::Laptop,
@@ -35,7 +43,7 @@ impl Aspect {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Wide => "16:9",
             Self::Classic => "4:3",

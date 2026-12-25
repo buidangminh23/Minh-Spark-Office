@@ -17,10 +17,10 @@ impl App {
             return true;
         }
         let (name, given) = value.split_once(':').unwrap_or((value, ""));
-        act == Act::SlideTool && self.word_tool(name, given)
+        act == Act::SlideTool && (self.word_tool(name, given) || self.drawing_tool(name, given))
     }
 
     pub(super) fn tool_rows(&self, popup: Popup) -> Vec<PopupRow> {
-        self.word_rows(popup)
+        [self.word_rows(popup), self.drawing_rows(popup)].concat()
     }
 }

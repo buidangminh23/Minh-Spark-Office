@@ -191,6 +191,10 @@ pub fn alignment(align: TextAlign) -> Alignment {
 }
 
 impl TextBody {
+    pub(crate) fn plain(block: TextBlock, (x, y): (f32, f32), text: String, column: f32) -> Self {
+        Self { block, x, y, text, markers: Vec::new(), highlights: Vec::new(), are_highlighted: false, column, turn: None }
+    }
+
     pub fn of(element: &Element, fonts: &mut Fonts, page: Page, editing: bool) -> Option<Self> {
         if !element.holds_text() {
             return None;

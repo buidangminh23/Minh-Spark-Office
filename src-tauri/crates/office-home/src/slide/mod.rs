@@ -1,5 +1,6 @@
 mod act;
 mod clip;
+mod draw_tools;
 mod forms;
 mod format;
 mod keys;

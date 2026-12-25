@@ -44,11 +44,17 @@ fn text_tools(tools: &mut Tools, element: &Element, look: &TextLook) {
 }
 
 fn context_of(deck: &Deck) -> Option<usize> {
-    match deck.picked().first()?.kind {
+    let first = deck.picked().into_iter().next()?;
+    match first.kind {
         Kind::Shape => Some(0),
         Kind::Image => Some(1),
         Kind::Table => Some(2),
-        Kind::Text | Kind::Other => None,
+        Kind::Text => None,
+        Kind::Other => Some(match first.fields.text("type").as_deref() {
+            Some("chart") => 3,
+            Some("smartart") => 4,
+            _ => 5,
+        }),
     }
 }
 

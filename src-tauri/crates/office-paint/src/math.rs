@@ -277,8 +277,8 @@ fn scripts((base, below, above): (Part, Option<Part>, Option<Part>), size: f32, 
 }
 
 fn accent(body: Part, sign: Part, size: f32) -> Part {
-    let (x, y) = ((body.width - sign.width) / 2.0 + size * 0.05, size * ASCENT - body.ascent - if sign.ascent < size * ASCENT { size * 0.62 } else { size * 0.06 });
-    let (width, ascent) = (body.width, body.ascent + size * 0.2);
+    let (x, y) = ((body.width - sign.width) / 2.0 + size * 0.05, size * ASCENT - body.ascent - if sign.ascent < size * ASCENT { size * 0.62 } else { -size * 0.12 });
+    let (width, ascent) = (body.width, body.ascent + size * 0.24);
     let mut part = body;
     part.put(x, y, sign);
     (part.width, part.ascent) = (width, ascent);

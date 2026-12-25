@@ -4,7 +4,7 @@ use crate::icon_table::ICON_GROUPS;
 use crate::paint_tests::{elements, is_dark, slide};
 use crate::samples::{ids, open, picture, single, text_of};
 use crate::svg_path::read_path;
-use crate::{ChartKind, Document, SmartKind};
+use crate::{ChartKind, Document, Media, SmartKind};
 
 const FULL: &str = r#""x":0,"y":0,"width":100,"height":100"#;
 
@@ -173,4 +173,20 @@ fn drawings_are_added_with_the_defaults_of_the_web() {
     let types: Vec<_> = added.iter().map(|id| document.element(0, id).unwrap().fields.text("type").unwrap()).collect();
     assert_eq!(types, ["chart", "smartart", "icon", "math"]);
     assert!(slide(&document, 0, 960, 540).any(0..960, 0..540, |pixel| pixel == [2, 132, 199]));
+}
+
+#[test]
+fn fields_symbols_and_media_are_inserted() {
+    let mut document = open(&single(""));
+    let number = document.put_slide_number(0, &[]).unwrap().unwrap();
+    assert!(document.put_date(0, &[number.clone()], "HH:mm").unwrap().is_none());
+    document.put_date(0, &[], "yyyy").unwrap().unwrap();
+    document.add_symbol(0, "Ω").unwrap();
+    document.add_model(0).unwrap();
+    document.add_media(0, Media::Video, ("a.mp4", "data:video/mp4;base64,AAAA")).unwrap();
+    document.add_media(0, Media::Audio, ("a.mp3", "data:audio/mpeg;base64,AAAA")).unwrap();
+    let saved = open(&text_of(&document));
+    assert_eq!(saved.slide(0).unwrap().elements.len(), 6);
+    assert_eq!(saved.element(0, &number).unwrap().fields.text("field").as_deref(), Some("date"));
+    slide(&saved, 0, 960, 540);
 }

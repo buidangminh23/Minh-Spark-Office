@@ -92,7 +92,7 @@ impl VerticalAlign {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Top => "top",
             Self::Middle => "middle",

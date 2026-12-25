@@ -1,7 +1,9 @@
+use crate::cells::CellSpot;
 use crate::document::Document;
 use crate::element::ElementId;
 use crate::error::SlideError;
 use crate::gestures::Pointer;
+use crate::table::TableLayout;
 use crate::text::TextBody;
 use crate::view::View;
 use office_paint::{BoundingBox, Cursor, Fonts, Rect, Selection};
@@ -34,6 +36,7 @@ pub enum Erase {
 pub(crate) struct Editing {
     pub id: ElementId,
     pub selection: Selection,
+    pub cell: Option<CellSpot>,
 }
 
 fn zoomed(spot: Rect, area: Rect, zoom: f32) -> Rect {
@@ -84,7 +87,13 @@ impl View {
     }
 
     pub(crate) fn body(&self, document: &Document, fonts: &mut Fonts, id: &ElementId) -> Result<TextBody, SlideError> {
-        TextBody::of(document.element(self.slide, id)?, fonts, self.page(), true).ok_or(SlideError::NotEditable)
+        let element = document.element(self.slide, id)?;
+        let cell = self.editing.as_ref().filter(|editing| editing.id == *id).and_then(|editing| editing.cell);
+        let body = match cell {
+            Some(cell) => TableLayout::of(element, fonts, self.page()).and_then(|layout| layout.body(cell.at)),
+            None => TextBody::of(element, fonts, self.page(), true),
+        };
+        body.ok_or(SlideError::NotEditable)
     }
 
     fn edited(&self, document: &Document, fonts: &mut Fonts) -> Result<Option<(ElementId, Selection, TextBody)>, SlideError> {
@@ -95,7 +104,8 @@ impl View {
     }
 
     fn keep(&mut self, id: ElementId, selection: Selection) {
-        self.editing = Some(Editing { id, selection });
+        let cell = self.editing.as_ref().and_then(|editing| editing.cell).map(|cell| CellSpot::one(cell.at));
+        self.editing = Some(Editing { id, selection, cell });
     }
 
     pub fn begin_text(&mut self, document: &mut Document, fonts: &mut Fonts, id: &ElementId) -> Result<(), SlideError> {
@@ -103,6 +113,7 @@ impl View {
         if element.is_locked() {
             return Err(SlideError::NotEditable);
         }
+        self.editing = None;
         let body = self.body(document, fonts, id)?;
         document.close_group();
         self.select(vec![id.clone()]);
@@ -137,6 +148,9 @@ impl View {
     }
 
     pub(crate) fn drag_caret(&mut self, document: &Document, fonts: &mut Fonts, pointer: Pointer) -> Result<(), SlideError> {
+        if self.drag_cell(document, fonts, pointer)? {
+            return Ok(());
+        }
         let Some((id, selection, body)) = self.edited(document, fonts)? else { return Ok(()) };
         let (x, y) = self.point_in(document, &id, &body, pointer)?;
         self.keep(id, selection.extend_to_point(body.block.layout(), x, y));
@@ -176,7 +190,10 @@ impl View {
         }
         let mut changed = body.text;
         changed.replace_range(range.clone(), text);
-        document.set_text(self.slide, &id, &changed)?;
+        match self.editing.as_ref().and_then(|editing| editing.cell) {
+            Some(cell) => document.set_cell(self.slide, &id, cell.at, &changed)?,
+            None => document.set_text(self.slide, &id, &changed)?,
+        }
         let at = range.start + text.len();
         let body = self.body(document, fonts, &id)?;
         self.keep(id, Selection::from_byte_index(body.block.layout(), at, Default::default()));
@@ -202,6 +219,9 @@ impl View {
     }
 
     pub fn erase(&mut self, document: &mut Document, fonts: &mut Fonts, erase: Erase) -> Result<(), SlideError> {
+        if self.clear_cells(document)? {
+            return Ok(());
+        }
         let Some((_, selection, body)) = self.edited(document, fonts)? else { return Ok(()) };
         let range = selection.text_range();
         if !range.is_empty() {
@@ -218,6 +238,9 @@ impl View {
     }
 
     pub fn caret(&self, document: &Document, fonts: &mut Fonts) -> Result<Option<Rect>, SlideError> {
+        if self.editing.as_ref().and_then(|editing| editing.cell).is_some_and(CellSpot::is_many) {
+            return Ok(None);
+        }
         let Some((id, selection, body)) = self.edited(document, fonts)? else { return Ok(None) };
         let (area, zoom) = (self.area_of(document.element(self.slide, &id)?), self.zoom());
         let caret = body.block.caret(&selection.focus());

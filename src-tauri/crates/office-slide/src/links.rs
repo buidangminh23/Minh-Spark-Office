@@ -11,7 +11,7 @@ pub struct Link {
     pub fields: Fields,
 }
 
-fn is_safe(url: &str) -> bool {
+pub fn is_safe(url: &str) -> bool {
     SAFE.iter().any(|scheme| url.get(..scheme.len()).is_some_and(|start| start.eq_ignore_ascii_case(scheme)))
 }
 

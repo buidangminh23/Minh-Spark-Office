@@ -146,6 +146,7 @@ mod tests {
             include_str!("slide/text_tools.rs"),
             include_str!("slide/tools.rs"),
             include_str!("../ui/slide-state.slint"),
+            include_str!("slide/draw_tools.rs"),
             include_str!("slide/thumbs.rs"),
         ];
         let english = Translator::new(Language::English);

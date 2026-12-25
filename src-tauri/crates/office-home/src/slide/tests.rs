@@ -257,3 +257,46 @@ fn a_look_is_copied_to_the_next_object() {
     bench.act(Act::SlideTool, "word-art:0");
     assert_eq!(field(&bench, "wordArt").unwrap(), "\"fill-dark\"");
 }
+
+fn fill(bench: &Bench, values: &[(usize, &str)]) {
+    let fields = bench.app.editor().get_fields();
+    for (index, value) in values {
+        fields.set_row_data(*index, crate::FormField { value: (*value).into(), ..fields.row_data(*index).unwrap() });
+    }
+    bench.app.editor().invoke_answer(true);
+}
+
+#[test]
+fn charts_diagrams_and_equations_are_added_and_edited_here() {
+    let (bench, id) = deck();
+    bench.act(Act::SlideTool, "chart:column");
+    bench.act(Act::SlideTool, "chart-kind:pie");
+    bench.act(Act::SlideTool, "chart-data");
+    fill(&bench, &[(2, "Một 5")]);
+    assert!(!bench.app.editor().get_ask_error().is_empty());
+    fill(&bench, &[(2, "Một: 1,5; 2"), (4, "Ba: 7")]);
+    assert_eq!(bench.app.editor().get_ask(), Ask::None);
+    assert!(field(&bench, "chartSeries").unwrap().contains("1.5") && field(&bench, "chartType").unwrap().contains("pie"));
+    bench.act(Act::SlideTool, "smart:cycle");
+    bench.act(Act::SlideTool, "smart-items");
+    fill(&bench, &[(0, "Mở đầu | giới thiệu"), (4, "Thêm")]);
+    assert!(field(&bench, "smartArtItems").unwrap().contains(r#""title":"Mở đầu","desc":"giới thiệu""#));
+    bench.act(Act::SlideTool, "formula");
+    fill(&bench, &[(0, "a^2")]);
+    assert_eq!(field(&bench, "mathFormula").unwrap(), "\"a^2\"");
+    for value in ["icon:rocket", "symbol:Ω", "number", "date:HH:mm", "model"] {
+        bench.act(Act::SlideTool, value);
+    }
+    bench.act(Act::Save, "");
+    let kinds: Vec<_> = stored(&bench, &id).slide(0).unwrap().elements.iter().filter_map(|element| element.fields.text("type")).collect();
+    assert_eq!(kinds[kinds.len() - 6..], ["chart", "smartart", "math", "icon", "text", "3d"]);
+}
+
+#[test]
+fn a_double_click_opens_the_data_of_a_chart() {
+    let (bench, _) = deck();
+    bench.act(Act::SlideTool, "chart:line");
+    let area = bench.app.with_deck(|deck| deck.view.area_of(&deck.picked()[0])).unwrap();
+    bench.app.slides().invoke_pointer(PointerStep::Double, area.x + area.width / 2.0, area.y + area.height / 2.0, false);
+    assert_eq!(bench.app.editor().get_ask(), Ask::Form);
+}

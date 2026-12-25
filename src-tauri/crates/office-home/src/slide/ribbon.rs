@@ -11,6 +11,10 @@ const fn menu(hint: &'static str, icon: &'static str, tint: u32, popup: Popup) -
     Item { popup, ..small(hint, icon, tint, Act::None) }
 }
 
+const fn tool(label: &'static str, icon: &'static str, tint: u32, value: &'static str) -> Item {
+    with(large(label, icon, tint, Act::SlideTool), value)
+}
+
 const NEW_SLIDE: Group = group("Trang chiếu", &[with(large("Trang mới", "file-plus", ORANGE, Act::NewSlide), "1"), opens("Bố cục ▾", "layout-template", BLUE, Popup::Layouts)]);
 const PICTURE: Item = large("Hình ảnh", "image", GREEN, Act::InsertImage);
 const TEXT_BOX: Item = large("Hộp chữ", "text-cursor-input", INDIGO, Act::InsertText);
@@ -89,11 +93,11 @@ const HOME: &[Group] = &[
 
 const INSERT: &[Group] = &[
     NEW_SLIDE,
-    group("Bảng & Hình", &[web("Bảng", "table", GREEN), PICTURE, SHAPES, web("Biểu tượng", "sparkles", AMBER)]),
-    group("Biểu đồ & SmartArt", &[web("Biểu đồ", "chart-column", BLUE), web("SmartArt", "workflow", VIOLET)]),
-    group("Văn bản", &[TEXT_BOX, web("Đầu & chân trang", "panel-top", SLATE), opens("WordArt ▾", "type", ORANGE, Popup::SlideWordArt), web("Ngày & giờ", "calendar", TEAL), web("Số trang", "hash", SLATE)]),
-    group("Ký hiệu", &[web("Công thức", "sigma", INDIGO), web("Ký hiệu", "omega", DEEP_TEAL)]),
-    group("Đa phương tiện", &[web("Video", "video", RED), web("Âm thanh", "volume-2", BLUE), web("Mô hình 3D", "box", VIOLET)]),
+    group("Bảng & Hình", &[web("Bảng", "table", GREEN), PICTURE, SHAPES, opens("Biểu tượng ▾", "sparkles", AMBER, Popup::SlideIcons)]),
+    group("Biểu đồ & SmartArt", &[opens("Biểu đồ ▾", "chart-column", BLUE, Popup::SlideCharts), opens("SmartArt ▾", "workflow", VIOLET, Popup::SlideSmartArt)]),
+    group("Văn bản", &[TEXT_BOX, web("Đầu & chân trang", "panel-top", SLATE), opens("WordArt ▾", "type", ORANGE, Popup::SlideWordArt), opens("Ngày & giờ ▾", "calendar", TEAL, Popup::SlideFields), tool("Số trang", "hash", SLATE, "number")]),
+    group("Ký hiệu", &[tool("Công thức", "sigma", INDIGO, "formula"), opens("Ký hiệu ▾", "omega", DEEP_TEAL, Popup::SlideSymbols)]),
+    group("Đa phương tiện", &[tool("Video", "video", RED, "video"), tool("Âm thanh", "volume-2", BLUE, "audio"), tool("Mô hình 3D", "box", VIOLET, "model")]),
     group("Liên kết", &[web("Liên kết", "link-2", SKY), web("Hành động", "zap", AMBER), web("Nhận xét", "message-square", GOLD)]),
 ];
 
@@ -170,4 +174,8 @@ const ON_SHAPE: &[Group] = &[
 const ON_IMAGE: &[Group] = &[group("Điều chỉnh", &[web("Độ sáng, màu sắc", "sliders-horizontal", AMBER), web("Cắt hình", "crop", GREEN), web("Đổi hình", "replace", VIOLET)]), OUTLINE, EFFECTS, ARRANGE, TURN, PLACE];
 const ON_TABLE: &[Group] = &[group("Kiểu bảng", &[web("Kiểu bảng", "table-properties", GREEN)]), group("Hàng & Cột", &[web("Sửa hàng và cột", "rows-3", BLUE)]), ARRANGE, PLACE];
 
-pub(crate) const CONTEXTS: &[(&str, &[Group])] = &[("Định dạng Hình dạng", ON_SHAPE), ("Định dạng Hình ảnh", ON_IMAGE), ("Thiết kế Bảng", ON_TABLE)];
+const ON_CHART: &[Group] = &[group("Dữ liệu", &[tool("Sửa dữ liệu", "table", GREEN, "chart-data"), opens("Đổi loại ▾", "chart-column", BLUE, Popup::SlideChartKind)]), ARRANGE, PLACE];
+const ON_SMART: &[Group] = &[group("Nội dung", &[tool("Sửa các mục", "list", GREEN, "smart-items"), opens("Đổi bố cục ▾", "workflow", VIOLET, Popup::SlideSmartKind)]), ARRANGE, PLACE];
+const ON_OTHER: &[Group] = &[group("Kiểu", &[opens("Màu tô ▾", "paint-bucket", ORANGE, Popup::Fill), opens("Màu viền ▾", "square", BLUE, Popup::Outline)]), EFFECTS, ARRANGE, TURN, PLACE];
+
+pub(crate) const CONTEXTS: &[(&str, &[Group])] = &[("Định dạng Hình dạng", ON_SHAPE), ("Định dạng Hình ảnh", ON_IMAGE), ("Thiết kế Bảng", ON_TABLE), ("Thiết kế Biểu đồ", ON_CHART), ("Thiết kế SmartArt", ON_SMART), ("Định dạng Đối tượng", ON_OTHER)];

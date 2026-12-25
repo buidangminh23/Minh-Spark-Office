@@ -59,6 +59,11 @@ fn write_row(fields: &mut Fields, row: &str, is_scatter: bool) -> Result<(), Sli
 }
 
 impl ChartTable {
+    pub fn is_valid(&self) -> bool {
+        let is_valid = |row: &String| row.trim().is_empty() || write_row(&mut Fields::default(), row, row.rsplit(':').next().is_some_and(|values| parts(values).any(|pair| pair.contains(' ')))).is_ok();
+        self.series.iter().all(is_valid)
+    }
+
     pub fn of(element: &Element) -> Option<Self> {
         let chart = Chart::of(element)?;
         let series = (0..chart.series.len()).map(|index| row_of(&chart, index)).collect();
