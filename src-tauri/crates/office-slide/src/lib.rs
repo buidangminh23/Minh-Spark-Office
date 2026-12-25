@@ -49,9 +49,12 @@ mod model;
 mod paint;
 mod palette_table;
 mod picture_edits;
+mod picture_pixels;
+mod picture_tools;
 mod pictures;
 mod printout;
 mod ranges;
+mod relayout;
 mod reset;
 mod runs;
 mod scene;
@@ -66,6 +69,7 @@ mod slides;
 mod smart;
 mod sounds;
 mod spelling;
+mod stacking;
 mod support;
 mod svg_path;
 mod symbols;
@@ -78,8 +82,11 @@ mod text_paint;
 mod theme_table;
 mod themes;
 mod turn;
+mod typeface;
 mod typing;
 mod view;
+mod watermark;
+mod widgets;
 mod words;
 
 pub use accessibility::{AccessIssue, AccessRule, Severity};
@@ -108,12 +115,13 @@ pub use ideas::Idea;
 pub use ink::Ink;
 pub use inserts::{today, Media, DATE_FORMATS};
 pub use layouts::Layout;
-pub use markers::Bullet;
+pub use markers::{Bullet, NUMBERINGS};
 pub use merging::MergeList;
 pub use paint::{paint_slide, Painter};
 pub use printout::{print_slide, slide_size};
 pub use palette_table::{BRANDS, COLOR_SCHEMES, FONT_PAIRS};
 pub use picture_edits::{PictureChange, ARTISTIC, CROP_RATIOS, MASKS, RECOLORS};
+pub use picture_pixels::{compressed, logo_colors};
 pub use pictures::{data_url, Pictures};
 pub use runs::Caps;
 pub use sections::{CustomShow, Section};
@@ -124,6 +132,7 @@ pub use slide::Slide;
 pub use smart::SmartKind;
 pub use sounds::sound_wave;
 pub use spelling::Slip;
+pub use stacking::{ObjectRow, ShapeMerge};
 pub use support::Missing;
 pub use symbols::SYMBOLS;
 pub use table_edits::{CellChange, CellLook, TableChange};
@@ -132,8 +141,11 @@ pub use templates::TEMPLATES;
 pub use text::{style_of, text_align, vertical_align, weight};
 pub use themes::{is_dark, themes, Look, Theme};
 pub use turn::Direction;
+pub use typeface::font_name;
 pub use typing::{TextAlign, TextChange, VerticalAlign};
 pub use view::View;
+pub use watermark::{Mark, Watermark};
+pub use widgets::{Attached, Code, Countdown, Poll};
 pub use words::{TextCase, WORD_ARTS};
 
 #[cfg(test)]
@@ -142,6 +154,8 @@ mod design_tests;
 mod drawing_tests;
 #[cfg(test)]
 mod idea_tests;
+#[cfg(test)]
+mod object_tests;
 #[cfg(test)]
 mod paint_tests;
 #[cfg(test)]

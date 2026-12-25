@@ -22,7 +22,7 @@ pub fn today(format: &str) -> String {
 }
 
 impl Document {
-    fn new_words(&self, text: &str, size: f64, frame: [f64; 4]) -> Result<Fields, SlideError> {
+    pub(crate) fn new_words(&self, text: &str, size: f64, frame: [f64; 4]) -> Result<Fields, SlideError> {
         let look = self.look();
         let mut fields = placed("text", "text")?;
         put_frame(&mut fields, frame)?;

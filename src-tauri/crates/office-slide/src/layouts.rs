@@ -22,6 +22,20 @@ pub enum Layout {
 
 impl Layout {
     pub const ALL: [Self; 9] = [Self::Title, Self::TitleContent, Self::Section, Self::TwoContent, Self::Comparison, Self::TitleOnly, Self::Blank, Self::ContentCaption, Self::PictureCaption];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            Self::TitleContent => "title-content",
+            Self::Section => "section",
+            Self::TwoContent => "two-content",
+            Self::Comparison => "comparison",
+            Self::TitleOnly => "title-only",
+            Self::Blank => "blank",
+            Self::ContentCaption => "content-caption",
+            Self::PictureCaption => "picture-caption",
+        }
+    }
 }
 
 fn inside_quotes(text: &str) -> Result<String, SlideError> {

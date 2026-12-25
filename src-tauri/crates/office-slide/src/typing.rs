@@ -40,6 +40,9 @@ pub enum TextChange {
     Vertical(VerticalAlign),
     LineHeight(f64),
     Bullets(Option<Bullet>),
+    Numbering(&'static str),
+    Outline(Option<Color>),
+    Glow(Option<Color>),
     Indent(u32),
     Caps(Caps),
     Columns(u32),
@@ -157,6 +160,13 @@ impl TextChange {
                 fields.set("isBullet", &true)?;
                 fields.set("bulletStyle", bullet.id())
             }
+            Self::Numbering(format) => {
+                fields.set("isBullet", &true)?;
+                fields.set("bulletStyle", Bullet::Number.id())?;
+                fields.set("fieldFormat", format)
+            }
+            Self::Outline(color) => put_or_remove(fields, "textOutline", color.map(css).as_deref()),
+            Self::Glow(color) => put_or_remove(fields, "textGlow", color.map(css).as_deref()),
             Self::Indent(level) => fields.set("indentLevel", level),
             Self::Caps(caps) => put_or_remove(fields, "textCaps", caps.name()),
             Self::Columns(columns) => fields.set("textColumns", &(*columns).max(1)),

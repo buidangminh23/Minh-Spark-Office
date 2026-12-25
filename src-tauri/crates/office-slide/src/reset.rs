@@ -12,11 +12,11 @@ const RESTORED: [&str; 9] = ["x", "y", "width", "height", "fontFamily", "fontSiz
 const RUN_KEYS: [&str; 4] = ["fontFamily", "fontSize", "color", "bold"];
 const LINE_KEYS: [&str; 1] = ["textAlign"];
 
-fn is_text(element: &Element) -> bool {
+pub(crate) fn is_text(element: &Element) -> bool {
     element.fields.text("type").as_deref() == Some("text")
 }
 
-fn is_title(element: &Element) -> bool {
+pub(crate) fn is_title(element: &Element) -> bool {
     element.fields.flag("isTitle")
 }
 
@@ -33,16 +33,14 @@ fn restored(element: &Element, model: &Element) -> Result<Element, SlideError> {
 }
 
 impl Document {
-    fn model_of(&self, index: usize) -> Result<Slide, SlideError> {
-        let wanted = self.slide(index)?.fields.text("layout");
+    pub(crate) fn themed_layout(&self, layout: Layout, index: usize) -> Result<Slide, SlideError> {
         let base = Look::from(theme(self.deck.text("themeId").as_deref()));
-        for layout in Layout::ALL {
-            let model = slide_of(layout, index + 1, &base)?;
-            if model.fields.text("layout") == wanted {
-                return restyled(&model, &base, &self.look());
-            }
-        }
-        restyled(&slide_of(Layout::Blank, index + 1, &base)?, &base, &self.look())
+        restyled(&slide_of(layout, index + 1, &base)?, &base, &self.look())
+    }
+
+    pub(crate) fn model_of(&self, index: usize) -> Result<Slide, SlideError> {
+        self.slide(index)?;
+        self.themed_layout(self.layout_of(index).unwrap_or(Layout::Blank), index)
     }
 
     pub fn reset_slide(&mut self, index: usize) -> Result<(), SlideError> {
