@@ -1,30 +1,12 @@
+mod common;
+
+use common::{one, open, part, save};
 use office_deck::{read, write, DeckError};
 use serde_json::{json, Value};
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 use zip::ZipArchive;
 
 const DOT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
-
-fn save(presentation: Value) -> Vec<u8> {
-    write(json!({"kind": "slide", "presentation": presentation}).to_string().as_bytes(), "Thử", None).expect("write")
-}
-
-fn open(bytes: &[u8]) -> Value {
-    let deck = read(bytes, "thu.pptx").expect("read");
-    serde_json::from_slice::<Value>(&deck.content).expect("json")["presentation"].clone()
-}
-
-fn part(bytes: &[u8], path: &str) -> String {
-    let mut text = String::new();
-    ZipArchive::new(Cursor::new(bytes)).expect("zip").by_name(path).expect("part").read_to_string(&mut text).expect("text");
-    text
-}
-
-fn one(element: Value) -> Value {
-    let deck = open(&save(json!({"slides": [{"id": "s1", "elements": [element]}]})));
-    assert_eq!(deck["slides"][0]["elements"].as_array().map(Vec::len), Some(1), "{deck}");
-    deck["slides"][0]["elements"][0].clone()
-}
 
 fn holds(found: &Value, wanted: &Value) {
     for (key, value) in wanted.as_object().expect("object") {
@@ -57,7 +39,7 @@ fn shapes_keep_fill_line_and_flip() {
 fn pictures_keep_their_bytes_and_crop() {
     let element = one(json!({"type": "image", "x": 0, "y": 0, "width": 40, "height": 40, "src": DOT, "crop": {"left": 25, "top": 0, "right": 0, "bottom": 0}, "altText": "Chấm"}));
     assert_eq!((&element["src"], &element["alt"]), (&json!(DOT), &json!("Chấm")));
-    assert_eq!((&element["x"], &element["width"]), (&json!(10), &json!(30)));
+    assert_eq!((&element["x"], &element["width"], &element["crop"]["left"]), (&json!(0), &json!(40), &json!(25)));
 }
 
 #[test]

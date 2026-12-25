@@ -1,5 +1,7 @@
+use super::comments::Writers;
 use super::files::Files;
 use super::text::DEFAULT_DATE;
+use super::timing::Player;
 use crate::js::{Lookup, Object};
 use crate::links::safe_url;
 use crate::rels::Rels;
@@ -22,6 +24,7 @@ pub struct Deck<'a> {
     pub aspect: &'static Aspect,
     pub now: DateTime<Local>,
     pub files: RefCell<Files>,
+    pub writers: RefCell<Writers>,
 }
 
 pub struct Page<'a> {
@@ -30,6 +33,8 @@ pub struct Page<'a> {
     pub slide: &'a Object,
     pub rels: Rels,
     pub shapes: BTreeMap<String, Vec<u32>>,
+    pub marks: BTreeMap<String, u32>,
+    pub players: Vec<Player<'a>>,
     last_id: u32,
 }
 
@@ -71,6 +76,7 @@ impl<'a> Deck<'a> {
             aspect: sizes::named(presentation.text("aspectRatio")),
             now: Local::now(),
             files: RefCell::default(),
+            writers: RefCell::default(),
         }
     }
 
@@ -91,11 +97,15 @@ impl<'a> Deck<'a> {
 
 impl<'a> Page<'a> {
     pub fn new(deck: &'a Deck<'a>, index: usize, slide: &'a Object) -> Self {
-        Self { deck, index, slide, rels: Rels::default(), shapes: BTreeMap::new(), last_id: 1 }
+        Self { deck, index, slide, rels: Rels::default(), shapes: BTreeMap::new(), marks: BTreeMap::new(), players: Vec::new(), last_id: 1 }
     }
 
     pub fn number(&self) -> usize {
         self.index + 1
+    }
+
+    pub fn latest_id(&self) -> u32 {
+        self.last_id
     }
 
     pub fn next_id(&mut self) -> u32 {
@@ -150,6 +160,7 @@ impl<'a> Page<'a> {
         let id = self.next_id();
         if let Some(element) = element.text("id") {
             self.shapes.entry(element.to_owned()).or_default().push(id);
+            self.marks.entry(element.to_owned()).or_insert(id);
         }
         let name = element.filled("name").map_or_else(|| format!("Shape {id}"), str::to_owned);
         let alt = element.text("altText").or_else(|| element.text("alt")).filter(|alt| !alt.is_empty());

@@ -1,3 +1,4 @@
+use super::animations;
 use super::page::Page;
 use super::paint::{self, emu};
 use super::place::Place;
@@ -34,9 +35,8 @@ fn ordered(slide: &Object) -> Vec<&Object> {
     elements
 }
 
-fn can_group(members: &[Member]) -> bool {
-    let first = members[0].element.get("id");
-    members.iter().all(|member| member.drawn.groupable) && members.iter().any(|member| member.element.get("id") != first)
+fn is_animated_text(element: &Object) -> bool {
+    animations::of(element).iter().any(|animation| animations::animated_text(element, animation).is_some())
 }
 
 impl<'a> Page<'a> {
@@ -47,6 +47,7 @@ impl<'a> Page<'a> {
             "shape" => Some(self.shape(element, place)),
             "image" => self.image(element, place),
             "table" => self.table(element, place),
+            "chart" => self.chart(element, place),
             "ink" => self.ink(element, place),
             "smartart" => return self.smart_art(element, place),
             "code" => Some(self.code(element, place)),
@@ -74,6 +75,14 @@ impl<'a> Page<'a> {
         format!("<p:bg><p:bgPr>{fill}<a:effectLst/></p:bgPr></p:bg>")
     }
 
+    fn can_group(&self, members: &[Member]) -> bool {
+        let first = members[0].element;
+        let is_trigger = |element: &Object| self.slide.list("elements").iter().filter_map(Value::as_object).flat_map(animations::of).any(|animation| animation.text("triggerElementId").is_some_and(|id| element.text("id") == Some(id)));
+        let several = members.iter().any(|member| member.element.get("id") != first.get("id"));
+        let shape = animations::facts(first);
+        several && members.iter().all(|member| member.drawn.groupable && animations::facts(member.element) == shape && !is_animated_text(member.element) && !is_trigger(member.element))
+    }
+
     fn group(&mut self, members: &[Member]) -> String {
         let id = self.next_id();
         let edge = |index: usize, pick: fn(f64, f64) -> f64| members.iter().map(|member| member.drawn.bounds[index]).reduce(pick).map_or(0, emu);
@@ -99,7 +108,7 @@ impl<'a> Page<'a> {
         let mut xml = String::new();
         let groups = members.chunk_by(|left, right| left.element.filled("groupId").is_some() && left.element.text("groupId") == right.element.text("groupId"));
         for group in groups {
-            if can_group(group) {
+            if self.can_group(group) {
                 xml += &self.group(group);
             } else {
                 xml.extend(group.iter().map(|member| member.drawn.xml.as_str()));
@@ -114,6 +123,7 @@ impl<'a> Page<'a> {
         let hidden = if self.slide.flag("hidden") { " show=\"0\"" } else { "" };
         let name = source_number(self.slide).map_or_else(|| format!("Slide {}", self.number()), source_name);
         let transition = transitions::write(self.slide.part("transition"));
-        format!("{HEADER}<p:sld {NAMESPACES}{hidden}><p:cSld name=\"{name}\">{background}<p:spTree>{TREE}{shapes}</p:spTree></p:cSld>{SAME_COLORS}{transition}</p:sld>")
+        let timing = self.timing();
+        format!("{HEADER}<p:sld {NAMESPACES}{hidden}><p:cSld name=\"{name}\">{background}<p:spTree>{TREE}{shapes}</p:spTree></p:cSld>{SAME_COLORS}{transition}{timing}</p:sld>")
     }
 }

@@ -1,4 +1,11 @@
+mod animations;
+mod axes;
+mod book;
 mod cards;
+mod charts;
+mod comments;
+mod effects;
+mod emphasis;
 mod files;
 mod furniture;
 mod layouts;
@@ -12,17 +19,20 @@ mod place;
 mod ranges;
 mod run;
 mod sections;
+mod series;
 mod shapes;
 mod skeleton;
 mod slide;
 mod tables;
 mod text;
+mod timing;
 
 use crate::error::DeckError;
 use crate::js::{Lookup, Object};
 use crate::package::{extension, Package, CONTENT_TYPES};
 use crate::rels::{rels_path, Rels, HEADER};
 use crate::xml::escape;
+use comments::{AUTHORS, MODERN};
 use files::Part;
 use page::{Deck, Page, OFFICE};
 use slide::NAMESPACES;
@@ -34,7 +44,7 @@ const MASTER_ID: u32 = 2_147_483_648;
 const NOTES_SIZE: [u32; 2] = [6_858_000, 9_144_000];
 const PRESENTATION: &str = "ppt/presentation.xml";
 const APPLICATION: &str = "application/vnd.openxmlformats-officedocument";
-const FAMILIES: [(&str, &str); 13] = [
+const FAMILIES: [(&str, &str); 15] = [
     ("ppt/slides/", "presentationml.slide+xml"),
     ("ppt/slideLayouts/", "presentationml.slideLayout+xml"),
     ("ppt/slideMasters/", "presentationml.slideMaster+xml"),
@@ -47,7 +57,9 @@ const FAMILIES: [(&str, &str); 13] = [
     ("ppt/tableStyles.xml", "presentationml.tableStyles+xml"),
     ("ppt/presentation.xml", "presentationml.presentation.main+xml"),
     ("docProps/app.xml", "extended-properties+xml"),
-    ("docProps/core.xml", ""),
+    ("docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml"),
+    ("ppt/comments/", "application/vnd.ms-powerpoint.comments+xml"),
+    (AUTHORS, "application/vnd.ms-powerpoint.authors+xml"),
 ];
 
 fn content_types(package: &Package) -> String {
@@ -63,7 +75,7 @@ fn content_types(package: &Package) -> String {
             continue;
         }
         if let Some((_, name)) = FAMILIES.iter().find(|(family, _)| path.starts_with(family)) {
-            let kind = if name.is_empty() { "application/vnd.openxmlformats-package.core-properties+xml".to_owned() } else { format!("{APPLICATION}.{name}") };
+            let kind = if name.starts_with("application/") { (*name).to_owned() } else { format!("{APPLICATION}.{name}") };
             overrides += &format!("<Override PartName=\"/{path}\" ContentType=\"{kind}\"/>");
         }
     }
@@ -83,10 +95,25 @@ fn put_properties(package: &mut Package, deck: &Deck, title: &str) {
     package.put("_rels/.rels", rels.xml());
 }
 
+fn put_comments(package: &mut Package, page: &mut Page) -> String {
+    let xml = page.xml();
+    if !page.has_comments() {
+        return xml;
+    }
+    let slide_id = FIRST_SLIDE_ID + page.index as u32;
+    let marked = comments::with_creation(&xml, &format!("{slide_id}:{}", page.slide.text("id").unwrap_or_default()));
+    if let Some(list) = page.comments_xml(&marked, slide_id) {
+        let name = comments::part_name(slide_id, &marked.creation);
+        page.rels.add(&format!("{MODERN}/comments"), &format!("../comments/{name}"));
+        package.put(format!("ppt/comments/{name}"), list);
+    }
+    marked.xml
+}
+
 fn put_slide(package: &mut Package, mut page: Page) {
     let name = format!("slide{}.xml", page.number());
     page.relate("slideLayout", &format!("../slideLayouts/{}", layouts::part_of(page.slide.text("layout"))));
-    let xml = page.xml();
+    let xml = put_comments(package, &mut page);
     if let Some(notes) = page.notes_xml() {
         let notes_name = format!("notesSlide{}.xml", page.number());
         page.relate("notesSlide", &format!("../notesSlides/{notes_name}"));
@@ -110,6 +137,10 @@ fn put_presentation(package: &mut Package, deck: &Deck, size: [i64; 2]) {
     let notes = add("notesMaster", "notesMasters/notesMaster1.xml");
     for (kind, target) in [("presProps", "presProps.xml"), ("viewProps", "viewProps.xml"), ("theme", "theme/theme1.xml"), ("tableStyles", "tableStyles.xml")] {
         add(kind, target);
+    }
+    if let Some(authors) = deck.writers.borrow().xml() {
+        package.put(AUTHORS, authors);
+        rels.add(&format!("{MODERN}/authors"), "authors.xml");
     }
     let ids: Vec<u32> = (0..links.len() as u32).map(|index| FIRST_SLIDE_ID + index).collect();
     let slides: String = ids.iter().zip(&links).map(|(id, link)| format!("<p:sldId id=\"{id}\" r:id=\"{link}\"/>")).collect();
@@ -136,8 +167,12 @@ pub fn package(presentation: &Object, title: &str) -> Result<Package, DeckError>
     for (index, slide) in deck.slides.iter().enumerate() {
         put_slide(&mut package, Page::new(&deck, index, slide));
     }
-    for Part { path, data } in deck.files.take().parts {
+    let files = deck.files.take();
+    for Part { path, data } in files.parts {
         package.put(path, data);
+    }
+    for (path, columns) in files.books {
+        package.put(path, book::workbook(&columns)?);
     }
     skeleton::master(&mut package, size);
     skeleton::notes_master(&mut package);

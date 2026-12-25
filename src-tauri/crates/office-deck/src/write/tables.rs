@@ -8,6 +8,7 @@ use crate::css;
 use crate::js::{Fields, Lookup, Object};
 use serde_json::Value;
 
+const TABLE: &str = "http://schemas.openxmlformats.org/drawingml/2006/table";
 const HEADER_FILL: &str = "#D83B01";
 const HEADER_TEXT: &str = "#FFFFFF";
 const BORDER: &str = "CBD5E1";
@@ -142,7 +143,8 @@ fn span(merge: &Merge, row: usize, col: usize) -> String {
 }
 
 pub fn graphic_frame(identity: &str, place: &Place, uri: &str, graphic: &str) -> String {
-    format!("<p:graphicFrame><p:nvGraphicFramePr>{identity}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>{}<a:graphic><a:graphicData uri=\"{uri}\">{graphic}</a:graphicData></a:graphic></p:graphicFrame>", place.xfrm("p:xfrm"))
+    let locks = if uri == TABLE { "<a:graphicFrameLocks noGrp=\"1\"/>" } else { "" };
+    format!("<p:graphicFrame><p:nvGraphicFramePr>{identity}<p:cNvGraphicFramePr>{locks}</p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>{}<a:graphic><a:graphicData uri=\"{uri}\">{graphic}</a:graphicData></a:graphic></p:graphicFrame>", place.xfrm("p:xfrm"))
 }
 
 impl<'a> Page<'a> {
@@ -152,7 +154,7 @@ impl<'a> Page<'a> {
             return None;
         }
         let place = place.upright();
-        let xml = graphic_frame(&self.identity(element, None), &place, "http://schemas.openxmlformats.org/drawingml/2006/table", &grid.xml(&place));
+        let xml = graphic_frame(&self.identity(element, None), &place, TABLE, &grid.xml(&place));
         Some(Drawn { xml, bounds: place.bounds(), groupable: false })
     }
 }

@@ -3,6 +3,7 @@ use super::page::Page;
 use super::pictures::Picture;
 use super::place::Place;
 use super::shapes::{preset, Drawn};
+use super::timing::Player;
 use crate::js::{self, Lookup, Object};
 
 const MEDIA: &str = "http://schemas.microsoft.com/office/2007/relationships/media";
@@ -31,7 +32,7 @@ impl<'a> Page<'a> {
         Some(self.player(element, place, ("audio", data)).unwrap_or_else(|| self.online_audio(element, place, [part("url"), part("name")])))
     }
 
-    fn player(&mut self, element: &Object, place: Place, (family, data): (&str, &Object)) -> Option<Drawn> {
+    fn player(&mut self, element: &Object, place: Place, (family, data): (&'static str, &'a Object)) -> Option<Drawn> {
         let media = files::decode(data.text("url")?).filter(|media| media.family == family)?;
         let target = self.deck.files.borrow_mut().media(media.extension, media.bytes);
         let link = self.relate(family, &target);
@@ -48,6 +49,7 @@ impl<'a> Page<'a> {
             geometry: preset("rect"),
             effects: String::new(),
         };
+        self.players.push(Player { kind: family, shape: self.latest_id(), data });
         let place = place.upright();
         Some(Drawn { xml: picture.xml(&place), bounds: place.bounds(), groupable: false })
     }

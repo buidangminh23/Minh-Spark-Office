@@ -1,3 +1,4 @@
+use super::book::Column;
 use crate::js;
 use crate::percent;
 use base64::prelude::{Engine, BASE64_STANDARD};
@@ -51,6 +52,7 @@ pub struct Part {
 
 #[derive(Default)]
 pub struct Files {
+    pub books: Vec<(String, Vec<Column>)>,
     pub parts: Vec<Part>,
     media: usize,
 }
