@@ -17,4 +17,5 @@ resvg = { version = "0.49", default-features = false, features = ["text", "syste
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
+unicode-normalization = "0.1"
 unicode-segmentation = "1"

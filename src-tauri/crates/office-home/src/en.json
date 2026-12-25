@@ -2918,5 +2918,7 @@
   "Cắt ảnh: trái, phải, trên, dưới (%)": "Crop: left, right, top, bottom (%)",
   "Độ sáng, tương phản, bão hoà (%)": "Brightness, contrast, saturation (%)",
   "Đen trắng, nâu cổ (%)": "Grayscale, sepia (%)",
-  "Làm mờ (px)": "Blur (px)"
+  "Làm mờ (px)": "Blur (px)",
+  "Không đọc được danh sách. Hãy lưu lại thành .xlsx hoặc .csv rồi thử lại.": "The list couldn't be read. Save it as .xlsx or .csv, then try again.",
+  "Danh sách quá lớn. Hãy giữ tối đa 10.000 dòng và 256 cột.": "The list is too large. Keep at most 10,000 rows and 256 columns."
 }

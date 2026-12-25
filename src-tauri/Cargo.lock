@@ -4990,6 +4990,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "unicode-normalization",
  "unicode-segmentation",
 ]
 
@@ -4999,6 +5000,7 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "chrono",
+ "encoding_rs",
  "i-slint-backend-testing",
  "office-core",
  "office-deck",
@@ -5018,6 +5020,7 @@ dependencies = [
  "slint",
  "slint-build",
  "tempfile",
+ "unicode-normalization",
  "uuid",
  "zip",
 ]
