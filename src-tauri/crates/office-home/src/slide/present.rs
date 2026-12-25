@@ -234,6 +234,7 @@ impl App {
     fn leave_show(&self) {
         let Some(show) = self.slides_screen.show.take() else { return };
         self.slides_screen.playing.stop();
+        self.slides_screen.speaker.stop();
         let (now, last, rehearses) = (show.now(), show.running.slide_index(), show.running.plan.rehearses);
         let slides = self.slides();
         slides.set_showing(false);
@@ -291,6 +292,7 @@ impl App {
                 eprintln!("slide: {error}");
             }
         });
+        self.hear_show();
         self.wake_show(is_moving, begun.elapsed());
     }
 

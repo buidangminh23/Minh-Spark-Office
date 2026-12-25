@@ -90,6 +90,10 @@ impl ElementLink {
         Some(Self { target: LinkTarget::read(&fields)?, tip: fields.text("tooltip").unwrap_or_default(), on_hover: fields.text("trigger").as_deref() == Some("hover") })
     }
 
+    pub fn sound(element: &Element) -> Option<String> {
+        element.fields.get::<Fields>(LINK)?.text("sound").filter(|sound| sound != "none")
+    }
+
     fn write(&self) -> Result<Fields, SlideError> {
         let mut fields = Fields::default();
         fields.set("kind", self.target.name())?;

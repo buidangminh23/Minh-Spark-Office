@@ -163,7 +163,7 @@ fn links_ranges_loops_and_timings_steer_the_show() {
     let mut show = started(&document);
     let mut fonts = Fonts::new();
     let (spot, on_hover) = show.spot(&document, &mut fonts, (480.0, 270.0), 0.0).unwrap();
-    assert_eq!((spot.clone(), on_hover), (Spot::Go(LinkTarget::Slide("u".into())), false));
+    assert_eq!((spot.clone(), on_hover), (Spot::Go(LinkTarget::Slide("u".into()), None), false));
     show.follow(&document, &spot, 0.5).unwrap();
     assert_eq!(show.slide_index(), 2);
     show.next(&document, 1.0).unwrap();
@@ -217,4 +217,35 @@ fn a_preview_plays_the_effects_and_ends() {
     assert_eq!(shot(|painter, area| preview.paint(painter, area, 1.2).unwrap(), &document).at(480, 270), BLUE);
     assert!(!preview.is_over(1.2) && preview.is_over(2.0));
     assert!(Preview::passing(&document, 0, 0.0).unwrap().is_some());
+}
+
+fn heard(show: &mut Showing, now: f64) -> Vec<(String, bool)> {
+    show.take_cues(now).into_iter().map(|cue| (cue.sound, cue.loops)).collect()
+}
+
+#[test]
+fn sounds_follow_slides_effects_and_links() {
+    let rings = r#"{"type":"fade","duration":0.5,"sound":"chime","loopSound":true}"#;
+    let effects = r#","animations":[{"id":"1","type":"fade","duration":0.5,"order":1,"sound":"coin"},{"id":"2","type":"fade","trigger":"after-previous","duration":0.5,"order":2,"sound":"drum"}]"#;
+    let linked = boxed("b", r#","link":{"kind":"next","sound":"click"}"#).replace("\"x\":40", "\"x\":70");
+    let document = deck("", &[page("s", ("#FFFFFF", rings), &[boxed("a", effects), linked].join(",")), page("t", ("#FF0000", STILL), "")]);
+    let mut show = started(&document);
+    let cue = |sound: &str, loops: bool| (sound.to_owned(), loops);
+    assert_eq!(heard(&mut show, 0.0), [cue("chime", true)]);
+    show.next(&document, 1.0).unwrap();
+    assert_eq!(heard(&mut show, 1.2), [cue("coin", false)]);
+    assert_eq!(heard(&mut show, 1.4), []);
+    assert_eq!(heard(&mut show, 1.6), [cue("drum", false)]);
+    let (spot, _) = show.spot(&document, &mut Fonts::new(), (770.0, 270.0), 3.0).unwrap();
+    show.follow(&document, &spot, 3.0).unwrap();
+    assert_eq!(heard(&mut show, 3.1), [cue("click", false), cue("none", false)]);
+}
+
+#[test]
+fn effects_skipped_by_a_click_stay_quiet() {
+    let effects = r#","animations":[{"id":"1","type":"fade","trigger":"with-previous","delay":2,"duration":0.5,"order":1,"sound":"coin"},{"id":"2","type":"fade","duration":0.5,"order":2}]"#;
+    let document = deck("", &[page("s", ("#FFFFFF", STILL), &boxed("a", effects))]);
+    let mut show = started(&document);
+    show.next(&document, 1.0).unwrap();
+    assert_eq!(heard(&mut show, 5.0), [("none".to_owned(), false)]);
 }

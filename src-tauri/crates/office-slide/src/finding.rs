@@ -15,7 +15,7 @@ pub struct Finding {
     pub count: usize,
 }
 
-fn folded(text: &str, exact: bool) -> (String, Vec<usize>) {
+pub(crate) fn folded(text: &str, exact: bool) -> (String, Vec<usize>) {
     let (mut shown, mut places) = (String::with_capacity(text.len()), Vec::with_capacity(text.len() + 1));
     for (at, letter) in text.char_indices() {
         let lower = letter.to_lowercase().next().filter(|_| !exact && letter.to_lowercase().count() == 1).unwrap_or(letter);
@@ -40,7 +40,7 @@ fn swapped(text: &str, found: &[Range<usize>], with: &str) -> String {
     changed
 }
 
-fn cells(element: &Element) -> Vec<Vec<Option<String>>> {
+pub(crate) fn cells(element: &Element) -> Vec<Vec<Option<String>>> {
     element.fields.get("tableData").unwrap_or_default()
 }
 
