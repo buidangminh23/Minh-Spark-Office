@@ -7,7 +7,7 @@ use office_slide::{Align, ElementChange, Layout, Order, Spread, SHAPES};
 use slint::ModelRc;
 use std::rc::Rc;
 
-const IMAGE_ENDINGS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+pub(super) const IMAGE_ENDINGS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
 const FULL_SIZE: f32 = 1.0;
 
 fn layout_of(value: &str) -> Layout {
@@ -204,6 +204,11 @@ pub(crate) fn connect(app: &Rc<App>) {
     slides.on_reorder(move |from, to| run((from, to)));
     slides.on_note(wire(app, |app, text: slint::SharedString| app.note(&text)));
     slides.on_typed(wire(app, |app, text: slint::SharedString| app.type_on_slide(&text)));
+    slides.set_pane_rows(ModelRc::from(app.slides_screen.pane.rows.clone()));
+    slides.set_pane_tools(ModelRc::from(app.slides_screen.pane.tools.clone()));
+    slides.on_pane_tool(wire(app, |app, value: slint::SharedString| app.pane_tool(&value)));
+    let run = wire(app, |app, (value, x, y): (slint::SharedString, f32, f32)| app.pane_pick(&value, (x, y)));
+    slides.on_pane_pick(move |value, x, y| run((value, x, y)));
     let run = wire(app, |app, ()| app.paint_soon());
     slides.on_show_resized(move || run(()));
     slides.on_step_show(wire(app, App::step_show));

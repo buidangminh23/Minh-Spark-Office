@@ -4,7 +4,7 @@ use crate::app::App;
 use crate::desk::menus::choice;
 use crate::{Act, Caret, PopupRow, Tools};
 use office_paint::Surface;
-use office_slide::{style_of, vertical_align, Bullet, Element, Kind, Painter, TextAlign, TextLook, VerticalAlign};
+use office_slide::{style_of, vertical_align, Bullet, CellLook, Element, Kind, Painter, TextAlign, TextLook, VerticalAlign};
 use slint::ComponentHandle;
 use std::time::Duration;
 
@@ -41,6 +41,18 @@ fn text_tools(tools: &mut Tools, element: &Element, look: &TextLook) {
     tools.bottom = vertical == VerticalAlign::Bottom;
     tools.numbers = bullet == Some(Bullet::Number);
     tools.bullets = bullet.is_some() && !tools.numbers;
+}
+
+fn cell_tools(tools: &mut Tools, look: &CellLook) {
+    tools.bold = look.bold;
+    tools.size = short(look.size).into();
+    tools.font = look.font.split(',').next().unwrap_or_default().trim_matches(['\'', '"', ' ']).into();
+    tools.left = look.align == TextAlign::Left;
+    tools.center = look.align == TextAlign::Center;
+    tools.right = look.align == TextAlign::Right;
+    tools.top = look.vertical == VerticalAlign::Top;
+    tools.middle = look.vertical == VerticalAlign::Middle;
+    tools.bottom = look.vertical == VerticalAlign::Bottom;
 }
 
 fn context_of(deck: &Deck) -> Option<usize> {
@@ -93,6 +105,7 @@ impl App {
         self.put_context(self.with_deck(|deck| context_of(deck)).flatten());
         self.show_slide_place();
         self.show_slides();
+        self.show_pane();
         self.thumbs_soon(THUMB_WAIT);
     }
 
@@ -104,6 +117,9 @@ impl App {
             tools.locked = picked.iter().all(|element| element.is_locked());
             tools.shadow = first.has_shadow();
             tools.painter = self.slides_screen.brush.borrow().is_some();
+            if let Some(look) = self.with_deck(|deck| deck.view.cell_look(&deck.document)).flatten() {
+                cell_tools(&mut tools, &look);
+            }
             if let Some(element) = picked.iter().find(|element| element.holds_text()) {
                 if let Some(look) = self.with_deck(|deck| deck.view.text_look(element)) {
                     text_tools(&mut tools, element, &look);

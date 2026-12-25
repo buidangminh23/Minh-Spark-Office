@@ -5,9 +5,9 @@ use office_slide::{Document, Opened};
 use slint::platform::Key;
 use slint::{Model, SharedString};
 
-const SIZE: (f32, f32) = (960.0, 540.0);
+pub(super) const SIZE: (f32, f32) = (960.0, 540.0);
 
-fn deck() -> (Bench, String) {
+pub(super) fn deck() -> (Bench, String) {
     let bench = bench();
     bench.app.request(vec!["new:slide".to_owned()]);
     let id = bench.app.desk.current.borrow().clone();
@@ -15,23 +15,23 @@ fn deck() -> (Bench, String) {
     (bench, id)
 }
 
-fn count(bench: &Bench) -> (i32, i32) {
+pub(super) fn count(bench: &Bench) -> (i32, i32) {
     (bench.app.slides().get_slide(), bench.app.slides().get_count())
 }
 
-fn key(bench: &Bench, key: Key) -> bool {
+pub(super) fn key(bench: &Bench, key: Key) -> bool {
     bench.app.slides().invoke_key(SharedString::from(key), false, false, false)
 }
 
-fn texts(bench: &Bench) -> Vec<String> {
+pub(super) fn texts(bench: &Bench) -> Vec<String> {
     bench.app.with_deck(|deck| deck.document.slide(deck.view.slide()).unwrap().elements.iter().map(|element| element.text().to_string()).collect()).unwrap()
 }
 
-fn picked(bench: &Bench) -> usize {
+pub(super) fn picked(bench: &Bench) -> usize {
     bench.app.with_deck(|deck| deck.view.selection().len()).unwrap()
 }
 
-fn stored(bench: &Bench, id: &str) -> Document {
+pub(super) fn stored(bench: &Bench, id: &str) -> Document {
     let bytes = bench.core.load_content(&Scope::Drafts, id).unwrap().unwrap();
     let Ok(Opened::Ready(document)) = Document::open(&bytes) else { panic!("the saved deck must open again") };
     *document
@@ -212,7 +212,7 @@ fn a_tool_chosen_from_the_keyboard_gives_typing_back_to_the_page() {
     assert_eq!(editor.get_focus_turn(), turn + 1, "a question keeps the keyboard");
 }
 
-fn field(bench: &Bench, key: &str) -> Option<String> {
+pub(super) fn field(bench: &Bench, key: &str) -> Option<String> {
     bench.app.with_deck(|deck| deck.picked()[0].fields.raw(key).map(|raw| raw.get().to_owned())).unwrap()
 }
 
@@ -258,7 +258,7 @@ fn a_look_is_copied_to_the_next_object() {
     assert_eq!(field(&bench, "wordArt").unwrap(), "\"fill-dark\"");
 }
 
-fn fill(bench: &Bench, values: &[(usize, &str)]) {
+pub(super) fn fill(bench: &Bench, values: &[(usize, &str)]) {
     let fields = bench.app.editor().get_fields();
     for (index, value) in values {
         fields.set_row_data(*index, crate::FormField { value: (*value).into(), ..fields.row_data(*index).unwrap() });

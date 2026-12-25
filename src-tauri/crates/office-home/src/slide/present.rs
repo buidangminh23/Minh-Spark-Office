@@ -23,11 +23,16 @@ impl App {
             self.offer_web(&self.text.t("Trình chiếu có hiệu ứng"));
             return true;
         }
+        let at = order.iter().position(|index| *index >= from).unwrap_or(order.len().saturating_sub(1));
+        self.start_show(order, at);
+        true
+    }
+
+    pub(super) fn start_show(&self, order: Vec<usize>, at: usize) {
+        self.end_text();
         if order.is_empty() {
-            self.tell("Mọi trang chiếu đang ẩn. Hiện ít nhất một trang để trình chiếu.");
-            return true;
+            return self.tell("Mọi trang chiếu đang ẩn. Hiện ít nhất một trang để trình chiếu.");
         }
-        let at = order.iter().position(|index| *index >= from).unwrap_or(order.len() - 1);
         let window = self.home.window();
         let was_full = window.is_fullscreen();
         self.slides_screen.show.replace(Some(Show { order, at, was_full }));
@@ -35,7 +40,6 @@ impl App {
         self.slides().set_ended(false);
         self.slides().set_showing(true);
         self.paint_soon();
-        true
     }
 
     pub(super) fn step_show(&self, step: SlideStep) {

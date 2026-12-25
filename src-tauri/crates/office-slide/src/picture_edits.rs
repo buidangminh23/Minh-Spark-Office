@@ -134,7 +134,11 @@ impl PictureChange {
 
 impl Document {
     pub fn change_picture(&mut self, slide: usize, ids: &[ElementId], change: &PictureChange) -> Result<(), SlideError> {
-        if matches!(change, PictureChange::Source(source) if !is_readable(source)) {
+        self.change_pictures(slide, ids, std::slice::from_ref(change))
+    }
+
+    pub fn change_pictures(&mut self, slide: usize, ids: &[ElementId], changes: &[PictureChange]) -> Result<(), SlideError> {
+        if changes.iter().any(|change| matches!(change, PictureChange::Source(source) if !is_readable(source))) {
             return Err(SlideError::Content("the picture cannot be read".to_owned()));
         }
         let aspect = f64::from(self.aspect().width() / SLIDE_HEIGHT);
@@ -143,7 +147,8 @@ impl Document {
                 return Ok(());
             }
             let frame = element.frame();
-            change.write(fields, frame.width * aspect / frame.height.max(f64::EPSILON))
+            let shown = frame.width * aspect / frame.height.max(f64::EPSILON);
+            changes.iter().try_for_each(|change| change.write(fields, shown))
         })
     }
 

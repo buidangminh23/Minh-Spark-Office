@@ -11,7 +11,7 @@ const LOWERED: f64 = -25.0;
 const DEEPEST_INDENT: u32 = 8;
 const FULL_TURN: f64 = 360.0;
 
-fn next_size(size: f64, up: bool) -> f64 {
+pub(super) fn next_size(size: f64, up: bool) -> f64 {
     let mut sizes = SIZES.iter().filter_map(|size| size.parse::<f64>().ok());
     if up { sizes.find(|known| *known > size + 0.5) } else { sizes.rfind(|known| *known < size - 0.5) }.unwrap_or(size)
 }
@@ -101,6 +101,9 @@ impl App {
         let Some(Some((look, first))) = first else {
             return self.is_format(act) && !self.has_picked();
         };
+        if self.table_cell_act(act, value) {
+            return true;
+        }
         if let Some(change) = text_change(act, value, (&first, &look)) {
             self.change_words(&change);
         } else if let Some(change) = object_change(act, value, &first) {
