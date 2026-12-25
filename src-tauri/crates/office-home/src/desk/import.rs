@@ -200,6 +200,8 @@ mod tests {
         let broken = on_disk(&bench, "Hỏng.docx", b"not a document");
         bench.app.open_paths(vec![text, table.clone(), broken.clone()]);
         assert_eq!(bench.app.editor().get_title(), "Ghi chú.txt");
-        assert_eq!(*bench.launched.borrow(), [format!("import:{}", table.display()), format!("import:{}", broken.display())]);
+        let launched = bench.launched.borrow();
+        let sent: Vec<&String> = launched.iter().filter(|request| request.starts_with("import:")).collect();
+        assert_eq!(sent, [&format!("import:{}", table.display()), &format!("import:{}", broken.display())]);
     }
 }

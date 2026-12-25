@@ -110,14 +110,13 @@ fn a_new_document_is_the_one_the_web_makes() {
 fn unsupported_content_asks_for_the_full_editor() {
     let paragraph = json!([{"type": "paragraph"}]);
     assert!(missing(paragraph.clone(), json!({})).is_empty());
-    assert_eq!(missing(paragraph.clone(), json!({"columns": 2})), [Missing::Columns]);
+    assert_eq!(missing(paragraph.clone(), json!({"trackLock": "x"})), [Missing::Protection]);
     assert_eq!(missing(json!([{"type": "paragraph", "content": [{"type": "text", "text": "a", "marks": [{"type": "insertion"}]}]}]), json!({})), [Missing::TrackedChanges]);
     assert!(!missing(json!([{"type": "somethingNew"}]), json!({})).is_empty());
     assert!(!missing(json!([{"type": "bulletList", "content": [{"type": "paragraph"}]}]), json!({})).is_empty());
-    assert_eq!(missing(json!([{"type": "heading", "attrs": {"level": 1, "numberLabel": "1.", "numberSlot": null}}]), json!({})), [Missing::ListNumbering]);
+    assert_eq!(missing(json!([{"type": "heading", "attrs": {"level": 1, "numberLabel": "1.", "numberSlot": null}}]), json!({})), []);
     assert!(missing(json!([{"type": "heading", "attrs": {"level": 1, "numberLabel": null, "numberSlot": null}}]), json!({})).is_empty());
-    let html = Document::open(br#"{"kind":"doc","json":"<p>a</p>"}"#).unwrap();
-    assert!(matches!(html, Opened::NeedsFullEditor(reasons) if reasons == [Missing::Html]));
+    assert_eq!(shape(&ready(br#"{"kind":"doc","json":"<p>a</p>"}"#)), "paragraph:a");
     assert!(Document::open(br#"{"kind":"sheet"}"#).is_err());
     assert!(Document::open(b"not json").is_err());
 }

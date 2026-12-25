@@ -1,4 +1,6 @@
+use crate::breaks::BreakKind;
 use crate::document::{Document, StepKind};
+use crate::fields::Fields;
 use crate::inline::Inline;
 use crate::lists::{unquote, Group};
 use crate::node::{Kind, Node};
@@ -6,7 +8,7 @@ use crate::tree::{self, children_mut, joined, node_at, Position};
 use std::sync::Arc;
 
 const CODE_EXIT: &str = "\n\n";
-const NOT_KEPT: [&str; 4] = ["level", "pageBreakBefore", "insertedBreak", "deletedBreak"];
+const NOT_KEPT: [&str; 6] = ["level", "pageBreakBefore", "insertedBreak", "deletedBreak", "numberLabel", "numberSlot"];
 
 fn second_half(node: &Node, tail: Inline) -> Arc<Node> {
     let leaves_heading = node.kind == Kind::Heading && tail.is_empty();
@@ -130,9 +132,16 @@ impl Document {
     }
 
     pub fn insert_page_break(&mut self) {
+        self.insert_break(BreakKind::Page);
+    }
+
+    pub fn insert_break(&mut self, kind: BreakKind) {
         let in_cell = tree::enclosing(&self.blocks, &self.selection.head.path, Kind::is_cell).is_some();
         if !in_cell {
-            self.transact(StepKind::Other, |document| document.insert_block(Node::leaf(Kind::PageBreak)));
+            self.transact(StepKind::Other, |document| {
+                let node = Node::leaf(Kind::PageBreak);
+                document.insert_block(if kind == BreakKind::Page { node } else { node.with(Fields::from([("kind", kind.name().into())])) });
+            });
         }
     }
 }

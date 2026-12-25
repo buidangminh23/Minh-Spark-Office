@@ -35,6 +35,8 @@ const FONT: Group = Group {
         small("Chỉ số trên (Ctrl+.)", "superscript", INK, Act::Superscript),
         menu("Màu chữ", "type", RED, Popup::Ink),
         menu("Tô sáng chữ", "highlighter", GOLD, Popup::Highlight),
+        menu("Kiểu gạch chân", "chevron-down", INK, Popup::UnderlineStyle),
+        menu("Hiệu ứng chữ", "sparkles", VIOLET, Popup::TextEffect),
     ],
     after: &[],
 };
@@ -92,22 +94,22 @@ const INSERT: &[Group] = &[
     group("Trang", &[web("Trang bìa", "book-open", INDIGO), large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), large("Đường kẻ", "minus", SLATE, Act::Rule)]),
     group("Bảng", &[TABLE]),
     group("Minh hoạ", &[PICTURE, web("Hình", "shapes", ORANGE), web("Biểu đồ", "chart-column", BLUE), web("SmartArt", "workflow", VIOLET)]),
-    group("Liên kết", &[LINK, web("Dấu trang", "bookmark", AMBER), web("Bình luận", "message-square", GOLD)]),
-    group("Đầu & chân trang", &[web("Đầu và chân trang", "panel-top", SLATE), web("Số trang", "hash", SLATE)]),
-    group("Văn bản", &[web("Hộp chữ", "text-cursor-input", INDIGO), web("WordArt", "type", ORANGE), web("Dòng chữ ký", "signature", BLUE), web("Ngày & giờ", "calendar", TEAL)]),
-    group("Ký hiệu", &[web("Công thức", "sigma", INDIGO), web("Ký hiệu", "omega", DEEP_TEAL)]),
+    group("Liên kết", &[LINK, with(large("Dấu trang", "bookmark", AMBER, Act::DocForm), "bookmark"), with(large("Tham chiếu chéo", "link-2", BLUE, Act::DocForm), "refer"), web("Bình luận", "message-square", GOLD)]),
+    group("Đầu & chân trang", &[opens("Đầu và chân trang ▾", "panel-top", SLATE, Popup::PageHeaders), opens("Số trang ▾", "hash", SLATE, Popup::PageNumber)]),
+    group("Văn bản", &[web("Hộp chữ", "text-cursor-input", INDIGO), opens("Chữ cái lớn ▾", "type", TEAL, Popup::DropCap), web("WordArt", "type", ORANGE), opens("Dòng chữ ký ▾", "signature", BLUE, Popup::Signatures), opens("Ngày & giờ ▾", "calendar", TEAL, Popup::Dates), opens("Chip thông minh ▾", "layout-template", GREEN, Popup::Chips)]),
+    group("Ký hiệu", &[web("Công thức", "sigma", INDIGO), opens("Ký hiệu ▾", "omega", DEEP_TEAL, Popup::Symbols)]),
 ];
 
 const DRAW: &[Group] = &[group("Công cụ vẽ", &[web("Bút vẽ", "pen", INK), web("Dạ quang", "highlighter", GOLD), web("Tẩy nét", "eraser", RED)])];
 
 const DESIGN: &[Group] = &[
     group("Định dạng tài liệu", &[web("Đổi chủ đề", "palette", ORANGE), web("Bộ màu", "paintbrush", RED), web("Bộ phông", "type", BLUE), web("Giãn đoạn", "unfold-vertical", TEAL)]),
-    group("Nền trang", &[web("Hình mờ", "stamp", SLATE), web("Màu trang", "paint-bucket", AMBER), web("Viền trang", "square", VIOLET)]),
+    group("Nền trang", &[opens("Hình mờ ▾", "stamp", SLATE, Popup::Watermark), opens("Màu trang ▾", "paint-bucket", AMBER, Popup::PageColor), with(large("Viền trang", "square", VIOLET, Act::PageForm), "border")]),
 ];
 
 const LAYOUT: &[Group] = &[
-    group("Thiết lập trang", &[opens("Lề ▾", "proportions", BLUE, Popup::Margins), large("Xoay giấy", "rotate-cw", TEAL, Act::Orientation), opens("Khổ giấy ▾", "file", INDIGO, Popup::PaperSize), web("Cột", "columns-3", VIOLET)]),
-    group("Ngắt", &[large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), web("Ngắt phần", "split", SLATE)]),
+    group("Thiết lập trang", &[opens("Lề ▾", "proportions", BLUE, Popup::Margins), large("Xoay giấy", "rotate-cw", TEAL, Act::Orientation), opens("Khổ giấy ▾", "file", INDIGO, Popup::PaperSize), opens("Cột ▾", "columns-3", VIOLET, Popup::PageColumns), opens("Căn dọc ▾", "unfold-vertical", SLATE, Popup::PageAlign)]),
+    group("Ngắt", &[large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), opens("Ngắt phần ▾", "split", SLATE, Popup::PageBreaks), opens("Số dòng ▾", "hash", SLATE, Popup::LineNumbers)]),
     Group {
         title: "Đoạn văn",
         large: &[],
@@ -118,10 +120,10 @@ const LAYOUT: &[Group] = &[
 ];
 
 const REFERENCES: &[Group] = &[
-    group("Mục lục", &[web("Mục lục", "list", BLUE)]),
-    group("Chú thích", &[web("Chú thích chân trang", "sticky-note", AMBER), web("Chú thích sau", "file-text", SLATE)]),
-    group("Trích dẫn & thư mục", &[web("Chèn trích dẫn", "quote", INDIGO), web("Thư mục tham khảo", "book-open", TEAL)]),
-    group("Nhãn", &[web("Chú thích hình", "image", GREEN), web("Chỉ mục", "hash", VIOLET)]),
+    group("Mục lục", &[opens("Mục lục ▾", "list", BLUE, Popup::Contents)]),
+    group("Chú thích", &[with(large("Chèn chú thích", "sticky-note", AMBER, Act::DocForm), "foot"), with(large("Chèn chú thích cuối", "file-text", SLATE, Act::DocForm), "end"), opens("Chú thích ▾", "list-ordered", TEAL, Popup::Notes)]),
+    group("Trích dẫn & thư mục", &[opens("Chèn trích dẫn ▾", "quote", INDIGO, Popup::Citations), opens("Thư mục tài liệu ▾", "book-open", TEAL, Popup::Sources)]),
+    group("Nhãn", &[opens("Nhãn ▾", "image", GREEN, Popup::Captions), opens("Chỉ mục ▾", "hash", VIOLET, Popup::IndexMarks)]),
 ];
 
 const MAILINGS: &[Group] = &[

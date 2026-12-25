@@ -2,6 +2,7 @@ use crate::document::{Document, Selection};
 use crate::tree::{self, Path, Position};
 use crate::units::{LineSpot, PieceBody, TextPiece, TextUnit, Unit, UnitBody};
 use crate::paginate::Place;
+use crate::turned::TurnedFrame;
 use crate::view::View;
 use office_paint::{Fonts, Rect};
 use parley::{Affinity, Cursor};
@@ -17,6 +18,7 @@ pub(crate) struct Spot<'a> {
     pub x: f64,
     pub y: f64,
     pub lines: Range<usize>,
+    pub turn: Option<TurnedFrame>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,17 +34,27 @@ pub(crate) struct Line {
     pub bottom: f64,
 }
 
-pub(crate) fn collect<'a>(unit: &'a Unit, slot: usize, (x, y): (f64, f64), lines: Range<usize>, spots: &mut Vec<Spot<'a>>) {
+pub(crate) struct Around {
+    pub slot: usize,
+    pub at: (f64, f64),
+    pub turn: Option<TurnedFrame>,
+}
+
+pub(crate) fn collect<'a>(unit: &'a Unit, around: &Around, lines: Range<usize>, spots: &mut Vec<Spot<'a>>) {
+    let (x, y) = around.at;
     let x = x + f64::from(unit.x);
     if let UnitBody::Row(row) = &unit.body {
         for cell in &row.cells {
+            let own = TurnedFrame::of(cell, (x, y)).filter(|_| around.turn.is_none());
+            let (left, above) = if own.is_some() { (0.0, 0.0) } else { (x + f64::from(cell.x), y) };
             for (top, inner) in &cell.units {
-                collect(inner, slot, (x + f64::from(cell.x), y + f64::from(*top)), 0..inner.text().map_or(1, |text| text.lines.len()), spots);
+                let around = Around { slot: around.slot, at: (left, above + f64::from(*top)), turn: own.or(around.turn) };
+                collect(inner, &around, 0..inner.text().map_or(1, |text| text.lines.len()), spots);
             }
         }
         return;
     }
-    spots.push(Spot { unit, path: tree::joined(&[slot], &unit.path), x, y, lines });
+    spots.push(Spot { unit, path: tree::joined(&[around.slot], &unit.path), x, y, lines, turn: around.turn });
 }
 
 impl TextUnit {
@@ -67,7 +79,7 @@ impl TextUnit {
             }
             PieceBody::Text(words) => {
                 let affinity = if upstream { Affinity::Upstream } else { Affinity::Downstream };
-                let local = (offset - piece.range.start).min(piece.range.len());
+                let local = words.swaps.shown((offset - piece.range.start).min(piece.range.len()));
                 let area = words.block.caret(&Cursor::from_byte_index(words.block.layout(), local, affinity));
                 Rect::new(words.x + area.x0 as f32, piece.y + area.y0 as f32, CARET_WIDTH, (area.y1 - area.y0) as f32)
             }
@@ -81,7 +93,7 @@ impl TextUnit {
             PieceBody::Text(words) => {
                 let y = (y - piece.y).clamp(0.0, (piece.height - 0.5).max(0.0));
                 let cursor = words.block.cursor_at(x - words.x, y);
-                (piece.range.start + cursor.index(), cursor.affinity() == Affinity::Upstream)
+                (piece.range.start + words.swaps.source(cursor.index()), cursor.affinity() == Affinity::Upstream)
             }
         }
     }
@@ -96,7 +108,7 @@ impl TextUnit {
             PieceBody::Image { .. } => piece.range.clone(),
             PieceBody::Text(words) => {
                 let range = words.block.layout().get(spot.line).map_or(0..0, |line| line.text_range());
-                piece.range.start + range.start..piece.range.start + range.end
+                piece.range.start + words.swaps.source(range.start)..piece.range.start + words.swaps.source(range.end)
             }
         }
     }
@@ -116,7 +128,16 @@ impl Spot<'_> {
         self.lines.contains(&text.line_at(y))
     }
 
+    fn local(&self, x: f64, y: f64) -> (f64, f64) {
+        self.turn.map_or((x, y), |turn| turn.local(x, y))
+    }
+
+    fn page(&self, area: (f64, f64, f32, f32)) -> (f64, f64, f32, f32) {
+        self.turn.map_or(area, |turn| turn.page(area))
+    }
+
     fn distance(&self, x: f64, y: f64) -> f64 {
+        let (x, y) = self.local(x, y);
         let line = self.shown();
         let down = (line.top - y).max(y - line.bottom).max(0.0);
         let across = (self.x - x).max(x - self.x - f64::from(self.unit.width)).max(0.0);
@@ -126,7 +147,7 @@ impl Spot<'_> {
 
 impl View {
     pub(crate) fn origin(&self, place: &Place) -> (f64, f64) {
-        (self.content_left(), self.page_top(place.page) + f64::from(place.y - place.skip))
+        (self.content_left(place.page) + f64::from(self.sheet.column_left(place.column)), self.page_top(place.page) + f64::from(place.y - place.skip))
     }
 
     pub(crate) fn places_of(&self, slot: usize) -> Range<usize> {
@@ -137,31 +158,35 @@ impl View {
         let mut spots = Vec::new();
         for place in self.places[places].iter().filter(|place| !place.repeated) {
             let Some(unit) = self.slots[place.slot].laid.as_ref().and_then(|laid| laid.units.get(place.unit)) else { continue };
-            collect(unit, place.slot, self.origin(place), place.lines.clone(), &mut spots);
+            collect(unit, &Around { slot: place.slot, at: self.origin(place), turn: None }, place.lines.clone(), &mut spots);
         }
         spots
     }
 
     pub(crate) fn caret_area(&mut self, position: &Position, upstream: bool, fonts: &mut Fonts) -> Option<(f64, f64, f32)> {
+        self.caret_box(position, upstream, fonts).map(|(x, y, _, height)| (x, y, height))
+    }
+
+    fn caret_box(&mut self, position: &Position, upstream: bool, fonts: &mut Fonts) -> Option<(f64, f64, f32, f32)> {
         let slot = *position.path.first()?;
         self.ensure(slot..slot + 1, fonts);
         let spots = self.spots(self.places_of(slot));
         let mut found = spots.iter().filter(|spot| spot.path == position.path);
         let first = found.next()?;
         let Some(text) = first.unit.text() else {
-            return Some((first.x, first.y - f64::from(RULE_REACH) + f64::from(first.unit.height / 2.0), 2.0 * RULE_REACH));
+            return Some((first.x, first.y - f64::from(RULE_REACH) + f64::from(first.unit.height / 2.0), CARET_WIDTH, 2.0 * RULE_REACH));
         };
         let area = text.caret(position.offset, upstream)?;
         let middle = area.y + area.height / 2.0;
         let spot = if first.holds(middle) { first } else { found.find(|spot| spot.holds(middle)).unwrap_or(first) };
-        Some((spot.x + f64::from(area.x), spot.y + f64::from(area.y), area.height))
+        Some(spot.page((spot.x + f64::from(area.x), spot.y + f64::from(area.y), CARET_WIDTH, area.height)))
     }
 
     pub fn caret(&mut self, document: &Document, fonts: &mut Fonts) -> Option<Rect> {
         self.refresh(document, fonts);
-        let (x, y, height) = self.caret_area(&document.selection().head, self.upstream, fonts)?;
+        let (x, y, width, height) = self.caret_box(&document.selection().head, self.upstream, fonts)?;
         let (x, y) = self.on_screen(x, y);
-        Some(Rect::new(x, y, CARET_WIDTH, height))
+        Some(Rect::new(x, y, width, height))
     }
 
     fn near(&self, y: f64) -> Range<usize> {
@@ -183,6 +208,7 @@ impl View {
         let spots = self.spots(places);
         let spot = spots.iter().min_by(|left, right| left.distance(x, y).total_cmp(&right.distance(x, y)))?;
         let Some(text) = spot.unit.text() else { return Some((Position::new(spot.path.clone(), 0), false)) };
+        let (x, y) = spot.local(x, y);
         let shown = spot.shown();
         let inside = y.clamp(shown.top, (shown.bottom - 0.5).max(shown.top));
         let (offset, upstream) = text.offset_at((x - spot.x) as f32, (inside - spot.y) as f32);
@@ -207,10 +233,35 @@ impl View {
     fn check_at(&self, places: Range<usize>, x: f64, y: f64) -> Option<Path> {
         self.spots(places).iter().find_map(|spot| {
             let marker = spot.unit.marker.as_ref().filter(|marker| matches!(marker.shape, crate::units::MarkerShape::Check(_)))?;
+            let (x, y) = spot.local(x, y);
             let right = spot.x - f64::from(spot.unit.x - marker.edge);
             let line = spot.unit.text()?.lines.first()?;
             let inside = x < right && x > right - f64::from(MARKER_REACH) && y >= spot.y && y < spot.y + f64::from(line.bottom);
             inside.then(|| tree::joined(&spot.path[..1], &marker.item))
+        })
+    }
+
+    pub(crate) fn list_line_at(&mut self, x: f32, y: f32, fonts: &mut Fonts) -> Option<(Path, usize)> {
+        let (x, y) = self.off_screen(x, y);
+        let places = self.near(y);
+        self.ensure(self.slots_in(&places), fonts);
+        self.spots(places).into_iter().find_map(|spot| {
+            let UnitBody::Card(card) = &spot.unit.body else { return None };
+            let (x, y) = spot.local(x, y);
+            let inside = y >= spot.y && y < spot.y + f64::from(spot.unit.height) && x >= spot.x && x < spot.x + f64::from(spot.unit.width);
+            Some((spot.path.clone(), card.line.filter(|_| inside)?))
+        })
+    }
+
+    pub fn atom_at(&mut self, document: &Document, fonts: &mut Fonts, (x, y): (f32, f32)) -> Option<Position> {
+        let Hit::Text(near) = self.hit(document, fonts, x, y) else { return None };
+        let atoms: Vec<Range<usize>> = tree::node_at(document.blocks(), &near.path)?.inline()?.atoms().map(|(range, _)| range).filter(|range| range.start == near.offset || range.end == near.offset).collect();
+        let (x, _) = self.off_screen(x, y);
+        let place = |offset| Position::new(near.path.clone(), offset);
+        atoms.into_iter().map(|range| (place(range.start), place(range.end))).find_map(|(start, end)| {
+            let left = self.caret_area(&start, false, fonts)?.0;
+            let right = self.caret_area(&end, true, fonts)?.0;
+            (left <= x && x <= right && left < right).then_some(start)
         })
     }
 
@@ -244,7 +295,7 @@ impl Spot<'_> {
         };
         let from = if self.path == start.path { start.offset } else { 0 };
         let to = if self.path == end.path { end.offset } else { usize::MAX };
-        text.covered(from..to, &self.lines).into_iter().map(|area| (self.x + f64::from(area.x), self.y + f64::from(area.y), area.width, area.height)).collect()
+        text.covered(from..to, &self.lines).into_iter().map(|area| self.page((self.x + f64::from(area.x), self.y + f64::from(area.y), area.width, area.height))).collect()
     }
 }
 
@@ -268,7 +319,7 @@ impl TextUnit {
                 _ => continue,
             };
             for spot in self.lines.iter().enumerate().filter(|(at, spot)| spot.piece == index && lines.contains(at)).map(|(_, spot)| spot) {
-                areas.extend(words.on_line(spot, from - piece.range.start..to - piece.range.start));
+                areas.extend(words.on_line(spot, words.swaps.range(from - piece.range.start..to - piece.range.start)));
             }
         }
         areas
@@ -290,6 +341,6 @@ impl crate::units::Words {
     }
 
     fn line_end(&self, line: usize) -> f32 {
-        self.block.layout().get(line).map_or(0.0, |line| (line.metrics().offset + line.metrics().advance) / self.block.scale())
+        self.block.layout().get(line).map_or(0.0, |line| (line.metrics().offset + line.metrics().inline_min_coord + line.metrics().advance) / self.block.scale())
     }
 }

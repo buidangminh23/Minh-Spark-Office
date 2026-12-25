@@ -65,7 +65,7 @@ const ON_TABLE: &[Line] = &[
 const PASTES: &[Line] = &[Do("Dán giữ định dạng", Act::Paste, ""), Do("Dán chỉ lấy chữ", Act::PasteValues, "")];
 
 impl App {
-    fn doc_lines(&self, lines: &[Line]) -> Vec<PopupRow> {
+    pub(super) fn doc_lines(&self, lines: &[Line]) -> Vec<PopupRow> {
         lines.iter().map(|line| self.line_row(line, "")).collect()
     }
 
@@ -111,7 +111,8 @@ impl App {
             Popup::Highlight => self.doc_lines(&[Do("Bỏ tô sáng", Act::Highlight, "")]),
             Popup::Ink => self.doc_lines(&[Do("Màu chữ mặc định", Act::Ink, "")]),
             Popup::Fill => self.doc_lines(&[Do("Không tô nền", Act::Fill, "")]),
-            _ => Vec::new(),
+            Popup::Contents | Popup::Notes | Popup::Citations | Popup::Sources | Popup::Captions | Popup::IndexMarks | Popup::Dates | Popup::Symbols | Popup::Signatures | Popup::Chips => self.refs_rows(popup),
+            _ => self.page_rows(popup),
         }
     }
 
@@ -124,6 +125,7 @@ impl App {
             Popup::Ink => Some(("Màu chữ", Act::Ink)),
             Popup::Highlight => Some(("Màu tô sáng", Act::Highlight)),
             Popup::Fill => Some(("Màu nền ô", Act::Fill)),
+            Popup::PageColor => Some(("Màu trang", Act::PageColor)),
             _ => None,
         };
         Menu { rows: self.doc_choices(popup), colors: colors.map(|(title, act)| (self.text.t(title), act, &COLORS[..])) }

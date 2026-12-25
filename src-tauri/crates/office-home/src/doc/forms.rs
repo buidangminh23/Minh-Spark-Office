@@ -4,18 +4,18 @@ use crate::desk::{text_field, Form};
 use office_doc::MarkKind;
 use serde_json::json;
 
-const PER_CM: f64 = 96.0 / 2.54;
+pub(super) const PER_CM: f64 = 96.0 / 2.54;
 const WIDEST_CM: f64 = 15.0;
 const LINK_KINDS: [&str; 5] = ["http:", "https:", "mailto:", "tel:", "#"];
 const MOST_ROWS: usize = 200;
 const MOST_COLUMNS: usize = 20;
 const LEAST_WIDTH_CM: f64 = 2.0;
 
-fn typed(value: &str) -> Option<f64> {
+pub(super) fn typed(value: &str) -> Option<f64> {
     value.trim().replace(',', ".").parse::<f64>().ok().filter(|value| (0.0..=WIDEST_CM).contains(value))
 }
 
-fn shown_cm(pixels: f64) -> String {
+pub(super) fn shown_cm(pixels: f64) -> String {
     ((pixels / PER_CM * 100.0).round() / 100.0).to_string().replace('.', ",")
 }
 

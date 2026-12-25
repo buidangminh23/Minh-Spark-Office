@@ -1,7 +1,12 @@
+use crate::art::{Art, Placed};
+use crate::breaks::{BreakKind, Turn};
+use crate::effects::{LineStyle, Shadow};
 use crate::inline::Picture;
 use crate::look::Border;
 use crate::node::Node;
+use crate::shown::Swaps;
 use crate::tree::Path;
+use crate::turned::Turned;
 use office_paint::{Color, TextBlock};
 use std::ops::Range;
 use std::sync::Arc;
@@ -22,6 +27,7 @@ pub struct Unit {
     pub marker: Option<Marker>,
     pub keep_next: bool,
     pub break_before: bool,
+    pub numbered: bool,
     pub body: UnitBody,
 }
 
@@ -29,7 +35,13 @@ pub enum UnitBody {
     Text(TextUnit),
     Row(RowUnit),
     Rule,
-    PageBreak,
+    PageBreak(BreakKind),
+    Card(Card),
+}
+
+pub struct Card {
+    pub art: Art,
+    pub line: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -67,6 +79,7 @@ pub struct LineSpot {
 pub struct TextUnit {
     pub pieces: Vec<TextPiece>,
     pub lines: Vec<LineSpot>,
+    pub art: Vec<Placed>,
     pub pad: (f32, f32),
     pub fill: Option<Color>,
     pub border: Option<Border>,
@@ -88,7 +101,16 @@ pub struct Words {
     pub block: TextBlock,
     pub x: f32,
     pub scripts: Vec<(TextBlock, f32)>,
+    pub shadows: Vec<(Shadow, TextBlock)>,
     pub washes: Vec<(Range<usize>, Color)>,
+    pub underlines: Vec<Underline>,
+    pub swaps: Swaps,
+}
+
+pub struct Underline {
+    pub range: Range<usize>,
+    pub style: LineStyle,
+    pub color: Color,
 }
 
 pub struct RowUnit {
@@ -107,6 +129,7 @@ pub struct CellBox {
     pub node: Arc<Node>,
     pub natural: f32,
     pub shift: f32,
+    pub turn: Option<Turned>,
 }
 
 pub struct Laid {
@@ -119,9 +142,12 @@ pub struct UnitSize {
     pub gap: f32,
     pub height: f32,
     pub lines: Box<[f32]>,
+    pub notes: Vec<(usize, f32)>,
     pub keep_next: bool,
     pub break_before: bool,
-    pub breaks_after: bool,
+    pub turn: Option<Turn>,
+    pub numbered: bool,
+    pub starts_section: bool,
     pub repeats: Option<bool>,
     pub table: usize,
 }
@@ -148,13 +174,17 @@ impl Unit {
             UnitBody::Row(row) => Some(row),
             _ => None,
         };
+        let broken = if let UnitBody::PageBreak(kind) = &self.body { Some(*kind) } else { None };
         UnitSize {
             gap: self.gap,
             height: self.height,
             lines,
+            notes: Vec::new(),
             keep_next: self.keep_next,
             break_before: self.break_before,
-            breaks_after: matches!(self.body, UnitBody::PageBreak),
+            turn: broken.and_then(BreakKind::turn),
+            numbered: self.numbered,
+            starts_section: broken.is_some_and(BreakKind::starts_section),
             repeats: row.map(|row| row.repeats),
             table: row.map_or(0, |row| row.table),
         }
