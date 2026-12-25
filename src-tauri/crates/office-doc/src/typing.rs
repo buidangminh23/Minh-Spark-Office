@@ -1,6 +1,6 @@
 use crate::cut::cut;
 use crate::document::{Document, StepKind};
-use crate::inline::{Inline, Picture};
+use crate::inline::Inline;
 use crate::marks::{MarkKind, Marks};
 use crate::node::{Body, Kind, Node};
 use crate::fields::Fields;
@@ -129,11 +129,7 @@ impl Document {
         if let Some(width) = width {
             attrs.set("width", &Json::from(width.round() as i64));
         }
-        self.transact(StepKind::Other, |document| {
-            document.delete_selection();
-            let image = Inline::image(Arc::new(Picture { attrs }));
-            if document.in_code() { document.insert_block(Node::text(Kind::Paragraph, image)) } else { document.insert_inline(image) }
-        });
+        self.insert_picture(attrs);
     }
 
     pub fn backspace(&mut self, unit: Unit) {

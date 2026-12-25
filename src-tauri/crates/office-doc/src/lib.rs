@@ -47,6 +47,7 @@ mod numbering;
 mod paginate;
 mod paint;
 mod painttext;
+mod pictureedit;
 mod pictures;
 mod prepare;
 mod read;
@@ -93,6 +94,7 @@ pub use refs::{Caption, Landmark};
 pub use support::Missing;
 pub use tree::{Path, Position};
 pub use typing::Unit;
+pub use vector::draws;
 pub use view::{View, MAX_ZOOM, MIN_ZOOM};
 
 #[cfg(test)]

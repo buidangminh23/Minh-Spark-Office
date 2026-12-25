@@ -116,6 +116,11 @@ impl Inline {
         self.runs[index].piece = Piece::Atom(atom);
     }
 
+    pub fn change_picture(&mut self, at: usize, picture: Arc<Picture>) {
+        let Some(index) = self.ranges().position(|(range, run)| range.start == at && matches!(run.piece, Piece::Image(_))) else { return };
+        self.runs[index].piece = Piece::Image(picture);
+    }
+
     pub fn words(&self) -> String {
         self.ranges().filter(|(_, run)| run.piece == Piece::Text).map(|(range, _)| &self.text[range]).collect()
     }

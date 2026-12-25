@@ -93,10 +93,10 @@ const HOME: &[Group] = &[
 const INSERT: &[Group] = &[
     group("Trang", &[web("Trang bìa", "book-open", INDIGO), large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), large("Đường kẻ", "minus", SLATE, Act::Rule)]),
     group("Bảng", &[TABLE]),
-    group("Minh hoạ", &[PICTURE, web("Hình", "shapes", ORANGE), web("Biểu đồ", "chart-column", BLUE), web("SmartArt", "workflow", VIOLET)]),
+    group("Minh hoạ", &[PICTURE, opens("Hình ▾", "shapes", ORANGE, Popup::Shapes), web("Biểu đồ", "chart-column", BLUE), web("SmartArt", "workflow", VIOLET)]),
     group("Liên kết", &[LINK, with(large("Dấu trang", "bookmark", AMBER, Act::DocForm), "bookmark"), with(large("Tham chiếu chéo", "link-2", BLUE, Act::DocForm), "refer"), web("Bình luận", "message-square", GOLD)]),
     group("Đầu & chân trang", &[opens("Đầu và chân trang ▾", "panel-top", SLATE, Popup::PageHeaders), opens("Số trang ▾", "hash", SLATE, Popup::PageNumber)]),
-    group("Văn bản", &[web("Hộp chữ", "text-cursor-input", INDIGO), opens("Chữ cái lớn ▾", "type", TEAL, Popup::DropCap), web("WordArt", "type", ORANGE), opens("Dòng chữ ký ▾", "signature", BLUE, Popup::Signatures), opens("Ngày & giờ ▾", "calendar", TEAL, Popup::Dates), opens("Chip thông minh ▾", "layout-template", GREEN, Popup::Chips)]),
+    group("Văn bản", &[opens("Hộp chữ ▾", "text-cursor-input", INDIGO, Popup::TextBoxes), opens("Chữ cái lớn ▾", "type", TEAL, Popup::DropCap), opens("WordArt ▾", "type", ORANGE, Popup::WordArt), opens("Dòng chữ ký ▾", "signature", BLUE, Popup::Signatures), opens("Ngày & giờ ▾", "calendar", TEAL, Popup::Dates), opens("Chip thông minh ▾", "layout-template", GREEN, Popup::Chips)]),
     group("Ký hiệu", &[web("Công thức", "sigma", INDIGO), opens("Ký hiệu ▾", "omega", DEEP_TEAL, Popup::Symbols)]),
 ];
 
@@ -165,4 +165,20 @@ const ON_TABLE: &[Group] = &[
     group("Kiểu bảng", &[opens("Màu nền ô ▾", "paint-bucket", AMBER, Popup::Fill), web("Viền và kiểu bảng", "table-properties", GREEN), web("Gộp ô", "group", VIOLET)]),
 ];
 
-pub(crate) const CONTEXTS: &[(&str, &[Group])] = &[("Bảng", ON_TABLE)];
+const ON_PICTURE: &[Group] = &[
+    Group {
+        title: "Sắp xếp",
+        large: &[],
+        upper: &[with(compact("Cùng dòng", "type", INK, Act::DocPicture), "wrap=inline"), with(compact("Trái", "text-align-start", INK, Act::DocPicture), "align=left")],
+        lower: &[with(compact("Giữa", "text-align-center", INK, Act::DocPicture), "align=center"), with(compact("Phải", "text-align-end", INK, Act::DocPicture), "align=right")],
+        after: &[],
+    },
+    group("Bố cục", &[with(large("Kéo tự do", "text-wrap", VIOLET, Act::DocPicture), "wrap=front"), opens("Bao chữ ▾", "text-wrap", VIOLET, Popup::PictureWrap), opens("Xoay ▾", "rotate-cw", TEAL, Popup::PictureTurn)]),
+    group("Kích thước", &[opens("Cỡ ảnh ▾", "proportions", BLUE, Popup::PictureSize)]),
+    group("Kiểu ảnh", &[opens("Khung ▾", "square-round-corner", AMBER, Popup::PictureFrame), web("Sửa ảnh", "sliders-horizontal", TEAL), with(large("Thay ảnh", "replace", GREEN, Act::DocPicture), "replace")]),
+    group("Ảnh", &[with(large("Định dạng", "image", SKY, Act::DocPicture), "format"), with(large("Xoá ảnh", "trash-2", RED, Act::DocPicture), "delete")]),
+];
+
+pub(super) const TABLE_TAB: usize = 0;
+pub(super) const PICTURE_TAB: usize = 1;
+pub(crate) const CONTEXTS: &[(&str, &[Group])] = &[("Bảng", ON_TABLE), ("Hình ảnh", ON_PICTURE)];

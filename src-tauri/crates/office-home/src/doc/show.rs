@@ -1,4 +1,5 @@
 use super::format::{style_id, ALIGNS, LISTS, MARKS};
+use super::ribbon::{PICTURE_TAB, TABLE_TAB};
 use super::Writing;
 use crate::app::App;
 use crate::{Act, Caret, Tools};
@@ -77,14 +78,14 @@ impl App {
                 tools.font = family.split(',').next().unwrap_or_default().trim_matches(['\'', '"', ' ']).into();
                 tools.size = ((size * 10.0).round() / 10.0).to_string().into();
             }
-            (tools, style, format.is_some_and(|format| format.in_table), writing.view.zoom())
+            (tools, style, if writing.document.picked_picture().is_some() { Some(PICTURE_TAB) } else { format.is_some_and(|format| format.in_table).then_some(TABLE_TAB) }, writing.view.zoom())
         });
-        let Some((mut tools, style, in_table, zoom)) = shown else { return };
+        let Some((mut tools, style, context, zoom)) = shown else { return };
         tools.block_style = self.shown_style(&style).into();
         tools.painter = self.is_brushing();
         self.editor().set_zoom((zoom * FULL).round() as i32);
         self.editor().set_tools(tools);
-        self.put_context(in_table.then_some(0));
+        self.put_context(context);
         self.show_doc_place();
         self.count_words_soon();
     }

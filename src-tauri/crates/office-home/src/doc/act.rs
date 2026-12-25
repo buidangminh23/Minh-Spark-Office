@@ -5,14 +5,14 @@ use office_doc::Document;
 use slint::SharedString;
 use std::rc::Rc;
 
-const IMAGE_ENDINGS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
+pub(super) const IMAGE_ENDINGS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
 const GIF: &str = "image/gif";
 const LANDSCAPE: &str = "landscape";
 const PORTRAIT: &str = "portrait";
 
 impl App {
     pub(crate) fn act_on_doc(&self, act: Act, value: &str) -> bool {
-        self.doc_clip_act(act) || self.doc_format_act(act, value) || self.doc_insert_act(act, value) || self.doc_table_act(act, value) || self.doc_page_act(act, value) || self.doc_refs_act(act, value) || self.doc_zoom_act(act, value)
+        self.doc_clip_act(act) || self.doc_format_act(act, value) || self.doc_insert_act(act, value) || self.doc_table_act(act, value) || self.doc_page_act(act, value) || self.doc_refs_act(act, value) || self.doc_picture_act(act, value) || self.doc_zoom_act(act, value)
     }
 
     fn doc_insert_act(&self, act: Act, value: &str) -> bool {
@@ -33,12 +33,21 @@ impl App {
     }
 
     pub(super) fn add_doc_picture(&self, name: &str, bytes: &[u8]) {
-        let Some(kind) = crate::slide::image_type(bytes) else { return self.fail(&self.text.fill("\"{0}\" không phải tệp ảnh đọc được.", &[name])) };
-        if kind == GIF {
-            return self.fail(&self.text.fill("\"{0}\" là ảnh GIF. Docs chỉ nhận PNG, JPG và WebP.", &[name]));
+        if let Some(source) = self.doc_picture_source(name, bytes) {
+            self.change_doc(|document| document.insert_image(&source, name, None));
         }
-        let source = office_slide::data_url(kind, bytes);
-        self.change_doc(|document| document.insert_image(&source, name, None));
+    }
+
+    pub(super) fn doc_picture_source(&self, name: &str, bytes: &[u8]) -> Option<String> {
+        let Some(kind) = crate::slide::image_type(bytes) else {
+            self.fail(&self.text.fill("\"{0}\" không phải tệp ảnh đọc được.", &[name]));
+            return None;
+        };
+        if kind == GIF {
+            self.fail(&self.text.fill("\"{0}\" là ảnh GIF. Docs chỉ nhận PNG, JPG và WebP.", &[name]));
+            return None;
+        }
+        Some(office_slide::data_url(kind, bytes))
     }
 
     fn doc_table_act(&self, act: Act, value: &str) -> bool {

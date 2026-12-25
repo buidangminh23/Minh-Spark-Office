@@ -50,7 +50,7 @@ impl App {
                 let again = self.doc_screen.doubled.take().is_some_and(|moment| moment.elapsed() < TRIPLE_WITHIN);
                 self.press_doc(if again { TRIPLE } else { SINGLE }, shift);
             }
-            PointerStep::Double if self.open_margin_here() || self.open_atom_here() => {}
+            PointerStep::Double if self.open_margin_here() || self.open_atom_here() || self.open_picture_here() => {}
             PointerStep::Double => {
                 self.press_doc(DOUBLE, false);
                 self.release_doc();
@@ -77,6 +77,12 @@ impl App {
         let at = self.place_in_doc();
         let Some(place) = self.with_page(|writing, fonts| writing.view.atom_at(&writing.document, fonts, at)).flatten() else { return false };
         self.edit_atom(&place)
+    }
+
+    fn open_picture_here(&self) -> bool {
+        let at = self.place_in_doc();
+        let on_text = self.with_page(|writing, fonts| matches!(writing.view.press(&mut writing.document, fonts, at, SINGLE, false), Hit::Text(_)));
+        on_text == Some(true) && self.edit_doc_drawing()
     }
 
     fn follow_list_here(&self) -> bool {
