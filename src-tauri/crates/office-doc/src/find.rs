@@ -111,6 +111,10 @@ impl Document {
         let Some(first) = found.first() else { return };
         self.transact(StepKind::Other, |document| {
             for hit in found.iter().rev() {
+                if document.is_tracking() {
+                    document.replace_tracked(hit, text);
+                    continue;
+                }
                 let range = hit.anchor.offset..hit.head.offset;
                 document.edit_leaf(&hit.anchor.path, |node| {
                     let Some(inline) = node.inline_mut().filter(|inline| inline.text.get(range.clone()).is_some()) else { return };
@@ -119,8 +123,17 @@ impl Document {
                     inline.insert(range.start, Inline::plain(text, marks));
                 });
             }
-            document.place(first.anchor.path.clone(), first.anchor.offset + text.len());
+            if !document.is_tracking() {
+                document.place(first.anchor.path.clone(), first.anchor.offset + text.len());
+            }
         });
+    }
+
+    fn replace_tracked(&mut self, hit: &Selection, text: &str) {
+        self.select(hit.clone());
+        let marks = self.typing_marks();
+        self.delete_selection();
+        self.insert_inline(Inline::plain(text, marks));
     }
 
     pub fn counts(&self) -> Counts {

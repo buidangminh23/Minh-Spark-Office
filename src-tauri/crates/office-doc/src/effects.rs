@@ -20,6 +20,7 @@ pub enum LineStyle {
     Dotted,
     Dashed,
     Wavy,
+    Thick,
 }
 
 impl LineStyle {

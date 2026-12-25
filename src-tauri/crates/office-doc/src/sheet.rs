@@ -1,5 +1,6 @@
 use crate::arrange::Vertical;
 use crate::backdrop::Backdrop;
+use crate::trackart::Tints;
 use crate::trim::Effect;
 use crate::fields::Fields;
 use crate::linenumbers::LineNumbers;
@@ -104,6 +105,7 @@ pub struct Sheet {
     pub numbers: Option<LineNumbers>,
     pub vertical: Vertical,
     pub effect: Effect,
+    pub tints: Tints,
     pub columns: usize,
     pub column_gap: f32,
     pub column_line: bool,
@@ -153,6 +155,7 @@ impl Sheet {
             backdrop: Backdrop::read(page),
             numbers: LineNumbers::read(page),
             effect: Effect::read(page),
+            tints: Tints::of(page),
             vertical: page.text("verticalAlign").map(|name| Vertical::parse(&name)).unwrap_or_default(),
             columns: page.number("columns").map_or(1, |columns| columns.clamp(1.0, MOST_COLUMNS) as usize),
             column_gap: page.number("columnGap").map_or(COLUMN_GAP, |gap| gap.max(0.0) as f32),

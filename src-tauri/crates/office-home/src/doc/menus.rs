@@ -123,6 +123,7 @@ impl App {
             Popup::Ink => self.doc_lines(&[Do("Màu chữ mặc định", Act::Ink, "")]),
             Popup::Fill => self.doc_lines(&[Do("Không tô nền", Act::Fill, "")]),
             Popup::Contents | Popup::Notes | Popup::Citations | Popup::Sources | Popup::Captions | Popup::IndexMarks | Popup::Dates | Popup::Symbols | Popup::Signatures | Popup::Chips => self.refs_rows(popup),
+            Popup::Shapes | Popup::TextBoxes | Popup::WordArt | Popup::PictureWrap | Popup::PictureFrame | Popup::PictureSize | Popup::PictureTurn => self.doc_picture_rows(popup),
             _ => self.page_rows(popup),
         }
     }

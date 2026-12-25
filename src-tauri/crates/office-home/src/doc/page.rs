@@ -37,15 +37,15 @@ pub(super) fn settings(value: &str, now: impl Fn(&str) -> Value) -> Map<String, 
     value.split(';').filter_map(|pair| pair.split_once('=')).map(|(key, text)| (key.to_owned(), parsed(key, text))).collect()
 }
 
-fn whole(field: &FormField, most: f64) -> Option<f64> {
+pub(super) fn whole(field: &FormField, most: f64) -> Option<f64> {
     field.value.trim().replace(',', ".").parse::<f64>().ok().filter(|value| (1.0..=most).contains(value))
 }
 
-fn picked(field: &FormField, choices: &Choices) -> &'static str {
+pub(super) fn picked(field: &FormField, choices: &Choices) -> &'static str {
     choices[usize::try_from(field.picked).unwrap_or_default().min(choices.len() - 1)].1
 }
 
-fn is_color(text: &str) -> bool {
+pub(super) fn is_color(text: &str) -> bool {
     text.strip_prefix('#').is_some_and(|digits| digits.len() == 6 && digits.chars().all(|digit| digit.is_ascii_hexdigit()))
 }
 

@@ -47,7 +47,8 @@ impl Flow<'_> {
         let (left, inner) = (room.x + look.left + look.pad.0, (width - 2.0 * look.pad.0).max(1.0));
         self.around = self.shapes_at(left, inner);
         self.seat = (left, inner, self.top());
-        let unit = self.text_unit(inline, &look, width);
+        let mut unit = self.text_unit(inline, &look, width);
+        self.break_sign(&mut unit, node, &look);
         let height = unit.pieces.last().map_or(0.0, |piece| piece.y + piece.height) + look.pad.1;
         let reach = unit.floats.iter().map(|float| float.area.bottom()).fold(0.0, f32::max);
         let placed = self.emit(room.x + look.left, width, height, UnitBody::Text(unit));

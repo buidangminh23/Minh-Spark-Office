@@ -4,6 +4,7 @@ use crate::format::suited;
 use crate::inline::{Inline, OBJECT};
 use crate::node::{Blocks, Body, Kind, Node};
 use crate::read::Reader;
+use crate::track::{close_as, closing, mark_new, opened};
 use crate::tree::{self, children_at, children_mut, node_at, Position};
 use serde_json::Value as Json;
 use std::ops::Range;
@@ -59,8 +60,10 @@ impl Clip {
 
 fn fresh(node: &Arc<Node>) -> Arc<Node> {
     let mut copy = Node::clone(node);
-    if copy.word("series").is_some() {
-        copy.set("series", &Json::Null);
+    for key in ["series", "locked"] {
+        if copy.word(key).is_some() {
+            copy.set(key, &Json::Null);
+        }
     }
     if let Body::Blocks(children) = &mut copy.body {
         *children = children.iter().map(fresh).collect();
@@ -167,7 +170,11 @@ impl Document {
             if let Some(inline) = first.inline_mut() {
                 inline.split_off(head.offset);
             }
+            opened(&mut first, self.tracking.as_deref());
             around = vec![first, Node { body: Body::Text(tail), ..Node::clone(&target) }];
+        }
+        if let Some(name) = &self.tracking {
+            blocks = blocks.iter().map(|block| mark_new(block, name)).collect();
         }
         let mut end = None;
         if let [first, last] = &mut around[..] {
@@ -206,6 +213,7 @@ fn stitch(blocks: &mut Blocks, first: &mut Node, last: &mut Node) -> Option<usiz
         if let Some(text) = node.inline_mut() {
             text.append(tail);
         }
+        close_as(node, &closing(last));
         return Some(end);
     }
     if tail.is_empty() {

@@ -19,6 +19,7 @@ const UNDO_STEPS: usize = 100;
 const ONE_STEP_WITHIN: Duration = Duration::from_millis(500);
 const RETYPED_BY_KEYBOARD: usize = 8;
 const NEVER_SAVED: u64 = u64::MAX;
+pub(crate) const COMMENTS: &str = "comments";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
@@ -47,9 +48,10 @@ pub(crate) enum StepKind {
     Other,
 }
 
-enum Change {
+pub(crate) enum Change {
     Blocks { at: usize, len: usize, with: Blocks },
     Page(Arc<Fields>),
+    Comments(Option<String>),
 }
 
 struct Step {
@@ -79,6 +81,8 @@ pub struct Document {
     revision: u64,
     saved: u64,
     pub(crate) heading_series: Vec<Series>,
+    pub(crate) tracking: Option<String>,
+    pub(crate) unguarded: bool,
 }
 
 const BLANK: &str = r#"{"kind":"doc","json":{"type":"doc","content":[{"type":"paragraph"}]},"page":{"size":"A4","orientation":"portrait","margins":{"top":96,"right":96,"bottom":96,"left":96},"header":"","footer":"","pageNumbers":true}}"#;
@@ -114,7 +118,7 @@ impl Document {
         let page = Fields::parse(file.raw("page").unwrap_or("{}"))?;
         let mut reader = Reader::default();
         support::check_page(&page, &mut reader.found);
-        if file.has("comments") {
+        if file.raw(COMMENTS).is_some_and(|raw| serde_json::from_str::<Option<Vec<Fields>>>(raw).is_err()) {
             reader.found.insert(Missing::Comments);
         }
         let mut blocks = reader.blocks(None, root.raw("content"), 0)?;
@@ -128,7 +132,7 @@ impl Document {
     }
 
     fn from_parts(file: Fields, root: Fields, page: Fields, blocks: Blocks) -> Self {
-        let mut document = Self { file, root, page: Arc::new(page), blocks, selection: Selection::default(), pending: None, open: None, undo: Vec::new(), redo: Vec::new(), revision: 0, saved: 0, heading_series: Vec::new() };
+        let mut document = Self { file, root, page: Arc::new(page), blocks, selection: Selection::default(), pending: None, open: None, undo: Vec::new(), redo: Vec::new(), revision: 0, saved: 0, heading_series: Vec::new(), tracking: None, unguarded: false };
         document.select(Selection::default());
         document
     }
@@ -213,10 +217,29 @@ impl Document {
                 Change::Blocks { at, len: count, with: self.blocks.splice(at..at + len, with).collect() }
             }
             Change::Page(page) => Change::Page(std::mem::replace(&mut self.page, page)),
+            Change::Comments(raw) => Change::Comments(self.swap_comments(raw)),
         }
     }
 
-    fn record(&mut self, change: Change) {
+    fn swap_comments(&mut self, raw: Option<String>) -> Option<String> {
+        let old = self.file.raw(COMMENTS).map(str::to_owned);
+        match raw.and_then(|raw| RawValue::from_string(raw).ok()) {
+            Some(raw) => self.file.put(COMMENTS, raw),
+            None => self.file = self.file.without(&[COMMENTS]),
+        }
+        old
+    }
+
+    pub(crate) fn file_part(&self, key: &str) -> Option<&str> {
+        self.file.raw(key)
+    }
+
+    pub(crate) fn forget(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+    }
+
+    pub(crate) fn record(&mut self, change: Change) {
         let back = self.swap(change);
         if let Some(open) = &mut self.open {
             open.push(back);
@@ -239,7 +262,10 @@ impl Document {
             self.renumber(&blocks);
         }
         let changes = self.open.take().unwrap_or_default();
-        if !changes.is_empty() {
+        if self.refuses(&blocks, &changes) {
+            changes.into_iter().rev().for_each(|change| drop(self.swap(change)));
+            self.select(before);
+        } else if !changes.is_empty() {
             self.close(kind, before, changes);
         }
         result

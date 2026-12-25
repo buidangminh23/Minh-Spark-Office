@@ -1,6 +1,6 @@
 use crate::cut::cut;
 use crate::document::{Document, StepKind};
-use crate::inline::{Inline, Picture};
+use crate::inline::Inline;
 use crate::marks::{MarkKind, Marks};
 use crate::node::{Body, Kind, Node};
 use crate::fields::Fields;
@@ -60,12 +60,15 @@ impl Document {
             return false;
         }
         if let Some(picked) = self.picked_cells() {
-            self.transact(StepKind::Deleting, |document| document.empty_cells(&picked));
+            self.transact(StepKind::Deleting, |document| if document.is_tracking() { document.strike_cells(&picked) } else { document.empty_cells(&picked) });
             return true;
         }
         let (start, end) = self.selection.ordered();
         let (start, end) = (start.clone(), end.clone());
         self.transact(StepKind::Deleting, |document| {
+            if document.is_tracking() {
+                return document.strike_out((&start, &end));
+            }
             let first = start.path[0];
             document.rework(first..end.path[0] + 1, |blocks| cut(blocks, &start.below(first), &end.below(first)));
             document.place(start.path.clone(), start.offset);
@@ -92,6 +95,7 @@ impl Document {
 
     pub(crate) fn insert_inline(&mut self, inline: Inline) {
         let at = self.ensure_text();
+        let inline = self.signed(inline, tree::node_at(&self.blocks, &at.path).and_then(|node| Some((node.inline()?, at.offset))));
         let mut end = at.offset;
         self.rework_at(&at.path, |blocks, path| {
             let Some(node) = tree::node_mut(blocks, path) else { return };
@@ -129,17 +133,14 @@ impl Document {
         if let Some(width) = width {
             attrs.set("width", &Json::from(width.round() as i64));
         }
-        self.transact(StepKind::Other, |document| {
-            document.delete_selection();
-            let image = Inline::image(Arc::new(Picture { attrs }));
-            if document.in_code() { document.insert_block(Node::text(Kind::Paragraph, image)) } else { document.insert_inline(image) }
-        });
+        self.insert_picture(attrs);
     }
 
     pub fn backspace(&mut self, unit: Unit) {
         self.transact(StepKind::Deleting, |document| {
+            let start = document.selection.ordered().0.clone();
             if document.delete_selection() {
-                return;
+                return document.place(start.path, start.offset);
             }
             let head = document.selection.head.clone();
             let Some(text) = document.leaf().and_then(|(_, node)| node.inline()).map(|inline| inline.text.clone()) else {
@@ -148,7 +149,9 @@ impl Document {
             if head.offset == 0 {
                 return document.join_before(&head.path);
             }
-            document.remove_text(&head.path, step(&text, head.offset, unit, false)..head.offset);
+            let start = step(&text, head.offset, unit, false);
+            document.remove_text(&head.path, start..head.offset);
+            document.place(head.path, start);
         });
     }
 
@@ -170,6 +173,10 @@ impl Document {
 
     fn remove_text(&mut self, path: &[usize], range: std::ops::Range<usize>) {
         let offset = range.start;
+        if self.is_tracking() && !self.in_code() {
+            let place = |offset| Position::new(path.to_vec(), offset);
+            return self.strike_out((&place(range.start), &place(range.end)));
+        }
         self.rework_at(path, |blocks, path| {
             if let Some(inline) = tree::inline_mut(blocks, path) {
                 inline.remove(range);
@@ -193,7 +200,10 @@ impl Document {
         let Some(before) = tree::step_leaf(&self.blocks, path, false) else {
             return self.edit_leaf(path, become_paragraph);
         };
-        self.join(&before, path);
+        let end = self.end_of(&before);
+        if self.join(&before, path) {
+            self.place(end.path, end.offset);
+        }
     }
 
     fn drop_empty_box(&mut self, path: &[usize]) -> bool {
@@ -212,10 +222,10 @@ impl Document {
         }
     }
 
-    fn join(&mut self, first: &[usize], second: &[usize]) {
+    fn join(&mut self, first: &[usize], second: &[usize]) -> bool {
         let cell = |path: &[usize]| tree::enclosing(&self.blocks, path, Kind::isolates);
         if cell(first) != cell(second) {
-            return;
+            return false;
         }
         let end = self.end_of(first);
         let is_text = |path: &[usize]| tree::node_at(&self.blocks, path).is_some_and(|node| node.inline().is_some());
@@ -225,11 +235,17 @@ impl Document {
             let offset = if is_text(first) { end.offset } else { 0 };
             self.rework_at(gone, tree::remove);
             let path = caret.and_then(|leaf| tree::find_leaf(&self.blocks, &leaf)).unwrap_or(first.to_vec());
-            return self.place(path, offset);
+            self.place(path, offset);
+            return false;
         }
         let start = first[0];
+        if self.is_tracking() {
+            self.strike_out((&end, &Position::new(second.to_vec(), 0)));
+            return true;
+        }
         self.rework(start..second[0] + 1, |blocks| cut(blocks, &end.below(start), &Position::new(tree::rebased(second, start), 0)));
         self.place(end.path, end.offset);
+        true
     }
 
     pub(crate) fn edit_leaf(&mut self, path: &[usize], change: impl FnOnce(&mut Node)) {
