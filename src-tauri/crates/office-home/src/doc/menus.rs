@@ -127,7 +127,7 @@ impl App {
             Popup::Equations => self.equation_rows(),
             Popup::Contents | Popup::Notes | Popup::Citations | Popup::Sources | Popup::Captions | Popup::IndexMarks | Popup::Dates | Popup::Symbols | Popup::Signatures | Popup::Chips => self.refs_rows(popup),
             Popup::Shapes | Popup::TextBoxes | Popup::WordArt | Popup::PictureWrap | Popup::PictureFrame | Popup::PictureSize | Popup::PictureTurn => self.doc_picture_rows(popup),
-            Popup::Comments | Popup::Tracking | Popup::Accepting | Popup::Rejecting | Popup::Guarding | Popup::OnComment | Popup::OnChange => self.review_rows(popup),
+            Popup::Comments | Popup::Tracking | Popup::Accepting | Popup::Rejecting | Popup::Guarding | Popup::OnComment | Popup::OnChange | Popup::OnFault => self.review_rows(popup),
             _ => self.page_rows(popup),
         }
     }

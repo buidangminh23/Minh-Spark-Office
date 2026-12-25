@@ -87,7 +87,7 @@ const HOME: &[Group] = &[
     PARAGRAPH,
     STYLES,
     group("Chỉnh sửa", &[large("Tìm và thay", "search", BLUE, Act::Find), large("Chọn hết", "mouse-pointer-click", SLATE, Act::SelectAll)]),
-    group("Giọng nói", &[web("Đọc chính tả", "mic", RED), web("Đọc to", "volume-2", TEAL)]),
+    group("Giọng nói", &[web("Đọc chính tả", "mic", RED), with(large("Đọc to", "volume-2", TEAL, Act::DocReview), "aloud")]),
 ];
 
 const INSERT: &[Group] = &[
@@ -132,9 +132,9 @@ const MAILINGS: &[Group] = &[
 ];
 
 const REVIEW: &[Group] = &[
-    group("Soát lỗi", &[web("Chính tả & ngữ pháp", "square-check", GREEN), large("Đếm từ", "hash", SLATE, Act::WordCount)]),
-    group("Ngôn ngữ", &[web("Dịch", "languages", BLUE), web("Trợ năng", "accessibility", TEAL)]),
-    group("Bình luận & theo dõi", &[opens("Bình luận ▾", "message-square", GOLD, Popup::Comments), opens("Theo dõi thay đổi ▾", "file-pen", ORANGE, Popup::Tracking), opens("Chấp nhận ▾", "file-check", GREEN, Popup::Accepting), opens("Từ chối ▾", "x", RED, Popup::Rejecting), web("So sánh", "columns-3", VIOLET)]),
+    group("Soát lỗi", &[with(large("Chính tả & ngữ pháp", "square-check", GREEN, Act::DocReview), "faults"), large("Đếm từ", "hash", SLATE, Act::WordCount)]),
+    group("Ngôn ngữ", &[web("Dịch", "languages", BLUE), with(large("Trợ năng", "accessibility", TEAL, Act::DocReview), "barriers")]),
+    group("Bình luận & theo dõi", &[opens("Bình luận ▾", "message-square", GOLD, Popup::Comments), opens("Theo dõi thay đổi ▾", "file-pen", ORANGE, Popup::Tracking), opens("Chấp nhận ▾", "file-check", GREEN, Popup::Accepting), opens("Từ chối ▾", "x", RED, Popup::Rejecting), with(large("So sánh", "columns-3", VIOLET, Act::DocReview), "compare")]),
     group("Bảo vệ", &[opens("Hạn chế sửa ▾", "eye", AMBER, Popup::Guarding), web("Đặt mật khẩu", "lock", RED)]),
 ];
 

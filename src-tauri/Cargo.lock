@@ -2004,12 +2004,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "fontconfig-parser"
+version = "0.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371ed091fc542446597d799cc6fe2839f763edd49b89208b4cad2973674452dd"
+dependencies = [
+ "roxmltree",
+]
+
+[[package]]
 name = "fontdb"
 version = "0.24.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2660c5e9157bf76d2db1294e4a9feba604ef610819a3b591088d0d8392a3290f"
 dependencies = [
+ "fontconfig-parser",
  "log",
+ "memmap2",
  "slotmap",
  "tinyvec",
 ]
@@ -4953,6 +4964,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "office-deck"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "serde",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
 name = "office-doc"
 version = "0.1.0"
 dependencies = [
@@ -4978,12 +5000,15 @@ dependencies = [
  "chrono",
  "i-slint-backend-testing",
  "office-core",
+ "office-deck",
  "office-doc",
  "office-paint",
  "office-pdf",
  "office-print",
  "office-sheet",
  "office-slide",
+ "office-speech",
+ "office-word",
  "open",
  "png",
  "rfd",
@@ -5056,6 +5081,23 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "uuid",
+]
+
+[[package]]
+name = "office-speech"
+version = "0.1.0"
+dependencies = [
+ "windows",
+]
+
+[[package]]
+name = "office-word"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "quick-xml 0.42.0",
+ "serde_json",
+ "zip",
 ]
 
 [[package]]
@@ -9865,6 +9907,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23f17fbc870bfac28c6228aed7d6e6df352e26bf7015c4313727e16a7a01ce5e"
 dependencies = [
  "crc32fast",
+ "flate2",
  "getrandom 0.4.3",
  "indexmap 2.14.2",
  "libc",
