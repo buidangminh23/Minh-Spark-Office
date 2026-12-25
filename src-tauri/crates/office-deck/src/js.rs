@@ -77,21 +77,6 @@ pub fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
 }
 
-pub fn slice_utf16(text: &str, start: usize, end: usize) -> &str {
-    let (mut from, mut to, mut units) = (text.len(), text.len(), 0);
-    for (index, character) in text.char_indices() {
-        if units >= start && from == text.len() {
-            from = index;
-        }
-        if units >= end {
-            to = index;
-            break;
-        }
-        units += character.len_utf16();
-    }
-    &text[from.min(to)..to]
-}
-
 pub trait Fields {
     fn put(&mut self, key: &str, value: impl Into<Value>);
     fn put_number(&mut self, key: &str, value: f64);

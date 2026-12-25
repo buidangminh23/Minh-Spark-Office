@@ -95,14 +95,17 @@ impl Rels {
         if let Some(known) = self.items.iter().find(|item| item.kind == kind && item.target == target && item.external == external) {
             return known.id.clone();
         }
-        let id = self.free_id();
+        let id = format!("rId{}", self.free_number());
         self.items.push(Relation { id: id.clone(), kind: kind.to_owned(), target: target.to_owned(), external });
         id
     }
 
-    pub fn free_id(&self) -> String {
-        let used = self.items.iter().filter_map(|item| item.id.strip_prefix("rId")?.parse::<u32>().ok()).max().unwrap_or(0);
-        format!("rId{}", used.saturating_add(1))
+    pub fn free_number(&self) -> u32 {
+        self.items.iter().filter_map(|item| item.id.strip_prefix("rId")?.parse::<u32>().ok()).max().unwrap_or(0).saturating_add(1)
+    }
+
+    pub fn put(&mut self, id: &str, kind: &str, target: &str) {
+        self.items.push(Relation { id: id.to_owned(), kind: kind.to_owned(), target: target.to_owned(), external: false });
     }
 
     pub fn xml(&self) -> String {

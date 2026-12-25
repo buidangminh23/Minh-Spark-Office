@@ -1,14 +1,17 @@
-use super::page::Page;
-use super::paint::emu;
+use super::page::Marks;
+use super::PRESENTATION;
 use crate::dates::iso_text;
-use crate::js::{Lookup, Object};
-use crate::rels::HEADER;
+use crate::error::DeckError;
+use crate::js::{self, Lookup, Object};
+use crate::package::Package;
+use crate::rels::{rels_path, resolve, Relation, Rels, HEADER};
 use crate::xml::{self, escape, escape_attribute, Node};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-pub const MODERN: &str = "http://schemas.microsoft.com/office/2018/10/relationships";
+const MODERN: &str = "http://schemas.microsoft.com/office/2018/10/relationships";
 pub const AUTHORS: &str = "ppt/authors.xml";
+const MAIN: &str = "http://schemas.microsoft.com/office/powerpoint/2018/8/main";
 const NAMESPACES: &str = "xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" xmlns:p188=\"http://schemas.microsoft.com/office/powerpoint/2018/8/main\"";
 const COMMAND: &str = "xmlns:pc=\"http://schemas.microsoft.com/office/powerpoint/2013/main/command\"";
 const DRAWING_COMMAND: &str = "xmlns:ac=\"http://schemas.microsoft.com/office/drawing/2013/main/command\"";
@@ -19,9 +22,17 @@ const GUID_SEEDS: [u32; 4] = [0x9e37_79b1, 0x3c6e_f362, 0xdaa6_6d13, 0x78dd_e6c4
 const CREATION_SEED: u32 = 7;
 const GUID_LENGTH: usize = 38;
 
+pub struct Slot<'a> {
+    pub slide: &'a Object,
+    pub path: String,
+    pub id: u32,
+    pub marks: Marks,
+}
+
 #[derive(Default)]
-pub struct Writers {
+struct Writers {
     names: Vec<(String, String)>,
+    known: usize,
     used: BTreeSet<String>,
 }
 
@@ -46,8 +57,30 @@ fn is_guid(text: &str) -> bool {
 }
 
 impl Writers {
-    pub fn known(names: Vec<(String, String)>) -> Self {
-        Self { names, used: BTreeSet::new() }
+    fn open(package: &Package, rels: &Rels) -> Result<Self, DeckError> {
+        let Some(path) = author_part(rels) else { return Ok(Self::default()) };
+        let root = package.xml(&path)?.unwrap_or_default();
+        let list = root.children.first().map(|list| list.children.as_slice()).unwrap_or_default();
+        let names: Vec<(String, String)> = list.iter().filter_map(|author| Some((author.attr("id")?.to_owned(), author.attr("name")?.to_owned()))).collect();
+        Ok(Self { known: names.len(), names, used: BTreeSet::new() })
+    }
+
+    fn save(&self, package: &mut Package, rels: &mut Rels) {
+        let fresh: String = self.names[self.known..].iter().map(|(id, name)| {
+            let shown = escape_attribute(name);
+            format!("<p188:author xmlns:p188=\"{MAIN}\" id=\"{id}\" name=\"{shown}\" initials=\"{}\" userId=\"{shown}\" providerId=\"None\"/>", escape_attribute(&initials(name)))
+        }).collect();
+        if fresh.is_empty() {
+            return;
+        }
+        let known = author_part(rels).and_then(|path| Some((package.utf8(&path)?, path)));
+        if let Some((text, path)) = known {
+            let end = text.trim_end().rfind("</").unwrap_or(text.len());
+            package.put(path, format!("{}{fresh}{}", &text[..end], &text[end..]));
+            return;
+        }
+        package.put(AUTHORS, format!("{HEADER}<p188:authorLst {NAMESPACES}>{fresh}</p188:authorLst>"));
+        rels.add(&format!("{MODERN}/authors"), "/ppt/authors.xml");
     }
 
     fn guid(&mut self, wanted: &str, seed: &str) -> String {
@@ -67,14 +100,6 @@ impl Writers {
         let id = guid_of(&format!("author:{name}"));
         self.names.push((id.clone(), name.to_owned()));
         id
-    }
-
-    pub fn xml(&self) -> Option<String> {
-        let authors: String = self.names.iter().map(|(id, name)| {
-            let shown = escape_attribute(name);
-            format!("<p188:author id=\"{id}\" name=\"{shown}\" initials=\"{}\" userId=\"{shown}\" providerId=\"None\"/>", escape_attribute(&initials(name)))
-        }).collect();
-        (!authors.is_empty()).then(|| format!("{HEADER}<p188:authorLst {NAMESPACES}>{authors}</p188:authorLst>"))
     }
 
     fn entry(&mut self, item: &Object, seed: &str) -> String {
@@ -117,12 +142,12 @@ fn marks(node: &Node, id: &str) -> Option<String> {
     None
 }
 
-pub struct Marked {
-    pub xml: String,
-    pub creation: String,
+struct Marked {
+    xml: String,
+    creation: String,
 }
 
-pub fn with_creation(slide: &str, seed: &str) -> Marked {
+fn with_creation(slide: &str, seed: &str) -> Marked {
     let known = slide.split_once("<p14:creationId").and_then(|(_, rest)| rest.split_once("val=\"")).and_then(|(_, rest)| rest.split_once('"')).map(|(id, _)| id.to_owned());
     if let Some(creation) = known.filter(|id| id.parse::<u32>().is_ok()) {
         return Marked { xml: slide.to_owned(), creation };
@@ -137,43 +162,98 @@ pub fn with_creation(slide: &str, seed: &str) -> Marked {
     Marked { xml, creation }
 }
 
-pub fn part_name(slide_id: u32, creation: &str) -> String {
+fn part_name(slide_id: u32, creation: &str) -> String {
     format!("modernComment_{slide_id:X}_{:X}.xml", creation.parse::<u32>().unwrap_or(0))
 }
 
-impl Page<'_> {
-    fn comment(&self, comment: &Object, slide: &Node, mark: &str) -> String {
-        let element = comment.text("elementId").and_then(|id| self.slide.list("elements").iter().find(|element| element.text("id") == Some(id)));
-        let shape = element.and_then(|element| self.marks.get(element.text("id")?));
-        let chain = shape.and_then(|shape| marks(slide, &shape.to_string()));
-        let own = |axis: &str| comment.part("position").and_then(|position| position.float(axis)).unwrap_or(0.0);
-        let base = |axis: &str| element.filter(|_| chain.is_none()).and_then(|element| element.float(axis)).unwrap_or(0.0);
-        let [width, height] = self.deck.size();
-        let (x, y) = (emu((base("x") + own("x")) / 100.0 * width), emu((base("y") + own("y")) / 100.0 * height));
-        let anchor = match chain {
-            Some(chain) => format!("<ac:deMkLst {DRAWING_COMMAND}><pc:docMk {COMMAND}/>{}{chain}</ac:deMkLst>", mark.replacen("<pc:sldMk", &format!("<pc:sldMk {COMMAND}"), 1)),
-            None => format!("<pc:sldMkLst {COMMAND}><pc:docMk/>{mark}</pc:sldMkLst>"),
-        };
-        let mut writers = self.deck.writers.borrow_mut();
+fn is_comment(item: &Relation) -> bool {
+    !item.external && item.kind.ends_with("/comments")
+}
+
+fn author_part(rels: &Rels) -> Option<String> {
+    rels.items.iter().find(|item| !item.external && item.kind.ends_with("/authors")).map(|item| resolve(PRESENTATION, &item.target))
+}
+
+fn anchor(chain: Option<String>, creation: &str, slide_id: u32) -> String {
+    match chain {
+        Some(chain) => format!("<ac:deMkLst {DRAWING_COMMAND}><pc:docMk {COMMAND}/><pc:sldMk {COMMAND} cId=\"{creation}\" sldId=\"{slide_id}\"/>{chain}</ac:deMkLst>"),
+        None => format!("<pc:sldMkLst {COMMAND}><pc:docMk/><pc:sldMk cId=\"{creation}\" sldId=\"{slide_id}\"/></pc:sldMkLst>"),
+    }
+}
+
+impl Slot<'_> {
+    fn comments(&self) -> impl Iterator<Item = &Object> {
+        self.slide.list("comments").iter().filter_map(Value::as_object)
+    }
+
+    fn ids(&self) -> impl Iterator<Item = String> + '_ {
+        self.comments().flat_map(|comment| std::iter::once(comment).chain(comment.list("replies").iter().filter_map(Value::as_object))).filter_map(|item| Some(item.text("id")?.to_ascii_uppercase()))
+    }
+
+    fn place(&self, comment: &Object, chain: Option<&String>, size: [i64; 2]) -> String {
+        let element = comment.text("elementId").filter(|_| chain.is_none()).and_then(|id| self.slide.list("elements").iter().find(|element| element.text("id") == Some(id)));
+        let offset = |axis: &str| comment.part("position").and_then(|position| position.float(axis)).unwrap_or(0.0) + element.and_then(|element| element.float(axis)).unwrap_or(0.0);
+        let [x, y] = [("x", size[0]), ("y", size[1])].map(|(axis, whole)| js::round(offset(axis) / 100.0 * whole as f64));
+        format!("<p188:pos x=\"{x}\" y=\"{y}\"/>")
+    }
+
+    fn comment(&self, comment: &Object, writers: &mut Writers) -> [String; 2] {
         let slide_id = self.slide.text("id").unwrap_or_default();
-        let head = writers.entry(comment, slide_id);
+        let status = if comment.flag("resolved") { " status=\"resolved\"" } else { "" };
+        let head = format!("{}{status}", writers.entry(comment, slide_id));
         let seed = format!("{slide_id}:{}", comment.text("id").unwrap_or_default());
         let replies: String = comment.list("replies").iter().filter_map(Value::as_object).map(|reply| format!("<p188:reply {}>{}</p188:reply>", writers.entry(reply, &seed), body(reply.text("text").unwrap_or_default()))).collect();
         let replies = if replies.is_empty() { replies } else { format!("<p188:replyLst>{replies}</p188:replyLst>") };
-        let status = if comment.flag("resolved") { " status=\"resolved\"" } else { "" };
-        format!("<p188:cm {head}{status}>{anchor}<p188:pos x=\"{x}\" y=\"{y}\"/>{replies}{}</p188:cm>", body(comment.text("text").unwrap_or_default()))
+        [head, replies + &body(comment.text("text").unwrap_or_default())]
     }
 
-    pub fn has_comments(&self) -> bool {
-        !self.slide.list("comments").is_empty()
+    fn list(&self, marked: &Marked, size: [i64; 2], writers: &mut Writers) -> Result<String, DeckError> {
+        let slide = xml::parse(&marked.xml)?;
+        let comments: String = self.comments().map(|comment| {
+            let shape = comment.text("elementId").and_then(|id| self.marks.get(id));
+            let chain = shape.and_then(|shape| marks(&slide, &shape.to_string()));
+            let [head, tail] = self.comment(comment, writers);
+            let place = self.place(comment, chain.as_ref(), size);
+            format!("<p188:cm {head}>{}{place}{tail}</p188:cm>", anchor(chain, &marked.creation, self.id))
+        }).collect();
+        Ok(format!("{HEADER}<p188:cmLst {NAMESPACES}>{comments}</p188:cmLst>"))
     }
 
-    pub fn comments_xml(&self, marked: &Marked, slide_id: u32) -> Option<String> {
-        let slide = xml::parse(&marked.xml).ok()?;
-        let mark = format!("<pc:sldMk cId=\"{}\" sldId=\"{slide_id}\"/>", marked.creation);
-        let comments: String = self.slide.list("comments").iter().filter_map(Value::as_object).map(|comment| self.comment(comment, &slide, &mark)).collect();
-        Some(format!("{HEADER}<p188:cmLst {NAMESPACES}>{comments}</p188:cmLst>"))
+    fn put(&self, package: &mut Package, size: [i64; 2], writers: &mut Writers) -> Result<(), DeckError> {
+        let mut rels = Rels::raw(package, &self.path)?;
+        rels.items.iter().filter(|item| is_comment(item)).for_each(|item| package.remove(&resolve(&self.path, &item.target)));
+        rels.items.retain(|item| !is_comment(item));
+        if self.comments().next().is_some() {
+            let xml = package.utf8(&self.path).unwrap_or_default();
+            let marked = with_creation(&xml, &format!("{}:{}", self.id, self.slide.text("id").unwrap_or_default()));
+            let path = format!("ppt/comments/{}", part_name(self.id, &marked.creation));
+            package.put(path.as_str(), self.list(&marked, size, writers)?);
+            rels.add(&format!("{MODERN}/comments"), &format!("/{path}"));
+            package.put(self.path.as_str(), marked.xml);
+        }
+        package.put(rels_path(&self.path), rels.xml());
+        Ok(())
     }
+}
+
+pub fn put(package: &mut Package, slots: &[Slot], size: [i64; 2]) -> Result<(), DeckError> {
+    put_beside(package, slots, (size, &[]))
+}
+
+pub fn put_beside(package: &mut Package, slots: &[Slot], (size, kept): ([i64; 2], &[Slot])) -> Result<(), DeckError> {
+    let mut rels = Rels::raw(package, PRESENTATION)?;
+    let mut writers = Writers::open(package, &rels)?;
+    writers.used.extend(kept.iter().flat_map(Slot::ids));
+    for slot in slots {
+        slot.put(package, size, &mut writers)?;
+    }
+    writers.save(package, &mut rels);
+    package.put(rels_path(PRESENTATION), rels.xml());
+    Ok(())
+}
+
+pub fn is_legacy(package: &Package, path: &str) -> Result<bool, DeckError> {
+    Ok(Rels::raw(package, path)?.items.iter().any(|item| is_comment(item) && !item.kind.starts_with(MODERN)))
 }
 
 #[cfg(test)]

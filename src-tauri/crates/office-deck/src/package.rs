@@ -1,4 +1,5 @@
 use crate::error::DeckError;
+use crate::rels::HEADER;
 use crate::xml::{self, Node};
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read, Write};
@@ -12,7 +13,7 @@ const ENCRYPTED_STREAM: &str = "EncryptedPackage";
 pub const CONTENT_TYPES: &str = "[Content_Types].xml";
 const STORED: [&str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "mp4", "m4v", "mp3", "m4a"];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Package {
     parts: BTreeMap<String, Vec<u8>>,
 }
@@ -52,6 +53,15 @@ impl Package {
 
     pub fn text(&self, path: &str) -> Option<String> {
         self.bytes(path).map(xml::decode_bytes)
+    }
+
+    pub fn utf8(&self, path: &str) -> Option<String> {
+        let text = self.text(path)?;
+        let declared = text.strip_prefix("<?xml").and_then(|rest| rest.split_once("?>"));
+        Some(match declared {
+            Some((_, body)) => format!("{HEADER}{}", body.trim_start()),
+            None => text,
+        })
     }
 
     pub fn xml(&self, path: &str) -> Result<Option<Node>, DeckError> {

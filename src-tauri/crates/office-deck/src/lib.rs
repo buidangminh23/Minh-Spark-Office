@@ -5,6 +5,7 @@ mod error;
 mod geometry;
 mod guides;
 mod js;
+mod keep;
 mod linked;
 mod links;
 mod motion;
@@ -47,8 +48,11 @@ pub fn read(bytes: &[u8], file_name: &str) -> Result<Imported, DeckError> {
     Ok(Imported { content: serde_json::to_vec(&envelope)?, notices })
 }
 
-pub fn write(content: &[u8], title: &str, _original: Option<&[u8]>) -> Result<Vec<u8>, DeckError> {
+pub fn write(content: &[u8], title: &str, original: Option<&[u8]>) -> Result<Vec<u8>, DeckError> {
     let envelope: Object = serde_json::from_slice(content)?;
     let presentation = envelope.part("presentation").unwrap_or(&envelope);
+    if let Some(kept) = original.and_then(|original| keep::write(presentation, title, original).ok().flatten()) {
+        return Ok(kept);
+    }
     write::package(presentation, title)?.save()
 }

@@ -19,8 +19,8 @@ struct Member<'a> {
     drawn: Drawn,
 }
 
-pub fn source_number(slide: &Object) -> Option<usize> {
-    let (number, _) = slide.text("id")?.strip_prefix(IMPORTED)?.split_once('-')?;
+pub fn source_number(id: &str) -> Option<usize> {
+    let (number, _) = id.strip_prefix(IMPORTED)?.split_once('-')?;
     number.parse().ok()
 }
 
@@ -121,7 +121,7 @@ impl<'a> Page<'a> {
         let background = self.background();
         let shapes = self.watermark().unwrap_or_default() + &self.furniture() + &self.elements();
         let hidden = if self.slide.flag("hidden") { " show=\"0\"" } else { "" };
-        let name = source_number(self.slide).map_or_else(|| format!("Slide {}", self.number()), source_name);
+        let name = self.slide.text("id").and_then(source_number).map_or_else(|| format!("Slide {}", self.number()), source_name);
         let transition = transitions::write(self.slide.part("transition"));
         let timing = self.timing();
         format!("{HEADER}<p:sld {NAMESPACES}{hidden}><p:cSld name=\"{name}\">{background}<p:spTree>{TREE}{shapes}</p:spTree></p:cSld>{SAME_COLORS}{transition}{timing}</p:sld>")

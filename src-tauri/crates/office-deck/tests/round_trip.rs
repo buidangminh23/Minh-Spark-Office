@@ -3,8 +3,6 @@ mod common;
 use common::{one, open, part, save};
 use office_deck::{read, write, DeckError};
 use serde_json::{json, Value};
-use std::io::Cursor;
-use zip::ZipArchive;
 
 const DOT: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=";
 
@@ -92,14 +90,8 @@ fn groups_and_layouts_are_native() {
 #[test]
 fn every_part_has_a_content_type_and_every_link_a_target() {
     let bytes = save(json!({"slides": [{"id": "1", "notes": "Ghi chú", "elements": [{"type": "image", "x": 0, "y": 0, "width": 10, "height": 10, "src": DOT}]}]}));
-    let types = part(&bytes, "[Content_Types].xml");
-    let mut archive = ZipArchive::new(Cursor::new(&bytes)).expect("zip");
-    let names: Vec<String> = (0..archive.len()).map(|index| archive.by_index(index).expect("part").name().expect("name").to_string()).collect();
-    for name in names.iter().filter(|name| *name != "[Content_Types].xml") {
-        let (_, extension) = name.rsplit_once('.').expect("extension");
-        let known = if extension == "xml" { types.contains(&format!("PartName=\"/{name}\"")) } else { types.contains(&format!("Extension=\"{extension}\"")) };
-        assert!(known, "{name}");
-    }
+    common::assert_whole(&bytes);
+    let names = common::names(&bytes);
     for number in 1..=9 {
         assert!(names.contains(&format!("ppt/slideLayouts/slideLayout{number}.xml")));
     }

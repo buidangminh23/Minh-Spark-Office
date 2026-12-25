@@ -4,11 +4,12 @@ use crate::xml::escape_attribute;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
-const LIST: &str = "{521415D9-36F7-43E2-AB2F-B90AF26B5E84}";
+pub const LIST: &str = "{521415D9-36F7-43E2-AB2F-B90AF26B5E84}";
 const DEFAULT: &str = "Phần mặc định";
 
 pub struct Plan {
     pub name: String,
+    pub guid: Option<String>,
     pub slides: Vec<usize>,
 }
 
@@ -65,8 +66,8 @@ pub fn plan(deck: &Deck) -> Vec<Plan> {
     let wanted: Vec<Option<usize>> = deck.slides.iter().map(rank).collect();
     let placed = contiguous(&wanted);
     let held = |owner: Option<usize>| placed.iter().enumerate().filter(|(_, section)| **section == owner).map(|(index, _)| index).collect::<Vec<_>>();
-    let leading = Plan { name: DEFAULT.to_owned(), slides: held(None) };
-    let named = sorted.iter().enumerate().map(|(rank, section)| Plan { name: sections[*section].text("name").unwrap_or_default().to_owned(), slides: held(Some(rank)) });
+    let leading = Plan { name: DEFAULT.to_owned(), guid: None, slides: held(None) };
+    let named = sorted.iter().enumerate().map(|(rank, section)| Plan { name: sections[*section].text("name").unwrap_or_default().to_owned(), guid: None, slides: held(Some(rank)) });
     Some(leading).filter(|leading| !leading.slides.is_empty()).into_iter().chain(named).collect()
 }
 
@@ -89,7 +90,7 @@ pub fn extension(plans: &[Plan], slide_ids: &[u32]) -> String {
     }
     let body: String = plans.iter().enumerate().map(|(index, plan)| {
         let slides: String = plan.slides.iter().map(|slide| format!("<p14:sldId id=\"{}\"/>", slide_ids[*slide])).collect();
-        format!("<p14:section name=\"{}\" id=\"{}\"><p14:sldIdLst>{slides}</p14:sldIdLst></p14:section>", escape_attribute(&plan.name), guid(index, &plan.name))
+        format!("<p14:section name=\"{}\" id=\"{}\"><p14:sldIdLst>{slides}</p14:sldIdLst></p14:section>", escape_attribute(&plan.name), plan.guid.clone().unwrap_or_else(|| guid(index, &plan.name)))
     }).collect();
     format!("<p:ext uri=\"{LIST}\"><p14:sectionLst xmlns:p14=\"http://schemas.microsoft.com/office/powerpoint/2010/main\">{body}</p14:sectionLst></p:ext>")
 }

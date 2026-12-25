@@ -1,4 +1,3 @@
-use super::comments::Writers;
 use super::files::Files;
 use super::text::DEFAULT_DATE;
 use super::timing::Player;
@@ -18,13 +17,14 @@ const WEEKDAYS: [&str; 7] = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư
 const TOKENS: [&str; 11] = ["EEEE", "MMMM", "yyyy", "yy", "MM", "dd", "HH", "mm", "ss", "M", "d"];
 const JUMPS: [(&str, &str); 5] = [("next", "nextslide"), ("prev", "previousslide"), ("first", "firstslide"), ("last", "lastslide"), ("end", "endshow")];
 
+pub type Marks = BTreeMap<String, u32>;
+
 pub struct Deck<'a> {
     pub presentation: &'a Object,
     pub slides: Vec<&'a Object>,
     pub aspect: &'static Aspect,
     pub now: DateTime<Local>,
     pub files: RefCell<Files>,
-    pub writers: RefCell<Writers>,
 }
 
 pub struct Page<'a> {
@@ -33,7 +33,7 @@ pub struct Page<'a> {
     pub slide: &'a Object,
     pub rels: Rels,
     pub shapes: BTreeMap<String, Vec<u32>>,
-    pub marks: BTreeMap<String, u32>,
+    pub marks: Marks,
     pub players: Vec<Player<'a>>,
     last_id: u32,
 }
@@ -76,7 +76,6 @@ impl<'a> Deck<'a> {
             aspect: sizes::named(presentation.text("aspectRatio")),
             now: Local::now(),
             files: RefCell::default(),
-            writers: RefCell::default(),
         }
     }
 
@@ -97,7 +96,7 @@ impl<'a> Deck<'a> {
 
 impl<'a> Page<'a> {
     pub fn new(deck: &'a Deck<'a>, index: usize, slide: &'a Object) -> Self {
-        Self { deck, index, slide, rels: Rels::default(), shapes: BTreeMap::new(), marks: BTreeMap::new(), players: Vec::new(), last_id: 1 }
+        Self { deck, index, slide, rels: Rels::default(), shapes: BTreeMap::new(), marks: Marks::new(), players: Vec::new(), last_id: 1 }
     }
 
     pub fn number(&self) -> usize {
