@@ -106,6 +106,18 @@ impl TableGrid {
         write_sizes(fields, "tableRowHeights", self.heights.as_ref())
     }
 
+    pub fn refilled(self, data: Vec<Vec<String>>, has_header: bool) -> Self {
+        let (rows, columns) = (data.len(), data.first().map_or(0, Vec::len));
+        let body = usize::from(has_header);
+        let styles = self.styles.filter(|styles| !styles.is_empty()).map(|styles| {
+            let like = |row: usize| if row < styles.len() { row } else if styles.len() > body + 1 { styles.len() - 1 - (row - styles.len() + 1) % 2 } else { body.min(styles.len() - 1) };
+            let style = |row: &Vec<Fields>, column: usize| row.get(column).or(row.last()).cloned().unwrap_or_default();
+            (0..rows).map(|row| (0..columns).map(|column| style(&styles[like(row)], column)).collect()).collect()
+        });
+        let merges = self.merges.into_iter().filter(|merge| merge.row + merge.rows <= rows && merge.column + merge.columns <= columns).collect();
+        Self { data, styles, merges, widths: fitted(self.widths, columns), heights: fitted(self.heights, rows) }
+    }
+
     pub fn rows(&self) -> usize {
         self.data.len()
     }

@@ -10,7 +10,7 @@ use crate::themes::{theme, Look};
 use office_paint::Color;
 use std::sync::Arc;
 
-fn renamed_comments(comments: Vec<Fields>, renamed: &Renamed) -> Result<Vec<Fields>, SlideError> {
+pub(crate) fn renamed_comments(comments: Vec<Fields>, renamed: &Renamed) -> Result<Vec<Fields>, SlideError> {
     let rename = |mut comment: Fields| -> Result<Fields, SlideError> {
         comment.set("id", &fresh("cm"))?;
         if let Some(id) = comment.text("elementId").and_then(|id| renamed.get(id.as_str()).cloned()) {
@@ -35,7 +35,7 @@ fn solid(color: Color) -> Result<Fields, SlideError> {
 }
 
 impl Document {
-    fn put_slides(&mut self, index: usize, slides: Vec<Arc<crate::slide::Slide>>) -> usize {
+    pub(crate) fn put_slides(&mut self, index: usize, slides: Vec<Arc<crate::slide::Slide>>) -> usize {
         self.apply(Grouping::Alone, Focus { slide: index, elements: Vec::new() }, slides);
         index
     }

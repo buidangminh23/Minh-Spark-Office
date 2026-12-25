@@ -11,5 +11,6 @@ image = { version = "0.25", default-features = false, features = ["gif", "jpeg",
 office-paint = { path = "../office-paint" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
+unicode-normalization = "0.1"
 unicode-segmentation = "1"
 uuid = { version = "1", features = ["v4"] }
