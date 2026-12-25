@@ -127,9 +127,9 @@ const SHOW: &[Group] = &[
 const RECORD: &[Group] = &[group("Ghi", &[web("Ghi bài thuyết trình", "circle", RED), web("Camera", "camera", BLUE), web("Quay màn hình", "tv", VIOLET)]), group("Xuất", &[web("Xuất video", "download", ORANGE)])];
 
 const REVIEW: &[Group] = &[
-    group("Soát lỗi", &[web("Chính tả", "square-check", GREEN), web("Dịch", "languages", BLUE), web("Trợ năng", "accessibility", TEAL)]),
+    group("Soát lỗi", &[tool("Chính tả", "square-check", GREEN, "spelling"), web("Dịch", "languages", BLUE), tool("Trợ năng", "accessibility", TEAL, "access")]),
     group("Ghi chú", &[large("Ghi chú diễn giả", "sticky-note", AMBER, Act::Notes), tool("Nhận xét", "message-square", GOLD, "comments")]),
-    group("In ấn", &[large("In (Ctrl+P)", "printer", SLATE, Act::Print), web("So sánh", "columns-3", VIOLET)]),
+    group("In ấn", &[large("In (Ctrl+P)", "printer", SLATE, Act::Print), tool("So sánh", "columns-3", VIOLET, "compare")]),
 ];
 
 const VIEW: &[Group] = &[

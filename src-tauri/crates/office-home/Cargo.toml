@@ -12,6 +12,7 @@ office-pdf = { path = "../office-pdf" }
 office-print = { path = "../office-print" }
 office-paint = { path = "../office-paint" }
 office-sheet = { path = "../office-sheet" }
+office-speech = { path = "../office-speech" }
 office-slide = { path = "../office-slide" }
 office-doc = { path = "../office-doc" }
 office-word = { path = "../office-word" }

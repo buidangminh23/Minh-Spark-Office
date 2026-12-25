@@ -1,4 +1,5 @@
 mod act;
+mod checks;
 mod clip;
 mod covers;
 mod designmenus;
@@ -27,12 +28,14 @@ mod review;
 mod reviewpane;
 mod ribbon;
 mod show;
+mod speech;
 mod tabletools;
 mod templates;
 mod viewtools;
 mod wordart;
 
 pub(crate) use act::connect;
+pub(crate) use checks::older_text;
 pub(crate) use ribbon::{CONTEXTS, RIBBON};
 
 use crate::app::App;
@@ -111,6 +114,8 @@ pub(crate) struct Screen {
     copied: RefCell<Option<Copied>>,
     brush: RefCell<Option<Format>>,
     pane: reviewpane::Pane,
+    aloud: RefCell<Option<speech::Aloud>>,
+    turn: Cell<u64>,
     inking: inking::Inking,
 }
 
@@ -161,3 +166,5 @@ mod picture_tests;
 mod viewtools_tests;
 #[cfg(test)]
 mod review_tests;
+#[cfg(test)]
+mod checks_tests;

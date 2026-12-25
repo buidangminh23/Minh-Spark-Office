@@ -286,6 +286,7 @@ impl App {
         self.desk.tabs.borrow_mut().retain(|tab| tab.meta.id != id);
         let left = self.open_ids();
         self.core.set_open_files(&left);
+        self.leave_doc(id);
         let was_current = *self.desk.current.borrow() == id;
         if was_current {
             self.grid.typing.take();

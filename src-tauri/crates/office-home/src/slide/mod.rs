@@ -1,6 +1,7 @@
 mod act;
 mod clip;
 mod comment_tools;
+mod compare_tools;
 mod deck_tools;
 mod design_tools;
 mod draw_tools;
@@ -15,11 +16,13 @@ mod picture_tools;
 mod pointer;
 mod preview;
 mod present;
+mod review_tools;
 mod ribbon;
 mod setup_tools;
 mod show;
 mod show_marks;
 mod show_tools;
+mod sounds;
 mod table_tools;
 mod text_tools;
 mod thumbs;
@@ -41,6 +44,7 @@ use pen_tools::Pen;
 use present::Show;
 use preview::Playing;
 use slint::{ComponentHandle, Image, Timer, VecModel};
+use sounds::Speaker;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -134,6 +138,8 @@ pub(crate) struct Screen {
     grid: Cell<bool>,
     ruler: Cell<bool>,
     pane: Pane,
+    compared: Cell<(f32, f32)>,
+    speaker: Speaker,
 }
 
 impl App {
@@ -180,6 +186,8 @@ impl App {
     }
 }
 
+#[cfg(test)]
+mod review_tests;
 #[cfg(test)]
 mod show_tests;
 #[cfg(test)]

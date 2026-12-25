@@ -1,3 +1,4 @@
+use super::checks::Checks;
 use crate::app::App;
 use crate::desk::menus::choice;
 use crate::desk::menus::Line::{self, Do, Rule};
@@ -43,6 +44,9 @@ pub(super) enum Side {
     Nothing,
     Comments,
     Changes,
+    Faults,
+    Barriers,
+    Compared,
 }
 
 #[derive(Default)]
@@ -51,13 +55,14 @@ pub(super) struct Pane {
     pub picked: RefCell<String>,
     pub rows: Rc<VecModel<PaneRow>>,
     pub tools: Rc<VecModel<PaneTool>>,
+    pub checks: Checks,
 }
 
-struct Shown {
-    title: String,
-    empty: String,
-    tools: Vec<(&'static str, &'static str)>,
-    rows: Vec<PaneRow>,
+pub(super) struct Shown {
+    pub title: String,
+    pub empty: String,
+    pub tools: Vec<(&'static str, &'static str)>,
+    pub rows: Vec<PaneRow>,
 }
 
 fn moment(milliseconds: f64) -> String {
@@ -68,14 +73,21 @@ fn byline(author: &str, milliseconds: f64) -> String {
     [author.to_owned(), moment(milliseconds)].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
 }
 
-fn cut(text: &str) -> String {
+pub(super) fn cut(text: &str) -> String {
     let short: String = text.chars().take(LONGEST_SHOWN).collect();
     if short.len() < text.len() { format!("{short}…") } else { short }
 }
 
 impl App {
+    pub(super) fn doc_side(&self) -> Side {
+        self.doc_screen.pane.side.get()
+    }
+
     pub(super) fn open_doc_pane(&self, side: Side) {
         self.doc_screen.pane.side.set(side);
+        if side != Side::Faults {
+            self.doc_screen.pane.checks.rest();
+        }
         self.docs().set_pane_shown(side != Side::Nothing);
         self.show_writing();
     }
@@ -89,6 +101,9 @@ impl App {
             Side::Nothing => return,
             Side::Comments => self.comments_shown(),
             Side::Changes => self.changes_shown(),
+            Side::Faults => self.faults_shown(),
+            Side::Barriers => self.barriers_shown(),
+            Side::Compared => self.compared_shown(),
         };
         let (docs, pane) = (self.docs(), &self.doc_screen.pane);
         docs.set_pane_title(shown.title.into());
@@ -106,8 +121,13 @@ impl App {
 
     pub(super) fn doc_pane_pick(&self, value: &str, (x, y): (f32, f32)) {
         self.doc_screen.pane.picked.replace(value.to_owned());
-        let popup = if self.doc_screen.pane.side.get() == Side::Comments { Popup::OnComment } else { Popup::OnChange };
         self.go_to_picked();
+        let popup = match self.doc_screen.pane.side.get() {
+            Side::Comments => Popup::OnComment,
+            Side::Changes => Popup::OnChange,
+            Side::Faults => Popup::OnFault,
+            _ => return,
+        };
         self.show_popup(popup, x, y);
     }
 
@@ -115,8 +135,12 @@ impl App {
         self.with_writing(|writing| writing.document.comments()).unwrap_or_default()
     }
 
+    pub(super) fn picked_index(&self) -> Option<usize> {
+        self.doc_screen.pane.picked.borrow().parse().ok()
+    }
+
     pub(super) fn picked_change(&self) -> Option<Change> {
-        let index = self.doc_screen.pane.picked.borrow().parse::<usize>().ok()?;
+        let index = self.picked_index()?;
         self.with_writing(|writing| writing.document.changes().into_iter().nth(index)).flatten()
     }
 
@@ -135,7 +159,7 @@ impl App {
         let part = |title: &str, comments: &[Comment]| {
             let title = PaneRow { title: true, label: self.text.fill(title, &[&comments.len().to_string()]).into(), ..PaneRow::default() };
             let rows: Vec<PaneRow> = comments.iter().flat_map(|comment| self.thread(comment)).collect();
-            (!rows.is_empty()).then(|| std::iter::once(title).chain(rows).collect::<Vec<_>>()).unwrap_or_default()
+            if rows.is_empty() { rows } else { std::iter::once(title).chain(rows).collect() }
         };
         Shown {
             title: self.text.t("Bình luận"),
@@ -193,6 +217,7 @@ impl App {
             Popup::Accepting => self.doc_lines(ACCEPTS),
             Popup::Rejecting => self.doc_lines(REJECTS),
             Popup::Guarding => self.guard_rows(),
+            Popup::OnFault => self.fault_rows(),
             Popup::OnChange => self.doc_lines(ON_CHANGE),
             _ => {
                 let picked = self.doc_screen.pane.picked.borrow().clone();

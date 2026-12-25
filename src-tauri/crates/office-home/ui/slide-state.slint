@@ -57,6 +57,14 @@ export global Slides {
     in property <string> show-steps;
     in property <string> show-notes;
     in property <string> show-clock;
+    in property <bool> comparing;
+    in property <bool> overlaid;
+    in property <bool> compared-known;
+    in property <string> compared-name;
+    in property <string> compared-old;
+    in property <string> compared-new;
+    in property <image> compared-before;
+    in property <image> compared-after;
     in property <bool> pane-shown;
     in property <string> pane-title;
     in property <string> pane-empty;
@@ -87,6 +95,7 @@ export global Slides {
     callback show-resized(length, length);
     callback pane-pick(string, length, length);
     callback pane-tool(string);
+    callback compare-resized(length, length);
 
     public function open-link(address: string) { Platform.open-url(address); }
 }

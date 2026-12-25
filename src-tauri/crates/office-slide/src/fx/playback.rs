@@ -133,6 +133,13 @@ impl Playback {
         self.runs.iter().any(moves)
     }
 
+    pub fn sounds(&self, heard: f64, now: f64) -> Vec<&str> {
+        let open = self.runs.iter().filter(|run| !run.is_closed);
+        let mut started: Vec<(f64, &str)> = open.flat_map(|run| self.items(run.step).iter().filter_map(|item| Some((run.started + item.start, item.sound.as_deref()?)))).filter(|(start, _)| (heard..now).contains(start)).collect();
+        started.sort_by(|one, two| one.0.total_cmp(&two.0));
+        started.into_iter().map(|(_, sound)| sound).collect()
+    }
+
     pub fn elements(&self) -> Vec<ElementId> {
         let mut ids: Vec<ElementId> = Vec::new();
         for item in self.timeline.items() {

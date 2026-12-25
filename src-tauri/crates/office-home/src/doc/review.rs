@@ -32,6 +32,10 @@ impl App {
             "track" => self.track(rest),
             "accept" | "reject" => self.settle_changes(rest, verb == "accept"),
             "change" => self.go_to_change(rest == "next"),
+            "faults" | "fault" => self.act_on_faults(rest),
+            "barriers" => self.toggle_doc_pane(Side::Barriers),
+            "compare" => self.ask_compared_file(),
+            "aloud" => self.toggle_reading_aloud(),
             "lock" | "unlock" => self.lock_paragraphs(verb == "lock", rest == "all"),
             _ if rest == "off" => self.ask_to_unprotect(),
             _ => self.ask_to_protect(),
@@ -52,6 +56,12 @@ impl App {
     }
 
     pub(super) fn go_to_picked(&self) {
+        if matches!(self.doc_side(), Side::Faults | Side::Barriers | Side::Compared) {
+            return match self.checked_place() {
+                Some(place) => self.go_to_selection(place),
+                None => self.show_writing(),
+            };
+        }
         let picked = self.doc_screen.pane.picked.borrow().clone();
         let comment = self.with_writing(|writing| writing.document.comment_places().into_iter().find(|place| place.0 == picked)).flatten();
         match comment.map(|place| place.1).or_else(|| self.picked_change().map(|change| change.selection())) {

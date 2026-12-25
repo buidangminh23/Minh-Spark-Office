@@ -82,6 +82,7 @@ impl App {
     fn run_history(&self, job: Job, version: Option<VersionInfo>, name: String) {
         match (job, version) {
             (Job::Keep, _) => self.keep_version(name),
+            (Job::Compare, Some(version)) if self.kind() == Some(FileKind::Doc) => self.compare_version(version),
             (Job::Compare, _) => self.offer_web(COMPARE),
             (Job::Restore, Some(version)) => self.bring_back(version),
             (Job::Delete, Some(version)) => self.delete_version(version),
@@ -127,6 +128,26 @@ impl App {
             move |app, opened: std::result::Result<Option<Paper>, String>| match opened {
                 Ok(Some(paper)) => app.put_back(&tab, paper, &name),
                 Ok(None) => app.offer_web("Lịch sử phiên bản"),
+                Err(error) => {
+                    eprintln!("history: {error}");
+                    app.fail(ACTION_FAILED);
+                }
+            },
+        );
+    }
+
+    fn compare_version(&self, version: VersionInfo) {
+        let Some((scope, id)) = self.kept_at() else { return };
+        let (asked, name) = (id.clone(), version.label);
+        self.in_background(
+            move |core| {
+                let content = core.version_content(&scope, &id, &version.id).map_err(|error| error.code().to_owned())?.ok_or("the version has no content")?;
+                crate::doc::older_text(&content)
+            },
+            move |app, older: std::result::Result<Option<String>, String>| match older {
+                Ok(_) if *app.desk.current.borrow() != asked => {}
+                Ok(Some(older)) => app.show_differences(&name, &older),
+                Ok(None) => app.offer_web(COMPARE),
                 Err(error) => {
                     eprintln!("history: {error}");
                     app.fail(ACTION_FAILED);

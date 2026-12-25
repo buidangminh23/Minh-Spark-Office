@@ -182,6 +182,9 @@ mod tests {
             include_str!("slide/setup_tools.rs"),
             include_str!("slide/show_marks.rs"),
             include_str!("slide/timing_tools.rs"),
+            include_str!("slide/compare_tools.rs"),
+            include_str!("slide/review_tools.rs"),
+            include_str!("slide/sounds.rs"),
             include_str!("slide/thumbs.rs"),
         ];
         let english = Translator::new(Language::English);
