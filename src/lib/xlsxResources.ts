@@ -1,6 +1,7 @@
+import { cellLinks, type CellLink } from './xlsxLinks';
 import JSZip from 'jszip';
 import { worksheetPaths } from './xlsmPackage';
-import type { CellValue, SheetData, WorkbookData } from './sheetTypes';
+import type { SheetData, WorkbookData } from './sheetTypes';
 import { cellName, quoteSheetName, sheetAxes } from './sheetShift';
 import { TAIL_COLUMNS_KEY, ZERO_HEIGHT_KEY, definedNamesOf, resourceData, type DefinedName, type GridRange, type TailColumns, type ValidationRule } from './xlsxExtras';
 import { MAX_SHEET_COLUMN, MAX_SHEET_ROW, formatArea, formulaToExcel, parseArea, tokenizeFormula } from './xlsxFormula';
@@ -357,30 +358,17 @@ async function writeNotes(zip: JSZip, part: SheetPart, notes: AppNote[], types: 
   }
 }
 
-type LinkedCell = CellValue & { p?: { body?: { customRanges?: { rangeType?: number; properties?: { url?: string } }[] } } };
-
-function cellLinks(sheet: SheetData): { ref: string; url: string }[] {
-  const found: { ref: string; url: string }[] = [];
-  for (const [row, columns] of Object.entries(sheet.cellData ?? {})) {
-    for (const [column, cell] of Object.entries(columns ?? {})) {
-      const ranges = (cell as LinkedCell | null)?.p?.body?.customRanges;
-      const url = ranges?.find((range) => range.rangeType === 0 && range.properties?.url)?.properties?.url;
-      if (url) found.push({ ref: cellName(Number(row), Number(column)), url });
-    }
-  }
-  return found;
-}
-
-function writeLinks(part: SheetPart, links: { ref: string; url: string }[], locate: (url: string) => string | null) {
+function writeLinks(part: SheetPart, links: CellLink[], locate: (url: string) => string | null) {
   const existing = part.xml.children.find((child) => child.name === 'hyperlinks');
   const refs = new Set(links.map((item) => item.ref));
   const kept = (existing?.xml.match(/<hyperlink\b[^>]*?(?:\/>|>[\s\S]*?<\/hyperlink>)/g) ?? []).filter((item) => !refs.has(readAttribute(item, 'ref') ?? ''));
-  const added = links.map(({ ref, url }) => {
+  const added = links.map(({ ref, url, tooltip }) => {
+    const hint = tooltip ? ` tooltip="${escapeXml(tooltip)}"` : '';
     if (url.startsWith('#')) {
       const location = locate(url);
-      return location ? `<hyperlink ref="${ref}" location="${escapeXml(location)}"/>` : '';
+      return location ? `<hyperlink ref="${ref}" location="${escapeXml(location)}"${hint}/>` : '';
     }
-    return /^(?:https?|mailto|ftp|tel|file):/i.test(url) ? `<hyperlink ref="${ref}" r:id="${link(part, 'hyperlink', escapeXml(url), true)}"/>` : '';
+    return /^(?:https?|mailto|ftp|tel|file):/i.test(url) ? `<hyperlink ref="${ref}" r:id="${link(part, 'hyperlink', escapeXml(url), true)}"${hint}/>` : '';
   });
   const items = [...kept, ...added].join('');
   part.xml.children = part.xml.children.filter((child) => child !== existing);

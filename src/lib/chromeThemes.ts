@@ -36,14 +36,16 @@ const BASE: ChromeVars = {
   'ctl-hover': '#f0f0f0',
   'primary-bg': APP_TOKEN,
   'primary-fg': '#ffffff',
+  'icon-filter': 'none',
+  'icon-filter-on': 'brightness(0.72)',
 };
 
 const DARK_TITLE: ChromeVars = {
-  'ctl-bg': 'rgba(255, 255, 255, 0.12)',
+  'ctl-bg': 'rgba(255, 255, 255, 0.08)',
   'ctl-fg': '#ffffff',
   'ctl-border': 'rgba(255, 255, 255, 0.22)',
-  'ctl-hover': 'rgba(255, 255, 255, 0.22)',
-  'tab-hover-bg': 'rgba(255, 255, 255, 0.14)',
+  'ctl-hover': 'rgba(255, 255, 255, 0.1)',
+  'tab-hover-bg': 'rgba(255, 255, 255, 0.08)',
 };
 
 const CLASSIC: ChromeVars = {
@@ -53,6 +55,7 @@ const CLASSIC: ChromeVars = {
   'hover-bg': GRADIENT('#fef0c7', '#fdd98a'),
   'hover-border': '#e6c16b',
   'hover-fg': '#1a1a1a',
+  'icon-filter': 'brightness(0.82)',
   'pressed-bg': GRADIENT('#fbd17a', '#f7b54b'),
   'pressed-border': '#c2964a',
   'pressed-fg': '#1a1a1a',
@@ -97,13 +100,13 @@ export const OFFICE_THEMES: Record<OfficeThemeId, OfficeThemeDef> = {
     'title-bg': '#444444', 'title-fg': '#ffffff', 'tabs-bg': '#444444', 'tabs-border': '#b2b2b2', 'tab-fg': '#f0f0f0',
     'tab-active-bg': '#d4d4d4', 'tab-active-fg': '#262626', 'file-bg': '#2f2f2f',
     'ribbon-bg': '#d4d4d4', 'ribbon-border': '#b2b2b2', 'group-sep': '#b2b2b2', 'group-label': '#444444',
-    'hover-bg': '#c0c0c0', 'pressed-bg': '#ababab', 'canvas-bg': '#6a6a6a', 'status-bg': '#444444', 'status-fg': '#f0f0f0',
+    'hover-bg': '#c0c0c0', 'pressed-bg': '#ababab', 'icon-filter': 'brightness(0.65)', 'icon-filter-on': 'brightness(0.55)', 'canvas-bg': '#6a6a6a', 'status-bg': '#444444', 'status-fg': '#f0f0f0',
   }),
   'o16-black': define('Đen', G16, '2016', DARK_TITLE, {
     'title-bg': '#262626', 'title-fg': '#ffffff', 'tabs-bg': '#262626', 'tabs-border': '#444444', 'tab-fg': '#e0e0e0',
     'tab-active-bg': '#444444', 'tab-active-fg': '#ffffff', 'file-bg': '#111111',
     'ribbon-bg': '#444444', 'ribbon-fg': '#f0f0f0', 'ribbon-border': '#262626', 'group-sep': '#5c5c5c', 'group-label': '#c8c8c8',
-    'hover-bg': '#5a5a5a', 'pressed-bg': '#6e6e6e', 'input-bg': '#5c5c5c', 'input-fg': '#ffffff', 'input-border': '#6e6e6e',
+    'hover-bg': '#5a5a5a', 'pressed-bg': '#6e6e6e', 'icon-filter-on': 'none', 'input-bg': '#5c5c5c', 'input-fg': '#ffffff', 'input-border': '#6e6e6e',
     'canvas-bg': '#1f1f1f', 'status-bg': '#262626', 'status-fg': '#e0e0e0',
   }),
   'o13-white': define('Trắng', G13, '2013', {
@@ -169,7 +172,7 @@ export const MODERN_PREVIEW: Record<'light' | 'dark', ChromeVars> = {
   light: {
     ...BASE, 'title-bg': '#ffffff', 'title-fg': '#1e2430', 'title-border': '#e3e7ee', 'tabs-bg': '#f1f3f7', 'tabs-border': '#dce1e8', 'tab-fg': '#374151',
     'tab-active-bg': '#ffffff', 'tab-active-fg': APP_TOKEN, 'ribbon-bg': '#fbfcfd', 'ribbon-fg': '#1f2937', 'group-sep': '#e2e8f0', 'group-label': '#64748b',
-    'canvas-bg': '#eef1f5', 'status-bg': '#ffffff', 'status-fg': '#798394', 'pressed-bg': '#e0e7ff', 'pressed-fg': '#1e40af',
+    'canvas-bg': '#eef1f5', 'status-bg': '#ffffff', 'status-fg': '#626c7e', 'pressed-bg': '#e0e7ff', 'pressed-fg': '#1e40af',
   },
   dark: {
     ...BASE, 'title-bg': '#161c28', 'title-fg': '#e5e9f0', 'tabs-bg': '#1b2231', 'tabs-border': '#2a3447', 'tab-fg': '#c3cad6',
@@ -236,25 +239,34 @@ export function relativeLuminance(hue: number, sat: number, light: number) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+const DARK_TEXT_FROM = 0.2;
+const READABLE_ON_TINT = 0.13;
+
+function readableShade(color: CustomColor) {
+  let light = color.light;
+  while (light > 5 && relativeLuminance(color.hue, color.sat, light) > READABLE_ON_TINT) light--;
+  return hslString(color.hue, color.sat, light);
+}
+
 export function customThemeVars(color: CustomColor): ChromeVars {
   const base = hslString(color.hue, color.sat, color.light);
-  const isLight = relativeLuminance(color.hue, color.sat, color.light) > 0.42;
+  const isLight = relativeLuminance(color.hue, color.sat, color.light) > DARK_TEXT_FROM;
   const onBase = isLight ? '#1b1b1b' : '#ffffff';
   const mix = (percent: number, other: string) => `color-mix(in srgb, ${base} ${percent}%, ${other})`;
   const ribbon = mix(color.tint, 'white');
-  const strong = hslString(color.hue, color.sat, Math.max(color.light - 35, 15));
+  const strong = readableShade(color);
   const vars: ChromeVars = {
     ...BASE,
     ...(isLight ? {} : DARK_TITLE),
     'title-bg': base, 'title-fg': onBase, 'tabs-bg': base, 'tabs-border': mix(color.tint + 14, 'white'), 'tab-fg': onBase,
-    'tab-active-bg': ribbon, 'tab-active-fg': isLight ? strong : base, 'file-bg': mix(78, 'black'),
+    'tab-active-bg': ribbon, 'tab-active-fg': strong, 'file-bg': isLight ? strong : mix(78, 'black'),
     'ribbon-bg': ribbon, 'ribbon-border': mix(color.tint + 14, 'white'), 'group-sep': mix(color.tint + 14, 'white'),
     'group-label': hslString(color.hue, Math.min(color.sat, 40), 35),
     'hover-bg': mix(14, 'white'), 'hover-border': mix(30, 'white'),
-    'pressed-bg': mix(24, 'white'), 'pressed-border': mix(45, 'white'), 'pressed-fg': hslString(color.hue, color.sat, Math.min(color.light, 32)),
+    'pressed-bg': mix(24, 'white'), 'pressed-border': mix(45, 'white'), 'pressed-fg': strong,
     'canvas-bg': mix(color.tint + 6, '#e6e6e6'), 'status-bg': base, 'status-fg': onBase,
-    'primary-bg': isLight ? strong : '#ffffff', 'primary-fg': isLight ? '#ffffff' : base,
-    app: base,
+    'primary-bg': isLight ? strong : '#ffffff', 'primary-fg': isLight ? '#ffffff' : strong,
+    app: strong,
   };
   if (isLight) {
     vars['ctl-bg'] = 'rgba(255, 255, 255, 0.55)';

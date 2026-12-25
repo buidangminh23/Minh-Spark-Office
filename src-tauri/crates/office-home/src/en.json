@@ -473,7 +473,7 @@
   "Bảng màu ▾": "Colors ▾",
   "Dàn ý (Outline)": "Outline",
   "Bảo vệ Sheet": "Protect sheet",
-  "Bản lưu từ nơi khác trước khi ghi đè": "Copy saved elsewhere before it was overwritten",
+  "Bản do cửa sổ khác lưu, trước khi bị thay": "Saved by another window, before it was replaced",
   "Đã xuất tệp {0}": "Exported {0}",
   "Chưa ghi được tệp. Hãy chọn thư mục khác rồi thử lại.": "Couldn't write the file. Choose another folder and try again.",
   "Bình thường (Normal)": "Normal",

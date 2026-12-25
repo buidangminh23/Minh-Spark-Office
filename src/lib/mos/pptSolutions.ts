@@ -32,14 +32,14 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Mở thẻ Chuyển tiếp (Transitions) trên thanh Ribbon.',
       'Chọn hiệu ứng Mờ dần (Fade) hoặc Đẩy (Push).',
-      'Chỉnh ô Thời lượng (Duration) lên 1,0 giây trở lên, sau đó BẮT BUỘC bấm nút Áp dụng cho tất cả (Apply To All).',
+      'Chỉnh ô Thời lượng (Duration) lên 1,0 giây trở lên, sau đó BẮT BUỘC bấm nút Áp dụng tất cả (Apply To All).',
     ],
-    examTrap: 'Lỗi mất điểm kinh điển ở MOS PowerPoint: quên bấm “Áp dụng cho tất cả” khiến chỉ 1 slide có hiệu ứng.',
+    examTrap: 'Lỗi mất điểm kinh điển ở MOS PowerPoint: quên bấm “Áp dụng tất cả” khiến chỉ 1 slide có hiệu ứng.',
     verifyTip: 'Mọi trang chiếu trong cột bên trái đều có biểu tượng chuyển tiếp Fade/Push và thời lượng >= 1,0s.',
   },
   'p1-t5': {
     steps: [
-      'Mở thẻ Chèn (Insert) → bấm Đầu trang & Chân trang (Header & Footer) (hoặc Xem → Slide Master).',
+      'Mở thẻ Chèn (Insert) → bấm Đầu & chân trang (Header & Footer) (hoặc Xem → Slide Master).',
       'Đánh dấu bật Số trang chiếu (Slide Number) và bật Chân trang (Footer).',
       'Nhập “Office 23 MOS” vào ô Chân trang rồi bấm Áp dụng cho tất cả.',
     ],
@@ -50,7 +50,7 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'p2-t1': {
     steps: [
       'Mở thẻ Thiết kế (Design) trên thanh Ribbon.',
-      'Bấm nút Kích thước trang chiếu (Slide Size).',
+      'Bấm nút Kích cỡ (Slide Size).',
       'Chọn tỷ lệ Chuẩn (4:3).',
     ],
     examTrap: 'Đừng nhầm tỷ lệ 4:3 với 16:9 màn hình rộng mặc định.',
@@ -87,7 +87,7 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Chọn Slide 1, nhấp vào khung Ghi chú của Diễn giả phía dưới màn hình và gõ lời dẫn dài ít nhất 10 ký tự.',
       'Chọn trang chiếu cuối cùng (Slide 4 — Phụ lục nội bộ).',
-      'Mở thẻ Trình chiếu (Slide Show) → bấm Ẩn trang chiếu (Hide Slide).',
+      'Mở thẻ Trình chiếu (Slide Show) → bấm Ẩn slide (Hide Slide).',
     ],
     examTrap: 'Hide Slide chỉ ẩn khi chiếu, KHÔNG được xoá trang chiếu cuối cùng.',
     verifyTip: 'Slide 1 có ghi chú diễn giả và hình thu nhỏ Slide 4 có biểu tượng gạch chéo ẩn.',
@@ -114,7 +114,7 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Nhấp chọn một khung chữ hoặc hình khối bất kỳ trên trang chiếu.',
       'Mở thẻ Chèn (Insert) → bấm Liên kết (Link) hoặc nhấn Ctrl + K.',
-      'Nhập URL “https://office.minhspark.com” (hoặc chọn liên kết tới slide khác) rồi bấm Lưu.',
+      'Nhập URL “https://office.minhspark.com” (hoặc chọn liên kết tới slide khác) rồi bấm OK.',
     ],
     formulaOrValue: 'https://office.minhspark.com',
     shortcut: 'Ctrl + K',
@@ -125,20 +125,20 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Mở thẻ Trình chiếu (Slide Show) trên thanh Ribbon.',
       'Bấm Thiết lập trình chiếu (Set Up Slide Show).',
-      'Tích chọn Lặp liên tục cho đến khi nhấn Esc (Loop continuously until Esc) rồi bấm Lưu.',
+      'Tích chọn Lặp liên tục đến khi bấm Esc (Loop continuously until Esc) rồi bấm OK.',
     ],
-    examTrap: 'Bấm Lưu để đóng hộp thoại Thiết lập trình chiếu.',
+    examTrap: 'Bấm OK để đóng hộp thoại Thiết lập trình chiếu.',
     verifyTip: 'Mở lại Thiết lập trình chiếu thấy ô Lặp liên tục đang được đánh dấu.',
   },
   'p3-t5': {
     steps: [
       'Mở thẻ Xem lại (Review) trên thanh Ribbon.',
-      'Bấm Bình luận mới (New Comment).',
-      'Nhập nội dung góp ý rà soát và bấm Gửi.',
+      'Bấm Nhận xét mới (New Comment).',
+      'Nhập nội dung góp ý rà soát và bấm Đăng.',
     ],
     shortcut: 'Ctrl + Alt + M',
-    examTrap: 'Đừng quên bấm Gửi sau khi gõ bình luận.',
-    verifyTip: 'Bài thuyết trình hiển thị ít nhất 1 bình luận trong khung Xem lại.',
+    examTrap: 'Đừng quên bấm Đăng sau khi gõ nhận xét.',
+    verifyTip: 'Bài thuyết trình hiển thị ít nhất 1 nhận xét trong khung Xem lại.',
   },
   'p4-t1': {
     steps: [
@@ -162,7 +162,7 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'p4-t3': {
     steps: [
       'Chọn Slide 2 (“Vùng nguyên liệu chủ lực”).',
-      'Nhấp đúp vào khung nội dung (hoặc Chèn → Hộp văn bản mới).',
+      'Nhấp đúp vào khung nội dung (hoặc Chèn → Hộp chữ mới).',
       'Nhập chính xác cụm từ “Arabica Đà Lạt” rồi bấm ra ngoài để lưu.',
     ],
     formulaOrValue: 'Arabica Đà Lạt',
@@ -172,29 +172,29 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'p4-t4': {
     steps: [
       'Mở thẻ Chuyển tiếp (Transitions).',
-      'Chọn hiệu ứng Quét (Wipe) hoặc Tách (Split).',
-      'Bấm nút Áp dụng cho tất cả (Apply To All) để đồng bộ mọi slide.',
+      'Chọn hiệu ứng Lau (Wipe) hoặc Tách (Split).',
+      'Bấm nút Áp dụng tất cả (Apply To All) để đồng bộ mọi slide.',
     ],
-    examTrap: 'Quên bấm Áp dụng cho tất cả sẽ làm thiếu các slide còn lại.',
-    verifyTip: 'Tất cả 4 trang chiếu đều mang chuyển tiếp Wipe hoặc Split.',
+    examTrap: 'Quên bấm Áp dụng tất cả sẽ làm thiếu các slide còn lại.',
+    verifyTip: 'Tất cả 4 trang chiếu đều mang chuyển tiếp Lau (Wipe) hoặc Tách (Split).',
   },
   'p4-t5': {
     steps: [
-      'Mở thẻ Chèn (Insert) → bấm Đầu trang & Chân trang (Header & Footer).',
-      'Tích bật Ngày giờ (Date and Time) và tích bật Không hiển thị trên trang tiêu đề (Hide on title slide).',
+      'Mở thẻ Chèn (Insert) → bấm Đầu & chân trang (Header & Footer).',
+      'Tích bật Ngày và giờ (Date and Time) và tích bật Không hiện trên trang tiêu đề (Hide on title slide).',
       'Bấm Áp dụng cho tất cả để lưu.',
     ],
-    examTrap: 'Phải tích đủ cả 2 tuỳ chọn Ngày giờ VÀ Không hiển thị trên trang tiêu đề.',
-    verifyTip: 'Ngày giờ hiển thị từ Slide 2 trở đi, riêng Slide 1 sạch gọn.',
+    examTrap: 'Phải tích đủ cả 2 tuỳ chọn Ngày và giờ VÀ Không hiện trên trang tiêu đề.',
+    verifyTip: 'Ngày và giờ hiển thị từ Slide 2 trở đi, riêng Slide 1 sạch gọn.',
   },
   'p5-t1': {
     steps: [
       'Mở thẻ Trang đầu (Home) → bấm mũi tên cạnh Trang mới (New Slide).',
-      'Chọn bố cục Tiêu đề phần (Section Header).',
+      'Chọn bố cục Tiêu đề mục (Section Header).',
       'Kiểm tra bài thuyết trình có tối thiểu 5 trang chiếu.',
     ],
     examTrap: 'Chọn đúng layout Section Header (khác với Title Slide).',
-    verifyTip: 'Trang chiếu mới mang bố cục Tiêu đề phần xuất hiện trong danh sách.',
+    verifyTip: 'Trang chiếu mới mang bố cục Tiêu đề mục xuất hiện trong danh sách.',
   },
   'p5-t2': {
     steps: [
@@ -217,7 +217,7 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'p5-t4': {
     steps: [
       'Chọn Slide 2 ở cột bên trái.',
-      'Mở thẻ Chuyển tiếp (Transitions) → chọn Reveal, Uncover hoặc Cover.',
+      'Mở thẻ Chuyển tiếp (Transitions) → chọn Tiết lộ (Reveal), Mở ra (Uncover) hoặc Che phủ (Cover).',
       'Tăng ô Thời lượng (Duration) lên 1,2 giây trở lên (ví dụ 1,5s).',
     ],
     examTrap: 'Kiểm tra cả đúng tên hiệu ứng và thời lượng >= 1,2 giây.',
@@ -271,7 +271,7 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
   },
   'p6-t5': {
     steps: [
-      'Mở thẻ Chèn → Đầu trang & Chân trang (hoặc Xem → Slide Master).',
+      'Mở thẻ Chèn → Đầu & chân trang (hoặc Xem → Slide Master).',
       'Bật Chân trang (Footer) và nhập “Khóa 2026”.',
       'Bấm Áp dụng cho tất cả.',
     ],
@@ -310,45 +310,45 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Mở thẻ Chuyển tiếp (Transitions).',
       'Chọn hiệu ứng Morph hoặc Zoom.',
-      'Áp dụng cho ít nhất 2 trang chiếu (hoặc bấm Áp dụng cho tất cả).',
+      'Áp dụng cho ít nhất 2 trang chiếu (hoặc bấm Áp dụng tất cả).',
     ],
     examTrap: 'Kiểm tra có từ 2 slide trở lên dùng Morph/Zoom.',
-    verifyTip: 'Ít nhất 2 slide mang chuyển tiếp Morph hoặc Zoom.',
+    verifyTip: 'Ít nhất 2 slide mang chuyển tiếp Biến đổi (Morph) hoặc Thu phóng (Zoom).',
   },
   'p7-t5': {
     steps: [
-      'Chọn trang cuối cùng (“Phụ lục định giá”) → thẻ Trình chiếu → bấm Ẩn trang chiếu (Hide Slide).',
-      'Mở thẻ Xem lại (Review) → bấm Bình luận mới → nhập nhận xét (ví dụ “Chuẩn bị vòng Series A”) rồi bấm Gửi.',
+      'Chọn trang cuối cùng (“Phụ lục định giá”) → thẻ Trình chiếu → bấm Ẩn slide (Hide Slide).',
+      'Mở thẻ Xem lại (Review) → bấm Nhận xét mới → nhập nhận xét (ví dụ “Chuẩn bị vòng Series A”) rồi bấm Đăng.',
       'Kiểm tra đủ cả 2 yêu cầu.',
     ],
     formulaOrValue: 'Series A',
     examTrap: 'Ẩn trang cuối cùng chứ không xoá bỏ.',
-    verifyTip: 'Trang cuối có trạng thái Ẩn và có ít nhất 1 bình luận kiểm duyệt.',
+    verifyTip: 'Trang cuối có trạng thái Ẩn và có ít nhất 1 nhận xét kiểm duyệt.',
   },
   'px1-t1': {
     steps: [
-      'Mở thẻ Xem (View) → bấm Slide Master.',
-      'Bật công tắc kích hoạt Slide Master và bật Hiển thị Số trang chiếu.',
-      'Nhập “Triển lãm 2026” vào ô Chân trang (Footer) rồi bấm Lưu.',
+      'Mở thẻ Xem (View) → bấm Bố cục gốc (Slide Master).',
+      'Bật công tắc kích hoạt Bố cục gốc (Slide Master) và bật Hiển thị Số trang chiếu.',
+      'Nhập “Triển lãm 2026” vào ô Chân trang (Footer) rồi bấm Lưu thiết lập Master.',
     ],
     formulaOrValue: 'Triển lãm 2026',
-    examTrap: 'Phải bật cả công tắc Slide Master, công tắc Số trang và nhập đúng “Triển lãm 2026”.',
-    verifyTip: 'Mọi slide hiển thị chân trang “Triển lãm 2026” kèm số trang từ Slide Master.',
+    examTrap: 'Phải bật cả công tắc Bố cục gốc (Slide Master), công tắc Số trang và nhập đúng “Triển lãm 2026”.',
+    verifyTip: 'Mọi slide hiển thị chân trang “Triển lãm 2026” kèm số trang từ Bố cục gốc (Slide Master).',
   },
   'px1-t2': {
     steps: [
       'Mở thẻ Chuyển tiếp (Transitions) trên thanh Ribbon.',
-      'Bật tuỳ chọn Tự động chuyển sau (Advance Slide After) và nhập số giây > 0 (ví dụ 5 giây).',
-      'Bấm Áp dụng cho tất cả (hoặc thiết lập cho ít nhất 2 trang chiếu).',
+      'Bật tuỳ chọn ô “Sau:” (Advance Slide After) và nhập số giây > 0 (ví dụ 5 giây).',
+      'Bấm Áp dụng tất cả (hoặc thiết lập cho ít nhất 2 trang chiếu).',
     ],
-    examTrap: 'Đừng nhầm Thời lượng hiệu ứng (Duration) với Tự động chuyển sau (Advance After).',
+    examTrap: 'Đừng nhầm Thời lượng hiệu ứng (Duration) với ô “Sau:” (Advance After).',
     verifyTip: 'Ít nhất 2 slide có giá trị Advance After > 0 giây.',
   },
   'px1-t3': {
     steps: [
-      'Mở thẻ Trình chiếu (Slide Show) → bấm Trình chiếu tuỳ chỉnh (Custom Slide Show).',
-      'Bấm Tạo bộ mới, đặt tên (ví dụ “Khách VIP”) và tích chọn ít nhất 2 trang chiếu.',
-      'Bấm Lưu bộ trình chiếu tuỳ chỉnh.',
+      'Mở thẻ Trình chiếu (Slide Show) → bấm Bài chiếu tùy biến (Custom Slide Show).',
+      'Bấm Thêm, đặt tên (ví dụ “Khách VIP”) và tích chọn ít nhất 2 trang chiếu.',
+      'Bấm Đóng, bộ chiếu được lưu ngay khi chọn.',
     ],
     examTrap: 'Phải chọn tối thiểu 2 trang chiếu đưa vào bộ Custom Show.',
     verifyTip: 'Danh sách Custom Show có ít nhất 1 bộ với >= 2 slide.',
@@ -382,13 +382,13 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
   },
   'px2-t2': {
     steps: [
-      'Mở thẻ Xem (View) → bấm Slide Master.',
-      'Bật kích hoạt Slide Master.',
-      'Nhập “HĐQT Q4” vào Đầu trang (Header) và “Nội bộ” vào Chân trang (Footer) rồi bấm Lưu.',
+      'Mở thẻ Xem (View) → bấm Bố cục gốc (Slide Master).',
+      'Bật kích hoạt Bố cục gốc (Slide Master).',
+      'Nhập “HĐQT Q4” vào Tiêu đề trên cùng (Header) và “Nội bộ” vào Chân trang (Footer) rồi bấm Lưu thiết lập Master.',
     ],
     formulaOrValue: 'Header: HĐQT Q4 | Footer: Nội bộ',
-    examTrap: 'Điền đúng cả Header lẫn Footer trong Slide Master.',
-    verifyTip: 'Slide Master lưu đủ “HĐQT Q4” ở đầu trang và “Nội bộ” ở chân trang.',
+    examTrap: 'Điền đúng cả Header lẫn Footer trong Bố cục gốc (Slide Master).',
+    verifyTip: 'Bố cục gốc (Slide Master) lưu đủ “HĐQT Q4” ở đầu trang và “Nội bộ” ở chân trang.',
   },
   'px2-t3': {
     steps: [
@@ -401,7 +401,7 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
   },
   'px2-t4': {
     steps: [
-      'Mở thẻ Thiết kế (Design) → bấm Hình mờ (Watermark).',
+      'Mở thẻ Trang đầu (Home) → Tính năng → Hình mờ bản quyền.',
       'Bật kích hoạt Hình mờ và nhập “CONFIDENTIAL” hoặc “BẢO MẬT”.',
       'Lưu để áp dụng dấu mờ bảo mật toàn bài.',
     ],
@@ -413,15 +413,15 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Mở thẻ Trình chiếu (Slide Show) → bấm Thiết lập trình chiếu.',
       'Chọn kiểu trình chiếu Kiosk toàn màn hình (hoặc bật đồng thời Lặp liên tục + Dùng thời gian).',
-      'Bấm Lưu cấu hình.',
+      'Bấm OK.',
     ],
     examTrap: 'Nếu không chọn Kiosk thì phải bật đủ cả 2 tuỳ chọn Loop và Use Timings.',
-    verifyTip: 'Thiết lập trình chiếu lưu ở chế độ Kiosk hoặc Loop + Timings.',
+    verifyTip: 'Thiết lập trình chiếu lưu ở chế độ Tự chạy ở ki-ốt (Kiosk) hoặc Loop + Timings.',
   },
   'px3-t1': {
     steps: [
       'Mở thẻ Thiết kế (Design) → chọn chủ đề “Midnight Dark”.',
-      'Tiếp tục trên thẻ Thiết kế → bấm Kích thước trang chiếu → chọn 16:10 hoặc 4:3.',
+      'Tiếp tục trên thẻ Thiết kế → bấm Kích cỡ → chọn 16:10 hoặc 4:3.',
       'Kiểm tra đồng thời cả chủ đề và tỷ lệ màn hình mới.',
     ],
     examTrap: 'Phải thay đổi cả 2 thuộc tính: Theme = Midnight Dark và Aspect Ratio = 16:10 hoặc 4:3.',
@@ -429,18 +429,18 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
   },
   'px3-t2': {
     steps: [
-      'Mở thẻ Chuyển tiếp (Transitions) → chọn Morph.',
+      'Mở thẻ Chuyển tiếp (Transitions) → chọn Biến đổi (Morph).',
       'Chỉnh Thời lượng (Duration) lên 1,0 giây trở lên.',
-      'Bấm Áp dụng cho tất cả (Apply To All).',
+      'Bấm Áp dụng tất cả (Apply To All).',
     ],
-    examTrap: 'Nhớ kiểm tra Thời lượng >= 1,0s trước khi bấm Áp dụng cho tất cả.',
+    examTrap: 'Nhớ kiểm tra Thời lượng >= 1,0s trước khi bấm Áp dụng tất cả.',
     verifyTip: 'Mọi slide đều dùng chuyển tiếp Morph >= 1,0 giây.',
   },
   'px3-t3': {
     steps: [
       'Chọn Slide 2, bấm chọn khung nội dung hoặc thẻ “Hiệu năng 3x”.',
       'Mở thẻ Hoạt hình (Animations) → gắn một hiệu ứng xuất hiện.',
-      'Đổi mục Bắt đầu (Start) từ “Khi bấm chuột” sang “Với hiệu ứng trước” (With Previous) hoặc “Sau hiệu ứng trước” (After Previous).',
+      'Đổi mục Bắt đầu (Start) từ “Khi bấm chuột” sang “Cùng trước đó” (With Previous) hoặc “Sau trước đó” (After Previous).',
     ],
     examTrap: 'Mặc định PowerPoint đặt On Click — phải chủ động đổi sang With Previous hoặc After Previous.',
     verifyTip: 'Ngăn Hoạt hình trên Slide 2 hiển thị trigger With/After Previous.',
@@ -449,7 +449,7 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Chọn một khung chữ hoặc đối tượng trên Slide 1 (hoặc Slide 4).',
       'Mở thẻ Chèn (Insert) → bấm Liên kết (Ctrl + K).',
-      'Dán “https://office.minhspark.com/keynote” hoặc chọn trang chiếu đích rồi bấm Lưu.',
+      'Dán “https://office.minhspark.com/keynote” hoặc chọn trang chiếu đích rồi bấm OK.',
     ],
     formulaOrValue: 'https://office.minhspark.com/keynote',
     shortcut: 'Ctrl + K',
@@ -458,17 +458,17 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
   },
   'px3-t5': {
     steps: [
-      'Mở thẻ Xem (View) → bấm Handout Master (hoặc Notes Master).',
+      'Mở thẻ Xem (View) → bấm Bản cái phát tay (Handout Master) (hoặc Bản cái ghi chú).',
       'Chọn bố cục 4 hoặc 6 trang chiếu/trang in và nhập tiêu đề “Keynote 2027” vào đầu/chân trang.',
-      'Bấm Lưu thiết lập Master.',
+      'Bấm Đóng dạng xem cái.',
     ],
     formulaOrValue: 'Keynote 2027',
-    examTrap: 'Phân biệt Handout/Notes Master (mẫu in) với Slide Master (mẫu trình chiếu).',
-    verifyTip: 'Handout Master hoặc Notes Master lưu cấu hình mới thành công.',
+    examTrap: 'Phân biệt Handout/Bản cái ghi chú (Notes Master) (mẫu in) với Bố cục gốc (Slide Master) (mẫu trình chiếu).',
+    verifyTip: 'Bản cái phát tay (Handout Master) hoặc Bản cái ghi chú (Notes Master) lưu cấu hình mới thành công.',
   },
   'px4-t1': {
     steps: [
-      'Mở thẻ Trang đầu (Home) → bấm mũi tên Trang mới → thêm 1 trang bố cục So sánh / Hai nội dung / Tiêu đề phần.',
+      'Mở thẻ Trang đầu (Home) → bấm mũi tên Trang mới → thêm 1 trang bố cục So sánh / Hai nội dung / Tiêu đề mục.',
       'Bấm Trang mới thêm ít nhất 1 trang chiếu nữa để tổng số trang >= 6.',
       'Kiểm tra tổng số trang chiếu hiển thị từ 6 trở lên.',
     ],
@@ -479,7 +479,7 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Mở thẻ Chèn (Insert) → bấm SmartArt để chèn 1 sơ đồ bất kỳ.',
       'Tiếp tục trên thẻ Chèn → bấm Hình dạng (Shapes) để chèn 1 hình khối.',
-      'Chọn hình khối vừa chèn → bấm Chèn → Liên kết → nhập “https://office.minhspark.com/security” rồi lưu.',
+      'Chọn hình khối vừa chèn → bấm Chèn → Liên kết → nhập “https://office.minhspark.com/security” rồi bấm OK.',
     ],
     formulaOrValue: 'https://office.minhspark.com/security',
     shortcut: 'Ctrl + K',
@@ -488,16 +488,16 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
   },
   'px4-t3': {
     steps: [
-      'Mở thẻ Chuyển tiếp (Transitions) → chọn Fade, Push hoặc Wipe.',
-      'Bật Tự động chuyển sau (Advance After) và đặt >= 3 giây.',
-      'Bấm Áp dụng cho tất cả (Apply To All) để áp dụng đồng loạt cho toàn bộ bài.',
+      'Mở thẻ Chuyển tiếp (Transitions) → chọn Mờ dần (Fade), Đẩy (Push) hoặc Lau (Wipe).',
+      'Bật ô “Sau:” (Advance After) và đặt >= 3 giây.',
+      'Bấm Áp dụng tất cả (Apply To All) để áp dụng đồng loạt cho toàn bộ bài.',
     ],
-    examTrap: 'Nhớ bấm Áp dụng cho tất cả sau khi chỉnh cả kiểu chuyển tiếp lẫn 3 giây.',
+    examTrap: 'Nhớ bấm Áp dụng tất cả sau khi chỉnh cả kiểu chuyển tiếp lẫn 3 giây.',
     verifyTip: 'Mọi slide có Fade/Push/Wipe và >= 3 slide có tự chuyển >= 3 giây.',
   },
   'px4-t4': {
     steps: [
-      'Chọn lần lượt Slide 3 và Slide 4 (2 trang đáp án) → thẻ Trình chiếu → bấm Ẩn trang chiếu (Hide Slide).',
+      'Chọn lần lượt Slide 3 và Slide 4 (2 trang đáp án) → thẻ Trình chiếu → bấm Ẩn slide (Hide Slide).',
       'Chọn Slide 1 → nhập lời dẫn dài >= 15 ký tự ở khung Ghi chú diễn giả bên dưới.',
       'Chọn Slide 2 → tiếp tục nhập lời dẫn dài >= 15 ký tự ở khung Ghi chú diễn giả.',
     ],
@@ -506,9 +506,9 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
   },
   'px4-t5': {
     steps: [
-      'Mở thẻ Trình chiếu (Slide Show) → bấm Trình chiếu tuỳ chỉnh (Custom Show).',
-      'Tạo bộ mới (ví dụ “Phiên rút gọn”) và tích chọn tối thiểu 3 trang chiếu.',
-      'Bấm Lưu bộ Trình chiếu tuỳ chỉnh.',
+      'Mở thẻ Trình chiếu (Slide Show) → bấm Bài chiếu tùy biến (Custom Show).',
+      'Bấm Thêm để tạo bộ mới (ví dụ “Phiên rút gọn”) và tích chọn tối thiểu 3 trang chiếu.',
+      'Bấm Đóng, bộ chiếu được lưu ngay khi chọn.',
     ],
     examTrap: 'Đảm bảo tích chọn ít nhất 3 slide (chỉ chọn 2 slide sẽ không đạt câu này).',
     verifyTip: 'Bộ Custom Show chứa >= 3 trang chiếu đã được lưu.',
@@ -535,29 +535,29 @@ export const PPT_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Lần lượt chọn 3 đối tượng trên các trang chiếu (ví dụ tiêu đề Slide 1, bảng Slide 2, biểu đồ Slide 3).',
       'Với mỗi đối tượng, mở thẻ Hoạt hình (Animations) và chọn 1 hiệu ứng xuất hiện/nhấn mạnh.',
-      'Kiểm tra tổng số hiệu ứng hoạt hình toàn bài đạt tối thiểu 3.',
+      'Kiểm tra toàn bài có tối thiểu 3 đối tượng khác nhau đã gắn hoạt hình.',
     ],
     examTrap: 'Không tính hiệu ứng chuyển trang (Transition) vào số lượng hoạt hình.',
     verifyTip: 'Tổng cộng có ít nhất 3 đối tượng đã gắn hoạt hình.',
   },
   'px5-t4': {
     steps: [
-      'Mở thẻ Xem (View) → bấm Slide Master.',
-      'Bật kích hoạt Slide Master và bật Số trang chiếu.',
-      'Nhập “ESG 2026” vào ô Chân trang (Footer) rồi bấm Lưu.',
+      'Mở thẻ Xem (View) → bấm Bố cục gốc (Slide Master).',
+      'Bật kích hoạt Bố cục gốc (Slide Master) và bật Số trang chiếu.',
+      'Nhập “ESG 2026” vào ô Chân trang (Footer) rồi bấm Lưu thiết lập Master.',
     ],
     formulaOrValue: 'ESG 2026',
-    examTrap: 'Kiểm tra bật đủ 3 mục: Slide Master + Số trang + Chân trang “ESG 2026”.',
-    verifyTip: 'Slide Master lưu đầy đủ cấu hình chân trang “ESG 2026” và số trang.',
+    examTrap: 'Kiểm tra bật đủ 3 mục: Bố cục gốc (Slide Master) + Số trang + Chân trang “ESG 2026”.',
+    verifyTip: 'Bố cục gốc (Slide Master) lưu đầy đủ cấu hình chân trang “ESG 2026” và số trang.',
   },
   'px5-t5': {
     steps: [
-      'Mở thẻ Trình chiếu (Slide Show) → Thiết lập trình chiếu → bật Lặp liên tục cho đến khi nhấn Esc rồi bấm Lưu.',
-      'Mở thẻ Xem lại (Review) → bấm Bình luận mới → gửi bình luận thứ nhất.',
-      'Tiếp tục bấm Bình luận mới → gửi bình luận thứ hai.',
+      'Mở thẻ Trình chiếu (Slide Show) → Thiết lập trình chiếu → bật Lặp liên tục đến khi bấm Esc rồi bấm OK.',
+      'Mở thẻ Xem lại (Review) → bấm Nhận xét mới → gửi nhận xét thứ nhất.',
+      'Tiếp tục bấm Nhận xét mới → gửi nhận xét thứ hai.',
     ],
     shortcut: 'Ctrl + Alt + M',
-    examTrap: 'Phải gửi đủ tối thiểu 2 bình luận khác nhau kèm bật Loop trong Thiết lập trình chiếu.',
-    verifyTip: 'Loop đã bật và khung Xem lại có >= 2 bình luận.',
+    examTrap: 'Phải gửi đủ tối thiểu 2 nhận xét khác nhau kèm bật Loop trong Thiết lập trình chiếu.',
+    verifyTip: 'Loop đã bật và khung Xem lại có >= 2 nhận xét.',
   },
 };

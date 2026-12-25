@@ -3,11 +3,13 @@ export type HeaderFooterContext = { page: number; pages: number; sheet: string; 
 const two = (value: number) => String(value).padStart(2, '0');
 
 export function expandHeaderFooter(template: string, ctx: HeaderFooterContext): string {
-  return template
-    .replace(/&\[Page\]/gi, String(ctx.page))
-    .replace(/&\[Pages\]/gi, String(ctx.pages))
-    .replace(/&\[Sheet\]/gi, ctx.sheet)
-    .replace(/&\[File\]/gi, ctx.file)
-    .replace(/&\[Date\]/gi, `${two(ctx.now.getDate())}/${two(ctx.now.getMonth() + 1)}/${ctx.now.getFullYear()}`)
-    .replace(/&\[Time\]/gi, `${two(ctx.now.getHours())}:${two(ctx.now.getMinutes())}`);
+  const values: Record<string, string> = {
+    page: String(ctx.page),
+    pages: String(ctx.pages),
+    sheet: ctx.sheet,
+    file: ctx.file,
+    date: `${two(ctx.now.getDate())}/${two(ctx.now.getMonth() + 1)}/${ctx.now.getFullYear()}`,
+    time: `${two(ctx.now.getHours())}:${two(ctx.now.getMinutes())}`,
+  };
+  return template.replace(/&\[(Page|Pages|Sheet|File|Date|Time)\]/gi, (_, token: string) => values[token.toLowerCase()]);
 }

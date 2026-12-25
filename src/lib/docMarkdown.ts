@@ -1,5 +1,6 @@
 import type { JSONContent } from '@tiptap/react';
 import { conversionTableGrid } from './officeConversionTables';
+import { withoutDeletedText } from './docRevisions';
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
 
@@ -7,7 +8,7 @@ const INLINE = new Set(['text', 'hardBreak', 'image', 'equation', 'footnote', 'm
 const WRAPS: Record<string, [string, string, string]> = { bold: ['**', '**', 'strong'], italic: ['*', '*', 'em'], strike: ['~~', '~~', 's'], underline: ['<u>', '</u>', 'u'], superscript: ['<sup>', '</sup>', 'sup'], subscript: ['<sub>', '</sub>', 'sub'] };
 const WORD = /[\p{L}\p{N}]/u;
 const PUNCTUATION = /[\p{P}\p{S}]/u;
-const BLOCK_START = /^(?:(#{1,6})(?=\s|$)|(>)|([-+*])(?=\s|$)|([-=]{2,})\s*$|(\d{1,9})([.)])(?=\s|$)|(~~~|\|))/;
+const BLOCK_START = /^(?:(#{1,6})(?=\s|$)|(>)|([-+*])(?=\s|$)|(-{2,}|=+)\s*$|(\d{1,9})([.)])(?=\s|$)|(~~~|\|))/;
 
 const escapeText = (text: string) => {
   const escaped = text
@@ -34,8 +35,9 @@ const sameMark = (a: Mark, b?: Mark) => Boolean(b) && a.type === b!.type && (a.t
 
 const visibleMarks = (node: JSONContent) => ((node.marks ?? []) as Mark[]).filter((mark) => WRAPS[mark.type] || (mark.type === 'link' && mark.attrs?.href));
 
-export function jsonToMarkdown(root?: JSONContent): string {
-  if (!root) return '';
+export function jsonToMarkdown(source?: JSONContent): string {
+  if (!source) return '';
+  const root = withoutDeletedText(source);
   const notes: string[] = [];
   let cellDepth = 0;
 

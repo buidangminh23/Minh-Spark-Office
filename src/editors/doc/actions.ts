@@ -4,7 +4,7 @@ import { exportDocx, importDocx } from '../../lib/docxConvertLazy';
 import { decodeDelimitedBytes } from '../../lib/delimitedTable';
 import { plainTextHtml } from './insertActions';
 import { resolveImages } from '../../lib/docOtherFormats';
-import { importDocxFull } from '../../lib/docxImport';
+import { extractHtmlBody, importDocxFull } from '../../lib/docxImport';
 import { restoreCopiedShapes } from './shapeClipboard';
 import { flattenForExport } from './docFlatten';
 import { downloadBlob, pickFile, readAsDataUrl } from '../../lib/download';
@@ -27,14 +27,14 @@ const run = async (ctx: DocCtx, busy: string, task: () => Promise<void>, failure
 };
 
 export const exportAsDocx = (ctx: DocCtx) => run(ctx, 'Đang tạo tệp .docx…', async () => {
-  const flat = flattenForExport(ctx.editor);
-  const blob = await docxKeepingSource(ctx.meta.id, ctx.editor.getJSON(), ctx.page, flat, async () => exportDocx(await resolveImages(flat), ctx.page, ctx.title));
+  const flat = flattenForExport(ctx.editor, { realNotes: true });
+  const blob = await docxKeepingSource(ctx.meta.id, ctx.editor.getJSON(), ctx.page, flat, async () => exportDocx(await resolveImages(flat), ctx.page, ctx.title, ctx.comments));
   downloadBlob(blob, `${baseName(ctx)}.docx`);
   ctx.ui.toast('Đã tải xuống tệp Word (.docx)');
 }, 'Lỗi khi xuất DOCX');
 
 export const slidesHtml = (ctx: DocCtx) => {
-  const json = flattenForExport(ctx.editor, { equationAsText: true });
+  const json = flattenForExport(ctx.editor, { equationAsText: true, numberedHeadings: true });
   const slides: { title: string; body: string[] }[] = [];
   for (const block of json.content ?? []) {
     const text = jsonText(block).trim();
@@ -268,7 +268,7 @@ export const mergeDocument = async (ctx: DocCtx) => {
     const lower = file.name.toLowerCase();
     let content: string;
     if (lower.endsWith('.docx')) content = (await importDocxFull(await file.arrayBuffer()).catch(async () => ({ html: await importDocx(await file.arrayBuffer()) }))).html;
-    else if (lower.endsWith('.html') || lower.endsWith('.htm')) content = (await file.text()).replace(/^[\s\S]*<body[^>]*>|<\/body>[\s\S]*$/gi, '');
+    else if (lower.endsWith('.html') || lower.endsWith('.htm')) content = extractHtmlBody(await file.text());
     else content = plainTextHtml(decodeDelimitedBytes(await file.arrayBuffer()).text);
     const end = ctx.editor.state.doc.content.size;
     ctx.editor.chain().focus().insertContentAt(end, [{ type: 'pageBreak' }]).command(({ tr, commands }) => commands.insertContentAt(tr.doc.content.size, content)).run();
@@ -280,14 +280,14 @@ export const toggleProtection = async (ctx: DocCtx) => {
   if (ctx.page.protectHash) {
     const res = await ctx.ui.ask({ title: 'Bỏ hạn chế chỉnh sửa', fields: [{ name: 'password', label: 'Mật khẩu', type: 'password' }], confirmText: 'Mở khoá', validate: async (v) => ((await sha256(String(v.password))) === ctx.page.protectHash ? null : 'Mật khẩu không đúng') });
     if (!res) return;
-    ctx.setPage({ protectHash: undefined });
+    ctx.setPage({ protectHash: undefined, protectMode: undefined });
     ctx.setView({ editMode: 'editing' });
     ctx.ui.toast('Đã bỏ hạn chế chỉnh sửa');
     return;
   }
   const res = await ctx.ui.ask({ title: 'Hạn chế chỉnh sửa', message: 'Tài liệu chuyển sang chỉ xem cho tới khi nhập đúng mật khẩu.', fields: [{ name: 'password', label: 'Mật khẩu', type: 'password' }, { name: 'confirm', label: 'Nhập lại mật khẩu', type: 'password' }], confirmText: 'Bảo vệ', validate: (v) => (!String(v.password) ? 'Hãy nhập mật khẩu' : v.password !== v.confirm ? 'Hai mật khẩu không khớp' : null) });
   if (!res) return;
-  ctx.setPage({ protectHash: await sha256(String(res.password)) });
+  ctx.setPage({ protectHash: await sha256(String(res.password)), protectMode: 'readonly' });
   ctx.setView({ editMode: 'viewing' });
   ctx.ui.toast('Tài liệu đã được bảo vệ, chỉ xem');
 };

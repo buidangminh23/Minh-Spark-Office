@@ -98,7 +98,7 @@ export function diffSlide(current: SlideData, previousSlides: SlideData[] | unde
   const changedIds = current.elements
     .filter((el) => {
       const old = before.get(el.id);
-      return !old || DIFF_KEYS.some((key) => old[key] !== el[key]) || JSON.stringify([old.tableData, old.tableMerges, old.chartSeries]) !== JSON.stringify([el.tableData, el.tableMerges, el.chartSeries]);
+      return !old || DIFF_KEYS.some((key) => old[key] !== el[key]) || JSON.stringify([old.tableData, old.tableMerges, old.chartSeries, old.textMarks, old.textParagraphs]) !== JSON.stringify([el.tableData, el.tableMerges, el.chartSeries, el.textMarks, el.textParagraphs]);
     })
     .map((el) => el.id);
   const kept = new Set(current.elements.map((el) => el.id));
@@ -135,9 +135,16 @@ export function replaceFontInSlides(slides: SlideData[], labelOf: (family: strin
   const next = slides.map((slide) => ({
     ...slide,
     elements: slide.elements.map((el) => {
-      if (!carriesFont(el) || labelOf(el.fontFamily) !== from) return el;
+      const whole = carriesFont(el) && labelOf(el.fontFamily) === from;
+      const inRuns = Boolean(el.textMarks?.some((mark) => mark?.fontFamily && labelOf(mark.fontFamily) === from));
+      if (!whole && !inRuns) return el;
       count += 1;
-      return { ...el, fontFamily: `'${to}', sans-serif` };
+      const fontFamily = `'${to}', sans-serif`;
+      return {
+        ...el,
+        ...(whole ? { fontFamily } : {}),
+        ...(inRuns ? { textMarks: el.textMarks!.map((mark) => (mark?.fontFamily && labelOf(mark.fontFamily) === from ? { ...mark, fontFamily } : mark)) } : {}),
+      };
     }),
   }));
   return { slides: next, count };

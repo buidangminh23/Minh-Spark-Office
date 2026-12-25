@@ -67,7 +67,7 @@ export function SlideBackstage({
                 Tổng số: {slideCount} trang chiếu · Tỉ lệ: {content.presentation.aspectRatio} · Chủ đề: {content.presentation.themeId}
               </div>
             </div>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#10B981', fontSize: '13px', fontWeight: 600 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: '#15803D', fontSize: '13px', fontWeight: 600 }}>
               <CheckCircle2 size={16} /> Đã sẵn sàng
             </span>
           </div>

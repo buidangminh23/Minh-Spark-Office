@@ -1,7 +1,7 @@
 import { getItem, type Item, type Map as YMap, type Transaction, type YMapEvent } from 'yjs';
 import { mergeText, type MergeText } from './localChanges';
 
-const MERGE_ORIGIN = 'live-merge';
+export const MERGE_ORIGIN = 'live-merge';
 const WRITES_KEPT = 64;
 
 type Write = { client: number; clock: number; base: string | undefined; value: string };
@@ -39,7 +39,7 @@ export function keepConcurrentWrites(map: YMap<unknown>, merge: MergeText = merg
       const item = map._map.get(key);
       const writes = ownWrites.get(key) ?? [];
       if (!item) continue;
-      if (item.deleted) { ownWrites.delete(key); continue; }
+      if (item.deleted) { if (!doc.store.pendingStructs) ownWrites.delete(key); continue; }
       const value = map.get(key);
       if (typeof value !== 'string') continue;
       const latest = writes.at(-1);

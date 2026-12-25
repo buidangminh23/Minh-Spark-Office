@@ -127,7 +127,7 @@ export function SlidePptMasterPanel({ onClose, onApply }: Props) {
             {source ? (
               <span className="pm-source"><FileUp size={14} /> <span className="pm-source-name" title={source.name}>{source.name}</span><button type="button" className="pm-icon-btn" aria-label="Bỏ tài liệu nguồn" disabled={running} onClick={() => setSource(null)}><X size={14} /></button></span>
             ) : (
-              <button type="button" className="ppt-secondary-action-btn" disabled={running} onClick={() => void attach()}><FileUp size={14} /> Chọn tệp (.docx, .pdf, .md, .txt)</button>
+              <button type="button" className="ppt-secondary-action-btn pm-attach" disabled={running} onClick={() => void attach()}><FileUp size={14} /> Chọn tệp (.docx, .pdf, .md, .txt)</button>
             )}
           </div>
         </div>

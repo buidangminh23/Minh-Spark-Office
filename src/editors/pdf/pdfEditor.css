@@ -166,3 +166,16 @@
   line-height: 1.15;
   text-align: center;
 }
+
+.pdf-floating-bar .icon-btn {
+  color: #fff;
+}
+
+.pdf-floating-bar .icon-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 20%);
+  color: #fff;
+}
+
+.pdf-floating-bar .icon-btn:disabled:hover {
+  background: transparent;
+}

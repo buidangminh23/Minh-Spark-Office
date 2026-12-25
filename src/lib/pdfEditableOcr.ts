@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { ConversionOptions } from './conversionTypes';
+import { MAX_MEMORY_OUTPUT_BYTES } from './conversionLimits';
 import { checkConversionAbort } from './conversionTypes';
 import type { MediaPage } from './mediaConversion';
 import type { EditablePdfPageInput } from './pdfOcrTypes';
@@ -54,12 +55,13 @@ export async function prepareEditablePdfPage(page: MediaPage, pageIndex: number,
 }
 
 export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, source: ArrayBuffer, options: ConversionOptions & { pageNumbers?: number[]; forceOcr?: boolean } = {}): Promise<{ bytes: Uint8Array; pages: number; warnings: string[] }> {
-  const { readPdfLines, renderPdfPage, applyOcr, shouldOcrPdfPage } = await import('./mediaConversion');
+  const { readPdfLines, renderPdfPage, applyOcr, hasHiddenTextLayer, shouldOcrPdfPage } = await import('./mediaConversion');
+  const { findUprightAngle, signedAngle, turnPage } = await import('./ocr/uprightPage');
   const { buildEditablePdf, readEditablePdfPages } = await import('./pdfOcrDocument');
   checkConversionAbort(options);
   const existing = new Set((await readEditablePdfPages(source)).map((page) => page.pageIndex));
   const numbers = options.pageNumbers ?? Array.from({ length: doc.numPages }, (_, index) => index + 1);
-  if (!numbers.length || numbers.length > 200 || numbers.some((number) => !Number.isInteger(number) || number < 1 || number > doc.numPages)) throw new Error('Chọn từ 1 đến 200 trang hợp lệ để OCR.');
+  if (!numbers.length || numbers.some((number) => !Number.isInteger(number) || number < 1 || number > doc.numPages)) throw new Error('Chọn ít nhất một trang hợp lệ để OCR.');
   const pages: EditablePdfPageInput[] = [];
   let backgroundBytes = 0;
   const warnings = new Set<string>();
@@ -71,10 +73,16 @@ export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, sourc
     onProgress('Đang dựng ảnh trang để nhận dạng chữ…');
     const page = await readPdfLines(doc, number);
     page.image = await renderPdfPage(doc, number, 'png', pageOptions);
-    if (options.forceOcr || shouldOcrPdfPage(page)) {
+    const isHiddenText = page.lines.length > 0 && await hasHiddenTextLayer(doc, number);
+    if (options.forceOcr || isHiddenText || shouldOcrPdfPage(page)) {
       const messages: string[] = [];
       try {
-        await applyOcr(page, pageOptions, messages);
+        const angle = await findUprightAngle(page.image);
+        await turnPage(page, angle);
+        await applyOcr(page, { ...pageOptions, forceOcr: options.forceOcr || isHiddenText || angle !== 0 }, messages);
+        const turn = signedAngle(Math.round((page.ocrAngle ?? 0) / 90) * 90);
+        if (page.ocrLines?.length) await turnPage(page, turn);
+        if (angle) messages.push(`Trang ${number} bị nghiêng hoặc xoay đã được chỉnh thẳng để chữ khớp vị trí.`);
       } catch (error) {
         checkConversionAbort(options);
         if (error instanceof Error && error.name === 'AbortError') throw error;
@@ -87,6 +95,7 @@ export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, sourc
         continue;
       }
     }
+    page.lines = page.lines.filter((line) => !line.rotated);
     if (!page.lines.length) {
       warnings.add(`Trang ${number}: không nhận dạng được chữ. Trang gốc được giữ nguyên.`);
       continue;
@@ -96,8 +105,9 @@ export async function createEditablePdfFromDocument(doc: PDFDocumentProxy, sourc
     prepared.warnings.forEach((message) => warnings.add(message));
     if (!prepared.page.lines.length) continue;
     backgroundBytes += prepared.page.background.byteLength;
-    if (backgroundBytes > 200 * 1024 * 1024) throw new Error('Kết quả OCR vượt 200 MB. Hãy nhận dạng từng phần nhỏ hơn.');
+    if (backgroundBytes > MAX_MEMORY_OUTPUT_BYTES) throw new Error('Kết quả OCR vượt 200 MB. Hãy nhận dạng từng phần nhỏ hơn.');
     pages.push(prepared.page);
+    if ((await (await doc.getPage(number)).getAnnotations()).length) warnings.add(`Trang ${number}: liên kết, ghi chú và ô biểu mẫu đã thành ảnh nền nên không còn bấm hoặc điền được. Bấm Hoàn tác để lấy lại trang gốc.`);
   }
   checkConversionAbort(options);
   if (!pages.length) return { bytes: new Uint8Array(source), pages: 0, warnings: [...warnings] };

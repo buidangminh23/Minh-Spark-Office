@@ -21,7 +21,7 @@ export global Theme {
     out property <color> nav-line: #333c4d;
     out property <color> nav-text: #e9edf4;
     out property <color> nav-muted: #a7b0c0;
-    out property <color> star: #f59e0b;
+    out property <color> star: #b45309;
     out property <[image]> logos: [@image-url("img/docs.png"), @image-url("img/sheets.png"), @image-url("img/slides.png"), @image-url("img/pdf.png"), @image-url("img/photos.png")];
     pure public function location(trashed: bool) -> string {
         return trashed ? Words.t("Thùng rác") : Shell.signed-in ? Words.t("Kho tài liệu") : Words.t("Trên máy này");
@@ -193,7 +193,7 @@ export component Star inherits Rectangle {
     border-radius: 8px;
     background: touch.has-hover && enabled ? #f1f4f9 : transparent;
     Icon {
-        tint: root.on || (touch.has-hover && root.enabled) ? Theme.star : #9aa3b5;
+        tint: root.on || (touch.has-hover && root.enabled) ? Theme.star : #6b7488;
         source: root.on ? @image-url("icons/star-fill.svg") : @image-url("icons/star.svg");
     }
     touch := Press { enabled: root.enabled; label: root.on ? Words.t("Bỏ gắn sao") : Words.t("Gắn sao"); clicked => { root.clicked(); } }

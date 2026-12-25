@@ -128,8 +128,9 @@ function writeRowBreaks(sheet: SplitXml, rows: number[]) {
 function writePrintNames(workbook: string, names: { name: string; index: number; body: string }[]) {
   if (!names.length) return workbook;
   const replaced = new Set(names.map((entry) => `${entry.name}|${entry.index}`));
-  const added = names.map((entry) => `<definedName name="${entry.name}" localSheetId="${entry.index}">${escapeXml(entry.body)}</definedName>`).join('');
+  const added = names.filter((entry) => entry.body).map((entry) => `<definedName name="${entry.name}" localSheetId="${entry.index}">${escapeXml(entry.body)}</definedName>`).join('');
   const kept = workbook.replace(/<definedName\b[^>]*>[^<]*<\/definedName>/g, (whole) => (replaced.has(`${readAttribute(whole, 'name')}|${readAttribute(whole, 'localSheetId')}`) ? '' : whole));
+  if (!added) return kept.replace(/<definedNames>\s*<\/definedNames>/, '');
   if (kept.includes('</definedNames>')) return kept.replace('</definedNames>', () => `${added}</definedNames>`);
   const anchor = /<\/externalReferences>/.exec(kept)?.[0] ?? '</sheets>';
   return kept.replace(anchor, () => `${anchor}<definedNames>${added}</definedNames>`);
@@ -159,8 +160,10 @@ export async function writePageSetup(zip: JSZip, data: WorkbookData, sheetNames:
     if (settings.header) writeBand(sheet, 'oddHeader', settings.header);
     if (settings.footer) writeBand(sheet, 'oddFooter', settings.footer);
     writeRowBreaks(sheet, settings.pageBreaks?.[id] ?? []);
-    const area = id === activeSheetId ? printRange(settings.printArea) : undefined;
+    const chosenArea = settings.printAreas?.[id] ?? (id === activeSheetId ? settings.printArea : undefined);
+    const area = printRange(chosenArea);
     if (area) names.push({ name: '_xlnm.Print_Area', index, body: `${quoted}!${area}` });
+    else if (settings.printAreas?.[id] === '') names.push({ name: '_xlnm.Print_Area', index, body: '' });
     const titles = Math.min(MAX_ROW, Math.trunc(settings.printTitleRows ?? 0));
     if (titles > 0) names.push({ name: '_xlnm.Print_Titles', index, body: `${quoted}!$1:$${titles}` });
     zip.file(file.name, joinRoot(sheet));

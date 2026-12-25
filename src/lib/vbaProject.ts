@@ -331,6 +331,23 @@ function streamPath(cfb: CFBModule.CFB$Container, name: string): string | null {
   return index >= 0 ? cfb.FullPaths[index].replace(/^Root Entry\//i, '/') : null;
 }
 
+export function extractWorkbookVba(bytes: Uint8Array): Uint8Array | null {
+  const source = CFB.read(bytes, { type: 'array' });
+  const project = CFB.utils.cfb_new();
+  let found = false;
+  source.FullPaths.forEach((path, index) => {
+    const local = /\/_VBA_PROJECT_CUR(\/.+)$/i.exec(path)?.[1];
+    const entry = source.FileIndex[index];
+    if (!local || entry.type !== 2) return;
+    found = true;
+    CFB.utils.cfb_add(project, local, toBytes(entry.content));
+  });
+  if (!found) return null;
+  CFB.utils.cfb_del(project, '\u0001Sh33tJ5');
+  CFB.utils.cfb_gc(project);
+  return fixCfbSiblingOrder(toBytes(CFB.write(project, { type: 'array', fileType: 'cfb' }) as Uint8Array));
+}
+
 export function readVbaProject(bytes: Uint8Array): VbaProjectData {
   const cfb = CFB.read(bytes, { type: 'array' });
   const dirEntry = CFB.find(cfb, '/VBA/dir');

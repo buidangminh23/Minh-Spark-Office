@@ -83,6 +83,10 @@ fn unsupported_content_goes_to_the_full_editor() {
     assert_eq!(needs(drawing), [Missing::Drawings]);
     let macros = SAMPLE.replacen(r#""kind":"sheet","#, r#""kind":"sheet","macros":[{"id":"m"}],"#, 1);
     assert_eq!(needs(macros), [Missing::Macros]);
+    let started = |part: &str| SAMPLE.replacen(r#""kind":"sheet","#, &format!(r#""kind":"sheet",{part},"#), 1);
+    assert_eq!(needs(started(r#""excel":{"tables":[{"name":"Bang1","sheetId":"s1","range":"A1:B3"}]}"#)), [Missing::Tables]);
+    assert_eq!(needs(SAMPLE.replace(r#""paper":"A4""#, r#""printAreas":{"s1":"A1:B3"}"#)), [Missing::PrintAreas]);
+    assert!(matches!(Document::open(started(r#""excel":{"tables":[]}"#).as_bytes()).unwrap(), Opened::Ready(_)));
     let function = SAMPLE.replace("=SUM(B2:B3)", "=BAHTTEXT(B2)");
     assert_eq!(needs(function), [Missing::Functions]);
 }

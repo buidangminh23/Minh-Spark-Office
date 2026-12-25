@@ -1,3 +1,4 @@
+import { markQuotedCells, quotedFormats } from './xlsxCellParts';
 import type JSZip from 'jszip';
 import type { WorkbookData } from './sheetTypes';
 import { localName, parseXml, type XmlNode } from './miniXml';
@@ -224,10 +225,12 @@ export async function attachWorkbookExtras(data: WorkbookData, zip: JSZip, sheet
   const names = workbookXml ? readDefinedNames(workbookXml, data.sheetOrder) : {};
   if (Object.keys(names).length) resources.push({ name: DEFINED_NAME_RESOURCE, data: JSON.stringify(names) });
   const validations: Record<string, ValidationRule[]> = {};
+  const quoted = quotedFormats(await zip.file('xl/styles.xml')?.async('string'));
   for (const [index, sheetId] of data.sheetOrder.entries()) {
     const sheet = data.sheets[sheetId];
     const xml = sheet && sheetPaths[index] ? await zip.file(sheetPaths[index])?.async('string') : undefined;
     if (xml) {
+      markQuotedCells(sheet, xml, quoted);
       const present = new Set<number>();
       for (const [tag] of xml.matchAll(/<row\b[^>]*>/g)) {
         const row = sheet.rowData[Number(attribute(tag, 'r')) - 1];

@@ -6,6 +6,7 @@ use crate::fields::Fields;
 use crate::pictures::is_readable;
 use crate::slide::Slide;
 use crate::svg_path::read_path;
+use serde_json::Value as Json;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Missing {
@@ -55,7 +56,8 @@ fn missing_kind(kind: Option<&str>) -> Missing {
 
 fn is_plain_text(fields: &Fields) -> bool {
     let flat = fields.text("textDirection").is_none_or(|direction| direction == "horizontal");
-    flat && fields.number("textColumns").is_none_or(|columns| columns <= 1.0)
+    let has_runs = ["textMarks", "textParagraphs"].iter().any(|key| fields.get::<Vec<Json>>(key).is_some_and(|runs| !runs.is_empty()));
+    flat && !has_runs && fields.text("textCaps").is_none() && fields.number("textColumns").is_none_or(|columns| columns <= 1.0)
 }
 
 fn is_shape_readable(element: &Element) -> bool {

@@ -25,23 +25,22 @@ const book = (sheets: Array<{ name: string; cells?: Record<number, Record<number
 };
 
 test('delimited dates before 1900 or with two-digit years stay text', () => {
-  assert.equal(inferDelimitedCell('0001-01-01', ',').kind, 'text');
-  assert.equal(inferDelimitedCell('1850-05-05', ',').kind, 'text');
-  assert.equal(inferDelimitedCell('2024-05-05', ',').kind, 'date');
+  assert.equal(inferDelimitedCell('0001-01-01').kind, 'text');
+  assert.equal(inferDelimitedCell('1850-05-05').kind, 'text');
+  assert.equal(inferDelimitedCell('2024-05-05').kind, 'date');
 });
 
 test('delimited numbers that overflow stay text and never write Infinity', async () => {
-  assert.equal(inferDelimitedCell('1e400', ',').kind, 'text');
+  assert.equal(inferDelimitedCell('1e400').kind, 'text');
   const out = await delimitedToXlsx(readDelimitedTable(bytes('a\n1e400\n'), 'csv'), 'x');
   const zip = await JSZip.loadAsync(await out.blob.arrayBuffer());
   assert.ok(!(await zip.file('xl/worksheets/sheet1.xml')!.async('string')).includes('Infinity'));
 });
 
 test('tab files read decimal commas as numbers but keep 1,234 shaped groups out', () => {
-  assert.deepEqual(inferDelimitedCell('7,5', '\t'), { kind: 'number', value: 7.5, format: '0.0' });
-  assert.equal(inferDelimitedCell('24001,000', '\t').kind, 'number');
-  assert.equal(inferDelimitedCell('1,500', '\t').kind, 'number');
-  assert.equal((inferDelimitedCell('1,500', '\t') as { value: number }).value, 1500);
+  assert.deepEqual(inferDelimitedCell('7,5'), { kind: 'number', value: 7.5, format: '0.0' });
+  assert.equal(inferDelimitedCell('24001,000').kind, 'number');
+  assert.deepEqual(inferDelimitedCell('1,500'), { kind: 'text', value: '1,500' });
 });
 
 test('table headers stay unique even when a generated suffix already exists', async () => {

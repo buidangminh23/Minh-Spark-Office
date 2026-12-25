@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Download, FilePlus2, Info, LayoutTemplate, TextCursorInput, Trash2, X } from 'lucide-react';
-import { CONVERSION_ACCEPT, MAX_CONVERSION_BATCH_BYTES, MAX_CONVERSION_BYTES, MAX_CONVERSION_FILES, conversionTargets, conversionZip, convertFile } from '../lib/fileConversion';
+import { CONVERSION_ACCEPT, MAX_CONVERSION_BATCH_BYTES, MAX_CONVERSION_BYTES, MAX_CONVERSION_FILES, conversionTargets, convertFile, uniqueConversionNames } from '../lib/fileConversion';
+import { blobZip } from '../lib/blobZip';
+import { MAX_BLOB_OUTPUT_BYTES } from '../lib/conversionLimits';
 import type { ConversionOptions, ConversionResult } from '../lib/conversionTypes';
 import { downloadBlob, formatBytes } from '../lib/download';
 import { conversionOutputGroups, presetAccept, presetAcceptsFile, presetInitialFidelity, presetSampleName, presetSourceLabel, type ConversionPreset } from '../lib/conversionPresets';
@@ -94,7 +96,7 @@ export function ConversionDialog({ preset, onClose }: { preset?: ConversionPrese
           if (layoutFailure && conversionGuide(item.file.name, item.target, fidelity, ocr).needsEngine) throw layoutFailure;
           const result = await convertFile(item.file, item.target, { fidelity, ocr, layoutSession, signal: abort.signal, onProgress: (message) => { if (mounted.current) setProgress(`Tệp ${index + 1}/${pending.length} · ${message}`); } });
           const resultBytes = result.files.reduce((sum, file) => sum + file.blob.size, 0);
-          if (outputBytes + resultBytes > MAX_CONVERSION_BATCH_BYTES) throw new Error('Tổng kết quả vượt 200 MB. Tải các tệp đã hoàn thành, bỏ chúng khỏi danh sách rồi chạy tiếp.');
+          if (outputBytes + resultBytes > MAX_BLOB_OUTPUT_BYTES) throw new Error('Tổng kết quả vượt 1 GB. Tải các tệp đã hoàn thành, bỏ chúng khỏi danh sách rồi chạy tiếp.');
           outputBytes += resultBytes;
           update(item.id, { status: 'done', result });
         } catch (error) {
@@ -115,7 +117,7 @@ export function ConversionDialog({ preset, onClose }: { preset?: ConversionPrese
     setPacking(true);
     try {
       if (result.files.length === 1) downloadBlob(result.files[0].blob, result.files[0].name);
-      else downloadBlob(await conversionZip(result.files), `${name.replace(/\.[^.]+$/, '')} - chuyen-doi.zip`);
+      else downloadBlob(await blobZip(uniqueConversionNames(result.files)), `${name.replace(/\.[^.]+$/, '')} - chuyen-doi.zip`);
     } catch (error) { setNotice(error instanceof Error ? error.message : 'Không đóng gói được kết quả.'); }
     finally { if (mounted.current) setPacking(false); }
   };

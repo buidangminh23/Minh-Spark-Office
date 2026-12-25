@@ -1,5 +1,5 @@
 import type { CellStyle, CellValue, SheetData } from '../../lib/sheetTypes';
-import { emptySheet } from '../../lib/xlsxConvert';
+import { emptySheet, formatSerialDateTime, isDateTimePattern } from '../../lib/xlsxConvert';
 
 export type ChartType = 'column' | 'bar' | 'line' | 'area' | 'pie';
 export type PivotAggFn = 'SUM' | 'COUNT' | 'AVERAGE' | 'MAX' | 'MIN';
@@ -97,7 +97,7 @@ export interface SheetAnalysisResult {
 }
 
 export const stripSpreadsheetExt = (name: string): string => {
-  const cleaned = name.trim().replace(/\.(xlsx|xlsm|xls|csv|tsv|pdf|png|html|json)$/i, '').trim();
+  const cleaned = name.trim().replace(/\.(xls[xmb]?|xlt[xm]?|xla|xlam|xl[klmw]|xl[st]html|iqy|odc|ods|csv|tsv|pdf|png|html|json)$/i, '').trim();
   return cleaned || 'Bang-tinh';
 };
 
@@ -142,7 +142,7 @@ export const parseA1Range = (input: string): ParsedA1Range | null => {
   let refPart = raw;
   const bangIdx = raw.lastIndexOf('!');
   if (bangIdx > 0) {
-    sheetName = raw.slice(0, bangIdx).replace(/^'+|'+$/g, '').trim();
+    sheetName = raw.slice(0, bangIdx).trim().replace(/^'(.*)'$/s, '$1').replaceAll("''", "'");
     refPart = raw.slice(bangIdx + 1).trim();
   }
   const normalized = refPart.replaceAll('$', '').toUpperCase();
@@ -267,6 +267,8 @@ export const FORMULA_CATALOG: FormulaCatalogItem[] = [
   { group: 'Toán & Thống kê', name: 'COUNTBLANK', syntax: '=COUNTBLANK(vùng)', desc: 'Đếm số ô đang để trống', example: '=COUNTBLANK(B3:B20)', template: '=COUNTBLANK({range})' },
   { group: 'Toán & Thống kê', name: 'MAX', syntax: '=MAX(vùng)', desc: 'Lấy giá trị lớn nhất trong vùng dữ liệu', example: '=MAX(E3:E7)', template: '=MAX({range})' },
   { group: 'Toán & Thống kê', name: 'MIN', syntax: '=MIN(vùng)', desc: 'Lấy giá trị nhỏ nhất trong vùng dữ liệu', example: '=MIN(E3:E7)', template: '=MIN({range})' },
+  { group: 'Toán & Thống kê', name: 'MAXIFS', syntax: '=MAXIFS(vùng_max, vùng_đk1, đk1, ...)', desc: 'Lấy giá trị lớn nhất trong các ô thoả mãn mọi điều kiện', example: '=MAXIFS(F4:F9, E4:E9, "Doanh thu")', template: '=MAXIFS(C2:C20, A2:A20, "Đạt")' },
+  { group: 'Toán & Thống kê', name: 'MINIFS', syntax: '=MINIFS(vùng_min, vùng_đk1, đk1, ...)', desc: 'Lấy giá trị nhỏ nhất trong các ô thoả mãn mọi điều kiện', example: '=MINIFS(F4:F9, E4:E9, "Doanh thu")', template: '=MINIFS(C2:C20, A2:A20, "Đạt")' },
   { group: 'Toán & Thống kê', name: 'MEDIAN', syntax: '=MEDIAN(vùng)', desc: 'Tính số trung vị của tập dữ liệu số', example: '=MEDIAN(B3:B15)', template: '=MEDIAN({range})' },
   { group: 'Toán & Thống kê', name: 'ROUND', syntax: '=ROUND(số, chữ_số)', desc: 'Làm tròn số tới số chữ số thập phân chỉ định', example: '=ROUND(E3/1000, 0)', template: '=ROUND({cell}, 0)' },
   { group: 'Toán & Thống kê', name: 'ROUNDUP', syntax: '=ROUNDUP(số, chữ_số)', desc: 'Làm tròn số tiến lên xa điểm 0', example: '=ROUNDUP(A2*1.08, 0)', template: '=ROUNDUP({cell}, 0)' },
@@ -400,7 +402,7 @@ export const findDuplicateRowIndexes = (rows: unknown[][], skipHeader = true): n
   const duplicates: number[] = [];
   rows.forEach((row, index) => {
     if (skipHeader && index === 0) return;
-    const key = JSON.stringify(row.map((value) => (value === null || value === undefined ? '' : String(value).trim())));
+    const key = JSON.stringify(row.map((value) => (value === null || value === undefined ? '' : String(value).trim().toLocaleLowerCase('vi'))));
     if (seen.has(key)) duplicates.push(index);
     else seen.add(key);
   });
@@ -452,26 +454,345 @@ export const coerceNumeric = (val: unknown): number | null => {
   return null;
 };
 
-const isSummaryRowLabel = (label: string): boolean => {
-  const norm = label.trim().toLowerCase();
-  return (
-    norm.startsWith('tổng') ||
-    norm.startsWith('tong ') ||
-    norm === 'total' ||
-    norm.startsWith('total ') ||
-    norm.startsWith('grand total') ||
-    norm.startsWith('bình quân')
-  );
+export const textToNumber = (text: string): number | null => {
+  const digits = text.replace(/\D/g, '');
+  return /^\s*-?0\d/.test(text) || digits.replace(/^0+/, '').length > 15 ? null : coerceNumeric(text);
 };
 
-const isSummaryRow = (row: unknown[]): boolean =>
-  row.slice(0, 5).some((cell) => isSummaryRowLabel(String(cell ?? '')));
+export const collapseSpaces = (text: string): string => text.trim().replace(/[^\S\r\n]{2,}/g, ' ');
+
+export const dateLabel = (value: unknown, pattern?: string | null): string =>
+  typeof value === 'number' && pattern && isDateTimePattern(pattern) ? formatSerialDateTime(value, pattern) : String(value ?? '');
+
+const SUMMARY_LABEL = /^(?:(?:tổng|tong)(?: (?:số|so|chung|phụ|phu|cuối|cuoi))?|totals?|sub[ -]?totals?|cộng|(?:tổng cộng|tong cong|grand total|bình quân)(?: .*)?)$/;
+const SUMMARY_PREFIX = /^(tổng|tong|total|cộng|sub[ -]?total) (?:của |of |for )?(.+)$/;
+const SUMMARY_SUFFIX = /^(.+?)(?: -)? (?:sub[ -]?total|total|tổng cộng|tong cong|tổng phụ|tổng|tong|cộng)$/;
+const MEASURE_LABEL = /^(?:so|tien|thanh tien|doanh (?:thu|so)|chi phi|gia tri|khoi luong|luong|san luong|loi nhuan|thu nhap|kinh phi|thue|phi|cong no|du no|von|thanh toan|chiet khau|giam gia|ngay cong|gio|ton kho|tai san|tri gia|vat|thu$|chi$|no$|amount|sales|revenue|cost|costs|price|quantity|qty|value|due|tax|paid|payable|units|hours|expenses|income|profit|balance)(?: |$)/;
+const NAME_SUBJECT = /^(?:công ty|cong ty|cty|cục|cuc|kho|đài|dai|hợp|hop|thư ký|thu ky|bí thư|lãnh sự|đại lý|dai ly|giám đốc|giam doc|tham mưu|liên đoàn|biên tập|hội|đội|thầu|energies|gas|oil|petroleum)(?: |$)/;
+const JOINED_NAME_SUBJECT = /^(?:đồng|hòa|hoà|tác|sản|hưởng)(?: |$)/;
+const GROUP_SUBJECT = /^(?:miền|mien|khu|vùng|vung|nhóm|nhom|quý|tháng|thang|năm|tuần|tuan|ngày|ngay|đợt|dot|kỳ|phòng|phong|ban|bộ phận|bo phan|khối|chi nhánh|chi nhanh|cửa hàng|cua hang|dự án|du an|công trình|cong trinh|hạng mục|hang muc|chương|chuong|mục|muc|phần|phan|loại|loai|mặt hàng|mat hang|tỉnh|tinh|huyện|huyen|xã|quận|quan|phường|phuong|thành phố|thanh pho|ngành|nganh|kênh|kenh|tổ|xưởng|xuong|region|area|group|department|dept|category|quarter|month|year|week|branch|section|zone|division|province|city|district|team|project)(?: |$)/;
+const GRAND_TOTAL_LABEL = /^(?:grand total|total|tổng|cộng|tổng (?:cộng|chung|cuối))$/;
+const withoutAccents = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
+const summaryText = (value: unknown) => {
+  if (typeof value !== 'string') return value === null || value === undefined ? '' : String(value).toLowerCase();
+  const text = value.normalize('NFC').toLowerCase();
+  return (/[(:：]|\s\s|[^\S ]/.test(text) ? text.replace(/\([^)]*\)/g, ' ').replace(/[:：]\s*$/, '').replace(/\s+/g, ' ') : text).trim();
+};
+const nearlyEqual = (a: number, b: number) => Math.abs(a - b) <= Math.max(1e-9, Math.abs(b) * 1e-9);
+
+const MAX_LABEL_COLUMNS = 5;
+const MAX_CHECKED_BLOCKS = 8;
+const MAX_OPEN_BLOCKS = 32;
+const MAX_SUMMARY_ROUNDS = 6;
+const TOTAL_PARTS = 3;
+type SummaryKind = 'group' | 'name' | 'other' | 'suffix';
+type SummaryBlock = { totals: number[]; firstRow: number; needsKey: boolean; followsSubtotal: boolean };
+type SummaryCandidate = { column: number; label: string; subject: string; keys: string[]; kind: SummaryKind; hasKey: boolean };
+type SummaryMatch = 'none' | 'single' | 'several';
+export type RangeFormulas = { cells: (string | null | undefined)[][]; startRow: number; startColumn: number };
+type RowFormulas = { cells: (string | null | undefined)[][]; sheetRows: number[]; startColumn: number };
+
+export const bodyFormulas = ({ cells, startRow, startColumn }: RangeFormulas): RowFormulas => ({
+  cells: cells.slice(1), sheetRows: cells.slice(1).map((_, index) => startRow + index + 2), startColumn,
+});
+
+const summaryKeys = (subject: string): string[] => {
+  const words = subject.split(' ');
+  const keys = words.map((_, index) => words.slice(index).join(' '));
+  const date = /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(keys[keys.length - 1]);
+  if (date) keys.push(String(Date.UTC(Number(date[3]), Number(date[2]) - 1, Number(date[1])) / 86400000 + 25569));
+  return keys;
+};
+
+const summaryCandidate = (label: string, column: number): SummaryCandidate | null => {
+  const [, word, named] = SUMMARY_PREFIX.exec(label) ?? [];
+  const subject = named ?? SUMMARY_SUFFIX.exec(label)?.[1];
+  if (!subject) return null;
+  const isName = NAME_SUBJECT.test(subject) || (word === 'cộng' && JOINED_NAME_SUBJECT.test(subject));
+  const kind = !named ? 'suffix' : isName ? 'name' : GROUP_SUBJECT.test(subject) ? 'group' : 'other';
+  return { column, label, subject, keys: [subject], kind, hasKey: false };
+};
+
+const isTotalOf = (value: number, sum: number, count: number, gross: number, scale: number, isKeyed: boolean): boolean => {
+  const difference = Math.abs(sum - value);
+  if (nearlyEqual(sum, value) || difference <= scale * 1e-14) return true;
+  if (difference > (count + 1) * 0.51) return false;
+  const relative = difference / Math.abs(value);
+  if (value === 0 || gross === 0 || (relative > 0.05 && !isKeyed)) return false;
+  const decimals = Number.isInteger(value) ? 0 : String(Number(value.toPrecision(12))).split('.')[1]?.length ?? 0;
+  const halfUnit = 0.5 * 10 ** -decimals * (1 + 1e-9);
+  return difference <= halfUnit || (difference <= halfUnit * (count + 1) && relative <= (isKeyed ? 0.05 : 1e-4));
+};
+
+const summaryMatch = (numbers: (number | null)[], labelColumn: number, end: number[], start: number[] | null, isKeyed: boolean, needsAll = false): SummaryMatch => {
+  let matched = 0;
+  let mismatched = 0;
+  let zeros = 0;
+  let hasSeveral = false;
+  let largest = 0;
+  let isLargestMatched = false;
+  for (let column = labelColumn + 1; column < numbers.length; column += 1) {
+    const value = numbers[column];
+    if (value === null) continue;
+    const at = column * TOTAL_PARTS;
+    const sum = end[at] - (start?.[at] ?? 0);
+    const count = end[at + 1] - (start?.[at + 1] ?? 0);
+    const gross = end[at + 2] - (start?.[at + 2] ?? 0);
+    const isMatch = count > 0 && isTotalOf(value, sum, count, gross, end[at + 2], isKeyed);
+    if (isMatch && value === 0 && gross === 0) {
+      zeros += 1;
+      continue;
+    }
+    if (isMatch) {
+      matched += 1;
+      if (count > 1) hasSeveral = true;
+    } else if (value !== 0) mismatched += 1;
+    if (Math.abs(value) > largest) {
+      largest = Math.abs(value);
+      isLargestMatched = isMatch;
+    }
+  }
+  const isAccepted = matched ? matched > mismatched || isLargestMatched : isKeyed && zeros > 0 && mismatched === 0;
+  if (!isAccepted || (needsAll && mismatched > 0)) return 'none';
+  return hasSeveral ? 'several' : 'single';
+};
+
+const addNumbers = (totals: number[], numbers: (number | null)[]) => {
+  for (let column = 0; column < numbers.length; column += 1) {
+    const value = numbers[column];
+    if (value === null) continue;
+    const at = column * TOTAL_PARTS;
+    totals[at] += value;
+    totals[at + 1] += 1;
+    totals[at + 2] += Math.abs(value);
+  }
+};
+
+const sumsTableRows = ({ cells, sheetRows, startColumn }: RowFormulas, index: number, labelColumn: number): boolean => {
+  const first = sheetRows[0];
+  const last = sheetRows[sheetRows.length - 1];
+  const own = sheetRows[index];
+  return (cells[index] ?? []).some((formula, column) => {
+    if (column <= labelColumn || !formula || !formula.startsWith('=')) return false;
+    const letter = colIndexToLetter(startColumn + column);
+    let references = 0;
+    let isInside = true;
+    const rest = formula.toUpperCase().replace(/\$/g, '').replace(/(?<![A-Z0-9_.!'])([A-Z]{1,3})(\d+)(?::([A-Z]{1,3})(\d+))?(?![A-Z0-9_(.!])/g, (_, fromColumn: string, fromRow: string, toColumn?: string, toRow?: string) => {
+      const top = Math.min(Number(fromRow), Number(toRow ?? fromRow));
+      const bottom = Math.max(Number(fromRow), Number(toRow ?? fromRow));
+      references += bottom - top + 1;
+      if (fromColumn !== letter || (toColumn ?? letter) !== letter || top < first || bottom > last || (top <= own && bottom >= own)) isInside = false;
+      return '';
+    });
+    return isInside && references > 0 && /^=[\s+,;()]*(?:(?:SUM|SUBTOTAL|AGGREGATE)\((?:\s*\d+\s*[,;])*[\s+,;()]*)*$/.test(rest) && (references > 1 || /[A-Z]/.test(rest));
+  });
+};
+
+export const summaryRowFlags = (rows: unknown[][], formulas?: RowFormulas): boolean[] => {
+  const labels = rows.map((row) => Array.from(row.slice(0, MAX_LABEL_COLUMNS), summaryText));
+  const subjects = new Set<string>();
+  const candidates = labels.map((cells) =>
+    cells.flatMap((label, column): SummaryCandidate[] => {
+      const candidate = label && !SUMMARY_LABEL.test(label) ? summaryCandidate(label, column) : null;
+      if (!candidate) return [];
+      subjects.add(candidate.subject);
+      return [candidate];
+    })
+  );
+  const flags = labels.map((cells, index) => cells.some((label) => SUMMARY_LABEL.test(label)) || candidates[index].some(({ subject, kind }) => kind !== 'suffix' && kind !== 'name' && MEASURE_LABEL.test(withoutAccents(subject))));
+  const grandTotals = labels.flatMap((cells, index) => (cells.some((label) => GRAND_TOTAL_LABEL.test(label)) ? [index] : []));
+  if (!candidates.some((found, index) => found.length > 0 && !flags[index])) return flags;
+
+  const numbers = rows.map((row) => Array.from(row, coerceNumeric));
+  const filled = rows.flatMap((row, index) => (row.every((cell) => summaryText(cell) === '') ? [] : [index]));
+  const lastLabelColumn = candidates.reduce((last, found) => found.reduce((widest, { column }) => Math.max(widest, column), last), 0);
+  const cellsByText = new Map<string, { index: number; column: number }[]>();
+  labels.forEach((cells, index) =>
+    cells.forEach((text, column) => {
+      if (!text || (column > lastLabelColumn && numbers[index][column] !== null)) return;
+      if (!subjects.has(text) && candidates[index].some((candidate) => candidate.column === column)) return;
+      const found = cellsByText.get(text);
+      if (found) found.push({ index, column });
+      else cellsByText.set(text, [{ index, column }]);
+    })
+  );
+  const pending = rows.map(() => false);
+  const subtotals = new Set<number>();
+  filled.forEach((index, position) => {
+    if (flags[index] || !candidates[index].length) return;
+    candidates[index] = candidates[index].filter(
+      ({ column, label, kind, subject }) =>
+        !subjects.has(label) &&
+        [filled[position - 1], filled[position + 1]].every((near) => near === undefined || labels[near][column] !== label) &&
+        (kind !== 'suffix' || summaryKeys(subject).some((key) => cellsByText.has(key)))
+    );
+    pending[index] = candidates[index].length > 0;
+    if (!formulas || !candidates[index].some(({ column }) => sumsTableRows(formulas, index, column))) return;
+    flags[index] = true;
+    pending[index] = false;
+    subtotals.add(index);
+  });
+  const width = numbers.reduce((widest, row) => Math.max(widest, row.length), 0);
+  const emptyTotals = () => new Array<number>(width * TOTAL_PARTS).fill(0);
+  if (grandTotals.length) {
+    const everyRow = emptyTotals();
+    for (const index of filled) if (!flags[index]) addNumbers(everyRow, numbers[index]);
+    if (grandTotals.some((index) => summaryMatch(numbers[index], -1, everyRow, null, false, true) === 'several')) {
+      for (const index of filled) {
+        candidates[index] = candidates[index].filter(({ kind }) => kind === 'group');
+        if (!candidates[index].length) pending[index] = false;
+      }
+    }
+  }
+  if (!pending.includes(true)) return flags;
+  const hasHeadings = filled.some((index) => !flags[index] && numbers[index].every((value) => value === null));
+  let hasAnyKey = hasHeadings;
+  for (const index of filled) {
+    if (!pending[index]) continue;
+    for (const candidate of candidates[index]) {
+      if (cellsByText.size) candidate.keys = summaryKeys(candidate.subject);
+      candidate.hasKey = hasHeadings || candidate.keys.some((key) => cellsByText.has(key));
+      hasAnyKey ||= candidate.hasKey;
+    }
+  }
+
+  const isText = (index: number, column: number) => !!labels[index][column] && numbers[index][column] === null;
+  const keyColumn = (index: number, { column: labelColumn, keys }: SummaryCandidate) =>
+    labels[index].findIndex((text, column) => text !== '' && keys.includes(text) && (column <= labelColumn || numbers[index][column] === null));
+  const isHeadingOf = (index: number, { subject }: SummaryCandidate) => numbers[index].every((value) => value === null) && labels[index].some((text) => text.endsWith(` ${subject}`));
+  const isFullKey = (text: string, { subject, keys }: SummaryCandidate) => text === subject || (keys.length === 2 && !subject.includes(' ') && text === keys[1]);
+  const addsText = (index: number, candidate: SummaryCandidate, first: number, last: number) =>
+    labels[index].some((text, column) => column !== candidate.column && isText(index, column) && !candidate.keys.includes(text) && text !== labels[first][column] && text !== labels[last][column]);
+  const leavesBlank = (index: number, labelColumn: number, first: number, last: number) =>
+    labels[first].some((text, column) => text !== '' && !!labels[last][column] && column !== labelColumn && !labels[index][column] && (column < labelColumn || (isText(first, column) && isText(last, column))));
+
+  const keyTotals = new Map<string, number[] | null>();
+  const totalsByKey = (key: string, labelColumn: number): number[] | null => {
+    if (!cellsByText.has(key)) return null;
+    const cacheKey = `${labelColumn} ${key}`;
+    const cached = keyTotals.get(cacheKey);
+    if (cached !== undefined) return cached;
+    const members = new Set((cellsByText.get(key) ?? []).filter(({ index, column }) => !flags[index] && (column <= labelColumn || numbers[index][column] === null)).map(({ index }) => index));
+    const totals = members.size ? emptyTotals() : null;
+    if (totals) for (const member of members) addNumbers(totals, numbers[member]);
+    keyTotals.set(cacheKey, totals);
+    return totals;
+  };
+  const isTotalOfKey = (index: number, key: string, candidate: SummaryCandidate): boolean => {
+    const totals = totalsByKey(key, candidate.column);
+    if (!totals || candidate.kind === 'name' || candidate.kind === 'suffix') return false;
+    const holders = cellsByText.get(key)!;
+    if (holders[0].index < index && holders[holders.length - 1].index > index) return false;
+    const isMember = labels[index].some((text, column) => text === key && (column <= candidate.column || numbers[index][column] === null));
+    const own = isMember ? emptyTotals() : null;
+    if (own) addNumbers(own, numbers[index]);
+    const match = summaryMatch(numbers[index], candidate.column, totals, own, true);
+    return (match === 'several' || (match === 'single' && isMember)) && !addsText(index, candidate, index, index);
+  };
+  const markSummary = (index: number) => {
+    flags[index] = true;
+    pending[index] = false;
+    subtotals.add(index);
+    for (const text of labels[index]) if (cellsByText.get(text)?.length !== 1) for (let column = 0; column < MAX_LABEL_COLUMNS; column += 1) keyTotals.delete(`${column} ${text}`);
+  };
+
+  const families = new Set<string>();
+  const familyOf = ({ kind, subject }: SummaryCandidate) => (kind === 'suffix' ? 'suffix' : `${kind} ${subject.split(' ')[0]}`);
+  let direction: 'below' | 'above' | null = null;
+  const scan = (order: number[], side: 'below' | 'above') => {
+    const running = emptyTotals();
+    let blocks: SummaryBlock[] = [{ totals: emptyTotals(), firstRow: -1, needsKey: false, followsSubtotal: false }];
+    let lastRow = -1;
+    let previous = -1;
+    let mayRepeatBlock = false;
+    const allowsUnnamed = side === 'below' || flags[filled[0]] || pending[filled[0]];
+    const isProven = (index: number, candidate: SummaryCandidate, block: SummaryBlock, groupsInside: number): boolean => {
+      const { firstRow, totals, needsKey } = block;
+      const { kind } = candidate;
+      const firstKey = keyColumn(firstRow, candidate);
+      const lastKey = keyColumn(lastRow, candidate);
+      const isShared = firstKey >= 0 ? lastKey === firstKey || !labels[lastRow][firstKey] : lastKey >= 0 && !labels[firstRow][lastKey];
+      const isKeyed = isShared || isHeadingOf(firstRow, candidate) || isHeadingOf(lastRow, candidate);
+      const isFull = isShared && isFullKey(labels[firstKey >= 0 ? firstRow : lastRow][Math.max(firstKey, lastKey)], candidate);
+      const match = summaryMatch(numbers[index], candidate.column, running, totals, isKeyed, !isKeyed && kind !== 'group');
+      if (!isKeyed && match === 'single') mayRepeatBlock = true;
+      if (match === 'none' || (!isKeyed && (needsKey || !allowsUnnamed))) return false;
+      const isSeveral = match === 'several';
+      if (addsText(index, candidate, firstRow, lastRow)) return kind === 'group' && isKeyed && isSeveral;
+      if (groupsInside > 1 && isSeveral) return true;
+      const isSparse = leavesBlank(index, candidate.column, firstRow, lastRow);
+      const isTrusted = side === direction && families.has(familyOf(candidate));
+      if (kind === 'name') return isSeveral ? isFull || (isShared && isSparse && Math.max(firstKey, lastKey) <= candidate.column) : isFull && isSparse && (isTrusted || grandTotals.length > 0);
+      if (kind === 'suffix') return isFull && (isSeveral || isSparse || isTrusted || grandTotals.length > 0);
+      const followsSubtotal = side === direction && subtotals.has(previous);
+      if (kind === 'group') return isKeyed || isSeveral || isTrusted || followsSubtotal;
+      return isKeyed || (isSparse && (isSeveral || followsSubtotal));
+    };
+    const closedBlock = (index: number, candidate: SummaryCandidate | null): number => {
+      mayRepeatBlock = false;
+      const oldest = Math.max(1, blocks.length - MAX_CHECKED_BLOCKS);
+      let groupsInside = 0;
+      const needsGroups = !!candidate && !candidate.hasKey && (candidate.kind === 'name' || candidate.kind === 'suffix');
+      for (let position = blocks.length - 1; position >= 0; position = position > oldest ? position - 1 : position > 0 ? 0 : -1) {
+        const block = blocks[position];
+        if (block.firstRow >= 0 && (!needsGroups || groupsInside > 1) && summaryMatch(numbers[index], candidate?.column ?? -1, running, block.totals, true) !== 'none' && (!candidate || isProven(index, candidate, block, groupsInside))) return position;
+        if (block.followsSubtotal) groupsInside += 1;
+      }
+      return -1;
+    };
+    const closeAt = (position: number, followsSubtotal: boolean, needsKey = false) => {
+      if (position >= 0) blocks = blocks.slice(0, position + 1);
+      if (blocks.length >= MAX_OPEN_BLOCKS) blocks.splice(1, 1);
+      blocks.push({ totals: running.slice(), firstRow: -1, needsKey, followsSubtotal });
+    };
+    for (const index of order) {
+      let closed = -1;
+      if (flags[index]) closed = closedBlock(index, null);
+      else if (pending[index]) {
+        for (const candidate of candidates[index]) {
+          closed = closedBlock(index, candidate);
+          const followsKey = side === 'below' && previous >= 0 && candidate.kind === 'group' && labels[previous].includes(candidate.subject);
+          if (closed < 0 && !followsKey && !(candidate.hasKey && candidate.keys.some((key) => isTotalOfKey(index, key, candidate)))) continue;
+          markSummary(index);
+          direction ??= side;
+          families.add(familyOf(candidate));
+          break;
+        }
+      }
+      if (flags[index]) closeAt(closed, true);
+      else {
+        addNumbers(running, numbers[index]);
+        for (let position = blocks.length - 1; position >= 0 && blocks[position].firstRow < 0; position -= 1) blocks[position].firstRow = index;
+        lastRow = index;
+        if (pending[index] && (hasAnyKey || mayRepeatBlock)) closeAt(-1, false, !mayRepeatBlock);
+      }
+      previous = index;
+    }
+  };
+
+  const reversed = [...filled].reverse();
+  for (let round = 0; round < MAX_SUMMARY_ROUNDS && pending.includes(true); round += 1) {
+    const found = subtotals.size;
+    scan(filled, 'below');
+    if (hasAnyKey || flags[filled[0]] || pending[filled[0]]) scan(reversed, 'above');
+    if (subtotals.size === found) break;
+  }
+  return flags;
+};
+
+const withoutSummaryRows = (rows: unknown[][], source?: unknown[][], formulas?: RangeFormulas): unknown[][] => {
+  const positions = formulas && source ? new Map(source.map((row, index) => [row, index])) : null;
+  const sourceRows = rows.map((row) => positions?.get(row) ?? 0);
+  const flags = summaryRowFlags(rows, formulas && { cells: sourceRows.map((index) => formulas.cells[index] ?? []), sheetRows: sourceRows.map((index) => formulas.startRow + index + 1), startColumn: formulas.startColumn });
+  return rows.filter((_, index) => !flags[index]);
+};
 
 export const extractChartDataset = (
   rawGrid: unknown[][],
   sourceRange: string,
   paletteId = 'emerald',
-  includeSummaryRows = false
+  includeSummaryRows = false,
+  formulas?: RangeFormulas
 ): ChartDataset => {
   const palette = CHART_PALETTES[paletteId] ?? CHART_PALETTES.emerald;
   const nonEmptyRows = rawGrid.filter((row) => row.some((cell) => cell !== null && cell !== undefined && String(cell).trim() !== ''));
@@ -519,7 +840,7 @@ export const extractChartDataset = (
   let bodyRows = hasHeaderRow ? nonEmptyRows.slice(1) : nonEmptyRows;
 
   if (!includeSummaryRows && bodyRows.length >= 3) {
-    bodyRows = bodyRows.filter((r) => !isSummaryRow(r));
+    bodyRows = withoutSummaryRows(bodyRows, rawGrid, formulas);
   }
 
   let labelCol = 0;
@@ -821,7 +1142,7 @@ export const renderChartPngDataUrl = (
     img.src = url;
   });
 
-export const extractTableRecords = (rawGrid: unknown[][]): { headers: string[]; rows: unknown[][] } => {
+export const extractTableRecords = (rawGrid: unknown[][], formulas?: RangeFormulas): { headers: string[]; rows: unknown[][] } => {
   const nonEmpty = rawGrid.filter((r) => r.some((c) => c !== null && c !== undefined && String(c).trim() !== ''));
   if (nonEmpty.length === 0) return { headers: [], rows: [] };
   let headerIdx = 0;
@@ -838,9 +1159,7 @@ export const extractTableRecords = (rawGrid: unknown[][]): { headers: string[]; 
     const raw = String(nonEmpty[headerIdx]?.[c] ?? '').trim();
     headers.push(raw || `Cột ${colIndexToLetter(c)}`);
   }
-  const rows = nonEmpty
-    .slice(headerIdx + 1)
-    .filter((r) => !isSummaryRow(r));
+  const rows = withoutSummaryRows(nonEmpty.slice(headerIdx + 1), rawGrid, formulas);
   return { headers, rows };
 };
 
@@ -853,13 +1172,20 @@ const computeAgg = (nums: number[], countAll: number, aggFn: PivotAggFn): number
   return nums.reduce((best, value) => (value < best ? value : best));
 };
 
+const withoutFloatNoise = (value: number) => Number(value.toPrecision(15));
+
+export const wholeOrDecimalFormat = (values: readonly unknown[]): string =>
+  values.every((value) => typeof value !== 'number' || Number.isInteger(value)) ? '#,##0' : '#,##0.00';
+
+const TITLE_CHARACTER_WIDTH = 13;
+
 export const buildPivotSheetData = (
   sheetName: string,
   headers: string[],
   rows: unknown[][],
-  config: { rowField: number; colField: number; valueField: number; aggFn: PivotAggFn }
+  config: { rowField: number; colField: number; valueField: number; aggFn: PivotAggFn; formats?: (string | null)[] }
 ): { sheet: SheetData; styles: Record<string, CellStyle>; rowGroupCount: number } => {
-  const { rowField, colField, valueField, aggFn } = config;
+  const { rowField, colField, valueField, aggFn, formats } = config;
   const rowKeys: string[] = [];
   const rowSet = new Set<string>();
   const colKeys: string[] = [];
@@ -869,8 +1195,8 @@ export const buildPivotSheetData = (
   const buckets = new Map<string, Bucket>();
 
   rows.forEach((r) => {
-    const rk = String(r[rowField] ?? '').trim() || '(Trống)';
-    const ck = colField >= 0 ? String(r[colField] ?? '').trim() || '(Trống)' : '__ALL__';
+    const rk = dateLabel(r[rowField], formats?.[rowField]).trim() || '(Trống)';
+    const ck = colField >= 0 ? dateLabel(r[colField], formats?.[colField]).trim() || '(Trống)' : '__ALL__';
     if (!rowSet.has(rk)) {
       rowSet.add(rk);
       rowKeys.push(rk);
@@ -895,30 +1221,36 @@ export const buildPivotSheetData = (
 
   const activeCols = colField >= 0 ? colKeys : ['__ALL__'];
   const sheet = emptySheet(sheetName, Math.max(100, rowKeys.length + 20), Math.max(20, activeCols.length + 6));
+  const numberFormat = { pattern: '#,##0' };
   const styles: Record<string, CellStyle> = {
     pvTitle: { bl: 1, fs: 14, cl: { rgb: '#065f46' } },
     pvSub: { fs: 10, it: 1, cl: { rgb: '#64748b' } },
     pvHead: { bl: 1, bg: { rgb: '#107c41' }, cl: { rgb: '#ffffff' }, ht: 2, vt: 2 },
     pvRowLbl: { bl: 1, cl: { rgb: '#0f172a' } },
-    pvNum: { n: { pattern: aggFn === 'COUNT' ? '#,##0' : '#,##0.##' }, ht: 3 },
-    pvStripeNum: { bg: { rgb: '#f8fafc' }, n: { pattern: aggFn === 'COUNT' ? '#,##0' : '#,##0.##' }, ht: 3 },
+    pvNum: { n: numberFormat, ht: 3 },
+    pvStripeNum: { bg: { rgb: '#f8fafc' }, n: numberFormat, ht: 3 },
     pvStripeLbl: { bg: { rgb: '#f8fafc' }, bl: 1, cl: { rgb: '#0f172a' } },
     pvTotalLbl: { bl: 1, bg: { rgb: '#dcfce7' }, cl: { rgb: '#065f46' } },
-    pvTotalNum: { bl: 1, bg: { rgb: '#dcfce7' }, cl: { rgb: '#065f46' }, n: { pattern: aggFn === 'COUNT' ? '#,##0' : '#,##0.##' }, ht: 3 },
+    pvTotalNum: { bl: 1, bg: { rgb: '#dcfce7' }, cl: { rgb: '#065f46' }, n: numberFormat, ht: 3 },
   };
 
   const rowHeaderName = headers[rowField] || 'Nhóm';
   const valHeaderName = headers[valueField] || 'Giá trị';
   const totalCols = colField >= 0 ? activeCols.length + 2 : 2;
 
-  sheet.cellData[0] = {
-    0: { v: `BÁO CÁO PIVOT: ${aggFn}(${valHeaderName}) THEO ${rowHeaderName.toUpperCase()}`, t: 1, s: 'pvTitle' },
-  };
+  const title = `BÁO CÁO PIVOT: ${aggFn}(${valHeaderName}) THEO ${rowHeaderName.toUpperCase()}`;
+  sheet.cellData[0] = { 0: { v: title, t: 1, s: 'pvTitle' } };
   sheet.cellData[1] = {
     0: { v: `Tổng hợp từ ${rows.length} dòng dữ liệu · Tạo tự động bởi 23 Sheets`, t: 1, s: 'pvSub' },
   };
-  sheet.mergeData.push({ startRow: 0, endRow: 0, startColumn: 0, endColumn: Math.max(1, totalCols - 1) });
-  sheet.mergeData.push({ startRow: 1, endRow: 1, startColumn: 0, endColumn: Math.max(1, totalCols - 1) });
+  sheet.columnData[0] = { w: 210 };
+  for (let c = 1; c < totalCols; c++) sheet.columnData[c] = { w: 145 };
+  const columnWidth = (column: number) => sheet.columnData[column]?.w ?? sheet.defaultColumnWidth ?? 88;
+  let titleEnd = 0;
+  let titleWidth = columnWidth(0);
+  while (titleEnd < totalCols - 1 || titleWidth < title.length * TITLE_CHARACTER_WIDTH) titleWidth += columnWidth(++titleEnd);
+  sheet.columnCount = Math.max(sheet.columnCount, titleEnd + 1);
+  for (const row of [0, 1]) sheet.mergeData.push({ startRow: row, endRow: row, startColumn: 0, endColumn: titleEnd });
 
   const headerRow: Record<number, CellValue> = {
     0: { v: rowHeaderName, t: 1, s: 'pvHead' },
@@ -949,7 +1281,7 @@ export const buildPivotSheetData = (
     activeCols.forEach((ck, cIdx) => {
       const b = buckets.get(`${rk}|||${ck}`) ?? { nums: [], count: 0 };
       const val = computeAgg(b.nums, b.count, aggFn);
-      rowCells[cIdx + 1] = { v: Math.round(val * 100) / 100, t: 2, s: isStripe ? 'pvStripeNum' : 'pvNum' };
+      rowCells[cIdx + 1] = { v: withoutFloatNoise(val), t: 2, s: isStripe ? 'pvStripeNum' : 'pvNum' };
       for (const num of b.nums) {
         rowBucket.nums.push(num);
         allNumsByCol[cIdx].nums.push(num);
@@ -963,7 +1295,7 @@ export const buildPivotSheetData = (
     if (colField >= 0) {
       const rowTotal = computeAgg(rowBucket.nums, rowBucket.count, aggFn);
       rowCells[activeCols.length + 1] = {
-        v: Math.round(rowTotal * 100) / 100,
+        v: withoutFloatNoise(rowTotal),
         t: 2,
         s: isStripe ? 'pvStripeNum' : 'pvNum',
       };
@@ -978,18 +1310,15 @@ export const buildPivotSheetData = (
   };
   activeCols.forEach((_, cIdx) => {
     const colVal = computeAgg(allNumsByCol[cIdx].nums, allNumsByCol[cIdx].count, aggFn);
-    totalCells[cIdx + 1] = { v: Math.round(colVal * 100) / 100, t: 2, s: 'pvTotalNum' };
+    totalCells[cIdx + 1] = { v: withoutFloatNoise(colVal), t: 2, s: 'pvTotalNum' };
   });
   if (colField >= 0) {
     const grandVal = computeAgg(grandBucket.nums, grandBucket.count, aggFn);
-    totalCells[activeCols.length + 1] = { v: Math.round(grandVal * 100) / 100, t: 2, s: 'pvTotalNum' };
+    totalCells[activeCols.length + 1] = { v: withoutFloatNoise(grandVal), t: 2, s: 'pvTotalNum' };
   }
   sheet.cellData[totalGridRow] = totalCells;
 
-  sheet.columnData[0] = { w: 210 };
-  for (let c = 1; c < totalCols; c++) {
-    sheet.columnData[c] = { w: 145 };
-  }
+  numberFormat.pattern = wholeOrDecimalFormat(Object.values(sheet.cellData).flatMap((cells) => Object.values(cells).map((cell) => cell?.v)));
   sheet.freeze = { xSplit: 0, ySplit: 4, startRow: 4, startColumn: 0 };
 
   return { sheet, styles, rowGroupCount: rowKeys.length };
@@ -1041,10 +1370,10 @@ export const analyzeSheetData = (
           errorCells.push({ a1, row: absR, col: absC, error: val.trim(), formula });
           continue;
         }
-        if (val !== val.trim() || /\s{2,}/.test(val)) {
+        if (val !== collapseSpaces(val)) {
           trailingSpaceCells.push({ a1, row: absR, col: absC, value: val });
         }
-        const parsed = coerceNumeric(val);
+        const parsed = textToNumber(val);
         if (parsed !== null && !formula && /^-?\d+([.,]\d+)?$/.test(val.trim())) {
           numericTextCells.push({ a1, row: absR, col: absC, value: val, parsed });
         }
@@ -1063,7 +1392,7 @@ export const analyzeSheetData = (
     }
   }
 
-  const { headers, rows: cleanRows } = extractTableRecords(rawGrid);
+  const { headers, rows: cleanRows } = extractTableRecords(rawGrid, { cells: formulasGrid, startRow, startColumn: startCol });
   const columnSummaries: SheetColumnSummary[] = [];
   for (let c = 0; c < headers.length; c++) {
     const nums: Array<{ label: string; value: number }> = [];

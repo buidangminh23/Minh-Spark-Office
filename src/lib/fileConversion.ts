@@ -1,8 +1,10 @@
 import { conversionTargets } from './conversionRegistry';
 import { conversionAliases, withConversionExtension } from './conversionAliases';
-import { conversionPlan } from './officeLayoutRoutes';
+import { excelCompatExtension } from './excelCompatFormats';
+import { conversionPlan, type ConversionStep } from './officeLayoutRoutes';
+import { resolveConversionSource } from './conversionSource';
 import { changeOfficePackage } from './conversionPackages';
-import { openOfficeLayoutSession } from './officeLayoutSession';
+import { openOfficeLayoutSession, type OfficeLayoutSession } from './officeLayoutSession';
 import { checkLegacySheetSize, checkNativeFile } from './officeNativeFormats';
 import { checkConversionAbort, conversionBaseName, type ConversionFile, type ConversionOptions, type ConversionResult } from './conversionTypes';
 
@@ -11,11 +13,25 @@ export const MAX_CONVERSION_BYTES = 100 * 1024 * 1024;
 export const MAX_CONVERSION_BATCH_BYTES = 200 * 1024 * 1024;
 export const MAX_CONVERSION_FILES = 20;
 
+function sourcePlan(name: string, target: string, fidelity: ConversionOptions['fidelity'], markup: boolean): ConversionStep[] {
+  const steps = conversionPlan(name, target, fidelity);
+  const first = steps[0];
+  if (!markup || !first || !['native', 'copy', 'package'].includes(first.via)) return steps;
+  const after = (stage: string) => conversionPlan(`source.${stage}`, target, fidelity).filter(step => step.via !== 'copy');
+  if (/\.xl[st]$/i.test(name)) return [{ via: 'office', target: 'xlsx' }, ...after('xlsx')];
+  return first.via === 'native' && ['docx', 'pdf'].includes(first.target) ? steps : [{ via: 'native', target: 'docx' }, ...after('docx')];
+}
+
 export async function convertFile(file: File, target: string, options: ConversionOptions = {}): Promise<ConversionResult> {
   checkConversionAbort(options);
   if (!file.size) throw new Error('Tệp trống, không có dữ liệu để chuyển đổi.');
   if (file.size > MAX_CONVERSION_BYTES) throw new Error('Tệp vượt quá 100 MB. Hãy chia nhỏ tệp trước khi chuyển đổi.');
   if (!conversionTargets(file.name).some((format) => format.id === target)) throw new Error('Định dạng chuyển đổi này chưa được hỗ trợ cho tệp đã chọn.');
+  if (excelCompatExtension(file.name)) {
+    const { name, bytes, notice } = await (await import('./excelCompat')).resolveExcelCompat(file.name, new Uint8Array(await file.arrayBuffer()));
+    const result = await convertFile(new File([bytes], name, { lastModified: file.lastModified }), target, options);
+    return notice ? { ...result, warnings: [notice, ...result.warnings] } : result;
+  }
   const sourceAlias = conversionAliases[file.name.split('.').pop()!.toLowerCase()];
   const targetAlias = conversionAliases[target];
   if (sourceAlias || targetAlias) {
@@ -23,10 +39,18 @@ export async function convertFile(file: File, target: string, options: Conversio
     const result = await convertFile(input, targetAlias ?? target, options);
     return targetAlias ? { ...result, files: result.files.map(part => ({ ...part, name: withConversionExtension(part.name, target) })) } : result;
   }
-  const steps = conversionPlan(file.name, target, options.fidelity);
+  const source = await resolveConversionSource(file);
+  checkConversionAbort(options);
+  if (source.file.name !== file.name) {
+    const result = await convertFile(source.file, target, options);
+    return source.notice ? { ...result, warnings: [source.notice, ...result.warnings] } : result;
+  }
+  file = source.file;
+  const steps = sourcePlan(file.name, target, options.fidelity, !!source.markup);
   const usesNative = steps.some(step => step.via === 'native');
   let result: ConversionResult = { files: [], warnings: [] };
   let session = options.layoutSession;
+  const layoutSession: OfficeLayoutSession = { close: () => {}, render: (...request) => (session ??= openOfficeLayoutSession()).render(...request) };
   const warnings = new Set<string>();
   const macroInput = /\.(docm|dotm|xlsm|xltm|pptm|ppsm|potm|xlsb)$/i.test(file.name);
   if (macroInput && steps.some(step => step.via !== 'copy' && step.via !== 'package')) warnings.add('Định dạng đích không giữ macro VBA. Hãy giữ tệp gốc để tiếp tục sử dụng macro.');
@@ -43,7 +67,7 @@ export async function convertFile(file: File, target: string, options: Conversio
       const ext = input.name.split('.').pop()!.toLowerCase();
       const name = `${base}.${step.target}`;
       if (step.via === 'office') {
-        result = await (await import('./officeConversion')).convertOfficeFile(input, step.target, options);
+        result = await (await import('./officeConversion')).convertOfficeFile(input, step.target, { ...options, layoutSession });
       } else if (step.via === 'media') {
         result = await (await import('./mediaConversion')).convertMediaFile(input, step.target, step.editable ? { ...options, fidelity: 'editable' } : options);
       } else {
@@ -95,6 +119,7 @@ function isOfficeArchive(name: string) {
 
 export function uniqueConversionNames(files: ConversionFile[]): ConversionFile[] {
   const used = new Set<string>();
+  const key = (name: string) => name.normalize('NFC').toLowerCase();
   return files.map((file) => {
     const safe = file.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '') || 'Tai-lieu';
     const dot = safe.lastIndexOf('.');
@@ -102,15 +127,8 @@ export function uniqueConversionNames(files: ConversionFile[]): ConversionFile[]
     const extension = dot > 0 ? safe.slice(dot) : '';
     let name = safe;
     let index = 2;
-    while (used.has(name.toLowerCase())) name = `${base} (${index++})${extension}`;
-    used.add(name.toLowerCase());
+    while (used.has(key(name))) name = `${base} (${index++})${extension}`;
+    used.add(key(name));
     return { ...file, name };
   });
-}
-
-export async function conversionZip(files: ConversionFile[]) {
-  const { default: JSZip } = await import('jszip');
-  const zip = new JSZip();
-  for (const file of uniqueConversionNames(files)) zip.file(file.name, await file.blob.arrayBuffer());
-  return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 3 } });
 }

@@ -1,16 +1,14 @@
 import type { JSONContent } from '@tiptap/react';
-import type { PageImage, TextRun } from '../editors/doc/pageRender';
+import { MAX_BLOB_OUTPUT_BYTES, checkOutputBytes, conversionPacer } from './conversionLimits';
 import { checkConversionAbort, type ConversionFile, type ConversionOptions } from './conversionTypes';
-import { conversionNodeText } from './officeConversionDocument';
-import { conversionTableGrid } from './officeConversionTables';
+import { readImageInfo, withImageResolution } from './imageResolution';
+import { CONTENT_HEIGHT, PAGE_HEIGHT, PAGE_WIDTH, layoutConversionPages, type FontFamily, type LayoutOp, type TextStyle } from './officeConversionLayout';
 
-const WIDTH = 794;
-const HEIGHT = 1123;
-const MARGIN = 64;
-const CONTENT_WIDTH = WIDTH - MARGIN * 2;
-const BOTTOM = HEIGHT - MARGIN;
 const SCALE = 1.5;
-const MAX_PAGES = 200;
+const GLYPH_SCALE = 3;
+const CSS_DPI = 96;
+const MAX_IMAGE_PIXELS = 60_000_000;
+const CSS_FAMILIES: Record<FontFamily, string> = { sans: 'Arial, sans-serif', serif: '"Times New Roman", Times, serif', mono: 'Consolas, "Courier New", monospace' };
 
 export function wrapConversionText(text: string, maxWidth: number, measure: (value: string) => number): string[] {
   const lines: string[] = [];
@@ -50,151 +48,169 @@ async function loadImage(src: string, options: ConversionOptions): Promise<HTMLI
   });
 }
 
+type Picture = { image: HTMLImageElement; bytes: Uint8Array; width: number; height: number };
+
+function imageSources(json: JSONContent): Set<string> {
+  const sources = new Set<string>();
+  const pending = [json];
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (node.type === 'image') sources.add(String(node.attrs?.src ?? ''));
+    for (const child of node.content ?? []) pending.push(child);
+  }
+  return sources;
+}
+
+async function loadPictures(json: JSONContent, options: ConversionOptions): Promise<Map<string, Picture>> {
+  const pictures = new Map<string, Picture>();
+  for (const src of imageSources(json)) {
+    if (!src.startsWith('data:image/')) throw new Error('Ảnh chưa được nhúng trong tài liệu.');
+    const image = await loadImage(src, options);
+    const { naturalWidth: width, naturalHeight: height } = image;
+    if (!width || !height || width * height > MAX_IMAGE_PIXELS) throw new Error('Ảnh nhúng vượt giới hạn 60 triệu điểm ảnh hoặc không có kích thước hợp lệ.');
+    const encoded = /^data:image\/(?:png|jpe?g);base64,/i.exec(src);
+    pictures.set(src, { image, width, height, bytes: encoded ? Uint8Array.from(atob(src.slice(encoded[0].length)), (character) => character.charCodeAt(0)) : new Uint8Array() });
+  }
+  return pictures;
+}
+
+const cssFont = (style: TextStyle) => `${style.italic ? 'italic ' : ''}${style.bold ? '700' : '400'} ${style.size}px ${CSS_FAMILIES[style.family]}`;
+
+function canvasContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Không tạo được vùng vẽ trang.');
+  return context;
+}
+
+function textMeasurer(context: CanvasRenderingContext2D) {
+  const widths = new Map<string, number>();
+  return (text: string, style: TextStyle) => {
+    const font = cssFont(style);
+    const key = `${font}|${text}`;
+    let width = widths.get(key);
+    if (width === undefined) {
+      context.font = font;
+      context.fontKerning = 'none';
+      width = context.measureText(text).width;
+      if (widths.size > 50_000) widths.clear();
+      widths.set(key, width);
+    }
+    return width;
+  };
+}
+
+function paintPage(context: CanvasRenderingContext2D, ops: LayoutOp[], pictures: Map<string, Picture>) {
+  context.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+  context.fillStyle = '#ffffff';
+  context.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT);
+  context.textBaseline = 'alphabetic';
+  context.textAlign = 'left';
+  context.fontKerning = 'none';
+  context.imageSmoothingQuality = 'high';
+  for (const op of ops) {
+    if (op.kind === 'image') context.drawImage(pictures.get(op.src)!.image, op.x, op.y, op.width, op.height);
+    else if (op.kind === 'rect') {
+      if (op.fill) { context.fillStyle = op.fill; context.fillRect(op.x, op.y, op.width, op.height); }
+      if (op.stroke) { context.strokeStyle = op.stroke; context.lineWidth = 0.75; context.strokeRect(op.x, op.y, op.width, op.height); }
+    } else {
+      const { style } = op;
+      if (style.highlight) { context.fillStyle = style.highlight; context.fillRect(op.x, op.y - style.size * 0.95, op.width, style.size * 1.25); }
+      context.font = cssFont(style);
+      context.fillStyle = style.color;
+      context.direction = style.rtl ? 'rtl' : 'ltr';
+      context.fillText(op.text, op.x, op.y);
+      const thickness = Math.max(0.5, style.size * 0.05);
+      if (style.underline) context.fillRect(op.x, op.y + style.size * 0.12, op.width, thickness);
+      if (style.strike) context.fillRect(op.x, op.y - style.size * 0.28, op.width, thickness);
+    }
+  }
+}
+
+async function pdfPicture({ image, bytes, width, height }: Picture): Promise<{ bytes: ArrayBuffer | Uint8Array; type: 'png' | 'jpg' }> {
+  const info = bytes.length ? readImageInfo(bytes) : null;
+  if (info && bytes[0] === 0xff && [1, 3].includes(info.components) && info.orientation === 1) return { bytes, type: 'jpg' };
+  if (info && bytes[0] === 0x89) return { bytes, type: 'png' };
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  try {
+    const context = canvasContext(canvas);
+    const jpeg = bytes[0] === 0xff;
+    context.drawImage(image, 0, 0, width, height);
+    return { bytes: await (await canvasBlob(canvas, jpeg ? 'image/jpeg' : 'image/png')).arrayBuffer(), type: jpeg ? 'jpg' : 'png' };
+  } finally { canvas.width = 0; canvas.height = 0; }
+}
+
+async function glyphPicture(text: string, style: TextStyle, width: number) {
+  const canvas = document.createElement('canvas');
+  const prepare = (context: CanvasRenderingContext2D) => {
+    context.font = cssFont(style);
+    context.fontKerning = style.rtl ? 'auto' : 'none';
+    context.textAlign = 'left';
+    context.direction = style.rtl ? 'rtl' : 'ltr';
+    context.fillStyle = style.color;
+  };
+  try {
+    const context = canvasContext(canvas);
+    prepare(context);
+    const box = context.measureText(text);
+    const pad = Math.max(1, Math.ceil(Math.max(box.actualBoundingBoxLeft, box.actualBoundingBoxRight - width)) + 1);
+    const ascent = Math.max(style.size * 1.05, box.actualBoundingBoxAscent + 1);
+    const height = ascent + Math.max(style.size * 0.35, box.actualBoundingBoxDescent + 1);
+    canvas.width = Math.max(1, Math.ceil((width + pad * 2) * GLYPH_SCALE));
+    canvas.height = Math.max(1, Math.ceil(height * GLYPH_SCALE));
+    context.scale(canvas.width / (width + pad * 2), GLYPH_SCALE);
+    prepare(context);
+    context.fillText(text, pad, ascent);
+    return { bytes: await (await canvasBlob(canvas, 'image/png')).arrayBuffer(), ascent, height: canvas.height / GLYPH_SCALE, pad };
+  } finally { canvas.width = 0; canvas.height = 0; }
+}
+
 export async function renderConversionDocument(json: JSONContent, base: string, target: string, options: ConversionOptions): Promise<ConversionFile[]> {
   if (typeof document === 'undefined') throw new Error('Chức năng xuất trang cần trình duyệt.');
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(WIDTH * SCALE);
-  canvas.height = Math.round(HEIGHT * SCALE);
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Không tạo được vùng vẽ trang.');
-  const ctx = context;
-  const mime = target === 'png' || target === 'pdf' ? 'image/png' : target === 'jpg' ? 'image/jpeg' : 'image/webp';
-  const pages: PageImage[] = [];
-  const runs: TextRun[] = [];
-  let y = MARGIN;
-  let dirty = false;
-  const reset = () => {
-    ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, WIDTH, HEIGHT);
-    ctx.textBaseline = 'top';
-    ctx.fillStyle = '#172033';
-    y = MARGIN;
-    dirty = false;
-  };
-  const finishPage = async () => {
-    checkConversionAbort(options);
-    if (!dirty && pages.length) return;
-    if (pages.length >= MAX_PAGES) throw new Error('Nội dung vượt giới hạn 200 trang. Hãy chia nhỏ tệp trước khi xuất.');
-    options.onProgress?.(`Đang dựng trang ${pages.length + 1}…`);
-    pages.push({ blob: await canvasBlob(canvas, mime), mime, pixelWidth: canvas.width, pixelHeight: canvas.height, cssWidth: WIDTH, cssHeight: HEIGHT });
-    reset();
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  };
-  const ensure = async (height: number) => { if (y + height > BOTTOM && dirty) await finishPage(); };
-  const font = (size: number, bold = false) => { ctx.font = `${bold ? '700' : '400'} ${size}px Arial, sans-serif`; };
-  const textLine = (text: string, x: number, top: number, size: number) => {
-    ctx.fillStyle = '#172033';
-    ctx.fillText(text, x, top);
-    if (text && target === 'pdf') runs.push({ page: pages.length, x, y: top, w: ctx.measureText(text).width, h: size * 1.25, text });
-    dirty = true;
-  };
-  const paragraph = async (text: string, size = 16, bold = false, indent = 0) => {
-    font(size, bold);
-    const lineHeight = size * 1.45;
-    const lines = wrapConversionText(text, CONTENT_WIDTH - indent, (value) => ctx.measureText(value).width);
-    for (const line of lines) {
+  const context = canvasContext(canvas);
+  const measure = textMeasurer(context);
+  const pictures = await loadPictures(json, options);
+  const layout = { imageSize: (src: string) => pictures.get(src)!, pageHeight: CONTENT_HEIGHT };
+  const pace = conversionPacer(options);
+  const eachPage = async (measureText: typeof measure, paint: (ops: LayoutOp[]) => Promise<void>) => {
+    let count = 0;
+    for (const ops of layoutConversionPages(json, { ...layout, measure: measureText })) {
       checkConversionAbort(options);
-      await ensure(lineHeight);
-      font(size, bold);
-      textLine(line, MARGIN + indent, y, size);
-      y += lineHeight;
+      options.onProgress?.(`Đang dựng trang ${++count}…`);
+      await paint(ops);
+      await pace();
     }
-    y += size * 0.5;
-  };
-  const picture = async (node: JSONContent) => {
-    const src = String(node.attrs?.src ?? '');
-    if (!src.startsWith('data:image/')) throw new Error('Ảnh chưa được nhúng trong tài liệu.');
-    const image = await loadImage(src, options);
-    try {
-      if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > 60_000_000) throw new Error('Ảnh nhúng vượt giới hạn 60 triệu điểm ảnh hoặc không có kích thước hợp lệ.');
-      const ratio = Math.min(CONTENT_WIDTH / image.naturalWidth, (BOTTOM - MARGIN - 16) / image.naturalHeight, 1);
-      const width = image.naturalWidth * ratio;
-      const height = image.naturalHeight * ratio;
-      await ensure(height + 16);
-      ctx.drawImage(image, MARGIN, y, width, height);
-      y += height + 16;
-      dirty = true;
-    } finally { image.src = ''; }
-  };
-  const table = async (node: JSONContent) => {
-    const rows = conversionTableGrid(node).rows;
-    const columnCount = Math.max(1, ...rows.map((row) => row.length));
-    const groupSize = 8;
-    for (let startColumn = 0; startColumn < columnCount; startColumn += groupSize) {
-      const count = Math.min(groupSize, columnCount - startColumn);
-      const cellWidth = CONTENT_WIDTH / count;
-      if (columnCount > groupSize) await paragraph(`Cột ${startColumn + 1}–${startColumn + count}`, 14, true);
-      for (const row of rows) {
-        checkConversionAbort(options);
-        font(12);
-        const values = row;
-        const lines = Array.from({ length: count }, (_, index) => wrapConversionText(values[startColumn + index] ?? '', cellWidth - 12, (value) => ctx.measureText(value).width));
-        const lineCount = Math.max(1, ...lines.map((cell) => cell.length));
-        let offset = 0;
-        while (offset < lineCount) {
-          await ensure(30);
-          font(12);
-          const capacity = Math.max(1, Math.floor((BOTTOM - y - 12) / 18));
-          const take = Math.min(capacity, lineCount - offset);
-          const height = take * 18 + 12;
-          for (let column = 0; column < count; column += 1) {
-            const x = MARGIN + column * cellWidth;
-            ctx.strokeStyle = '#ccd2dc';
-            ctx.lineWidth = 0.75;
-            ctx.strokeRect(x, y, cellWidth, height);
-            for (let line = 0; line < take; line += 1) textLine(lines[column][offset + line] ?? '', x + 6, y + 6 + line * 18, 12);
-          }
-          y += height;
-          offset += take;
-          if (offset < lineCount) await finishPage();
-        }
-      }
-      y += 16;
-    }
-  };
-  const embeddedImages = (node: JSONContent): JSONContent[] => node.type === 'image' ? [node] : (node.content ?? []).flatMap(embeddedImages);
-  const render = async (node: JSONContent, indent = 0): Promise<void> => {
     checkConversionAbort(options);
-    if (node.type === 'pageBreak') { if (dirty) await finishPage(); return; }
-    if (node.type === 'image') return picture(node);
-    if (node.type === 'table') return table(node);
-    if (node.type === 'heading' || node.type === 'paragraph' || node.type === 'codeBlock') {
-      const size = node.type === 'heading' ? Math.max(18, 30 - (Number(node.attrs?.level) || 1) * 3) : 16;
-      await paragraph(conversionNodeText(node), size, node.type === 'heading', indent);
-      for (const image of embeddedImages(node)) await picture(image);
-      return;
-    }
-    if (node.type === 'bulletList' || node.type === 'orderedList' || node.type === 'taskList') {
-      const start = Math.floor(Number(node.attrs?.start ?? 1)) || 0;
-      for (const [index, item] of (node.content ?? []).entries()) {
-        const marker = node.type === 'orderedList' ? `${start + index}.` : node.type === 'taskList' ? item.attrs?.checked ? '☑' : '☐' : '•';
-        const [first, ...rest] = item.content ?? [];
-        if (first) await paragraph(`${marker} ${conversionNodeText(first)}`, 16, false, indent + 16);
-        for (const image of first ? embeddedImages(first) : []) await picture(image);
-        for (const child of rest) await render(child, indent + 16);
-      }
-      return;
-    }
-    if (node.type === 'horizontalRule') {
-      await ensure(16);
-      ctx.strokeStyle = '#ccd2dc';
-      ctx.beginPath(); ctx.moveTo(MARGIN, y + 8); ctx.lineTo(WIDTH - MARGIN, y + 8); ctx.stroke();
-      y += 24; dirty = true; return;
-    }
-    for (const child of node.content ?? []) await render(child, indent);
   };
   try {
-    reset();
-    await render(json);
-    if (dirty || !pages.length) await finishPage();
-    checkConversionAbort(options);
     if (target === 'pdf') {
-      const { buildPdf } = await import('./docPageFormats');
-      const blob = await buildPdf({ pages, runs, links: [], title: base, page: { size: 'A4', orientation: 'portrait', margins: { top: MARGIN, right: MARGIN, bottom: MARGIN, left: MARGIN }, header: '', footer: '', pageNumbers: false } });
+      const [{ loadFaces, neededFaces, textSegments }, { createConversionPdf }] = await Promise.all([import('./officeConversionFonts'), import('./officeConversionPdf')]);
+      const faces = await loadFaces(neededFaces(json), options.signal);
+      const pdf = await createConversionPdf(base, faces, { image: (src) => pdfPicture(pictures.get(src)!), glyphs: glyphPicture, measure });
+      await eachPage((text, style) => textSegments(text, style, faces, measure).reduce((sum, segment) => sum + segment.width, 0), pdf.addPage);
+      const blob = await pdf.save();
+      if (pdf.hasDrawnGlyphs()) options.onWarning?.('Một số ký tự không có trong phông chữ của PDF được vẽ dạng ảnh. Chữ vẫn chọn, tìm và sao chép được.');
       checkConversionAbort(options);
       return [{ name: `${base}.pdf`, blob }];
     }
-    return pages.map((image, index) => ({ name: `${base}${pages.length > 1 ? ` - trang ${String(index + 1).padStart(3, '0')}` : ''}.${target}`, blob: image.blob }));
-  } finally { canvas.width = 0; canvas.height = 0; }
+    canvas.width = Math.round(PAGE_WIDTH * SCALE);
+    canvas.height = Math.round(PAGE_HEIGHT * SCALE);
+    const mime = target === 'png' ? 'image/png' : target === 'jpg' ? 'image/jpeg' : 'image/webp';
+    const pages: Blob[] = [];
+    let bytes = 0;
+    await eachPage(measure, async (ops) => {
+      paintPage(context, ops, pictures);
+      const page = await canvasBlob(canvas, mime);
+      pages.push(target === 'webp' ? page : await withImageResolution(page, CSS_DPI * SCALE));
+      bytes += page.size;
+      checkOutputBytes(bytes, MAX_BLOB_OUTPUT_BYTES);
+    });
+    return pages.map((blob, index) => ({ name: `${base}${pages.length > 1 ? ` - trang ${String(index + 1).padStart(3, '0')}` : ''}.${target}`, blob }));
+  } finally {
+    canvas.width = 0;
+    canvas.height = 0;
+    for (const { image } of pictures.values()) image.src = '';
+  }
 }

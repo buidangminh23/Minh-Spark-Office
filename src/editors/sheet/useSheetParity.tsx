@@ -1,3 +1,4 @@
+import { usePopoverEscape } from '../../lib/popoverEscape';
 import { useCallback, useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import type { createUniver, ICellData } from '@univerjs/presets';
 import {
@@ -62,12 +63,12 @@ import { MARGIN_PRESETS, type MarginPresetId } from '../../lib/print/printLayout
 import type { CommentItem, SheetCustomView, SheetExcelState, SheetHeaderFooter, SheetPrintSettings, SheetQuery } from '../../lib/storage';
 import { formatA1Cell, formatA1Range, parseA1Range } from './sheetUtils';
 import { printScalePercent } from './sheetDialogHelpers';
-import { copiedCell, importedCell, literalCell, maxRowLength, quoteSheetName, type CellInput } from './sheetUiHelpers';
+import { clampFormulaRef, copiedCell, extractFormulaRefs, findSheetByName, importedCell, importedRows, keepGridFocus, literalCell, maxRowLength, quoteSheetName, type CellInput } from './sheetUiHelpers';
+import { ambiguousColumnsNotice, readDelimitedTable } from '../../lib/delimitedTable';
 import {
   CALC_RESULT_MUTATION,
   checkErrors,
   coerceImportedCell,
-  parseCsv,
   parseHtmlTables,
   rangesFromIndexes,
   scenarioSummary,
@@ -120,6 +121,7 @@ type UniverApi = ReturnType<typeof createUniver>['univerAPI'];
 type FWorkbookLike = NonNullable<ReturnType<UniverApi['getActiveWorkbook']>>;
 type FWorksheetLike = ReturnType<FWorkbookLike['getActiveSheet']>;
 type FRangeLike = ReturnType<FWorksheetLike['getRange']>;
+
 export type ParityContext = { api: UniverApi; fWorkbook: FWorkbookLike; fWorksheet: FWorksheetLike; fRange: FRangeLike };
 type GridCell = string | number | boolean;
 type ImageHandle = {
@@ -265,6 +267,7 @@ export function useSheetParity(host: SheetParityHost) {
   excelRef.current = excel;
   const [modal, setModal] = useState<ParityModal | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  usePopoverEscape(menu !== null, () => setMenu(null));
   const [inkTool, setInkTool] = useState<InkTool | null>(null);
   const [inkWidth, setInkWidth] = useState(2);
   const [inkBySheet, setInkBySheet] = useState<Record<string, InkStroke[]>>({});
@@ -414,7 +417,13 @@ export function useSheetParity(host: SheetParityHost) {
   };
 
   const resolveRef = (ref: string): unknown => {
-    const values = hostRef.current.readRangeValues(ref.replace(/\$/g, ''));
+    const found = extractFormulaRefs(ref)[0];
+    const ctx = hostRef.current.getActiveContext();
+    const sheet = found?.sheet ? findSheetByName(ctx?.fWorkbook.getSheets() ?? [], found.sheet) : ctx?.fWorksheet;
+    const area = found && sheet ? clampFormulaRef(found, sheet.getMaxRows(), sheet.getMaxColumns()) : null;
+    if (!area) return null;
+    const prefix = area.sheet ? `${quoteSheetName(area.sheet)}!` : '';
+    const values = hostRef.current.readRangeValues(prefix + formatA1Range(area.row, area.column, area.endRow, area.endColumn));
     if (values.length === 1 && values[0].length === 1) return values[0][0];
     return values;
   };
@@ -574,7 +583,7 @@ export function useSheetParity(host: SheetParityHost) {
     const horizontal = columns > 1 && rows === 1;
     const series = horizontal ? (values[0] ?? []).map((_, c) => values.map((row) => row[c])) : values;
     const count = Math.min(series.length, horizontal ? columns : rows);
-    let made = 0;
+    const images = [];
     for (let i = 0; i < count; i++) {
       const numbers = series[i].filter((value) => value !== null && value !== '').map(Number).filter(Number.isFinite);
       if (!numbers.length) continue;
@@ -592,11 +601,11 @@ export function useSheetParity(host: SheetParityHost) {
         .setWidth(width)
         .setHeight(height)
         .buildAsync();
-      ctx.fWorksheet.insertImages([built]);
-      made++;
+      images.push(built);
     }
+    if (images.length) ctx.fWorksheet.insertImages(images);
     hostRef.current.markDirty();
-    return made ? `Đã tạo ${made} sparkline` : 'Vùng dữ liệu chưa có số';
+    return images.length ? `Đã tạo ${images.length} sparkline` : 'Vùng dữ liệu chưa có số';
   };
 
   const selectionOrSmartRange = () => (hostRef.current.activeRangeA1.includes(':') ? hostRef.current.activeRangeA1 : hostRef.current.getSmartRange());
@@ -710,16 +719,17 @@ export function useSheetParity(host: SheetParityHost) {
     hostRef.current.toast(made ? `Đã tạo ${made} tên vùng` : 'Không tạo được tên mới (nhãn trống hoặc trùng tên đã có)', !made);
   };
 
-  const importedGrid = (grid: string[][]) => grid.map((row, r) => row.map((cell) => (r === 0 ? literalCell(cell) : importedCell(cell))));
+  const readCsvGrid = (buffer: ArrayBuffer, extension: string): string[][] =>
+    readDelimitedTable(buffer, extension).rows.filter((row) => row.some((cell) => cell.trim()));
 
   const writeQueryGrid = (ctx: ParityContext, sheetName: string, grid: string[][]) => {
-    const sheet = ctx.fWorkbook.getSheetByName(sheetName);
+    const sheet = findSheetByName(ctx.fWorkbook.getSheets(), sheetName);
     if (!sheet) return false;
     const width = maxRowLength(grid);
     const lastRow = sheet.getLastRow();
     const lastColumn = sheet.getLastColumn();
     if (lastRow >= 0 && lastColumn >= 0) sheet.getRange(0, 0, lastRow + 1, lastColumn + 1).clear();
-    const normalized = importedGrid(grid).map((row) => Array.from({ length: width }, (_, c) => row[c] ?? ''));
+    const normalized = importedRows(grid).map((row) => Array.from({ length: width }, (_, c) => row[c] ?? ''));
     sheet.getRange(0, 0, normalized.length, width).setValues(normalized as ICellData[][]);
     sheet.getRange(0, 0, 1, width).setFontWeight('bold');
     return true;
@@ -728,13 +738,17 @@ export function useSheetParity(host: SheetParityHost) {
   const fetchTables = async (url: string): Promise<string[][][]> => {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const text = await response.text();
     const type = response.headers.get('content-type') ?? '';
-    if (/csv|text\/plain/.test(type) || /\.csv(\?|$)/i.test(url)) return [parseCsv(text)];
-    return parseHtmlTables(text);
+    if (/csv|text\/plain/.test(type) || /\.csv(\?|$)/i.test(url)) return [readCsvGrid(await response.arrayBuffer(), 'csv')].filter((grid) => grid.length);
+    return parseHtmlTables(await response.text());
   };
 
   const addQuery = (query: SheetQuery) => patchExcel({ queries: [...(excelRef.current.queries ?? []), query] });
+
+  const warnAmbiguousColumns = (grid: string[][]) => {
+    const notice = ambiguousColumnsNotice(grid);
+    if (notice) hostRef.current.toast(notice, true);
+  };
 
   const importFromWeb = async () => {
     const answer = await hostRef.current.ask('Lấy dữ liệu từ Web', [{ name: 'url', label: 'Địa chỉ trang có bảng hoặc tệp CSV', value: 'https://' }]);
@@ -760,24 +774,26 @@ export function useSheetParity(host: SheetParityHost) {
       index = Number(pick.table) || 0;
     }
     const grid = tables[index];
-    const sheet = hostRef.current.writeGridToNewSheet(`Web ${index + 1}`, importedGrid(grid));
+    const sheet = hostRef.current.writeGridToNewSheet(`Web ${index + 1}`, importedRows(grid));
     if (!sheet) return;
     addQuery({ id: crypto.randomUUID(), name: new URL(url).hostname, kind: 'web', source: url, tableIndex: index, sheetName: sheet.getSheetName(), refreshedAt: Date.now() });
     hostRef.current.toast(`Đã nhập ${grid.length} dòng vào trang ${sheet.getSheetName()}. Làm mới ở Truy vấn & Kết nối.`);
+    warnAmbiguousColumns(grid);
   };
 
   const importFromCsv = async () => {
     const file = await pickFile('.csv,.tsv,.txt,text/csv,text/plain');
     if (!file) return;
-    const grid = parseCsv(await file.text());
+    const grid = readCsvGrid(await file.arrayBuffer(), file.name.split('.').pop()?.toLowerCase() ?? '');
     if (!grid.length) {
       hostRef.current.toast('Tệp không có dữ liệu', true);
       return;
     }
-    const sheet = hostRef.current.writeGridToNewSheet(file.name.replace(/\.[^.]+$/, ''), importedGrid(grid));
+    const sheet = hostRef.current.writeGridToNewSheet(file.name.replace(/\.[^.]+$/, ''), importedRows(grid));
     if (!sheet) return;
     addQuery({ id: crypto.randomUUID(), name: file.name, kind: 'csv', source: file.name, tableIndex: 0, sheetName: sheet.getSheetName(), refreshedAt: Date.now() });
     hostRef.current.toast(`Đã nhập ${grid.length} dòng từ ${file.name}`);
+    warnAmbiguousColumns(grid);
   };
 
   const refreshQuery = async (query: SheetQuery) => {
@@ -785,8 +801,8 @@ export function useSheetParity(host: SheetParityHost) {
     if (!ctx || query.kind !== 'web') return;
     try {
       const tables = await fetchTables(query.source);
-      const grid = tables[query.tableIndex] ?? tables[0];
-      if (!grid || !writeQueryGrid(ctx, query.sheetName, grid)) throw new Error(`không thấy trang ${query.sheetName}`);
+      const table = tables[query.tableIndex] ?? tables[0];
+      if (!table || !writeQueryGrid(ctx, query.sheetName, table)) throw new Error(`không thấy trang ${query.sheetName}`);
       patchExcel({ queries: (excelRef.current.queries ?? []).map((item) => (item.id === query.id ? { ...item, refreshedAt: Date.now() } : item)) });
       hostRef.current.toast(`Đã làm mới ${query.name}`);
     } catch (error) {
@@ -1016,9 +1032,8 @@ export function useSheetParity(host: SheetParityHost) {
         label: item.name,
         detail: item.ref,
         go: () => {
-          const match = item.ref.match(/^(?:'?([^'!]+)'?!)?(.+)$/);
-          const sheet = match?.[1] ? ctx.fWorkbook.getSheetByName(match[1]) : ctx.fWorksheet;
-          const parsed = parseA1Range((match?.[2] ?? '').replace(/\$/g, ''));
+          const parsed = parseA1Range(item.ref);
+          const sheet = parsed?.sheetName ? findSheetByName(ctx.fWorkbook.getSheets(), parsed.sheetName) : ctx.fWorksheet;
           if (!sheet || !parsed) return;
           ctx.fWorkbook.setActiveSheet(sheet);
           sheet.getRange(parsed.startRow, parsed.startColumn, parsed.endRow - parsed.startRow + 1, parsed.endColumn - parsed.startColumn + 1).activate();
@@ -1118,7 +1133,7 @@ export function useSheetParity(host: SheetParityHost) {
       <RibbonButton icon={<Sparkles size={20} color="#107c41" />} label="Biểu đồ đề xuất" title="Gợi ý loại biểu đồ hợp với dữ liệu đang chọn" onClick={() => openChart('recommended')} />
       <RibbonButton icon={<BarChart3 size={20} color="#107c41" />} label="Cột" onClick={() => openChart('all', 'column')} />
       <RibbonButton icon={<LineChart size={20} color="#2563eb" />} label="Đường" onClick={() => openChart('all', 'line')} />
-      <RibbonButton icon={<PieChart size={20} color="#d97706" />} label="Tròn" onClick={() => openChart('all', 'pie')} />
+      <RibbonButton icon={<PieChart size={20} color="#b45309" />} label="Tròn" onClick={() => openChart('all', 'pie')} />
       <div className="ribbon-two-rows">
         <CompactButton icon={<BarChart3 size={13} style={{ transform: 'rotate(90deg)' }} />} label="Thanh" onClick={() => openChart('all', 'bar')} />
         <CompactButton icon={<AreaChart size={13} />} label="Vùng" onClick={() => openChart('all', 'area')} />
@@ -1144,7 +1159,7 @@ export function useSheetParity(host: SheetParityHost) {
         <RibbonButton icon={<CalendarRange size={20} color="#0d9488" />} label="Timeline" title="Lọc bảng theo năm, quý, tháng của cột ngày" onClick={openTimeline} />
       </RibbonSection>
       <RibbonSection label="Minh hoạ thêm">
-        <RibbonButton icon={<Smile size={20} color="#d97706" />} label="Biểu tượng" onClick={() => setModal({ kind: 'icons' })} />
+        <RibbonButton icon={<Smile size={20} color="#b45309" />} label="Biểu tượng" onClick={() => setModal({ kind: 'icons' })} />
         <RibbonButton icon={<Network size={20} color="#2563eb" />} label="SmartArt" onClick={() => setModal({ kind: 'smartArt' })} />
         <RibbonButton icon={<Camera size={20} color="#475569" />} label="Chụp màn hình" title="Chụp một cửa sổ hoặc màn hình rồi chèn vào trang tính" onClick={() => void captureScreenshot()} />
       </RibbonSection>
@@ -1163,14 +1178,14 @@ export function useSheetParity(host: SheetParityHost) {
         {PEN_PRESETS.map((preset) => (
           <RibbonButton
             key={preset.id}
-            icon={preset.alpha < 1 ? <Highlighter size={20} color="#ca8a04" /> : <PenLine size={20} color={preset.color} />}
+            icon={preset.alpha < 1 ? <Highlighter size={20} color="#a16207" /> : <PenLine size={20} color={preset.color} />}
             label={preset.label}
             active={currentPen?.color === preset.color}
             onClick={() => pickPen(preset)}
           />
         ))}
         <RibbonButton icon={<Eraser size={20} color="#dc2626" />} label="Tẩy nét" active={inkTool?.kind === 'eraser'} onClick={() => setInkTool({ kind: 'eraser' })} />
-        <div className="ribbon-two-rows">
+        <div className="ribbon-pen-widths">
           {PEN_WIDTHS.map((width) => (
             <CompactButton
               key={width}
@@ -1231,17 +1246,19 @@ export function useSheetParity(host: SheetParityHost) {
   };
 
   const formulaLibrary = (
-    <>
+    <div style={{ display: 'contents' }} data-keeps-formula>
       <RibbonButton icon={<BookOpen size={20} color="#475569" />} label="Dùng gần đây ▾" onClick={(e) => openMenu(e, 'fn-recent')} />
       <div className="ribbon-two-rows">{PRIMARY_CATEGORY_IDS.slice(0, 3).map(categoryButton)}</div>
       <div className="ribbon-two-rows">{PRIMARY_CATEGORY_IDS.slice(3).map(categoryButton)}</div>
       <RibbonButton icon={<Shapes size={20} color="#7c3aed" />} label="Hàm khác ▾" onClick={(e) => openMenu(e, 'fn-more')} />
-    </>
+    </div>
   );
 
   const formulaNames = (
     <div className="ribbon-two-rows">
-      <CompactButton icon={<Tag size={13} />} label="Dùng trong công thức ▾" onClick={(e) => openMenu(e, 'use-name')} />
+      <span data-keeps-formula>
+        <CompactButton icon={<Tag size={13} />} label="Dùng trong công thức ▾" onClick={(e) => openMenu(e, 'use-name')} />
+      </span>
       <CompactButton icon={<WandSparkles size={13} />} label="Tạo từ vùng chọn" onClick={() => void createNamesFromSelection()} />
     </div>
   );
@@ -1274,7 +1291,7 @@ export function useSheetParity(host: SheetParityHost) {
       </RibbonSection>
       <RibbonSection label="Dự báo">
         <RibbonButton icon={<Layers size={20} color="#4f46e5" />} label={`Kịch bản (${(excel.scenarios ?? []).length})`} title="Lưu và so sánh các bộ giá trị đầu vào" onClick={() => setModal({ kind: 'scenarios' })} />
-        <RibbonButton icon={<TrendingUp size={20} color="#d97706" />} label="Trang dự báo" onClick={() => setModal({ kind: 'forecast', range: selectionOrSmartRange() })} />
+        <RibbonButton icon={<TrendingUp size={20} color="#b45309" />} label="Trang dự báo" onClick={() => setModal({ kind: 'forecast', range: selectionOrSmartRange() })} />
       </RibbonSection>
     </>
   );
@@ -1363,7 +1380,7 @@ export function useSheetParity(host: SheetParityHost) {
           }}
         >
           <span>{MARGIN_PRESETS[key].name}</span>
-          <span style={{ color: '#94a3b8', fontSize: 11 }}>
+          <span style={{ color: '#64748b', fontSize: 11 }}>
             {MARGIN_PRESETS[key].top} · {MARGIN_PRESETS[key].left} mm
           </span>
         </button>
@@ -1411,7 +1428,7 @@ export function useSheetParity(host: SheetParityHost) {
         names.map((item) => (
           <button key={item.name} className="sheet-popover-item" onClick={() => insertNameInFormula(item.name)}>
             <span>{item.name}</span>
-            <span style={{ color: '#94a3b8', fontSize: 11 }}>{item.ref}</span>
+            <span style={{ color: '#64748b', fontSize: 11 }}>{item.ref}</span>
           </button>
         ))
       ) : (
@@ -1434,13 +1451,15 @@ export function useSheetParity(host: SheetParityHost) {
     return null;
   };
 
+  const isFormulaMenu = (id: string) => id.startsWith('fn-') || id === 'use-name';
+
   const menuNode = menu && (
-    <>
-      <div className="sheet-popover-backdrop" onClick={() => setMenu(null)} />
-      <div className="sheet-popover" style={{ left: menu.left, top: menu.top }}>
+    <div data-keeps-formula={isFormulaMenu(menu.id) || undefined}>
+      <div className="sheet-popover-backdrop" onMouseDown={(event) => { event.preventDefault(); setMenu(null); }} />
+      <div className="sheet-popover" onMouseDown={keepGridFocus} style={{ left: menu.left, top: menu.top }}>
         {menuItems(menu.id)}
       </div>
-    </>
+    </div>
   );
 
   const renderModal = (): ReactNode => {
@@ -1607,6 +1626,7 @@ export function useSheetParity(host: SheetParityHost) {
 
   return {
     excel,
+    patchExcel,
     replaceExcel,
     chartSection,
     insertSections,

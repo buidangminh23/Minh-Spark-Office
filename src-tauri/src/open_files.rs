@@ -15,6 +15,7 @@ pub(crate) const EXTENSIONS: &[&str] = &[
     "pptm", "ppsm", "potm", "odp", "otp", "fodp", "pdf", "png", "jpg", "jpeg",
     "jfif", "jpe", "webp", "gif", "svg", "svgz", "bmp", "dib", "ico", "avif",
     "tiff", "tif", "heic", "heif", "xht", "markdown", "tab", "sylk",
+    "xla", "xlam", "xlk", "xll", "xlm", "xlw", "xlshtml", "xlthtml", "iqy", "odc",
 ];
 
 #[derive(Default)]

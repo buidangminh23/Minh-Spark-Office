@@ -254,7 +254,7 @@ export function CheckErrorsDialog({ onClose }: { onClose: () => void }) {
   const problems = useMemo(() => (merge ? checkMerge(ctx.editor.getJSON(), merge, type, ctx.page.mergeEmail?.to ?? merge.fieldMap?.email ?? guessFieldMap(merge.headers).email) : []), [ctx.editor, merge, type, ctx.page.mergeEmail?.to]);
   if (!merge) return null;
   return (
-    <Modal title="Kiểm tra lỗi trộn thư" subtitle={`${MERGE_TYPES.find((t) => t.id === type)?.label} · ${activeRecords(merge).length} người nhận`} icon={problems.length ? <AlertTriangle size={20} color="#d97706" /> : <CheckCircle2 size={20} color="#16a34a" />} onClose={onClose} width={620}
+    <Modal title="Kiểm tra lỗi trộn thư" subtitle={`${MERGE_TYPES.find((t) => t.id === type)?.label} · ${activeRecords(merge).length} người nhận`} icon={problems.length ? <AlertTriangle size={20} color="#b45309" /> : <CheckCircle2 size={20} color="#15803d" />} onClose={onClose} width={620}
       actions={<button className="btn btn-primary" onClick={onClose}>Đóng</button>}>
       {problems.length ? (
         <ul className="merge-problems">{problems.slice(0, 200).map((problem, i) => <li key={i}>{problem.record ? <strong>Bản ghi {problem.record}: </strong> : null}{problem.message}</li>)}</ul>

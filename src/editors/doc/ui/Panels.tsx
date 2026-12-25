@@ -6,6 +6,7 @@ import { changeSelection, collectChanges } from '../trackChanges';
 import { addComment } from '../actions';
 import { jumpToPage } from '../actionsExtra';
 import { getPagination } from '../pagination';
+import { moveTabFocus } from '../../../lib/tabList';
 
 export function OutlinePanel() {
   const { editor, setView } = useDoc();
@@ -48,9 +49,9 @@ export function OutlinePanel() {
   return (
     <aside className="doc-outline" aria-label="Khung điều hướng">
       <div className="panel-head"><span><Navigation size={14} /> Điều hướng</span><button className="icon-btn" aria-label="Đóng" onClick={() => setView({ showNav: false })}><X size={14} /></button></div>
-      <div className="outline-tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'headings'} className={tab === 'headings' ? 'on' : ''} onClick={() => setTab('headings')}>Tiêu đề</button>
-        <button role="tab" aria-selected={tab === 'pages'} className={tab === 'pages' ? 'on' : ''} onClick={() => setTab('pages')}>Trang</button>
+      <div className="outline-tabs" role="tablist" onKeyDown={moveTabFocus}>
+        <button role="tab" aria-selected={tab === 'headings'} tabIndex={tab === 'headings' ? 0 : -1} className={tab === 'headings' ? 'on' : ''} onClick={() => setTab('headings')}>Tiêu đề</button>
+        <button role="tab" aria-selected={tab === 'pages'} tabIndex={tab === 'pages' ? 0 : -1} className={tab === 'pages' ? 'on' : ''} onClick={() => setTab('pages')}>Trang</button>
       </div>
       {tab === 'pages' ? pages.map((item) => (
         <button key={item.page} type="button" className="outline-page" onClick={() => jumpToPage(ctx, item.page)}>

@@ -23,6 +23,10 @@ function decodeWithAtob(base64: string): Uint8Array {
   return bytes;
 }
 
+export function pdfBaseName(title: string): string {
+  return title.replace(/\.pdf$/i, '').trim() || 'tai-lieu';
+}
+
 export function looksLikePdf(bytes: Uint8Array): boolean {
   const head = String.fromCharCode(...bytes.subarray(0, 1024));
   return head.includes('%PDF-');

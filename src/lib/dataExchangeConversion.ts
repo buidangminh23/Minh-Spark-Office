@@ -154,8 +154,10 @@ function projectedSheet(sheet: WorkSheet, format: DataExchangeFormat, xlsx: Engi
     } else if (format === 'dif' && orig.t === 'n') {
       const elapsed = orig.z && /\[[hms]+\]/i.test(String(orig.z)) ? orig.w : undefined;
       result[key] = { ...orig, w: exchangedDate(orig, xlsx, date1904) ?? elapsed };
-    } else if (format === 'numbers' && !date1904 && orig.t === 'n' && orig.z && xlsx.SSF.is_date(String(orig.z))) {
-      result[key] = { ...orig, v: Number(orig.v) - DATE_1904_OFFSET };
+    } else if (format === 'numbers' && orig.t === 'n' && orig.z && xlsx.SSF.is_date(String(orig.z))) {
+      const clock = /\[[hms]+\]/i.test(String(orig.z)) || !date1904 && Number(orig.v) < 1;
+      if (clock) result[key] = { t: 's', v: xlsx.utils.format_cell(orig) };
+      else if (!date1904) result[key] = { ...orig, v: Number(orig.v) - DATE_1904_OFFSET };
     }
   }
   return result;
@@ -208,7 +210,7 @@ export async function writeDataExchangeWorkbook(book: WorkBook, target: DataExch
     const stem = book.SheetNames.length === 1 ? base : `${base} - ${index + 1} - ${name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')}`;
     const sheet = projectedSheet(book.Sheets[name], target, xlsx, date1904);
     if (target === 'dbf') {
-      const { blob, unicode, labels } = writeDbf(sheet, xlsx);
+      const { blob, unicode, labels } = writeDbf(sheet, xlsx, date1904);
       result.files.push({ name: stem + '.dbf', blob });
       if (unicode) {
         result.files.push({ name: stem + '.cpg', blob: new Blob(['UTF-8'], { type: 'text/plain' }) });

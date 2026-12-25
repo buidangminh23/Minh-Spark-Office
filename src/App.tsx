@@ -49,8 +49,10 @@ import { isChunkLoadError, reloadOnceForStaleChunk } from './lib/staleChunk';
 import type { FileKind } from './lib/storage';
 import { loadEditor, loadedEditors, preloadEditor, type EditorKind } from './lib/editorModules';
 import { decodeTextFile, importConversionOf, importReaderName, importTargetOf, isOleContainer } from './lib/importTarget';
+import { excelCompatExtension } from './lib/excelCompatFormats';
 import { getSettings } from './lib/appSettings';
-import { discardUnsaved, hasRealUnsavedChanges, isNewerThanSaved, keepOtherWindowCopy, keepUnsaved, readUnsaved, sameDocument } from './lib/unsavedChanges';
+import { createWindowSaves, openWindowSaveChannel } from './lib/windowSaves';
+import { createDraftSession, discardUnsaved, loadCurrentContent, pruneUnsaved, sameDocument, withCurrentContents } from './lib/unsavedChanges';
 import { SettingsHost } from './components/settings/SettingsHost';
 import { registerBackupActions } from './components/settings/settingsShared';
 import type { DesktopFileBatch } from './lib/desktopFileQueue';
@@ -121,6 +123,10 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   activeDocument.current = activeMeta;
   const hasDocument = Boolean(activeMeta);
   const [renames] = useState(createRenameKeeper);
+  const [draft] = useState(createDraftSession);
+  const [windowSaves] = useState(createWindowSaves);
+  const [reloads, setReloads] = useState(0);
+  const saveChannel = useRef<ReturnType<typeof openWindowSaveChannel>>(null);
 
   const showDocument = (meta: FileMeta, content: FileContent) => {
     if (!frameId) { tabs?.open(meta, content); return; }
@@ -179,24 +185,30 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       if (!alive || !guard.isActive()) return;
       if (!meta || !content || content.kind !== meta.kind) { guard.finish(); setBootError(OPEN_FAILED); return; }
       const scope = user?.uid ?? null;
-      const kept = await readUnsaved(scope, meta.id).catch(() => null);
+      let found = await draft.open(scope, meta, content);
       let opened = content;
       let unsaved = false;
-      if (kept && isNewerThanSaved(kept, meta) && !hasRealUnsavedChanges(kept, meta, content)) await discardUnsaved(scope, meta.id).catch(() => undefined);
-      if (kept && hasRealUnsavedChanges(kept, meta, content)) {
+      if (!found && !guard.isActive()) return;
+      while (found && !unsaved) {
         guard.finish();
-        const at = new Date(kept.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
+        const at = new Date(found.copy.at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
         const restore = Boolean(await ui.ask({
           title: 'Mở lại thay đổi chưa lưu?',
-          message: `“${meta.name}” có thay đổi chưa lưu từ lúc ${at}. Bạn có thể tiếp tục với các thay đổi đó, hoặc mở bản đã lưu (thay đổi chưa lưu vẫn được giữ cho tới khi bạn sửa tiếp).`,
+          message: found.savedSince
+            ? `“${meta.name}” có thay đổi chưa lưu từ lúc ${at}, và bản đã lưu cũng đã thay đổi sau khi bạn bắt đầu sửa. Mở thay đổi chưa lưu rồi bấm Lưu sẽ thay thế bản đã lưu. Nếu mở bản đã lưu, thay đổi chưa lưu vẫn được giữ cho tới khi bạn sửa tiếp.`
+            : `“${meta.name}” có thay đổi chưa lưu từ lúc ${at}. Bạn có thể tiếp tục với các thay đổi đó, hoặc mở bản đã lưu (thay đổi chưa lưu vẫn được giữ cho tới khi bạn sửa tiếp).`,
           confirmText: 'Mở thay đổi chưa lưu',
           cancelText: 'Mở bản đã lưu',
         }));
         if (!alive) return;
-        if (restore) { opened = kept.content; unsaved = true; }
-      } else if (!guard.isActive()) return;
+        await draft.choose(found.copy, restore);
+        if (!alive) return;
+        if (restore) { opened = found.copy.content; unsaved = true; }
+        found = draft.next();
+      }
       if (!alive) return;
       activeDocument.current = meta;
+      windowSaves.opened(meta, content);
       setOpenedUnsaved(unsaved);
       setActiveMeta(meta);
       setActiveContent(opened);
@@ -213,7 +225,16 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   useEffect(() => {
     if (!frameId || !host || !hasDocument) return;
     return host.attach(frameId, {
-      save: () => saveActiveDocumentForExit(),
+      save: async () => {
+        if (!(await saveActiveDocumentForExit())) return false;
+        try {
+          await draft.ensure((id) => currentStorage.current.loadContent(id));
+          return true;
+        } catch {
+          ui.toast('Chưa giữ được thay đổi trên máy. Hãy bấm Lưu (Ctrl+S) để không mất nội dung.', true);
+          return false;
+        }
+      },
       rename: (name) => {
         const current = activeDocument.current;
         if (!current) return;
@@ -222,7 +243,57 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         setActiveMeta({ ...current, name });
       },
     });
-  }, [frameId, host, hasDocument, renames]);
+  }, [frameId, host, hasDocument, renames, draft]);
+
+  useEffect(() => {
+    if (!frameId || !hasDocument) return;
+    const scope = user?.uid ?? null;
+    let alive = true;
+    const adopt = async (id: string) => {
+      if (document.fullscreenElement) return;
+      const meta = (await storage.listFiles()).find((file) => file.id === id && !file.deletedAt);
+      const content = meta && await storage.loadContent(id);
+      const base = windowSaves.basedOn();
+      if (!alive || !meta || !content || meta.updatedAt === base || activeDocument.current?.id !== id) return;
+      if (!(await saveActiveDocumentForExit()) || !alive || windowSaves.basedOn() !== base) return;
+      if (draft.startSave().copy) {
+        ui.toast('Tệp này vừa được lưu ở cửa sổ khác. Khi bạn bấm Lưu, bản kia sẽ được giữ trong Lịch sử phiên bản.');
+        return;
+      }
+      activeDocument.current = meta;
+      windowSaves.opened(meta, content);
+      await draft.open(scope, meta, content);
+      if (!alive) return;
+      setOpenedUnsaved(false);
+      setActiveMeta(meta);
+      setActiveContent(content);
+      setReloads((count) => count + 1);
+      host?.updateMeta(meta);
+      ui.toast('Tệp vừa được sửa ở cửa sổ khác. Đã mở nội dung mới nhất.');
+    };
+    let turn: Promise<unknown> = Promise.resolve();
+    saveChannel.current = openWindowSaveChannel((notice) => {
+      if (notice.scope !== scope || notice.id !== activeDocument.current?.id) return;
+      turn = turn.then(() => adopt(notice.id)).catch((error) => console.warn('A save from another window could not be shown', error));
+    });
+    return () => {
+      alive = false;
+      saveChannel.current?.close();
+      saveChannel.current = null;
+    };
+  }, [frameId, hasDocument, storage, host, draft, windowSaves, ui, user?.uid]);
+
+  useEffect(() => {
+    if (!hasDocument) return;
+    const ensure = () => { void draft.ensure((id) => currentStorage.current.loadContent(id)).catch(() => undefined); };
+    const hidden = () => { if (document.visibilityState === 'hidden') ensure(); };
+    window.addEventListener('pagehide', ensure);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      window.removeEventListener('pagehide', ensure);
+      document.removeEventListener('visibilitychange', hidden);
+    };
+  }, [hasDocument, draft]);
 
   useEffect(() => {
     if (!frameId || !host) return;
@@ -257,6 +328,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     initialized.current = storage;
     const init = async () => {
       const list = await listFiles();
+      void pruneUnsaved(user?.uid ?? null, list.map((item) => item.id)).catch(() => undefined);
       if (list.length === 0 && !user) {
         // Seed initial Word doc
         const docId = newFileId('doc');
@@ -764,7 +836,11 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         }
       }
 
-      const conversion = importConversionOf(file.name, bytes);
+      const compat = excelCompatExtension(file.name)
+        ? await (await import('./lib/excelCompat')).resolveExcelCompat(file.name, bytes) : null;
+      if (compat) bytes = compat.bytes;
+      const sourceName = compat?.name ?? file.name;
+      const conversion = importConversionOf(sourceName, bytes);
       if (conversion) {
         ui.showBusy(`Đang chuyển "${file.name}" sang ${conversion.target.toUpperCase()} để mở…`);
         const { convertForImport } = await import('./lib/importConversion');
@@ -815,10 +891,10 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
       } else if (isXls) {
         ui.showBusy('Đang đọc dữ liệu bảng tính…');
         const { importSpreadsheet } = await import('./lib/xlsxConvert');
-        const readOriginal = () => importSpreadsheet(bytes.buffer as ArrayBuffer, importReaderName(file.name, conversion));
+        const readOriginal = () => importSpreadsheet(bytes.buffer as ArrayBuffer, importReaderName(sourceName, conversion));
         const { isLegacySpreadsheet, readLegacySpreadsheet } = await import('./lib/legacySpreadsheet');
-        const workbook = !conversion && isLegacySpreadsheet(file.name)
-          ? await readLegacySpreadsheet(file.name, bytes, importSpreadsheet, { onProgress: (message) => ui.showBusy(message) })
+        const workbook = !conversion && isLegacySpreadsheet(sourceName)
+          ? await readLegacySpreadsheet(sourceName, bytes, importSpreadsheet, { onProgress: (message) => ui.showBusy(message) })
           : await readOriginal();
         const id = newFileId('sheet');
         const meta: FileMeta = {
@@ -840,7 +916,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         await saveFile(meta, content);
         refreshFilesSoon();
         showDocument(meta, content);
-        ui.toast(`Đã nạp bảng tính "${file.name}"`);
+        ui.toast(compat?.notice ?? `Đã nạp bảng tính "${file.name}"`);
       } else if (isPdf) {
         ui.showBusy('Đang mở tệp PDF…');
         const { looksLikePdf, pdfBytesToDataUrl } = await import('./editors/pdf/pdfBytes');
@@ -1036,10 +1112,10 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   }, [ready]);
 
   // Save current active document or sheet
-  const handleSaveActive = async (edited: FileMeta, content: FileContent, explicit = false, force = false) => {
-    const meta = renames.apply(edited, force);
+  const handleSaveActive = async (edited: FileMeta, content: FileContent, explicit = false, touched?: boolean) => {
+    const meta = renames.apply(edited);
     const scope = user?.uid ?? null;
-    if (!explicit && !force && !getSettings().autoSave) {
+    if (!explicit && !getSettings().autoSave) {
       try {
         const shown = activeDocument.current;
         if (shown?.id === meta.id && isNewName(meta.name, shown.name)) {
@@ -1049,22 +1125,32 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
           setActiveMeta(renamed);
           host?.updateMeta(renamed);
         }
-        const stored = await loadContent(meta.id).catch(() => undefined);
-        if (sameDocument(content, stored)) {
-          await discardUnsaved(scope, meta.id).catch(() => undefined);
+        const [stored, listed] = await Promise.all([loadContent(meta.id).catch(() => undefined), listFiles().catch(() => null)]);
+        if (!stored && listed && !listed.some((file) => file.id === meta.id)) {
+          if (sameDocument(content, activeContent) && touched !== true) return true;
+          await saveFile(meta, content);
+          setActiveContent(content);
+          refreshFilesSoon();
+          ui.toast('Tệp này đã bị xoá vĩnh viễn ở cửa sổ khác. Bản đang mở đã được lưu lại để giữ thay đổi của bạn.');
           return true;
         }
-        await keepUnsaved(scope, meta, content);
+        await draft.keep(scope, meta, content, stored);
         return true;
       } catch {
         ui.toast('Chưa giữ được thay đổi trên máy. Hãy bấm Lưu (Ctrl+S) để không mất nội dung.', true);
         return false;
       }
     }
+    const started = draft.startSave();
+    const store = async () => {
+      const replacedOther = await windowSaves.save(storage, meta, content);
+      saveChannel.current?.announce({ scope, id: meta.id });
+      if (replacedOther) ui.toast('Tệp này cũng vừa được sửa ở cửa sổ khác. Bản đó được giữ trong Lịch sử phiên bản.');
+    };
     try {
-      if (explicit && !user) await storage.saveFile(meta, content);
+      if (explicit && !user) await store();
       const account = explicit ? await login() : user;
-      if (explicit && !account) return false;
+      if (explicit && user && !account) return false;
       const target = account ? accountWorkspace(account.uid) : storage;
       if (account && !user) {
         const id = `${meta.kind}-${crypto.randomUUID()}`;
@@ -1074,14 +1160,10 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
         addToTabSession(account.uid, id);
         const shell = frameId ? window.parent : window;
         shell.dispatchEvent(new (shell as Window & typeof globalThis).CustomEvent('office-open-saved', { detail: { uid: account.uid, id } }));
-      } else {
-        const known = activeDocument.current;
-        if (known?.id === meta.id && await keepOtherWindowCopy(target, { meta: known, content: activeContent }, content)) {
-          ui.toast('Tài liệu này vừa được lưu ở nơi khác. Bản đó đã được giữ trong Lịch sử phiên bản.');
-        }
-        await target.saveFile(meta, content);
+      } else if (user || !explicit) {
+        await store();
       }
-      if (!force) await discardUnsaved(scope, meta.id).catch(() => undefined);
+      await draft.saved(meta, touched ?? !sameDocument(content, activeContent), started, content);
       if (currentStorage.current === storage && activeDocument.current?.id === meta.id) {
         setActiveMeta(meta);
         setActiveContent(content);
@@ -1092,6 +1174,21 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     } catch {
       ui.toast('Chưa lưu được tài liệu. Nội dung đang soạn vẫn được giữ nguyên, hãy thử lại.', true);
       return false;
+    }
+  };
+
+  const handleRenameActive = async (name: string) => {
+    const shown = activeDocument.current ?? activeMeta;
+    if (!shown || !isNewName(name, shown.name)) return;
+    const renamed = renames.apply({ ...shown, name }, true);
+    activeDocument.current = renamed;
+    setActiveMeta(renamed);
+    host?.updateMeta(renamed);
+    try {
+      await updateMeta(shown.id, renamePatch(name));
+      if (!frameId) refreshFilesSoon();
+    } catch {
+      ui.toast('Chưa đổi được tên tệp. Nội dung đang soạn vẫn được giữ nguyên, hãy thử lại.', true);
     }
   };
 
@@ -1135,7 +1232,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
 
   const handleDuplicate = async (file: FileMeta) => {
     try {
-      const content = await loadContent(file.id);
+      const content = await loadCurrentContent(user?.uid ?? null, file, loadContent);
       if (!content) return;
       const newId = newFileId(file.kind);
       const newMeta: FileMeta = {
@@ -1200,7 +1297,7 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
   const handleExportBackup = async () => {
     try {
       ui.showBusy('Đang tạo tệp sao lưu…');
-      const backup = await exportBackup();
+      const backup = await withCurrentContents(user?.uid ?? null, await exportBackup());
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
       downloadBlob(blob, `Office23-Backup-${localDateStamp()}.json`);
       ui.toast('Đã tải xuống bản sao lưu toàn bộ');
@@ -1248,12 +1345,12 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     if (activeMeta.kind === 'doc' && activeContent.kind === 'doc' && DocEditor) {
       return (
         <DocEditor
-          key={activeMeta.id}
+          key={`${activeMeta.id}:${reloads}`}
           meta={activeMeta}
           content={activeContent}
           startUnsaved={openedUnsaved}
           onSave={handleSaveActive}
-          onRename={(name) => handleSaveActive({ ...activeMeta, name }, activeContent, false, true)}
+          onRename={handleRenameActive}
           onNewDocument={(html, name) => void handleCreateDoc(html, name)}
           onOpenFile={(file) => void handleImportFile(file)}
           onOpenSaved={(meta, content) => { refreshFilesSoon(); showDocument(meta, content); }}
@@ -1265,12 +1362,12 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     if (activeMeta.kind === 'sheet' && activeContent.kind === 'sheet' && SheetEditor) {
       return (
         <SheetEditor
-          key={activeMeta.id}
+          key={`${activeMeta.id}:${reloads}`}
           meta={activeMeta}
           content={activeContent}
           startUnsaved={openedUnsaved}
           onSave={handleSaveActive}
-          onRename={(name) => handleSaveActive({ ...activeMeta, name }, activeContent, false, true)}
+          onRename={handleRenameActive}
           onBack={handleCloseEditor}
         />
       );
@@ -1279,12 +1376,12 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     if (activeMeta.kind === 'slide' && activeContent.kind === 'slide' && SlideEditor) {
       return (
         <SlideEditor
-          key={activeMeta.id}
+          key={`${activeMeta.id}:${reloads}`}
           meta={activeMeta}
           content={activeContent}
           startUnsaved={openedUnsaved}
           onSave={handleSaveActive}
-          onRename={(name) => handleSaveActive({ ...activeMeta, name }, activeContent, false, true)}
+          onRename={handleRenameActive}
           onBack={handleCloseEditor}
         />
       );
@@ -1293,11 +1390,13 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     if (activeMeta.kind === 'image' && activeContent.kind === 'image' && ImageEditor) {
       return (
         <ImageEditor
-          key={activeMeta.id}
+          key={`${activeMeta.id}:${reloads}`}
           meta={activeMeta}
           content={activeContent}
+          startUnsaved={openedUnsaved}
           onSave={handleSaveActive}
-          onRename={(name) => handleSaveActive({ ...activeMeta, name }, activeContent, false, true)}
+          onRename={handleRenameActive}
+          onOpenFile={(file) => void handleImportFile(file)}
           onBack={handleCloseEditor}
           onOpenInDoc={handleCreateDocWithImage}
           onOpenInSheet={handleCreateSheetWithImage}
@@ -1309,11 +1408,13 @@ function MainApp({ onEditing, frameId }: { onEditing: (editing: boolean) => void
     if (activeMeta.kind === 'pdf' && activeContent.kind === 'pdf' && PdfEditor) {
       return (
         <PdfEditor
-          key={activeMeta.id}
+          key={`${activeMeta.id}:${reloads}`}
           meta={activeMeta}
           content={activeContent}
+          startUnsaved={openedUnsaved}
           onSave={handleSaveActive}
-          onRename={(name) => handleSaveActive({ ...activeMeta, name }, activeContent, false, true)}
+          onRename={handleRenameActive}
+          onOpenFile={(file) => void handleImportFile(file)}
           onBack={handleCloseEditor}
         />
       );
@@ -1357,7 +1458,7 @@ function Workspace({ userId, onEditing, editing }: { userId: string | null; onEd
     <WorkspaceContext value={workspace}>
       <UiProvider>
         {frameId ? (
-          <div className={`workspace-frame ${editing ? 'is-editing' : ''}`}><div className="workspace-content">{isSharedTabId(frameId) ? <Suspense fallback={null}><SharedFrame frameId={frameId} onEditing={onEditing} /></Suspense> : <MainApp onEditing={onEditing} frameId={frameId} />}</div><WorkspaceStatus /><SettingsHost /></div>
+          <div className={`workspace-frame ${editing ? 'is-editing' : ''}`}><div className="workspace-content" role="main">{isSharedTabId(frameId) ? <Suspense fallback={null}><SharedFrame frameId={frameId} onEditing={onEditing} /></Suspense> : <MainApp onEditing={onEditing} frameId={frameId} />}</div><WorkspaceStatus /><SettingsHost /></div>
         ) : (
           <>
             <DesktopCloseGuard />

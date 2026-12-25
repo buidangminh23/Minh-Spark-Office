@@ -85,3 +85,44 @@ test('editable OCR does not create duplicate text where ink cannot be separated'
   assert.deepEqual(result.pixels, image.data);
   assert.equal(result.warnings.length, 1);
 });
+
+test('editable OCR converts light text on a dark band, also from a raster with prototype dimensions', () => {
+  class NativeRaster {
+    #width: number;
+    #height: number;
+    data: Uint8ClampedArray;
+    constructor(width: number, height: number, data: Uint8ClampedArray) { this.#width = width; this.#height = height; this.data = data; }
+    get width() { return this.#width; }
+    get height() { return this.#height; }
+  }
+  const image = raster();
+  fill(image, 0, 15, 120, 56, [20, 50, 110]);
+  for (const x of [24, 40, 60, 78]) fill(image, x, 28, x + 5, 42, [250, 250, 250]);
+  const result = prepareEditableBackground(new NativeRaster(120, 80, image.data), [line], 600, 400);
+  assert.equal(result.lines.length, 1);
+  assert.ok(result.lines[0].color.every((value) => value > 0.9));
+  assert.ok([result.lines[0].x, result.lines[0].y, result.lines[0].width, result.lines[0].height].every(Number.isFinite));
+  assert.deepEqual(colorAt(result.pixels, 120, 25, 30), [20, 50, 110, 255]);
+});
+
+test('a table rule beside a narrow cell does not stretch its digits', () => {
+  const image = raster(200, 80, [255, 255, 255]);
+  fill(image, 0, 24, 200, 26, [20, 20, 20]);
+  fill(image, 0, 50, 200, 52, [20, 20, 20]);
+  fill(image, 40, 0, 42, 80, [20, 20, 20]);
+  for (const x of [48, 53]) fill(image, x, 32, x + 3, 43, [20, 20, 20]);
+  const result = prepareEditableBackground(image, [{ text: '11', bbox: { x0: 44, y0: 24, x1: 58, y1: 52 }, confidence: 95 }], 200, 80);
+  assert.equal(result.lines.length, 1);
+  assert.ok(result.lines[0].height <= 13, String(result.lines[0].height));
+});
+
+test('blended glyph edges on a saturated band leave no outline of the old text', () => {
+  const image = raster();
+  fill(image, 0, 15, 120, 56, [195, 40, 40]);
+  for (const x of [24, 40, 60, 78]) {
+    fill(image, x - 1, 27, x + 6, 43, [225, 145, 145]);
+    fill(image, x, 28, x + 5, 42, [255, 255, 255]);
+  }
+  const result = prepareEditableBackground(image, [line], 600, 400);
+  for (const x of [23, 26, 29, 39, 45, 59, 77]) assert.deepEqual(colorAt(result.pixels, 120, x, 35), [195, 40, 40, 255], String(x));
+});

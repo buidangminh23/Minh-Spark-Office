@@ -53,6 +53,7 @@ import { CONVERSION_ACCEPT } from '../lib/conversionRegistry';
 import { editorIntentHandlers } from '../lib/editorModules';
 import { createImportQueue } from '../lib/importQueue';
 import { onShareFile, type ShareFileRequest } from '../lib/teamShare';
+import { moveTabFocus } from '../lib/tabList';
 const SettingsDialog = lazy(() => import('./settings/SettingsDialog').then((module) => ({ default: module.SettingsDialog })));
 
 interface HomeProps {
@@ -282,9 +283,9 @@ export default function Home(props: HomeProps) {
     : <FileGrid files={items} location={location} props={props} onOpen={openFile} />;
 
   const tabs = !kindFixed && (
-    <div className="ws-tabs" role="tablist" aria-label="Lọc theo loại tài liệu">
+    <div className="ws-tabs" role="tablist" onKeyDown={moveTabFocus} aria-label="Lọc theo loại tài liệu">
       {(['all', 'doc', 'sheet', 'slide', 'pdf'] as KindTab[]).map((tab) => (
-        <button key={tab} role="tab" aria-selected={kindTab === tab} className={kindTab === tab ? 'is-active' : ''} onClick={() => setKindTab(tab)}>
+        <button key={tab} role="tab" aria-selected={kindTab === tab} tabIndex={kindTab === tab ? 0 : -1} className={kindTab === tab ? 'is-active' : ''} onClick={() => setKindTab(tab)}>
           {tab === 'all' ? 'Tất cả' : KIND_LABEL[tab]}
         </button>
       ))}
@@ -304,7 +305,7 @@ export default function Home(props: HomeProps) {
   const emptyState = (
     <div className="ws-empty">
       <HardDrive size={32} aria-hidden="true" />
-      <h3>Không có tài liệu nào</h3>
+      <h2>Không có tài liệu nào</h2>
       <p>
         {isSearching ? `Không có kết quả khớp với “${query}”.` : view === 'trash' ? 'Thùng rác đang trống.' : 'Bấm Tạo mới hoặc mở tệp từ máy để bắt đầu.'}
       </p>
@@ -337,10 +338,10 @@ export default function Home(props: HomeProps) {
         </div>
       )}
 
-      <aside className="ws-sidebar">
+      <aside className="ws-sidebar" aria-label="Thanh điều hướng">
         <button className="ws-brand" onClick={() => goTo('home')} title="Office 23 — Về trang chủ">
-          <img src="/logo-icon-256.webp" alt="" />
-          <span>Office<img className="ws-brand-num" src="/brand-23.png" alt="23" /></span>
+          <span className="ws-brand-mark" aria-hidden="true" />
+          <span className="ws-brand-name">Office<img className="ws-brand-num" src="/brand-23.png" alt="23" /></span>
         </button>
 
         <Popover
@@ -620,7 +621,7 @@ function FileTable({ files, location, props, onOpen }: ListProps) {
               <td className="ws-col-star"><StarButton file={file} onToggle={props.onToggleStar} /></td>
               <td>
                 <button className="ws-file-name" onClick={() => onOpen(file)} disabled={Boolean(file.deletedAt)}>
-                  <SuiteLogo kind={file.kind} size={32} />
+                  <SuiteLogo kind={file.kind} size={32} decorative={false} />
                   <span>{file.name}</span>
                 </button>
               </td>
@@ -641,7 +642,7 @@ function FileGrid({ files, location, props, onOpen }: ListProps) {
       {files.map((file) => (
         <div key={file.id} className="ws-file-card" {...(file.deletedAt ? {} : editorIntentHandlers(file.kind))}>
           <div className="ws-file-card-top">
-            <SuiteLogo kind={file.kind} size={40} />
+            <SuiteLogo kind={file.kind} size={40} decorative={false} />
             <StarButton file={file} onToggle={props.onToggleStar} />
           </div>
           <button className="ws-file-card-name" onClick={() => onOpen(file)} disabled={Boolean(file.deletedAt)}>{file.name}</button>

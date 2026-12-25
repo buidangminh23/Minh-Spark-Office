@@ -9,6 +9,9 @@ const FIRST_LAYOUT_ID = 2147483648;
 const THEME_TYPE = 'application/vnd.openxmlformats-officedocument.theme+xml';
 const MASTER_PART =/^ppt\/slideMasters\/[^/]+\.xml$/;
 
+export const sourceSlideName = (position: number) => `Source slide ${position}`;
+const sourceSlideIndex = (xml: string | undefined) => Number(/<p:cSld\b[^>]*\bname="Source slide (\d+)"/.exec(xml ?? '')?.[1] ?? 0) - 1;
+
 export type SlidePlan = { from: 'source' | 'generated'; index: number };
 
 export function planSlides(sourceSignatures: string[], currentSignatures: string[]): SlidePlan[] {
@@ -58,6 +61,19 @@ async function relinkGeneratedSlides(output: JSZip, added: string[], built: stri
     if (changed) output.file(relsPath, relationshipsXml(next));
   }
   return [...stray];
+}
+
+async function relinkRemovedSlides(output: JSZip, removed: string[], replacements: Map<string, string>) {
+  for (const relsPath of Object.keys(output.files).filter((path) => path.endsWith('.rels') && path !== relsPathOf(PRESENTATION))) {
+    const part = relsPath.replace(/_rels\/([^/]+)\.rels$/, '$1');
+    const relationships = readRelationships(await text(output, relsPath));
+    const dangling = relationships.filter((item) => !item.external && item.type.endsWith('/slide') && removed.includes(resolveTarget(part, item.target)));
+    if (!dangling.length) continue;
+    const lost = new Set(dangling.filter((item) => !replacements.has(resolveTarget(part, item.target))).map((item) => item.id));
+    output.file(relsPath, relationshipsXml(relationships.filter((item) => !lost.has(item.id)).map((item) => (dangling.includes(item) ? { ...item, target: `/${replacements.get(resolveTarget(part, item.target))}` } : item))));
+    const xml = lost.size ? await text(output, part) : undefined;
+    if (xml) output.file(part, xml.replace(/<a:(hlink\w+)\b[^>]*?(?:\/>|>[\s\S]*?<\/a:\1>)/g, (link) => (lost.has(attribute(/^<[^>]*>/.exec(link)![0], 'r:id')) ? '' : link)));
+  }
 }
 
 const scaled = (value: string, factor: number) => String(Math.round(Number(value) * factor));
@@ -179,6 +195,8 @@ export async function mergePresentation(original: Uint8Array, generated: Uint8Ar
   const slideRelationships = base.relationships.filter((item) => item.type.endsWith('/slide'));
   const state: PresentationState = { xml: base.xml, relationships: base.relationships.filter((item) => !item.type.endsWith('/slide')) };
   let nextSlideId = base.entries.reduce((highest, entry) => Math.max(highest, entry.id), FIRST_SLIDE_ID - 1) + 1;
+  const claimed = new Set(plan.flatMap((step) => (step.from === 'source' ? [step.index] : [])));
+  const replacements = new Map<string, string>();
   const kept = new Set<number>();
   const tags: string[] = [];
   let hasGenerated = false;
@@ -196,11 +214,15 @@ export async function mergePresentation(original: Uint8Array, generated: Uint8Ar
     const sourcePath = built.entries[step.index]?.path;
     const copied = sourcePath ? await copier.copy(sourcePath) : null;
     if (!copied) throw new Error('Generated slide is missing');
-    const relId = nextRelId([...state.relationships, ...slideRelationships]);
+    const origin = sourceSlideIndex(await text(fresh, sourcePath));
+    const replaced = claimed.has(origin) ? undefined : base.entries[origin];
+    claimed.add(origin);
+    if (replaced?.path) replacements.set(replaced.path, copied);
+    const relId = replaced?.relId || nextRelId([...state.relationships, ...slideRelationships]);
     state.relationships.push({ id: relId, type: `${RELATIONSHIP}/slide`, target: `/${copied}`, external: false });
     hasGenerated = true;
     addedSlides.push(copied);
-    tags.push(`<p:sldId id="${nextSlideId++}" r:id="${relId}"/>`);
+    tags.push(`<p:sldId id="${replaced?.id || nextSlideId++}" r:id="${relId}"/>`);
   }
   const baseSize = slideSize(base.xml);
   const builtSize = slideSize(built.xml);
@@ -221,10 +243,13 @@ export async function mergePresentation(original: Uint8Array, generated: Uint8Ar
     output.remove(path);
     output.remove(relsPathOf(path));
   }
+  await relinkRemovedSlides(output, removed.map((entry) => entry.path), replacements);
   await registerMasters(output, Object.keys(output.files).filter((path) => MASTER_PART.test(path) && !mastersBefore.has(path)), state);
   if (!baseNotes && freshNotes && hasGenerated) await registerNotesMaster(output, copier, freshNotes, state);
   const list = `<p:sldIdLst>${tags.join('')}</p:sldIdLst>`;
   state.xml = /<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>/.test(state.xml) ? state.xml.replace(/<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>/, list) : state.xml.replace(/<p:sldIdLst\/>/, list);
+  const listed = new Set(state.relationships.map((item) => item.id));
+  state.xml = state.xml.replace(/<p:custShowLst>[\s\S]*?<\/p:custShowLst>/, (shows) => shows.replace(/<p:sld\b[^>]*\/>/g, (tag) => (listed.has(attribute(tag, 'r:id')) ? tag : '')));
   const sections = mergedSections({ xml: base.xml, ids: base.entries.map((entry) => entry.id) }, { xml: built.xml, ids: built.entries.map((entry) => entry.id) }, plan);
   output.file(PRESENTATION, withSectionList(state.xml, sections, tags.map((tag) => Number(attribute(tag, 'id')))));
   output.file(relsPathOf(PRESENTATION), relationshipsXml(state.relationships));

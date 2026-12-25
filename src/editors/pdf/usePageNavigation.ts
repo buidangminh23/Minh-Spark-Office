@@ -39,6 +39,11 @@ export function usePageNavigation({ root, enabled, pageCount, currentPage, setCu
     if (enabled) scrollToAnchor(target, 0);
   }, [enabled, pageCount, setCurrentPage, scrollToAnchor]);
 
+  const restorePage = useCallback((page: number) => {
+    setCurrentPage(page);
+    anchor.current = { page, fraction: 0 };
+  }, [setCurrentPage]);
+
   useEffect(() => {
     if (!enabled || !root) return;
     let frame = 0;
@@ -58,11 +63,10 @@ export function usePageNavigation({ root, enabled, pageCount, currentPage, setCu
         }
       }
       const element = elements.current.get(found);
-      if (element) {
-        const rect = element.getBoundingClientRect();
-        const top = root.getBoundingClientRect().top + PAGE_TOP_GAP;
-        anchor.current = { page: found, fraction: Math.min(1, Math.max(0, (top - rect.top) / Math.max(1, rect.height))) };
-      }
+      if (!element) return;
+      const rect = element.getBoundingClientRect();
+      const top = root.getBoundingClientRect().top + PAGE_TOP_GAP;
+      anchor.current = { page: found, fraction: Math.min(1, Math.max(0, (top - rect.top) / Math.max(1, rect.height))) };
       setCurrentPage(found);
     };
     const onScroll = () => { if (!frame) frame = requestAnimationFrame(update); };
@@ -75,8 +79,8 @@ export function usePageNavigation({ root, enabled, pageCount, currentPage, setCu
 
   useLayoutEffect(() => {
     if (!enabled) return;
-    scrollToAnchor(anchor.current.page, anchor.current.fraction);
+    scrollToAnchor(Math.min(anchor.current.page, elements.current.size), anchor.current.fraction);
   }, [enabled, layoutKey, scrollToAnchor]);
 
-  return { register, goToPage };
+  return { register, goToPage, restorePage };
 }

@@ -367,7 +367,7 @@ impl Store {
     pub fn save_file(&mut self, scope: &Scope, mut meta: FileMeta, content: Option<Packed>) -> Result<()> {
         let key = scope.key();
         self.write(|transaction| {
-            if let Some(stored) = get_meta(transaction, &key, &meta.id)?.filter(|_| scope.is_account()) {
+            if let Some(stored) = get_meta(transaction, &key, &meta.id)? {
                 meta.starred = stored.starred;
                 meta.deleted_at = stored.deleted_at;
                 meta.opened_at = meta.opened_at.max(stored.opened_at);

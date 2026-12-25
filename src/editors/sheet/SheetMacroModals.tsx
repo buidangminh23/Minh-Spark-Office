@@ -1,3 +1,4 @@
+import { splitColumns } from '../../components/splitColumns';
 import { useMemo, useState } from 'react';
 import { Circle, Code2, Play, Trash2, MousePointerClick, Save, Wand2 } from 'lucide-react';
 import { ProDialog } from './SheetProModals';
@@ -24,7 +25,7 @@ const MAX_STEPS_SHOWN = 200;
 export const MACRO_BUTTON_COLORS = [
   { id: 'green', label: 'Xanh lá', background: '#107c41', text: '#ffffff' },
   { id: 'blue', label: 'Xanh dương', background: '#2563eb', text: '#ffffff' },
-  { id: 'orange', label: 'Cam', background: '#d97706', text: '#ffffff' },
+  { id: 'orange', label: 'Cam', background: '#b45309', text: '#ffffff' },
   { id: 'gray', label: 'Xám', background: '#e2e8f0', text: '#0f172a' },
 ] as const;
 
@@ -102,7 +103,7 @@ export function MacroRecordModal({
         <>
           <button className="btn" onClick={onClose}>Huỷ</button>
           <button className="btn btn-sheet" disabled={!canStart} onClick={() => onStart({ name: name.trim(), description: description.trim(), shortcut, relative })}>
-            <Circle size={14} fill="#dc2626" color="#dc2626" /> <span>Bắt đầu ghi</span>
+            <Circle size={14} fill="currentColor" /> <span>Bắt đầu ghi</span>
           </button>
         </>
       }
@@ -213,8 +214,8 @@ export function MacroManagerModal({
       onClose={onClose}
       actions={<button className="btn" onClick={onClose}>Đóng</button>}
     >
-      <div style={{ display: 'grid', gridTemplateColumns: '240px minmax(0, 1fr)', gap: 14, minHeight: 320 }}>
-        <div style={{ display: 'grid', gap: 10, alignContent: 'start', maxHeight: 420, overflow: 'auto' }}>
+      <div className="split-grid" style={{ ...splitColumns('240px minmax(0, 1fr)'), gap: 14, minHeight: 320 }}>
+        <div className="split-list" style={{ display: 'grid', gap: 10, alignContent: 'start', overflow: 'auto' }}>
           <div style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>Macro đã ghi ({macros.length})</div>
           {macros.length === 0 && <div style={{ fontSize: 12.5, color: '#64748b' }}>Chưa có macro nào. Vào tab Automate → Ghi macro để tạo.</div>}
           {macros.map((macro) => (
@@ -245,7 +246,7 @@ export function MacroManagerModal({
           ))}
           <div style={{ fontSize: 12, fontWeight: 700, color: '#475569', marginTop: 6 }}>Macro có sẵn</div>
           {BUILTIN_MACROS.map(([id, label]) => (
-            <button key={id} className="sheet-popover-item" style={{ textAlign: 'left', padding: '5px 9px' }} onClick={() => onRunBuiltin(id)} title="Chạy ngay">
+            <button key={id} className="sheet-popover-item" style={{ justifyContent: 'flex-start', padding: '4px 8px' }} onClick={() => onRunBuiltin(id)} title="Chạy ngay">
               <Play size={12} color="#107c41" /> <span>{label}</span>
             </button>
           ))}
@@ -305,7 +306,7 @@ export function MacroManagerModal({
             </ol>
           </div>
         ) : (
-          <div className="pro-result">Chọn một macro ở cột bên trái để xem các bước, đổi tên, gán phím tắt hoặc chạy.</div>
+          <div className="pro-result">Chọn một macro trong danh sách để xem các bước, đổi tên, gán phím tắt hoặc chạy.</div>
         )}
       </div>
     </ProDialog>

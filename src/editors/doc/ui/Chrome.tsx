@@ -22,6 +22,7 @@ import { currentAuthorName } from '../../../lib/currentAuthor';
 import { useDialogKeys } from './useDialogKeys';
 import { isShareableFileId, requestTeamShare } from '../../../lib/teamShare';
 import { titleWithoutExtension } from '../autoTitle';
+import { moveTabFocus } from '../../../lib/tabList';
 
 type Section = 'info' | 'new' | 'open' | 'export' | 'share';
 
@@ -194,11 +195,11 @@ export function TabBar({ tab, setTab, contextual }: { tab: TabId; setTab: (t: Ta
   ];
   const labels: Partial<Record<TabId, string>> = { table: 'Bảng', image: 'Ảnh', outline: 'Dàn ý' };
   return (
-    <div className="ribbon-tabs-bar" role="tablist">
-      <div className="ribbon-tabs-list">
-        <button role="tab" className="ribbon-tab file-tab" onClick={() => ctx.openDialog('backstage')}>Tệp</button>
-        {tabs.filter((t) => t.id === 'home' || docTabs[t.id as DocTab] !== false).map((t) => <button key={t.id} role="tab" aria-selected={tab === t.id} className={`ribbon-tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>{t.label}</button>)}
-        {contextual.map((id) => <button key={id} role="tab" aria-selected={tab === id} className={`ribbon-tab contextual ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}>{labels[id]}</button>)}
+    <div className="ribbon-tabs-bar">
+      <div className="ribbon-tabs-list" role="tablist" aria-label="Các tab lệnh" onKeyDown={moveTabFocus}>
+        <button role="tab" aria-selected={false} tabIndex={-1} className="ribbon-tab file-tab" onClick={() => ctx.openDialog('backstage')}>Tệp</button>
+        {tabs.filter((t) => t.id === 'home' || docTabs[t.id as DocTab] !== false).map((t) => <button key={t.id} role="tab" aria-selected={tab === t.id} tabIndex={tab === t.id ? 0 : -1} className={`ribbon-tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>{t.label}</button>)}
+        {contextual.map((id) => <button key={id} role="tab" aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} className={`ribbon-tab contextual ${tab === id ? 'active' : ''}`} onClick={() => setTab(id)}>{labels[id]}</button>)}
       </div>
       <div className="ribbon-top-actions">
         <select className="ribbon-pill-btn mode-select" aria-label="Chế độ" value={ctx.view.editMode} disabled={Boolean(ctx.page.protectHash)} onChange={(e) => ctx.setView({ editMode: e.target.value as typeof ctx.view.editMode })}>

@@ -147,3 +147,15 @@ test('page changes after OCR cannot be silently overwritten by a later text edit
     await assert.rejects(updateEditablePdfText(modified, 0, 'amount', 'Replaced', fontLoader), /nhận dạng lại/i);
   }
 });
+
+test('lines of one paragraph share a font size and keep their baseline when edited', async () => {
+  const page = input();
+  const base = { x: 72, width: 300, fontSize: 12, fontFamily: 'serif' as const, bold: false, color: [0, 0, 0] as [number, number, number] };
+  page.lines = [16, 17.5, 16, 15].map((height, index) => ({ ...base, id: `row-${index}`, text: 'Đại diện bên giao thầu ký', y: 100 + index * 30, height }));
+  const bytes = await buildEditablePdf(undefined, [page], fontLoader);
+  const sizes = [...(await streamText(bytes)).matchAll(/ ([\d.]+) Tf/g)].map((match) => match[1]);
+  assert.equal(sizes.length, 4);
+  assert.equal(new Set(sizes).size, 1);
+  const baselines = async (data: Uint8Array) => [...(await streamText(data)).matchAll(/ ([\d.]+) Tm/g)].map((match) => match[1]);
+  assert.deepEqual(await baselines(await updateEditablePdfText(bytes, 0, 'row-1', 'nam', fontLoader)), await baselines(bytes));
+});

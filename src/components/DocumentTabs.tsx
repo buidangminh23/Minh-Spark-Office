@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, House, Plus, X } from 'lucide-react';
 import { useAccount } from './Authentication';
 import { useUi } from './ui';
@@ -6,7 +6,7 @@ import { WorkspaceStatus } from './WorkspaceStatus';
 import { useWorkspace, type FileContent, type FileMeta } from '../lib/storage';
 import { useKeepEditor } from '../lib/nativeHome';
 import { syncedWorkspace } from '../lib/workspaces';
-import { suiteFavicons, suiteLogos } from '../lib/suiteBranding';
+import { suiteFavicons, suiteLogos, suiteNames } from '../lib/suiteBranding';
 import { useDocumentCloser } from '../lib/documentCloser';
 import { printFrameDocument } from '../lib/print/tabPrint';
 import { getSettings } from '../lib/appSettings';
@@ -37,6 +37,7 @@ import {
   type TabHost,
 } from '../lib/documentTabs';
 import './documentTabs.css';
+import { moveTabFocus } from '../lib/tabList';
 
 type TabsApi = {
   open(meta: FileMeta, content?: FileContent): void;
@@ -50,6 +51,7 @@ type TabState = { tabs: DocumentTab[]; active: string | null };
 
 const HOME_ICON = '/logo-icon-64.png';
 const SAVE_FAILED = 'Chưa lưu được tài liệu nên tab vẫn mở. Hãy thử lưu lại rồi đóng tab.';
+const SHARE_SAVE_FAILED = 'Chưa lưu được tài liệu nên chưa thể chia sẻ. Hãy thử lưu lại rồi chia sẻ.';
 const REOPEN_FAILED = 'Tài liệu vừa đóng không còn, có thể đã bị xoá hoặc chuyển vào thùng rác.';
 const CLOSED_HISTORY = 20;
 const NUMBERED_TABS = 8;
@@ -104,6 +106,9 @@ function useTabState(uid: string | null, ready: boolean) {
   return [state, setState] as const;
 }
 
+const HOME_TAB_ID = 'doc-tab-home';
+const tabElementId = (id: string) => `doc-tab-${encodeURIComponent(id)}`;
+
 function TabStrip({ state, onSelect, onClose }: { state: TabState; onSelect: (id: string | null) => void; onClose: (id: string) => void }) {
   const strip = useRef<HTMLDivElement>(null);
   const platform = useMemo(() => shortcutPlatform(), []);
@@ -113,18 +118,11 @@ function TabStrip({ state, onSelect, onClose }: { state: TabState; onSelect: (id
   useLayoutEffect(() => {
     strip.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [state.active]);
-  const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    const tabs = Array.from(strip.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? []);
-    const index = tabs.indexOf(document.activeElement as HTMLButtonElement);
-    if (index < 0) return;
-    event.preventDefault();
-    tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length]?.focus();
-  };
   return (
-    <div className="doc-tabs" role="tablist" aria-label="Tài liệu đang mở" aria-keyshortcuts={keyshortcuts} ref={strip} onKeyDown={moveFocus}>
+    <nav className="doc-tabs" aria-label="Thanh tài liệu" ref={strip} onKeyDown={moveTabFocus}>
+      <span role="tablist" aria-label="Tài liệu đang mở" aria-keyshortcuts={keyshortcuts} aria-owns={[HOME_TAB_ID, ...state.tabs.map((tab) => tabElementId(tab.id))].join(' ')} />
       <div className="doc-tab doc-tab-home" data-active={state.active === null}>
-        <button type="button" role="tab" className="doc-tab-main" aria-selected={state.active === null} onClick={() => onSelect(null)} title={`Trang chủ (${mod}+1). Chuyển tab: ${mod}+] / ${mod}+[`}>
+        <button id={HOME_TAB_ID} type="button" role="tab" className="doc-tab-main" aria-selected={state.active === null} tabIndex={state.active === null ? 0 : -1} onClick={() => onSelect(null)} title={`Trang chủ (${mod}+1). Chuyển tab: ${mod}+] / ${mod}+[`}>
           <House size={16} aria-hidden="true" />
           <span className="doc-tab-name">Trang chủ</span>
         </button>
@@ -132,15 +130,17 @@ function TabStrip({ state, onSelect, onClose }: { state: TabState; onSelect: (id
       {state.tabs.map((tab, index) => (
         <div key={tab.id} className="doc-tab" data-active={state.active === tab.id}>
           <button
+            id={tabElementId(tab.id)}
             type="button"
             role="tab"
             className="doc-tab-main"
             aria-selected={state.active === tab.id}
+            tabIndex={state.active === tab.id ? 0 : -1}
             title={index + 1 < NUMBERED_TABS ? `${tab.name} (${mod}+${index + 2})` : tab.name}
             onClick={() => onSelect(tab.id)}
             onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); onClose(tab.id); } }}
           >
-            <img src={suiteLogos[tab.kind]} alt="" width="16" height="16" />
+            <img src={suiteLogos[tab.kind]} alt={suiteNames[tab.kind]} width="16" height="16" />
             <span className="doc-tab-name">{tab.name}</span>
           </button>
           <button type="button" className="doc-tab-close" aria-label={`Đóng ${tab.name}`} title={`Đóng tab (${closeKeys})`} onClick={() => onClose(tab.id)}>
@@ -151,7 +151,7 @@ function TabStrip({ state, onSelect, onClose }: { state: TabState; onSelect: (id
       <button type="button" className="doc-tab-new" aria-label="Mở hoặc tạo tài liệu khác" title={`Mở hoặc tạo tài liệu khác (${mod}+T). Mở lại tab vừa đóng: ${mod}+Shift+T`} onClick={() => onSelect(null)}>
         <Plus size={16} aria-hidden="true" />
       </button>
-    </div>
+    </nav>
   );
 }
 
@@ -230,7 +230,11 @@ export function DocumentTabs({ onEditing, children }: { onEditing: (editing: boo
     if (command.type === 'reopen') return reopen();
     if (command.type === 'shareFile') {
       select(null);
-      void settleWithin(apis.current.get(command.fileId)?.save(), false).then(() => announceShareFile({ fileId: command.fileId, kind: command.kind }));
+      const api = apis.current.get(command.fileId);
+      void settleWithin(api?.save(), !api).then((saved) => {
+        if (saved) announceShareFile({ fileId: command.fileId, kind: command.kind });
+        else { toast(SHARE_SAVE_FAILED, true); select(command.fileId); }
+      });
       return true;
     }
     if (!tabs.length) return false;
@@ -332,7 +336,8 @@ export function DocumentTabs({ onEditing, children }: { onEditing: (editing: boo
     <TabsContext value={api}>
       <div className={`workspace-frame ${state.tabs.length ? 'has-doc-tabs' : ''}`}>
         {state.tabs.length > 0 && <TabStrip state={state} onSelect={select} onClose={(id) => void close(id)} />}
-        <div className="doc-stage">
+        <div className="doc-stage" role={homeVisible ? undefined : 'main'}>
+          {!homeVisible && <h1 className="sr-only">{state.tabs.find((tab) => tab.id === state.active)?.name}</h1>}
           <div className="workspace-content" data-hidden={!homeVisible} inert={!homeVisible}>{children}</div>
           {state.tabs.filter((tab) => loaded.has(tab.id)).map((tab) => (
             <iframe

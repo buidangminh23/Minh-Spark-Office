@@ -1,15 +1,18 @@
 export type Rgb = [number, number, number];
 export type PixelBox = { x: number; y: number; width: number; height: number };
 export type PixelImage = { data: Uint8ClampedArray; width: number; height: number };
-export type TextSegment = { text: string; box: PixelBox; words?: { text: string; box: PixelBox }[] };
-export type PaintedRun = { text: string; bold: boolean };
+export type SegmentRun = { text: string; bold?: boolean; link?: string };
+export type TextSegment = { text: string; box: PixelBox; words?: { text: string; box: PixelBox }[]; runs?: SegmentRun[] };
+export type PaintedRun = { text: string; bold: boolean; link?: string };
 export type PaintedLine = { ink: PixelBox; color: Rgb; background: Rgb; fontPx: number; capOffset: number; runs: PaintedRun[] };
 export type SourceWord = { text: string; bbox: { x0: number; y0: number; x1: number; y1: number }; confidence?: number };
 export type SourceLine = SourceWord & { words?: SourceWord[] };
-export type SourceItem = { text: string; x: number; y: number; width: number; height: number };
+export type SourceItem = { text: string; x: number; y: number; width: number; height: number; bold?: boolean; link?: string };
 
 const INK_THRESHOLD = 60;
 const BOLD_STROKE_RATIO = 0.13;
+const MIN_COVERAGE = 0.05;
+const MAX_STEM_RATIO = 0.28;
 
 const toBox = ({ x0, y0, x1, y1 }: SourceWord['bbox']): PixelBox => ({ x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0) });
 
@@ -89,16 +92,17 @@ export function segmentsFromTextItems(items: SourceItem[], scale: number): TextS
   }
   const segments: TextSegment[] = [];
   for (const row of rows) {
-    let current: { text: string; parts: SourceItem[] } | null = null;
+    let current: { runs: SegmentRun[]; parts: SourceItem[] } | null = null;
     let right = -Infinity;
     for (const part of row.parts.sort((a, b) => a.x - b.x)) {
       const gap = part.x - right;
       if (current && gap <= Math.max(12, part.height * 1.5)) {
-        current.text += `${gap > part.height * 0.15 && !current.text.endsWith(' ') && !part.text.startsWith(' ') ? ' ' : ''}${part.text}`;
+        const spaced = gap > part.height * 0.15 && !current.runs.at(-1)!.text.endsWith(' ') && !part.text.startsWith(' ');
+        current.runs.push({ text: `${spaced ? ' ' : ''}${part.text}`, bold: part.bold, link: part.link });
         current.parts.push(part);
       } else {
         if (current) segments.push(itemSegment(current, scale));
-        current = { text: part.text, parts: [part] };
+        current = { runs: [{ text: part.text, bold: part.bold, link: part.link }], parts: [part] };
       }
       right = Math.max(right, part.x + part.width);
     }
@@ -107,9 +111,25 @@ export function segmentsFromTextItems(items: SourceItem[], scale: number): TextS
   return segments.filter((segment) => segment.text.trim());
 }
 
-function itemSegment(group: { text: string; parts: SourceItem[] }, scale: number): TextSegment {
+function tidyRuns(source: SegmentRun[]): SegmentRun[] {
+  const runs: SegmentRun[] = [];
+  for (const run of source) {
+    const last = runs.at(-1);
+    let text = run.text.replace(/\s+/g, ' ');
+    if (!last || last.text.endsWith(' ')) text = text.replace(/^ /, '');
+    if (!text) continue;
+    if (last && last.bold === run.bold && last.link === run.link) last.text += text;
+    else runs.push({ ...run, text });
+  }
+  const last = runs.at(-1);
+  if (last) last.text = last.text.trimEnd();
+  return runs.filter((run) => run.text);
+}
+
+function itemSegment(group: { runs: SegmentRun[]; parts: SourceItem[] }, scale: number): TextSegment {
   const box = unionBox(group.parts.map((part) => ({ x: part.x * scale, y: part.y * scale, width: part.width * scale, height: part.height * scale })));
-  return { text: group.text.trim().replace(/\s+/g, ' '), box };
+  const runs = tidyRuns(group.runs);
+  return { text: runs.map((run) => run.text).join(''), box, runs };
 }
 
 function clampBox(box: PixelBox, image: PixelImage): PixelBox {
@@ -162,15 +182,17 @@ export function fontMetrics(text: string, inkHeight: number, extent?: { ascent: 
   return { fontPx, capOffset: (0.905 - above) * fontPx };
 }
 
-function strokeWidth(image: PixelImage, box: PixelBox, background: Rgb): number {
+function strokeWidth(image: PixelImage, box: PixelBox, background: Rgb, contrast: number, longest: number): number {
   const runs: number[] = [];
+  const add = (run: number) => { if (run >= 0.5 && run <= longest) runs.push(run); };
   for (let y = box.y; y < box.y + box.height; y++) {
     let run = 0;
     for (let x = box.x; x < box.x + box.width; x++) {
-      if (distance(image.data, (y * image.width + x) * 4, background) > INK_THRESHOLD) run++;
-      else if (run) { runs.push(run); run = 0; }
+      const coverage = distance(image.data, (y * image.width + x) * 4, background) / contrast;
+      if (coverage > MIN_COVERAGE) run += Math.min(1, coverage);
+      else if (run) { add(run); run = 0; }
     }
-    if (run) runs.push(run);
+    add(run);
   }
   return runs.length ? median(runs) : 0;
 }
@@ -235,18 +257,17 @@ export function paintLine(image: PixelImage, segment: TextSegment, extent?: Text
       const spans = columnSpans(image, ink, background, Math.max(2, Math.round(fontPx * 0.22)));
       return spans.length === words.length ? spans : null;
     })();
-  const boldAt = (box: PixelBox) => strokeWidth(image, box, background) / fontPx >= BOLD_STROKE_RATIO;
+  const bold = segment.runs?.every((run) => run.bold !== undefined) ? false : strokeWidth(image, ink, background, maxDistance, fontPx * MAX_STEM_RATIO) / fontPx >= BOLD_STROKE_RATIO;
   const runs: PaintedRun[] = [];
-  if (wordBoxes) {
-    words.forEach((source, index) => {
-      const word = BULLET_LOOKALIKE.test(source) && tightHeight(image, wordBoxes[index], background) < fontPx * 0.45 ? '•' : source;
-      const previous = runs[runs.length - 1];
-      const bold = previous && SYMBOL_ONLY.test(word) ? previous.bold : boldAt(wordBoxes[index]);
-      const last = runs[runs.length - 1];
-      if (last && last.bold === bold) last.text += ` ${word}`;
-      else runs.push({ text: runs.length ? ` ${word}` : word, bold });
-    });
-  } else runs.push({ text: words.join(' '), bold: boldAt(ink) });
+  const source: SegmentRun[] = segment.runs ?? [{ text: wordBoxes
+    ? words.map((word, index) => BULLET_LOOKALIKE.test(word) && tightHeight(image, wordBoxes[index], background) < fontPx * 0.45 ? '•' : word).join(' ')
+    : words.join(' ') }];
+  for (const run of source) {
+    const weight = run.bold ?? bold;
+    const last = runs.at(-1);
+    if (last && last.bold === weight && last.link === run.link) last.text += run.text;
+    else runs.push({ text: run.text, bold: weight, ...(run.link ? { link: run.link } : {}) });
+  }
   return { ink, color, background, fontPx, capOffset, runs };
 }
 

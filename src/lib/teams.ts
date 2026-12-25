@@ -56,6 +56,7 @@ export type TeamItem = {
   sha256: string;
   preview: string;
   size: number;
+  liveEpoch: number;
 };
 
 export type TeamMembership = { team: Team; role: TeamRole };

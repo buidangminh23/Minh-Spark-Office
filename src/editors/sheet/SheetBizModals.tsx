@@ -1,3 +1,4 @@
+import { splitColumns } from '../../components/splitColumns';
 import { useCallback, useState, useMemo } from 'react';
 import {
   QrCode,
@@ -393,7 +394,7 @@ export function FuzzyReconcileModal({
                   {r.bestMatch || '(Không tìm thấy)'}
                 </td>
                 <td style={{ padding: '6px 10px', textAlign: 'center' }}>
-                  <span style={{ fontWeight: 600, color: r.score >= 90 ? '#16a34a' : r.score >= 70 ? '#ea580c' : '#dc2626' }}>
+                  <span style={{ fontWeight: 600, color: r.score >= 90 ? '#15803d' : r.score >= 70 ? '#c2410c' : '#dc2626' }}>
                     {r.score}%
                   </span>
                 </td>
@@ -935,7 +936,7 @@ export function VietnamChoroplethModal({
         </>
       }
     >
-      <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 16 }}>
+      <div className="split-grid" style={{ ...splitColumns('260px minmax(0, 1fr)'), gap: 16 }}>
         {/* Bản đồ SVG Việt Nam cách điệu tương tác */}
         <div
           style={{
@@ -1060,7 +1061,7 @@ export function VietnamChoroplethModal({
                     </div>
                   </div>
                   <div style={{ fontSize: 11, color: '#64748b', marginBottom: 4 }}>
-                    Tăng trưởng: <strong style={{ color: '#16a34a' }}>{r.growth}</strong> | Điểm bán: <strong>{r.stores}</strong>
+                    Tăng trưởng: <strong style={{ color: '#15803d' }}>{r.growth}</strong> | Điểm bán: <strong>{r.stores}</strong>
                   </div>
                   <div style={{ fontSize: 11, color: '#334155' }}>
                     <strong>Thị trường chính:</strong> {r.hubs.slice(0, 3).join(', ')}
@@ -1192,13 +1193,13 @@ export function WorkbookDiffModal({
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
           <div style={{ background: '#fefce8', border: '1px solid #fef08a', padding: 8, borderRadius: 6 }}>
             <div style={{ fontSize: 11, color: '#854d0e' }}>Ô sửa đổi (Modified)</div>
-            <div style={{ fontSize: 16, fontWeight: 700, color: '#ca8a04' }}>
+            <div style={{ fontSize: 16, fontWeight: 700, color: '#a16207' }}>
               {diffList.filter((d) => d.type === 'modified').length} ô
             </div>
           </div>
           <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', padding: 8, borderRadius: 6 }}>
             <div style={{ fontSize: 11, color: '#166534' }}>Ô mới thêm (Added)</div>
-            <div style={{ fontSize: 16, fontWeight: 700, color: '#16a34a' }}>
+            <div style={{ fontSize: 16, fontWeight: 700, color: '#15803d' }}>
               {diffList.filter((d) => d.type === 'added').length} ô
             </div>
           </div>
@@ -1225,7 +1226,7 @@ export function WorkbookDiffModal({
                 <tr key={i} style={{ borderBottom: '1px solid #f1f5f9' }}>
                   <td style={{ padding: '6px 8px', fontWeight: 600, color: '#2563eb' }}>{d.cell}</td>
                   <td style={{ padding: '6px 8px', color: '#dc2626', textDecoration: 'line-through' }}>{d.oldVal}</td>
-                  <td style={{ padding: '6px 8px', color: '#16a34a', fontWeight: 600 }}>{d.newVal}</td>
+                  <td style={{ padding: '6px 8px', color: '#15803d', fontWeight: 600 }}>{d.newVal}</td>
                   <td style={{ padding: '6px 8px', textAlign: 'center' }}>
                     <span
                       style={{

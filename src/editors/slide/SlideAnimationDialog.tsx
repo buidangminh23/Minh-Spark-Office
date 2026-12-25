@@ -10,6 +10,7 @@ import type {
 import { playTransitionSound } from '../../lib/slideAudio';
 import { animationLabel } from '../../lib/slideEffects';
 import { clampNumber } from './slideDialogMath';
+import { usePopoverEscape } from '../../lib/popoverEscape';
 
 interface SlideAnimationDialogProps {
   isOpen: boolean;
@@ -39,6 +40,7 @@ const SOUNDS_LIST: { id: TransitionSound; label: string }[] = [
 
 export function SlideAnimationDialog(props: SlideAnimationDialogProps) {
   const { isOpen, element, animation } = props;
+  usePopoverEscape(Boolean(isOpen && element && animation), props.onClose);
   if (!isOpen || !element || !animation) return null;
   return (
     <SlideAnimationDialogBody

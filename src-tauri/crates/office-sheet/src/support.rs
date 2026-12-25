@@ -17,10 +17,15 @@ pub enum Missing {
     RichObjects,
     Functions,
     Protection,
+    Tables,
+    PrintAreas,
+    ColumnFormats,
+    ArrayFormulas,
     Other,
 }
 
 const DEFINED_NAMES: &str = "SHEET_DEFINED_NAME_PLUGIN";
+const ARRAY_KEY: &str = "office23Array";
 
 fn is_hollow(json: &Json) -> bool {
     match json {
@@ -53,6 +58,10 @@ pub fn missing(book: &Book) -> Result<Vec<Missing>, SheetError> {
             found.push(kind);
         }
     }
+    found.extend(tracked_ranges(book)?);
+    if book.sheets.values().flat_map(|sheet| sheet.columns.values()).any(|column| column.rest.get("s").is_some_and(|style| !is_hollow(style))) {
+        found.push(Missing::ColumnFormats);
+    }
     if is_protected(book)? {
         found.push(Missing::Protection);
     }
@@ -63,9 +72,20 @@ pub fn missing(book: &Book) -> Result<Vec<Missing>, SheetError> {
     if cells().filter_map(|cell| cell.rich_text()).any(has_objects) {
         found.push(Missing::RichObjects);
     }
+    if cells().any(|cell| cell.custom(ARRAY_KEY).is_some()) {
+        found.push(Missing::ArrayFormulas);
+    }
     found.sort_unstable();
     found.dedup();
     Ok(found)
+}
+
+fn tracked_ranges(book: &Book) -> Result<Vec<Missing>, SheetError> {
+    let part = |key: &str| book.content.get(key).map_or(Ok(Json::Null), |raw| serde_json::from_str(raw.get()));
+    let (excel, print, source): (Json, Json, Json) = (part("excel")?, part("printSettings")?, part("sourcePackage")?);
+    let named = book.workbook.get("tables").map_or(Ok(Json::Null), |raw| serde_json::from_str(raw.get()))?;
+    let checks = [(excel.get("tables"), Missing::Tables), (Some(&named), Missing::Tables), (print.get("printAreas"), Missing::PrintAreas), (source.get("dataTables"), Missing::ArrayFormulas)];
+    Ok(checks.into_iter().filter(|(value, _)| value.is_some_and(|value| !is_hollow(value))).map(|(_, kind)| kind).collect())
 }
 
 fn is_protected(book: &Book) -> Result<bool, SheetError> {

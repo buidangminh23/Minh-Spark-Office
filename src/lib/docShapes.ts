@@ -37,7 +37,7 @@ function cleaned(node: XmlNode, context: DrawingContext): XmlNode[] {
   if (!node.name.startsWith('a:') || node.name === 'a:extLst') return [];
   const attrs: Record<string, string> = {};
   for (const [name, value] of Object.entries(node.attrs)) {
-    if (name === 'r:embed') attrs[name] = context.media(value) ?? '';
+    if (name === 'r:embed' || (name === 'r:link' && !node.attrs['r:embed'])) attrs['r:embed'] = context.media(value) ?? '';
     else if (!name.includes(':') && name !== 'xmlns') attrs[name] = value;
   }
   const children = node.children.flatMap((item) => cleaned(item, context));

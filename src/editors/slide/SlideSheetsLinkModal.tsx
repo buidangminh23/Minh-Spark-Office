@@ -1,6 +1,7 @@
 import { resizeTable } from '../../lib/slideTable';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, Check, X, FileSpreadsheet } from 'lucide-react';
+import { usePopoverEscape } from '../../lib/popoverEscape';
 import type { SlideElement } from '../../lib/slideTypes';
 import type { FileMeta } from '../../lib/storage';
 import { useWorkspace } from '../../lib/storage';
@@ -14,6 +15,7 @@ import {
   listWorkbookSheets,
   parseSheetRange,
   readSheetRange,
+  readSheetText,
 } from '../../lib/slideSheetLink';
 
 interface SlideSheetsLinkModalProps {
@@ -58,6 +60,10 @@ export function SlideSheetsLinkModal({
   const [isSuccess, setIsSuccess] = useState(false);
 
   const elementId = selectedElement?.id;
+  usePopoverEscape(isOpen, onClose);
+  useEffect(() => {
+    if (isOpen && !elementId) onClose();
+  }, [isOpen, elementId, onClose]);
   const storedLinkRef = useRef(selectedElement?.sheetLink);
   useLayoutEffect(() => {
     storedLinkRef.current = selectedElement?.sheetLink;
@@ -144,13 +150,15 @@ export function SlideSheetsLinkModal({
       }
       const range = { ...parsed, sheetName: sheet.name };
       const grid = readSheetRange(sheet, range);
+      const { formatCellDisplay } = await import('../../lib/xlsxConvert');
+      const labels = readSheetText(sheet, range, (cell) => formatCellDisplay(content.workbook, cell));
       const lastSync = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
       const sheetLink = { fileId, sheetName: selectedFile.name, range: formatSheetRange(range), lastSync };
       if (selectedElement.type === 'chart') {
-        const chart = buildChartFromGrid(grid, range, selectedElement.chartSeries);
+        const chart = buildChartFromGrid(grid, range, selectedElement.chartSeries, labels);
         onUpdateElement(selectedElement.id, { chartCategories: chart.categories, chartSeries: chart.series, sheetLink });
       } else {
-        const tableData = buildTableFromGrid(grid);
+        const tableData = buildTableFromGrid(labels);
         onUpdateElement(selectedElement.id, {
           ...resizeTable(selectedElement, tableData),
           sheetLink,

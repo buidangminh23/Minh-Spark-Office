@@ -82,7 +82,18 @@ const joinRange = (start: string | null, end: string | null) => {
   return `${start}:${end}`;
 };
 
-const tryShiftReference = (formula: string, index: number, rowOffset: number, colOffset: number) => {
+type Cell = { row: number; column: number };
+
+const transposeCell = ([, columnMark, letters, rowMark, digits]: RegExpExecArray, from: Cell, to: Cell): string | null => {
+  const column = columnToIndex(letters);
+  const row = Number(digits);
+  if (columnMark || rowMark || column > MAX_COL || row < 1 || row > MAX_ROW) return null;
+  const nextColumn = to.column + row - from.row;
+  const nextRow = to.row + column - from.column;
+  return nextColumn < 1 || nextColumn > MAX_COL || nextRow < 1 || nextRow > MAX_ROW ? REF_ERROR : `${indexToColumn(nextColumn)}${nextRow}`;
+};
+
+const tryShiftReference = (formula: string, index: number, rowOffset: number, colOffset: number, transposeAt?: { from: Cell; to: Cell }) => {
   const columns = matchAt(COLUMN_RANGE, formula, index);
   if (columns) {
     const shifted = joinRange(shiftColumn(columns[1], columns[2], colOffset), shiftColumn(columns[3], columns[4], colOffset));
@@ -95,6 +106,8 @@ const tryShiftReference = (formula: string, index: number, rowOffset: number, co
   }
   const cell = matchAt(CELL_REF, formula, index);
   if (cell) {
+    const transposed = transposeAt && transposeCell(cell, transposeAt.from, transposeAt.to);
+    if (transposed) return { text: transposed, length: cell[0].length };
     const column = shiftColumn(cell[1], cell[2], colOffset);
     const row = shiftRow(cell[3], cell[4], rowOffset);
     if (column !== null && row !== null) {
@@ -106,7 +119,16 @@ const tryShiftReference = (formula: string, index: number, rowOffset: number, co
 };
 
 export function shiftFormulaReferences(formula: string, rowOffset: number, colOffset: number): string {
-  if (!formula.startsWith('=') || (rowOffset === 0 && colOffset === 0)) return formula;
+  return rowOffset === 0 && colOffset === 0 ? formula : rewriteReferences(formula, rowOffset, colOffset);
+}
+
+export function transposeFormulaReferences(formula: string, from: Cell, to: Cell): string {
+  const oneBased = ({ row, column }: Cell) => ({ row: row + 1, column: column + 1 });
+  return rewriteReferences(formula, to.row - from.row, to.column - from.column, { from: oneBased(from), to: oneBased(to) });
+}
+
+function rewriteReferences(formula: string, rowOffset: number, colOffset: number, transposeAt?: { from: Cell; to: Cell }): string {
+  if (!formula.startsWith('=')) return formula;
   let output = '';
   let i = 0;
   while (i < formula.length) {
@@ -129,7 +151,7 @@ export function shiftFormulaReferences(formula: string, rowOffset: number, colOf
       i++;
       continue;
     }
-    const shifted = tryShiftReference(formula, i, rowOffset, colOffset);
+    const shifted = tryShiftReference(formula, i, rowOffset, colOffset, transposeAt);
     if (shifted) {
       output += shifted.text;
       i += shifted.length;

@@ -31,7 +31,7 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Bấm thẻ Tệp (File) ở góc trên cùng bên trái để vào Backstage.',
       'Chọn mục Thông tin (Info) → mở khung Thông tin mô tả (Document Properties).',
-      'Nhập “Hội nghị Xanh” vào ô Chủ đề (Subject) và “MOS” vào ô Từ khoá (Keywords), sau đó bấm Lưu.',
+      'Nhập “Hội nghị Xanh” vào ô Chủ đề (Subject) và “MOS” vào ô Từ khoá (Keywords); nội dung được lưu ngay khi gõ.',
     ],
     formulaOrValue: 'Subject: Hội nghị Xanh | Keywords: MOS',
     examTrap: 'Điền đúng 2 trường Subject và Keywords riêng biệt, không gộp chung cả hai vào ô Title hoặc Comments.',
@@ -69,7 +69,7 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Mở thẻ Bố cục (Layout) → bấm Đầu/chân trang (Header & Footer).',
       'Nhập “Minh Spark Academy” vào ô Đầu trang (Header).',
-      'Đánh dấu bật tuỳ chọn Hiện số trang (Page Numbers) rồi bấm Áp dụng / Lưu.',
+      'Đánh dấu bật tuỳ chọn Đánh số trang (Page Numbers) rồi bấm Áp dụng.',
     ],
     formulaOrValue: 'Minh Spark Academy',
     examTrap: 'Nhớ kiểm tra cả hai điều kiện: chuỗi “Minh Spark Academy” ở Header và công tắc Số trang đang bật.',
@@ -87,8 +87,8 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'w2-t4': {
     steps: [
       'Đặt con trỏ ngay sau cụm từ “MOS” trong đoạn văn cần giải thích.',
-      'Mở thẻ Tham chiếu (References) → bấm Chèn chú thích chân trang (Insert Footnote).',
-      'Nhập nội dung giải thích (ví dụ: “Microsoft Office Specialist — Chứng chỉ tin học văn phòng quốc tế”) rồi bấm Lưu.',
+      'Mở thẻ Tham chiếu (References) → bấm Chèn chú thích (Insert Footnote).',
+      'Nhập nội dung giải thích (ví dụ: “Microsoft Office Specialist — Chứng chỉ tin học văn phòng quốc tế”) rồi bấm Chèn.',
     ],
     shortcut: 'Ctrl + Alt + F',
     examTrap: 'Chọn đúng Footnote (chú thích cuối trang), không bấm nhầm Endnote (chú thích cuối tài liệu).',
@@ -105,7 +105,7 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
   },
   'w3-t1': {
     steps: [
-      'Đặt con trỏ ngay trước dòng tiêu đề “Phần 2: Quy trình xử lý sự cố”.',
+      'Đặt con trỏ ngay trước dòng tiêu đề “Phần 2: Quy trình ứng phó sự cố”.',
       'Mở thẻ Bố cục (Layout) → Ngắt (Breaks) → chọn Trang (Page Break), hoặc nhấn Ctrl + Enter.',
       'Tiếp tục trên thẻ Bố cục → bấm Số dòng (Line Numbers) → chọn Liên tục (Continuous).',
     ],
@@ -128,19 +128,19 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Bôi đen cả 3 dòng bước ứng phó sự cố dưới Phần 2.',
       'Trên thẻ Trang chủ (Home), bấm nút Danh sách đánh số (Numbered List — 1. 2. 3.).',
-      'Bôi chọn từ “bắt buộc” trong văn bản → bấm nút Tô sáng văn bản (Text Highlight Color) chọn màu vàng hoặc xanh nhạt.',
+      'Bôi chọn từ “bắt buộc” trong văn bản → bấm nút Màu tô sáng chữ (Text Highlight Color) chọn màu vàng hoặc xanh nhạt.',
     ],
-    examTrap: 'Phải dùng Danh sách đánh số (1. 2. 3.), không chọn nhầm Danh sách dấu đầu dòng (Bullet).',
+    examTrap: 'Phải dùng Danh sách đánh số (1. 2. 3.), không chọn nhầm Dấu đầu dòng (Bullet).',
     verifyTip: '3 bước hiển thị số thứ tự 1, 2, 3 tự động và từ “bắt buộc” có nền tô sáng nổi bật.',
   },
   'w3-t4': {
     steps: [
       'Bôi chọn một cụm từ hoặc đặt con trỏ tại đoạn cần góp ý kiểm duyệt.',
       'Mở thẻ Xem lại (Review) → bấm Bình luận mới (New Comment).',
-      'Nhập nội dung nhận xét kiểm duyệt (ví dụ: “Đã rà soát đạt quy chuẩn an toàn”) rồi bấm Gửi.',
+      'Nhập nội dung nhận xét kiểm duyệt (ví dụ: “Đã rà soát đạt quy chuẩn an toàn”) rồi bấm Đăng.',
     ],
     shortcut: 'Ctrl + Alt + M',
-    examTrap: 'Nhớ bấm nút Gửi/Lưu bình luận, tránh để trống hộp nhập chưa xác nhận.',
+    examTrap: 'Nhớ bấm nút Đăng, tránh để trống hộp nhập chưa xác nhận.',
     verifyTip: 'Thẻ bình luận mới hiển thị trong ngăn Bình luận bên phải tài liệu.',
   },
   'w3-t5': {
@@ -193,7 +193,7 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Mở thẻ Bố cục (Layout) → bấm Đầu/chân trang (Header & Footer).',
       'Nhập “Hotline 1900 2026” vào ô Chân trang (Footer).',
-      'Bấm Lưu để áp dụng cho toàn bộ tài liệu.',
+      'Bấm Áp dụng để dùng cho toàn bộ tài liệu.',
     ],
     formulaOrValue: 'Hotline 1900 2026',
     examTrap: 'Gõ đúng dãy số “1900 2026” có dấu cách giữa 1900 và 2026.',
@@ -250,8 +250,8 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'w6a-t1': {
     steps: [
       'Đặt con trỏ vào đoạn mở đầu bắt đầu bằng “Quý IV ghi nhận…”.',
-      'Mở thẻ Chèn (Insert) → tìm nút Chữ lớn đầu đoạn (Drop Cap).',
-      'Chọn kiểu Thả trong đoạn (Dropped) hoặc Ra lề (In margin).',
+      'Mở thẻ Chèn (Insert) → tìm nút Chữ hoa lớn (Drop Cap).',
+      'Chọn kiểu Trong đoạn (Dropped) hoặc Trên lề (In margin).',
     ],
     examTrap: 'Không phóng to riêng chữ “Q” bằng cỡ chữ 48pt — phải bật đúng thuộc tính Drop Cap.',
     verifyTip: 'Chữ cái đầu đoạn “Q” phóng lớn thả xuống nhiều dòng chuẩn bố cục tạp chí.',
@@ -270,7 +270,7 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Mở thẻ Tệp (File) → chọn Thông tin (Info) → Thông tin mô tả.',
       'Điền “Ban Truyền thông” vào trường Tác giả (Author).',
-      'Điền “Minh Spark” vào trường Đơn vị / Công ty (Company) rồi bấm Lưu.',
+      'Điền “Minh Spark” vào trường Đơn vị / Công ty (Company); nội dung được lưu ngay khi gõ.',
     ],
     formulaOrValue: 'Author: Ban Truyền thông | Company: Minh Spark',
     examTrap: 'Điền đúng cả 2 trường Author và Company, kiểm tra chính tả từng chữ.',
@@ -327,8 +327,8 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'w7a-t4': {
     steps: [
       'Mở thẻ Bố cục (Layout) → bấm Đầu/chân trang (Header & Footer).',
-      'Tại mục Kiểu số trang (Page Number Format), đổi sang La Mã (Roman — i, ii, iii).',
-      'Bấm Lưu để áp dụng ngay cho số trang tài liệu.',
+      'Tại ô Định dạng (Page Number Format), đổi sang La Mã (Roman — i, ii, iii).',
+      'Bấm Áp dụng để đổi ngay số trang tài liệu.',
     ],
     examTrap: 'Không gõ chữ “i” thủ công vào chân trang; chọn đúng tuỳ chọn định dạng Roman.',
     verifyTip: 'Số trang hiển thị dưới dạng chữ số La Mã (i, ii…).',
@@ -346,7 +346,7 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Mở thẻ Bố cục (Layout) → bấm Đầu/chân trang (Header & Footer).',
       'Tích chọn ô Trang đầu khác (Different First Page).',
-      'Nhập “Luận văn 2026” vào ô Đầu trang nội dung (Header) rồi bấm Lưu.',
+      'Nhập “Luận văn 2026” vào ô Đầu trang (Header) rồi bấm Áp dụng.',
     ],
     formulaOrValue: 'Luận văn 2026',
     examTrap: 'Trang bìa sẽ trống đầu trang còn từ trang 2 trở đi hiển thị “Luận văn 2026” đúng chuẩn luận văn.',
@@ -355,7 +355,7 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'we1-t2': {
     steps: [
       'Mở thẻ Tham chiếu (References) → bấm Quản lý nguồn (Manage Sources).',
-      'Bấm Thêm nguồn mới, điền thông tin tác giả, nhan đề, năm xuất bản rồi bấm Lưu nguồn.',
+      'Điền thông tin tác giả, nhan đề, năm xuất bản rồi bấm Thêm nguồn.',
       'Đặt con trỏ ở cuối luận văn → bấm Thư mục (Bibliography) → chèn khối Tài liệu tham khảo.',
     ],
     examTrap: 'Phải tạo ít nhất 1 Source trong Quản lý nguồn trước khi chèn khối Bibliography.',
@@ -365,7 +365,7 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Đặt con trỏ cuối đoạn Chương 2 của luận văn.',
       'Mở thẻ Tham chiếu (References) → bấm Chèn chú thích cuối (Insert Endnote).',
-      'Nhập ghi chú phương pháp nghiên cứu (ví dụ: “Khảo sát thực hiện giai đoạn Q1–Q3/2026”) rồi lưu.',
+      'Nhập ghi chú phương pháp nghiên cứu (ví dụ: “Khảo sát thực hiện giai đoạn Q1–Q3/2026”) rồi bấm Chèn.',
     ],
     shortcut: 'Ctrl + Alt + D',
     examTrap: 'Không bấm nhầm Footnote (chú thích cuối trang); câu này yêu cầu đúng Endnote.',
@@ -401,21 +401,21 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'we2-t2': {
     steps: [
       'Mở thẻ Bố cục (Layout) → bấm Đầu/chân trang (Header & Footer).',
-      'Đánh dấu chọn ô Trang chẵn/lẻ khác nhau (Different Odd & Even Pages).',
-      'Nhập “Sổ tay Vận hành” vào ô Đầu trang chẵn (Even Header) rồi bấm Lưu.',
+      'Đánh dấu chọn ô Trang chẵn lẻ khác nhau (Different Odd & Even Pages).',
+      'Nhập “Sổ tay Vận hành” vào ô “Đầu trang, trang chẵn” (Even Header) rồi bấm Áp dụng.',
     ],
     formulaOrValue: 'Sổ tay Vận hành',
-    examTrap: 'Nhập đúng vào ô Đầu trang CHẴN (Even Header), không nhập nhầm sang Đầu trang lẻ.',
-    verifyTip: 'Mở lại hộp thoại thấy chế độ Chẵn/Lẻ đang bật và Đầu trang chẵn chứa “Sổ tay Vận hành”.',
+    examTrap: 'Nhập đúng vào ô “Đầu trang, trang chẵn” (Even Header), không nhập nhầm sang Đầu trang lẻ.',
+    verifyTip: 'Mở lại hộp thoại thấy ô Trang chẵn lẻ khác nhau đang bật và “Đầu trang, trang chẵn” chứa “Sổ tay Vận hành”.',
   },
   'we2-t3': {
     steps: [
       'Mở thẻ Bố cục (Layout) → bấm Đầu/chân trang (Header & Footer).',
       'Tìm ô Số trang bắt đầu từ (Start at) và đổi từ 1 thành 3.',
-      'Bấm Lưu để cập nhật cách đánh số trang.',
+      'Bấm Áp dụng để cập nhật cách đánh số trang.',
     ],
     formulaOrValue: '3',
-    examTrap: 'Chắc chắn rằng tuỳ chọn Hiện số trang đang bật cùng giá trị bắt đầu là 3.',
+    examTrap: 'Chắc chắn rằng tuỳ chọn Đánh số trang đang bật cùng giá trị bắt đầu là 3.',
     verifyTip: 'Trang đầu tiên của sổ tay hiển thị số trang là 3.',
   },
   'we2-t4': {
@@ -469,8 +469,8 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
   'we3-t4': {
     steps: [
       'Mở thẻ Xem lại (Review) → bấm Bình luận mới (New Comment).',
-      'Nhập bình luận pháp chế thứ nhất và bấm Gửi.',
-      'Bấm Bình luận mới lần thứ hai, nhập góp ý khác và bấm Gửi.',
+      'Nhập bình luận pháp chế thứ nhất và bấm Đăng.',
+      'Bấm Bình luận mới lần thứ hai, nhập góp ý khác và bấm Đăng.',
     ],
     shortcut: 'Ctrl + Alt + M',
     examTrap: 'Cần tạo ít nhất 2 bình luận độc lập (không chỉ 1 bình luận dài).',
@@ -564,7 +564,7 @@ export const WORD_SOLUTIONS: Record<string, RawSolutionEntry> = {
     steps: [
       'Bôi chọn một cụm từ bất kỳ, nhấn Ctrl + K (Chèn → Liên kết) và nhập “https://office.minhspark.com”.',
       'Mở thẻ Tệp (File) → Thông tin (Info) → Thông tin mô tả.',
-      'Nhập “HoSoNangLuc” vào ô Từ khoá (Keywords) rồi bấm Lưu.',
+      'Nhập “HoSoNangLuc” vào ô Từ khoá (Keywords); nội dung được lưu ngay khi gõ.',
     ],
     formulaOrValue: 'Keywords: HoSoNangLuc | Link: https://office.minhspark.com',
     shortcut: 'Ctrl + K',

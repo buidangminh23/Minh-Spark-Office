@@ -661,6 +661,45 @@ export const EXTRA_FUNCTIONS: Array<[FunctionCtor, IFunctionNames]> = [
   [Webservice, 'WEBSERVICE'],
 ];
 
+const EdateCtor = findFunction(functionDate, 'EDATE');
+const SearchCtor = findFunction(functionText, 'SEARCH');
+
+class Edate extends EdateCtor {
+  calculate(...variants: BaseValueObject[]) {
+    const reader = new DatevalueCtor('DATEVALUE');
+    const readDate = (cell: BaseValueObject): BaseValueObject => {
+      if (!cell.isString()) return cell;
+      const text = String(cell.getValue()).trim();
+      return text !== '' && Number.isFinite(Number(text)) ? NumberValueObject.create(Number(text)) : (reader.calculate(cell) as BaseValueObject);
+    };
+    const [start, ...rest] = variants;
+    return super.calculate(start.isArray() ? (start as ArrayValueObject).mapValue((cell) => readDate(cell as BaseValueObject)) : readDate(start), ...rest);
+  }
+}
+
+type SearchOne = (find: BaseValueObject, within: BaseValueObject, start: BaseValueObject) => BaseValueObject;
+const searchPlain = (SearchCtor.prototype as unknown as { _handleSingleObject: SearchOne })._handleSingleObject;
+
+class Search extends SearchCtor {
+  _handleSingleObject(find: BaseValueObject, within: BaseValueObject, start: BaseValueObject): BaseValueObject {
+    const wanted = String(find.getValue());
+    if (!/[?*~]/.test(wanted)) return searchPlain.call(this, find, within, start);
+    const text = String(within.getValue());
+    const from = Math.floor(Number(start.getValue()));
+    if (within.isNull() || !(from >= 1 && from <= text.length)) return errorOf(ErrorType.VALUE);
+    const source = wanted.replace(/~([?*~])|[\\^$.+()|[\]{}?*]/g, (all, literal?: string) =>
+      literal ? literal.replace(/[?*]/, '\\$&') : all === '?' ? '[\\s\\S]' : all === '*' ? '[\\s\\S]*?' : `\\${all}`
+    );
+    const found = new RegExp(source, 'i').exec(text.slice(from - 1));
+    return found ? NumberValueObject.create(found.index + from) : errorOf(ErrorType.VALUE);
+  }
+}
+
+export const FUNCTION_OVERRIDES: Array<[FunctionCtor, IFunctionNames]> = [
+  [Edate, 'EDATE'],
+  [Search, 'SEARCH'],
+];
+
 type Param = [name: string, detail: string, example: string, required: boolean];
 
 function describe(functionName: string, functionType: FunctionType, description: string, params: Param[]): IFunctionInfo {

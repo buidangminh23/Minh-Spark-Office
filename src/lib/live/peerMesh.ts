@@ -96,8 +96,10 @@ function waitForIce(pc: RTCPeerConnection) {
   });
 }
 
-export function createPeerMesh(db: Firestore, path: { teamId: string; itemId: string }, self: MeshSelf) {
+export function createPeerMesh(db: Firestore, path: { teamId: string; itemId: string; epoch?: number }, person: MeshSelf) {
+  let self = person;
   const peerId = `${self.uid}_${randomId(10)}`;
+  const epoch = path.epoch ?? 0;
   const base = ['teams', path.teamId, 'items', path.itemId] as const;
   const peersCol = collection(db, ...base, 'peers');
   const signalsCol = collection(db, ...base, 'signals');
@@ -120,7 +122,7 @@ export function createPeerMesh(db: Firestore, path: { teamId: string; itemId: st
   const peers = () => [selfPeer(), ...[...known.values()].filter((peer) => Date.now() - peer.lastSeen < STALE_MS).map((peer) => ({ ...peer, connected: Boolean(links.get(peer.peerId)?.open) }))];
   const emitPeers = () => { const list = peers(); peerListeners.forEach((listener) => listener(list)); };
 
-  const writePresence = () => setDoc(doc(peersCol, peerId), { peerId, uid: self.uid, name: self.name.slice(0, 120), photoURL: self.photoURL.slice(0, 2048), color: self.color, role: self.role, at: serverTimestamp() }).catch((error) => console.warn('live: presence write failed', error));
+  const writePresence = () => setDoc(doc(peersCol, peerId), { peerId, uid: self.uid, name: self.name.slice(0, 120), photoURL: self.photoURL.slice(0, 2048), color: self.color, role: self.role, at: serverTimestamp(), ...(epoch ? { epoch } : {}) }).catch((error) => console.warn('live: presence write failed', error));
 
   const closeLink = (remote: string) => {
     const link = links.get(remote);
@@ -238,7 +240,7 @@ export function createPeerMesh(db: Firestore, path: { teamId: string; itemId: st
       known.clear();
       for (const entry of snapshot.docs) {
         const data = entry.data();
-        if (entry.id === peerId || typeof data.uid !== 'string') continue;
+        if (entry.id === peerId || typeof data.uid !== 'string' || (Number(data.epoch) || 0) !== epoch) continue;
         const at = data.at instanceof Timestamp ? clock.toLocal(data.at.toMillis()) : Date.now();
         known.set(entry.id, { peerId: entry.id, uid: data.uid, name: String(data.name ?? ''), photoURL: String(data.photoURL ?? ''), color: String(data.color ?? '#2563eb'), role: String(data.role ?? 'viewer'), lastSeen: at, connected: false, self: false });
       }
@@ -295,6 +297,7 @@ export function createPeerMesh(db: Firestore, path: { teamId: string; itemId: st
     send,
     peers,
     status,
+    setRole: (role: string) => { self = { ...self, role }; if (!stopped) void writePresence(); emitPeers(); },
     serverNow: steadyClock.serverNow,
     onMessage: (listener: Message) => { messageListeners.add(listener); return () => { messageListeners.delete(listener); }; },
     onPeers: (listener: (peers: LivePeer[]) => void) => { peerListeners.add(listener); listener(peers()); return () => { peerListeners.delete(listener); }; },

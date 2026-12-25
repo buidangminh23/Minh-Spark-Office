@@ -135,7 +135,7 @@ export function ThemeCustomizeGroups() {
 export function SlideSizeMenu({ onChange }: { onChange: (aspect: (typeof SLIDE_ASPECTS)[number]['id']) => void }) {
   const x = useSlideExtras();
   return (
-    <DropButton large icon={<Proportions size={20} color="#475569" />} label="Kích cỡ" title="Kích cỡ trang chiếu" menuWidth={260}>
+    <DropButton large icon={<Proportions size={20} color="#475569" />} label="Kích cỡ" title="Kích cỡ trang chiếu" menuWidth={320}>
       {(close) => (
         <>
           {SLIDE_ASPECTS.slice(0, 2).map((item) => (
@@ -190,7 +190,7 @@ export function PictureFormatExtras() {
             <ImageMinus size={20} color="#DC2626" />
             <span>Xóa nền</span>
           </button>
-          <DropButton large icon={<SunMedium size={20} color="#CA8A04" />} label="Hiệu chỉnh" title="Độ sắc nét, độ sáng và tương phản" menuWidth={330}>
+          <DropButton large icon={<SunMedium size={20} color="#a16207" />} label="Hiệu chỉnh" title="Độ sắc nét, độ sáng và tương phản" menuWidth={330}>
             {(close) => (
               <>
                 <MenuTitle>Làm sắc nét / làm mềm</MenuTitle>
@@ -267,7 +267,7 @@ export function PictureFormatExtras() {
       <div className="ppt-ribbon-group ppx-group">
         <div className="ppt-group-content">
           <button type="button" className="ppt-tool-btn-large" onClick={() => x.openDialog('alt-text')} title="Văn bản thay thế cho trình đọc màn hình">
-            <Accessibility size={20} color="#16A34A" />
+            <Accessibility size={20} color="#15803d" />
             <span>Văn bản thay thế</span>
           </button>
           <DropButton large icon={<Crop size={20} color="#475569" />} label="Cắt" title="Cắt ảnh" onMain={() => x.openDialog('crop')} menuWidth={210}>
@@ -371,7 +371,7 @@ export function ShapeFormatExtras() {
       <div className="ppt-ribbon-group ppx-group">
         <div className="ppt-group-content">
           <button type="button" className="ppt-tool-btn-large" onClick={() => x.openDialog('alt-text')} title="Văn bản thay thế">
-            <Accessibility size={20} color="#16A34A" />
+            <Accessibility size={20} color="#15803d" />
             <span>Văn bản thay thế</span>
           </button>
           <button type="button" className={`ppt-tool-btn-large ${x.pane === 'selection' ? 'is-active' : ''}`} onClick={() => x.togglePane('selection')} title="Ngăn chọn: ẩn/hiện và đổi thứ tự đối tượng">

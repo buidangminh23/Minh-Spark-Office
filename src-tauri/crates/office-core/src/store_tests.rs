@@ -30,6 +30,16 @@ fn drafts_and_accounts_never_mix() {
 }
 
 #[test]
+fn saving_a_draft_keeps_its_star_and_its_place_in_the_trash() {
+    let (_folder, mut store) = store();
+    store.save_file(&Scope::Drafts, meta("a", "A"), Some(packed("one"))).unwrap();
+    store.update_meta(&Scope::Drafts, "a", MetaPatch { starred: Some(true), deleted_at: Some(Some(5.0)), ..Default::default() }).unwrap();
+    store.save_file(&Scope::Drafts, meta("a", "A"), Some(packed("two"))).unwrap();
+    let saved = &store.list_files(&Scope::Drafts).unwrap()[0];
+    assert!(saved.starred && saved.deleted_at == Some(5.0));
+}
+
+#[test]
 fn an_editor_save_keeps_the_star_and_an_open_queues_nothing() {
     let (_folder, mut store) = store();
     let scope = account();

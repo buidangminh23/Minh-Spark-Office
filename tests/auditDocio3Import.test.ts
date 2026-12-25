@@ -43,7 +43,7 @@ test('paragraphs inside custom XML and inserted blocks are imported', async () =
 test('numbering start overrides and shared numbering follow Word', async () => {
   const nums = numbering('<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>', '<w:num w:numId="2"><w:abstractNumId w:val="0"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="5"/></w:lvlOverride></w:num>', '<w:num w:numId="3"><w:abstractNumId w:val="0"/></w:num>');
   const html = await load(item('a', 1) + item('b', 1) + para('x') + item('c', 2) + para('y') + item('d', 3), nums);
-  assert.deepEqual(html.match(/<ol[^>]*>/g), ['<ol>', '<ol start="5">', '<ol start="3">']);
+  assert.deepEqual(html.match(/<ol[^>]*>/g), ['<ol>', '<ol start="5">', '<ol start="6">']);
 });
 
 test('nested lists of another kind do not merge into the previous one', async () => {

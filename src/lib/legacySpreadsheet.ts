@@ -159,7 +159,7 @@ export function mergeLegacyWorkbook(name: string, original: WorkbookData, upgrad
     const carried = source && existing && !binary ? mergeOpenDocumentNames(source, existing) : source;
     if (carried) upgraded.resources = [...((upgraded.resources as Resource[] | undefined) ?? []).filter((entry) => entry.name !== plugin), carried];
   }
-  return { ...upgraded, name: original.name, ...(original.importTruncation && { importTruncation: original.importTruncation }) };
+  return { ...upgraded, name: original.name, ...(original.vba && { vba: original.vba }), ...(original.vbaError && { vbaError: original.vbaError }), ...(original.importTruncation && { importTruncation: original.importTruncation }) };
 }
 
 type SpreadsheetReader = (buffer: ArrayBuffer, name: string) => Promise<WorkbookData>;

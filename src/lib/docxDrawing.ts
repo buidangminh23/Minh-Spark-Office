@@ -370,7 +370,8 @@ function drawShape(node: DrawNode, matrix: Matrix, frame: Frame, canvas: Canvas,
 }
 
 function drawPicture(source: XmlNode, matrix: Matrix, frame: Frame, canvas: Canvas, context: DrawingContext) {
-  const id = child(source.children.find((item) => localName(item.name) === 'blipFill'), 'a:blip')?.attrs['r:embed'];
+  const blip = child(source.children.find((item) => localName(item.name) === 'blipFill'), 'a:blip')?.attrs;
+  const id = blip?.['r:embed'] || blip?.['r:link'];
   const src = id ? context.media(id) : undefined;
   if (!src) return;
   for (const [x, y] of [[0, 0], [frame.width, 0], [0, frame.height], [frame.width, frame.height]]) grow(canvas, project(matrix, x, y), 0);

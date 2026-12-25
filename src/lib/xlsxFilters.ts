@@ -21,9 +21,9 @@ const CRITERIA = /<(?:filters|customFilters|top10|dynamicFilter|colorFilter|icon
 
 const childrenOf = (node: XmlNode | undefined, name: string) => node?.children.filter((item) => localName(item.name) === name) ?? [];
 
-type NumberText = (pattern: string, value: number) => string;
+export type NumberText = (pattern: string, value: number) => string;
 
-const shownText = (data: WorkbookData, cell: CellValue | undefined, numberText: NumberText): string => {
+export const shownText = (data: WorkbookData, cell: CellValue | undefined, numberText: NumberText): string => {
   if (!cell) return '';
   if (cell.p?.body?.dataStream) return cell.p.body.dataStream.replace(/\r\n$/, '').replace(/\r/g, '');
   if (cell.v === undefined || cell.v === null) return '';

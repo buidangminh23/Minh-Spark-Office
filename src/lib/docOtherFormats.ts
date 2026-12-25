@@ -1,11 +1,17 @@
+import type PptxGenJS from 'pptxgenjs';
 import JSZip from 'jszip';
 import type { JSONContent } from '@tiptap/react';
 import { PAGE_SIZES, type PageSettings } from './storage';
 import { currentAuthorName } from './currentAuthor';
-import { conversionNodeText } from './officeConversionDocument';
+import { cleanPdfText } from './conversionTypes';
+import { conversionNodeText, listMarker } from './officeConversionDocument';
 import { conversionTableGrid } from './officeConversionTables';
 import { placeTable } from './docExports';
 import { imageToPng } from './imagePng';
+import { linkedPictureTarget } from './linkedPictures';
+import { withoutDeletedText } from './docRevisions';
+import { frameLabel, listFrame, outlineFormat, withListMarkers, type ListFrame } from './listFrames';
+import { listLabel } from './docxNumbering';
 
 type Mark = { type: string; attrs?: Record<string, unknown> };
 
@@ -32,7 +38,8 @@ export async function resolveImages(json: JSONContent): Promise<JSONContent> {
         if (response.ok) data = await blobToDataUrl(await response.blob());
       }
       if (/^data:image\/(?:svg|webp|avif)/i.test(data)) data = await imageToPng(data, width, height).catch(() => data);
-      if (data !== src) return { ...json, attrs: { ...json.attrs, src: data } };
+      const linkedPicture = linkedPictureTarget(json.attrs);
+      if (data !== src) return { ...json, attrs: { ...json.attrs, src: data, ...(linkedPicture ? { linkedPicture } : {}) } };
     } catch {
       return json;
     }
@@ -49,7 +56,8 @@ const collect = (node: JSONContent | undefined, type: string, into: JSONContent[
   return into;
 };
 
-export function jsonToText(json: JSONContent): string {
+export function jsonToText(source: JSONContent): string {
+  const json = withListMarkers(withoutDeletedText(source));
   const notes: string[] = [];
   const inline = (nodes: JSONContent[] = []): string => nodes.map((node) => {
     if (node.type === 'hardBreak') return '\n';
@@ -65,7 +73,7 @@ export function jsonToText(json: JSONContent): string {
   const block = (node: JSONContent, indent = ''): string[] => {
     switch (node.type) {
       case 'bulletList': return (node.content ?? []).flatMap((item) => listItem(item, `${indent}• `, `${indent}  `));
-      case 'orderedList': return (node.content ?? []).flatMap((item, i) => listItem(item, `${indent}${(Math.floor(Number(node.attrs?.start ?? 1)) || 0) + i}. `, `${indent}   `));
+      case 'orderedList': return (node.content ?? []).flatMap((item, i) => listItem(item, `${indent}${`${listMarker(node, i)} `.trimStart()}`, `${indent}   `));
       case 'taskList': return (node.content ?? []).flatMap((item) => listItem(item, `${indent}${item.attrs?.checked ? '[x]' : '[ ]'} `, `${indent}    `));
       case 'table': return (node.content ?? []).map((row) => (row.content ?? []).map((cell) => (cell.content ?? []).map((child) => block(child).join('\n')).join('\n').trim()).join('\t'));
       case 'codeBlock': return nodeText(node).split('\n').map((line) => `${indent}${line}`);
@@ -93,19 +101,11 @@ export const tablesOf = (json: JSONContent) => collect(json, 'table').map(tableR
 const csvCell = (value: string) => (/[",\n\r]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
 export const tableToCsv = (rows: string[][]) => new Blob([`\uFEFF${rows.map((row) => row.map(csvCell).join(',')).join('\r\n')}\r\n`], { type: 'text/csv;charset=utf-8' });
 
-export const numericCell = (value: string): string | number => {
-  const text = value.trim();
-  if (!/^-?\d+(\.\d+)?$/.test(text) && !/^-?\d{1,3}(\s\d{3})+(\.\d+)?$/.test(text)) return value;
-  const normalized = text.replace(/\s/g, '');
-  if (/^-?0\d/.test(normalized) || normalized.replace(/\D/g, '').replace(/^0+/, '').length > 15) return value;
-  return Number(normalized);
-};
-
 export async function tablesToXlsx(tables: string[][][]): Promise<Blob> {
-  const XLSX = await import('xlsx');
+  const [XLSX, { typedTextSheet }] = await Promise.all([import('xlsx'), import('./sheetJsReader')]);
   const book = XLSX.utils.book_new();
   tables.forEach((rows, i) => {
-    const sheet = XLSX.utils.aoa_to_sheet(rows.map((row) => row.map(numericCell)));
+    const sheet = typedTextSheet(XLSX, rows);
     const count = Math.max(1, ...rows.map((row) => row.length));
     sheet['!cols'] = Array.from({ length: count }, (_, c) => ({ wch: Math.min(48, Math.max(8, ...rows.map((row) => String(row[c] ?? '').length + 2))) }));
     XLSX.utils.book_append_sheet(book, sheet, `Bảng ${i + 1}`);
@@ -116,14 +116,37 @@ export async function tablesToXlsx(tables: string[][][]): Promise<Blob> {
 
 const TEX_SPECIAL: Record<string, string> = { '\\': '\\textbackslash{}', '{': '\\{', '}': '\\}', $: '\\$', '&': '\\&', '#': '\\#', _: '\\_', '%': '\\%', '~': '\\textasciitilde{}', '^': '\\textasciicircum{}', '[': '{[}', ']': '{]}' };
 const texUrl = (url: string) => url.replace(/[\\{}^\s]/g, (c) => encodeURIComponent(c)).replace(/[%#&_]/g, '\\$&');
-const texEscape = (text: string) => text.replace(/[\\{}$&#_%~^[\]]/g, (c) => TEX_SPECIAL[c] ?? c);
+const texEscape = (text: string) => text.replace(/([-<>'`,])(?=\1)|[?!](?=`)|[\\{}$&#_%~^[\]]/g, (c) => TEX_SPECIAL[c] ?? `${c}{}`);
+const texJoin = (parts: string[]) => parts.reduce((text, part) => (/([-<>'`,])\n\1/.test(`${text.slice(-1)}\n${part.slice(0, 1)}`) || (/[?!]$/.test(text) && part.startsWith('`')) || (text.endsWith('\\\\\n') && part.startsWith('*')) ? `${text}{}${part}` : text + part), '');
 const SECTIONS = ['section', 'subsection', 'subsubsection', 'paragraph', 'subparagraph', 'subparagraph'];
 const PX_PER_CM = 96 / 2.54;
 
-export async function exportLatex(json: JSONContent, page: PageSettings, title: string): Promise<{ blob: Blob; extension: 'tex' | 'zip' }> {
+const TEX_NUMBERS: Record<string, string> = { 'lower-alpha': 'alph', 'upper-alpha': 'Alph', 'lower-roman': 'roman', 'upper-roman': 'Roman' };
+const TEX_LETTERS = 26;
+const texNumber = (format: string, counter: string) => (format === 'none' ? '' : `${format === 'decimal-leading-zero' ? `\\ifnum\\value{${counter}}<10 0\\fi` : ''}\\${TEX_NUMBERS[format] ?? 'arabic'}{${counter}}`);
+
+function enumLabel({ style, from }: ListFrame, depth: number, counters: string[]): string {
+  const path = (names: string[]) => names.map((name) => texNumber('decimal', name)).join('.');
+  const own = counters.at(-1)!;
+  const label = listLabel(style);
+  if (label) return label.text.split(/(%[NL])/).map((part) => (part === '%N' ? texNumber(label.format, own) : part === '%L' ? path(counters) : texEscape(part))).join('');
+  if (style === 'multi-legal') return `${path(counters.slice(from - depth - 1))}.`;
+  return `${texNumber(style === 'multi-outline' ? outlineFormat(depth - from) : style, own)}.`;
+}
+
+function itemHead(item: JSONContent, list: ListFrame, depth: number, counter: string): string {
+  if (item.attrs?.marker !== undefined) return `\\item[{${texEscape(String(item.attrs.marker))}}]`;
+  const format = listLabel(list.style)?.format ?? (list.style === 'multi-outline' ? outlineFormat(depth - list.from) : list.style);
+  if (list.path.at(-1)! <= TEX_LETTERS || !/-alpha$/.test(format)) return '\\item';
+  return `\\stepcounter{${counter}}\\item[{${texEscape(frameLabel(list, depth))}}]`;
+}
+
+export async function exportLatex(source: JSONContent, page: PageSettings, title: string): Promise<{ blob: Blob; extension: 'tex' | 'zip' }> {
+  const json = withoutDeletedText(source);
   const images: { path: string; base64: string }[] = [];
   let cellDepth = 0;
   let enumDepth = 0;
+  let enumFrame: { list: ListFrame; counters: string[] } | null = null;
   const wrap = (mark: Mark, text: string) => {
     switch (mark.type) {
       case 'bold': return `\\textbf{${text}}`;
@@ -137,7 +160,7 @@ export async function exportLatex(json: JSONContent, page: PageSettings, title: 
       default: return text;
     }
   };
-  const inline = (nodes: JSONContent[] = []): string => nodes.map((node) => {
+  const inline = (nodes: JSONContent[] = []): string => texJoin(nodes.map((node) => {
     if (node.type === 'hardBreak') return cellDepth ? '\\newline\n' : '\\\\\n';
     if (node.type === 'footnote') return `\\footnote{${texEscape(String(node.attrs?.text ?? ''))}}`;
     if (node.type === 'equation') return node.attrs?.display ? `\\[${node.attrs?.latex ?? ''}\\]` : `$${node.attrs?.latex ?? ''}$`;
@@ -152,7 +175,14 @@ export async function exportLatex(json: JSONContent, page: PageSettings, title: 
     if (node.type === 'mergeField') return texEscape(`«${String(node.attrs?.name ?? '')}»`);
     if (node.type !== 'text') return inline(node.content);
     return ((node.marks ?? []) as Mark[]).reduce((text, mark) => wrap(mark, text), texEscape(node.text ?? ''));
-  }).join('');
+  }));
+  const unordered = (write: () => string) => {
+    const outer = enumFrame;
+    enumFrame = null;
+    const written = write();
+    enumFrame = outer;
+    return written;
+  };
   const environment = (name: string, items: string) => `\\begin{${name}}\n${items}\\end{${name}}\n\n`;
   const block = (node: JSONContent): string => {
     switch (node.type) {
@@ -165,21 +195,30 @@ export async function exportLatex(json: JSONContent, page: PageSettings, title: 
         if (align === 'right') return environment('flushright', `${text}\n`);
         return `${text}\n\n`;
       }
-      case 'bulletList': return environment('itemize', (node.content ?? []).map((item) => `\\item ${(item.content ?? []).map(block).join('').trim()}\n`).join(''));
+      case 'bulletList': return unordered(() => environment('itemize', (node.content ?? []).map((item) => `\\item ${(item.content ?? []).map(block).join('').trim()}\n`).join('')));
       case 'orderedList': {
         const start = Math.floor(Number(node.attrs?.start ?? 1)) || 0;
         const counter = ['enumi', 'enumii', 'enumiii', 'enumiv'][Math.min(3, enumDepth)];
+        const outer: typeof enumFrame = enumFrame;
+        const list = listFrame(node, enumDepth, outer?.list ?? null);
+        const counters = [...outer?.counters ?? [], counter];
+        const label = enumLabel(list, enumDepth, counters);
+        enumFrame = { list, counters };
         enumDepth += 1;
-        const items = (node.content ?? []).map((item) => `\\item ${(item.content ?? []).map(block).join('').trim()}\n`).join('');
+        const items = (node.content ?? []).map((item, index) => {
+          list.path[list.path.length - 1] = start + index;
+          return `${itemHead(item, list, enumDepth - 1, counter)} ${(item.content ?? []).map(block).join('').trim()}\n`;
+        }).join('');
         enumDepth -= 1;
-        return environment('enumerate', `${start !== 1 ? `\\setcounter{${counter}}{${start - 1}}\n` : ''}${items}`);
+        enumFrame = outer;
+        return environment('enumerate', `${enumDepth || label !== '\\arabic{enumi}.' ? `\\renewcommand{\\label${counter}}{${label}}\n` : ''}${start !== 1 ? `\\setcounter{${counter}}{${start - 1}}\n` : ''}${items}`);
       }
-      case 'taskList': return environment('itemize', (node.content ?? []).map((item) => `\\item[${item.attrs?.checked ? '$\\boxtimes$' : '$\\square$'}] ${(item.content ?? []).map(block).join('').trim()}\n`).join(''));
+      case 'taskList': return unordered(() => environment('itemize', (node.content ?? []).map((item) => `\\item[${item.attrs?.checked ? '$\\boxtimes$' : '$\\square$'}] ${(item.content ?? []).map(block).join('').trim()}\n`).join('')));
       case 'blockquote': return environment('quote', (node.content ?? []).map(block).join(''));
       case 'image':
       case 'equation': return `${inline([node])}\n\n`;
       case 'codeBlock':
-        if (cellDepth) return `${nodeText(node).split('\n').map((line) => `\\texttt{${texEscape(line)}}`).join('\\newline\n')}\n\n`;
+        if (cellDepth || nodeText(node).includes('\\end{verbatim}')) return `${nodeText(node).split('\n').map((line) => `\\texttt{${texEscape(line)}}`).join(cellDepth ? '\\newline\n' : '\\\\\n')}\n\n`;
         return environment('verbatim', `${nodeText(node)}\n`);
       case 'horizontalRule': return '\\noindent\\rule{\\linewidth}{0.4pt}\n\n';
       case 'pageBreak': return '\\newpage\n\n';
@@ -240,9 +279,21 @@ const BRAND = '2B579A';
 const INK = '1E2430';
 const PX_PER_INCH = 96;
 
-type SlideLine = { text: string; level: number; bullet: boolean; bold: boolean };
-type SlideBlock = { kind: 'text'; lines: SlideLine[] } | { kind: 'table'; rows: string[][] } | { kind: 'image'; src: string; width: number; height: number };
-type SlideSection = { title: string; blocks: SlideBlock[] };
+type SlideRun = { text: string; href?: string };
+type SlidePiece = SlideRun & { afterBreak: boolean };
+type SlideLine = { runs: SlideRun[]; level: number; bullet: boolean; bold: boolean; anchors: string[] };
+type SlideBlock = { kind: 'text'; lines: SlideLine[] } | { kind: 'table'; rows: SlideRun[][][]; anchors: string[] } | { kind: 'image'; src: string; width: number; height: number };
+type SlideSection = { title: SlideRun[]; blocks: SlideBlock[]; anchors: string[] };
+
+const anchorSlug = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+const nodeAnchors = (node: JSONContent) => [
+  ...collect(node, 'bookmark').flatMap(({ attrs }) => (attrs?.name ? [`bm-${attrs.name}`, String(attrs.name)] : [])),
+  ...(node.type === 'heading' && anchorSlug(conversionNodeText(node)) ? [`~${anchorSlug(conversionNodeText(node))}`] : []),
+];
+const linkAnchor = (href: string) => {
+  const anchor = href.slice(1);
+  try { return decodeURIComponent(anchor); } catch { return anchor; }
+};
 
 const addLines = (section: SlideSection, lines: SlideLine[]) => {
   const last = section.blocks.at(-1);
@@ -256,33 +307,68 @@ const imageBlocks = (node: JSONContent): SlideBlock[] => collect(node, 'image').
   return [{ kind: 'image' as const, src, width: Number(img.attrs?.width) || 0, height: Number(img.attrs?.height) || 0 }];
 });
 
-const slideText = (node: JSONContent): string => ['paragraph', 'heading', 'codeBlock'].includes(node.type ?? '') || !node.content?.length ? conversionNodeText(node.type === 'image' ? {} : node) : node.content.map(slideText).filter(Boolean).join('\n');
+const slideHref = (node: JSONContent) => {
+  const href = String(node.marks?.find((mark) => mark.type === 'link')?.attrs?.href ?? '').trim();
+  return /^(?:(?:https?|mailto|tel):|#.)/i.test(href) ? cleanPdfText(href) : undefined;
+};
 
-const listLines = (node: JSONContent, level: number): SlideLine[] => (node.content ?? []).flatMap((item) => (item.content ?? []).flatMap((child) => {
+const inlineRuns = (node: JSONContent): SlideRun[] => (node.type === 'text' || !node.content?.length
+  ? [{ text: conversionNodeText(node), href: slideHref(node) }]
+  : node.content.filter((child) => child.type !== 'image').flatMap(inlineRuns));
+
+const joinedRuns = (parts: SlideRun[][], separator: string): SlideRun[] => parts.filter((runs) => runs.some((run) => run.text)).flatMap((runs, index) => (index ? [{ text: separator }, ...runs] : runs));
+
+const blockRuns = (node: JSONContent): SlideRun[] => {
+  if (node.type === 'image') return [];
+  if (['paragraph', 'heading', 'codeBlock'].includes(node.type ?? '') || !node.content?.length) return inlineRuns(node);
+  return joinedRuns(node.content.map(blockRuns), node.type === 'tableRow' ? '\t' : '\n');
+};
+
+const slideRuns = (node: JSONContent): SlideRun[] => {
+  const runs: SlideRun[] = [];
+  for (const { text, href } of blockRuns(node)) {
+    const clean = cleanPdfText(text);
+    const last = runs.at(-1);
+    if (last && last.href === href) last.text += clean;
+    else if (clean) runs.push({ text: clean, ...(href && { href }) });
+  }
+  while (runs.length && !runs[0].text.trim()) runs.shift();
+  while (runs.length && !runs.at(-1)!.text.trim()) runs.pop();
+  if (runs.length) {
+    runs[0].text = runs[0].text.trimStart();
+    runs.at(-1)!.text = runs.at(-1)!.text.trimEnd();
+  }
+  return runs;
+};
+
+const listLines = (node: JSONContent, level: number): SlideLine[] => (node.content ?? []).flatMap((item, index) => (item.content ?? []).flatMap((child, position) => {
   if (child.type === 'bulletList' || child.type === 'orderedList' || child.type === 'taskList') return listLines(child, level + 1);
-  const text = slideText(child).trim();
-  return text ? [{ text, level, bullet: true, bold: false }] : [];
+  const runs = slideRuns(child);
+  const marker = node.type === 'orderedList' && !position && listMarker(node, index) ? [{ text: `${cleanPdfText(listMarker(node, index))} ` }] : [];
+  return runs.length ? [{ runs: [...marker, ...runs], level, bullet: !marker.length, bold: false, anchors: nodeAnchors(child) }] : [];
 }));
 
 const toSections = (json: JSONContent, title: string): SlideSection[] => {
   const sections: SlideSection[] = [];
   const current = () => {
-    if (!sections.length) sections.push({ title, blocks: [] });
+    if (!sections.length) sections.push({ title: [{ text: title }], blocks: [], anchors: [] });
     return sections[sections.length - 1];
   };
   for (const node of json.content ?? []) {
-    const text = slideText(node).trim();
+    const runs = node.type === 'table' ? [] : slideRuns(node);
     const level = Number(node.attrs?.level) || 0;
     if (node.type === 'heading' && level <= 2) {
-      if (text) sections.push({ title: text.replace(/\s*\n\s*/g, ' '), blocks: [] });
+      if (runs.length) sections.push({ title: runs.map((run) => ({ ...run, text: run.text.replace(/\s*\n\s*/g, ' ') })), blocks: [], anchors: nodeAnchors(node) });
     } else if (node.type === 'heading') {
-      if (text) addLines(current(), [{ text, level: 0, bullet: false, bold: true }]);
+      if (runs.length) addLines(current(), [{ runs, level: 0, bullet: false, bold: true, anchors: nodeAnchors(node) }]);
     } else if (node.type === 'bulletList' || node.type === 'orderedList' || node.type === 'taskList') {
       addLines(current(), listLines(node, 0));
     } else if (node.type === 'table') {
-      current().blocks.push({ kind: 'table', rows: tableRows(node) });
+      const cells = new Map<string, SlideRun[]>();
+      const { rows } = conversionTableGrid(node, (cell, row, column) => cells.set(`${row}:${column}`, slideRuns(cell)), () => '');
+      current().blocks.push({ kind: 'table', rows: rows.map((row, r) => row.map((_, c) => cells.get(`${r}:${c}`) ?? [])), anchors: nodeAnchors(node) });
     } else {
-      if (text) addLines(current(), [{ text, level: 0, bullet: true, bold: false }]);
+      if (runs.length) addLines(current(), [{ runs, level: 0, bullet: true, bold: false, anchors: nodeAnchors(node) }]);
       current().blocks.push(...imageBlocks(node));
     }
   }
@@ -293,13 +379,14 @@ const chunkLines = (lines: SlideLine[]) => {
   const chunks: SlideLine[][] = [[]];
   let chars = 0;
   for (const line of lines) {
-    const full = chunks[chunks.length - 1].length >= LINES_PER_SLIDE || chars + line.text.length > CHARS_PER_SLIDE;
+    const length = line.runs.reduce((sum, run) => sum + run.text.length, 0);
+    const full = chunks[chunks.length - 1].length >= LINES_PER_SLIDE || chars + length > CHARS_PER_SLIDE;
     if (full && chunks[chunks.length - 1].length) {
       chunks.push([]);
       chars = 0;
     }
     chunks[chunks.length - 1].push(line);
-    chars += line.text.length;
+    chars += length;
   }
   return chunks;
 };
@@ -313,9 +400,32 @@ const fitImage = (width: number, height: number) => {
   return { w: w * ratio, h: h * ratio, x: (SLIDE_WIDTH - w * ratio) / 2, y: BODY_TOP };
 };
 
-export async function exportPptx(json: JSONContent, page: PageSettings, title: string): Promise<Blob> {
-  const { default: PptxGenJS } = await import('pptxgenjs');
-  const deck = new PptxGenJS();
+const EDGE_SPACE = '\ue0ff';
+const keptEdges = (text: string) => text.replace(/^(?=\s)|(?<=\s)$/g, EDGE_SPACE);
+
+async function withoutEdgeMarks(deck: Blob): Promise<Blob> {
+  const zip = await JSZip.loadAsync(await deck.arrayBuffer());
+  for (const file of zip.file(/^ppt\/slides\/slide\d+\.xml$/)) {
+    const xml = await file.async('string');
+    if (xml.includes(EDGE_SPACE)) zip.file(file.name, xml.replaceAll(EDGE_SPACE, ''));
+  }
+  return zip.generateAsync({ type: 'blob', mimeType: deck.type, compression: 'DEFLATE' });
+}
+
+const slidePieces = (runs: SlideRun[]): SlidePiece[] => {
+  const pieces: SlidePiece[] = [];
+  let afterBreak = false;
+  for (const run of runs) run.text.split('\n').forEach((text, index) => {
+    if (index && afterBreak) pieces.push({ ...run, text: '', href: undefined, afterBreak });
+    afterBreak ||= index > 0;
+    if (!text) return;
+    pieces.push({ ...run, text, afterBreak });
+    afterBreak = false;
+  });
+  return pieces;
+};
+
+function buildDeck(deck: PptxGenJS, sections: SlideSection[], page: PageSettings, title: string, slideFor: (anchor: string) => number | undefined, onAnchor: (anchor: string, slide: number) => void) {
   const font = page.fontFamily ?? 'Arial';
   deck.layout = 'LAYOUT_WIDE';
   deck.title = title;
@@ -326,31 +436,55 @@ export async function exportPptx(json: JSONContent, page: PageSettings, title: s
   const cover = deck.addSlide({ masterName: 'MINH' });
   cover.addText(title, { x: SLIDE_MARGIN, y: 2.6, w: SLIDE_WIDTH - SLIDE_MARGIN * 2, h: 1.4, fontFace: font, fontSize: 40, bold: true, color: BRAND, align: 'center' });
   if (page.properties?.author) cover.addText(page.properties.author, { x: SLIDE_MARGIN, y: 4.1, w: SLIDE_WIDTH - SLIDE_MARGIN * 2, h: 0.6, fontFace: font, fontSize: 18, color: '586071', align: 'center' });
-  const newSlide = (heading: string) => {
+  const newSlide = (heading: SlideRun[]) => {
     const slide = deck.addSlide({ masterName: 'MINH' });
-    slide.addText(heading, { x: SLIDE_MARGIN, y: 0.4, w: SLIDE_WIDTH - SLIDE_MARGIN * 2, h: TITLE_HEIGHT, fontFace: font, fontSize: 30, bold: true, color: BRAND, fit: 'shrink' });
+    slide.addText(heading.map((run) => ({ text: run.text, options: linked(run) })), { x: SLIDE_MARGIN, y: 0.4, w: SLIDE_WIDTH - SLIDE_MARGIN * 2, h: TITLE_HEIGHT, fontFace: font, fontSize: 30, bold: true, color: BRAND, fit: 'shrink' });
     return slide;
   };
-  for (const section of toSections(json, title)) {
-    if (!section.blocks.length) newSlide(section.title);
+  const linked = ({ href }: SlideRun) => {
+    if (!href?.startsWith('#')) return href ? { hyperlink: { url: href } } : {};
+    const slide = slideFor(linkAnchor(href));
+    return slide ? { hyperlink: { slide } } : {};
+  };
+  for (const section of sections) {
+    const place = (slide: PptxGenJS.Slide, anchors: string[]) => anchors.forEach((anchor) => onAnchor(anchor, Number(Reflect.get(slide, '_slideNum'))));
+    if (!section.blocks.length) place(newSlide(section.title), section.anchors);
     let continued = false;
+    const sectionSlide = () => {
+      const slide = newSlide(continued ? [...section.title, { text: ' (tiếp)' }] : section.title);
+      if (!continued) place(slide, section.anchors);
+      continued = true;
+      return slide;
+    };
     for (const block of section.blocks) {
       if (block.kind === 'text') {
         for (const lines of chunkLines(block.lines)) {
-          const slide = newSlide(continued ? `${section.title} (tiếp)` : section.title);
-          continued = true;
-          slide.addText(lines.map((line) => ({ text: line.text, options: { bullet: line.bullet ? { indent: 18 } : false, indentLevel: line.level, bold: line.bold, breakLine: true } })), { x: SLIDE_MARGIN, y: BODY_TOP, w: SLIDE_WIDTH - SLIDE_MARGIN * 2, h: SLIDE_HEIGHT - BODY_TOP - SLIDE_MARGIN, fontFace: font, fontSize: 20, color: INK, valign: 'top', paraSpaceAfter: 8 });
+          const slide = sectionSlide();
+          lines.forEach((line) => place(slide, line.anchors));
+          slide.addText(lines.flatMap((line) => slidePieces(line.runs).map((run, index, pieces) => ({ text: run.text, options: { ...(index ? {} : { bullet: line.bullet ? { indent: 18 } : false }), indentLevel: line.level, bold: line.bold, breakLine: index === pieces.length - 1, softBreakBefore: run.afterBreak, ...linked(run) } }))), { x: SLIDE_MARGIN, y: BODY_TOP, w: SLIDE_WIDTH - SLIDE_MARGIN * 2, h: SLIDE_HEIGHT - BODY_TOP - SLIDE_MARGIN, fontFace: font, fontSize: 20, color: INK, valign: 'top', paraSpaceAfter: 8 });
         }
       } else if (block.kind === 'table') {
-        const slide = newSlide(continued ? `${section.title} (tiếp)` : section.title);
-        continued = true;
-        slide.addTable(block.rows.map((row, r) => row.map((cell) => ({ text: cell, options: { bold: r === 0, fill: { color: r === 0 ? 'E8EEF9' : 'FFFFFF' } } }))), { x: SLIDE_MARGIN, y: BODY_TOP, w: SLIDE_WIDTH - SLIDE_MARGIN * 2, fontFace: font, fontSize: 14, color: INK, border: { type: 'solid', pt: 1, color: 'C8CED8' }, autoPage: true, autoPageRepeatHeader: true });
+        const slide = sectionSlide();
+        place(slide, block.anchors);
+        slide.addTable(block.rows.map((row, r) => row.map((cell) => ({ text: cell.some((run) => run.href) ? slidePieces(cell).map((run, index, pieces) => ({ text: keptEdges(run.text), options: { breakLine: Boolean(pieces[index + 1]?.afterBreak), ...linked(run) } })) : cell.map((run) => run.text).join(''), options: { bold: r === 0, fill: { color: r === 0 ? 'E8EEF9' : 'FFFFFF' } } }))), { x: SLIDE_MARGIN, y: BODY_TOP, w: SLIDE_WIDTH - SLIDE_MARGIN * 2, fontFace: font, fontSize: 14, color: INK, border: { type: 'solid', pt: 1, color: 'C8CED8' }, autoPage: true, autoPageRepeatHeader: true });
       } else {
-        const slide = newSlide(continued ? `${section.title} (tiếp)` : section.title);
-        continued = true;
+        const slide = sectionSlide();
         slide.addImage({ data: block.src, ...fitImage(block.width, block.height) });
       }
     }
   }
-  return (await import('./ooxmlOrder')).orderOfficeFile((await deck.write({ outputType: 'blob' })) as Blob);
+  return deck;
+}
+
+export async function exportPptx(source: JSONContent, page: PageSettings, title: string): Promise<Blob> {
+  const json = withListMarkers(withoutDeletedText(source));
+  const { default: PptxGenJS } = await import('pptxgenjs');
+  const sections = toSections(json, title);
+  const slideOf = new Map<string, number>();
+  const jumps = collect(json, 'text').some((node) => slideHref(node)?.startsWith('#'));
+  if (jumps) buildDeck(new PptxGenJS(), sections, page, title, () => undefined, (anchor, slide) => { if (!slideOf.has(anchor)) slideOf.set(anchor, slide); });
+  const deck = buildDeck(new PptxGenJS(), sections, page, title, (anchor) => slideOf.get(anchor) ?? slideOf.get(`~${anchorSlug(anchor)}`), () => undefined);
+  const linkedTables = sections.some(({ blocks }) => blocks.some((block) => block.kind === 'table' && block.rows.some((row) => row.some((cell) => cell.some((run) => run.href)))));
+  const written = (await deck.write({ outputType: 'blob' })) as Blob;
+  return (await import('./ooxmlOrder')).orderOfficeFile(linkedTables ? await withoutEdgeMarks(written) : written);
 }

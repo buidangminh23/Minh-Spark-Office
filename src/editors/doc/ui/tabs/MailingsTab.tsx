@@ -18,7 +18,7 @@ export default function MailingsTab() {
   const type = page.mergeType ?? 'letters';
   const need = (run: () => void) => () => (merge ? run() : ctx.ui.toast('Hãy chọn danh sách người nhận trước', true));
   const goto = (index: number) => setMergePreview(Math.max(0, Math.min(total - 1, index)));
-  const muted = merge ? '#2b579a' : '#9aa3b2';
+  const muted = merge ? '#2b579a' : '#6b7488';
   return (
     <>
       <Group label="Tạo">
@@ -73,7 +73,7 @@ export default function MailingsTab() {
         </Rows>
       </Group>
       <Group label="Hoàn tất">
-        <Dropdown large title="Hoàn tất & trộn" trigger={<><Send size={22} color={merge ? '#107c41' : '#9aa3b2'} /><span>Hoàn tất & trộn</span></>} width={300}>
+        <Dropdown large title="Hoàn tất & trộn" trigger={<><Send size={22} color={merge ? '#107c41' : '#6b7488'} /><span>Hoàn tất & trộn</span></>} width={300}>
           {(close) => merge ? (
             <>
               <MenuHeading>{total} người nhận</MenuHeading>

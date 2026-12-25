@@ -19,6 +19,7 @@ import { docxToHtml, htmlToText } from './CheckDialogs';
 import Modal from './Modal';
 import { decodeDelimitedBytes } from '../../../lib/delimitedTable';
 import NumberField from './NumberField';
+import { moveTabFocus } from '../../../lib/tabList';
 
 type DialogProps = { onClose: () => void };
 type Leader = 'dots' | 'dashes' | 'underline' | 'none';
@@ -110,9 +111,9 @@ function FootnotesDialog({ onClose }: DialogProps) {
   };
   return (
     <Modal title="Chú thích" subtitle={`Tài liệu có ${counts.foot} chú thích cuối trang và ${counts.end} chú thích cuối tài liệu.`} icon={<FileText size={20} />} onClose={onClose} width={560} actions={<><button className="btn" onClick={onClose}>Huỷ</button><button className="btn btn-primary" onClick={apply}>Áp dụng</button></>}>
-      <div className="outline-tabs refs-tabs" role="tablist">
-        <button role="tab" aria-selected={kind === 'foot'} className={kind === 'foot' ? 'on' : ''} onClick={() => setKind('foot')}>Cuối trang</button>
-        <button role="tab" aria-selected={kind === 'end'} className={kind === 'end' ? 'on' : ''} onClick={() => setKind('end')}>Cuối tài liệu</button>
+      <div className="outline-tabs refs-tabs" role="tablist" onKeyDown={moveTabFocus}>
+        <button role="tab" aria-selected={kind === 'foot'} tabIndex={kind === 'foot' ? 0 : -1} className={kind === 'foot' ? 'on' : ''} onClick={() => setKind('foot')}>Cuối trang</button>
+        <button role="tab" aria-selected={kind === 'end'} tabIndex={kind === 'end' ? 0 : -1} className={kind === 'end' ? 'on' : ''} onClick={() => setKind('end')}>Cuối tài liệu</button>
       </div>
       {kind === 'foot' ? (
         <div className="form-grid">

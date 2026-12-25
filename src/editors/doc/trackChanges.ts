@@ -55,7 +55,7 @@ const changeMark = (name: 'insertion' | 'deletion', tag: 'ins' | 'del') => Mark.
     };
   },
   parseHTML() {
-    return [{ tag: tag }];
+    return [{ tag: `${tag}[data-author]`, priority: 60 }, { tag }];
   },
   renderHTML({ HTMLAttributes }) {
     return [tag, mergeAttributes(HTMLAttributes, { class: `track-${name}` }), 0];

@@ -100,6 +100,10 @@ impl Cell {
         self.rest.as_ref()?.get("p").filter(|rich| rich.is_object())
     }
 
+    pub fn custom(&self, key: &str) -> Option<&Json> {
+        self.rest.as_ref()?.get("custom")?.get(key)
+    }
+
     pub fn set_value(&mut self, value: Value) {
         self.kind = match value {
             Value::Empty => None,

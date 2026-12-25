@@ -39,6 +39,7 @@ pub enum Missing {
     Drawing,
     LinkedImage,
     AutomaticTable,
+    ListNumbering,
     TextEffect,
     Unknown,
 }
@@ -81,6 +82,12 @@ fn note(found: &mut Found, checks: &[(bool, Missing)]) {
     found.extend(checks.iter().filter(|check| check.0).map(|check| check.1));
 }
 
+const LABELLED_STYLE: &str = "label:";
+
+fn is_numbered_by_label(attrs: &Fields) -> bool {
+    ["levelIndent", "numberLabel", "series"].iter().any(|key| attrs.has(key)) || attrs.text("listStyle").is_some_and(|style| style.starts_with(LABELLED_STYLE))
+}
+
 pub fn check_block(kind: Kind, attrs: &Fields, found: &mut Found) {
     note(found, &[
         (attrs.has("insertedBreak") || attrs.has("deletedBreak"), Missing::TrackedChanges),
@@ -88,6 +95,7 @@ pub fn check_block(kind: Kind, attrs: &Fields, found: &mut Found) {
         (attrs.has("dropCap"), Missing::DropCap),
         (kind == Kind::PageBreak && is_not(attrs, "kind", &["page"]), Missing::SectionBreak),
         (kind.is_cell() && attrs.has("textDirection"), Missing::VerticalText),
+        (is_numbered_by_label(attrs), Missing::ListNumbering),
         (kind == Kind::Table && is_not(attrs, "autofit", &["window", "fixed"]), Missing::AutomaticTable),
     ]);
 }

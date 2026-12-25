@@ -8,6 +8,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   Timestamp,
   where,
@@ -139,6 +140,7 @@ export function toItem(snapshot: QueryDocumentSnapshot<DocumentData> | DocumentS
     sha256: text(data.sha256, 64),
     preview: text(data.preview, 2000),
     size: Number(data.size) || 0,
+    liveEpoch: Number(data.liveEpoch) || 0,
   };
 }
 
@@ -170,6 +172,8 @@ export function createTeamStore(db: Firestore, user: TeamUser) {
   const inviteRef = (teamId: string, inviteId: string) => doc(db, 'teams', teamId, 'invites', inviteId);
   const itemRef = (teamId: string, itemId: string) => doc(db, 'teams', teamId, 'items', itemId);
   const chunkRef = (teamId: string, itemId: string, revision: string, index: number) => doc(db, 'teams', teamId, 'items', itemId, 'chunks', `${revision}_${index}`);
+  const liveRef = (teamId: string, itemId: string, name: 'head' | 'lock') => doc(db, 'teams', teamId, 'items', itemId, 'live', name);
+  const liveChunkRef = (teamId: string, itemId: string, revision: string, index: number) => doc(db, 'teams', teamId, 'items', itemId, 'liveChunks', `${revision}_${index}`);
   const email = normalizeEmail(user.email);
 
   const subscribeMemberships = (onChange: (memberships: TeamMembership[]) => void, onError: (error: unknown) => void): Unsubscribe => {
@@ -302,13 +306,15 @@ export function createTeamStore(db: Firestore, user: TeamUser) {
     }
   };
 
-  const removeChunks = async (teamId: string, itemId: string, revision: string, count: number) => {
+  const removeStored = async (ref: typeof chunkRef, teamId: string, itemId: string, revision: string, count: number) => {
     for (let start = 0; start < count; start += BATCH_LIMIT) {
       const batch = writeBatch(db);
-      for (let index = start; index < Math.min(count, start + BATCH_LIMIT); index++) batch.delete(chunkRef(teamId, itemId, revision, index));
+      for (let index = start; index < Math.min(count, start + BATCH_LIMIT); index++) batch.delete(ref(teamId, itemId, revision, index));
       await batch.commit();
     }
   };
+  const removeChunks = (teamId: string, itemId: string, revision: string, count: number) => removeStored(chunkRef, teamId, itemId, revision, count);
+  const removeLiveChunks = (teamId: string, itemId: string, revision: string, count: number) => removeStored(liveChunkRef, teamId, itemId, revision, count);
 
   const encode = (itemId: string, kind: TeamItemKind, name: string, content: FileContent) =>
     encodeCloudPayload(content, [], payloadMeta(itemId, kind, name), { compressed: TEAM_ITEM_MAX_COMPRESSED, uncompressed: TEAM_ITEM_MAX_UNCOMPRESSED });
@@ -369,19 +375,49 @@ export function createTeamStore(db: Firestore, user: TeamUser) {
     await batch.commit();
   };
 
-  const replaceItemContent = async (item: TeamItem, content: FileContent, patch: Partial<Pick<TeamItem, 'name' | 'description' | 'category'>> = {}) => {
+  const replaceItemContent = async (item: TeamItem, content: FileContent, patch: Partial<Pick<TeamItem, 'name' | 'description' | 'category'>> = {}, options: { resetLive?: boolean } = {}) => {
     const revision = crypto.randomUUID();
     const encoded = await encode(item.id, item.kind, item.name, content);
     await writeChunks(item.teamId, item.id, revision, encoded.chunks);
+    const fields = (liveEpoch: number) => ({ ...itemFields(item, patch), ...storedFields(revision, encoded, content), ...(liveEpoch ? { liveEpoch } : {}) });
+    if (options.resetLive && item.type === 'document') {
+      let replaced: TeamItem | undefined;
+      let live: DocumentData | undefined;
+      try {
+        await runTransaction(db, async (transaction) => {
+          const latest = toItem(await transaction.get(itemRef(item.teamId, item.id)));
+          if (!latest) throw new Error('team/item-gone');
+          if (latest.revision === revision) return;
+          const uploaded = await transaction.get(chunkRef(item.teamId, item.id, revision, encoded.chunks.length - 1));
+          if (!uploaded.exists()) throw new Error('team/item-superseded');
+          const head = await transaction.get(liveRef(item.teamId, item.id, 'head'));
+          transaction.set(itemRef(item.teamId, item.id), fields(latest.liveEpoch + 1));
+          transaction.delete(liveRef(item.teamId, item.id, 'head'));
+          transaction.delete(liveRef(item.teamId, item.id, 'lock'));
+          replaced = latest;
+          live = head.data();
+        });
+      } catch (error) {
+        const superseded = error instanceof Error && error.message === 'team/item-superseded';
+        const stored = superseded ? null : await getItem(item.teamId, item.id).catch(() => undefined);
+        if (!superseded && stored?.revision !== revision) {
+          if (stored !== undefined) await removeChunks(item.teamId, item.id, revision, encoded.chunks.length).catch(() => undefined);
+          throw error;
+        }
+      }
+      if (replaced) await removeChunks(item.teamId, item.id, replaced.revision, replaced.chunkCount).catch(() => undefined);
+      if (typeof live?.revision === 'string') await removeLiveChunks(item.teamId, item.id, live.revision, Number(live.chunkCount) || 0).catch(() => undefined);
+      return revision;
+    }
     const batch = writeBatch(db);
-    batch.set(itemRef(item.teamId, item.id), { ...itemFields(item, patch), ...storedFields(revision, encoded, content) });
+    batch.set(itemRef(item.teamId, item.id), fields(item.liveEpoch));
     try { await batch.commit(); }
     catch (error) { await removeChunks(item.teamId, item.id, revision, encoded.chunks.length).catch(() => undefined); throw error; }
     await removeChunks(item.teamId, item.id, item.revision, item.chunkCount).catch(() => undefined);
     return revision;
   };
 
-  const loadItemContent = async (item: TeamItem): Promise<FileContent> => {
+  const readItemContent = async (item: TeamItem): Promise<FileContent> => {
     const chunks: string[] = [];
     for (let index = 0; index < item.chunkCount; index++) {
       const snapshot = await getDoc(chunkRef(item.teamId, item.id, item.revision, index));
@@ -393,6 +429,19 @@ export function createTeamStore(db: Firestore, user: TeamUser) {
     if (!payload.content) throw new Error('team/item-empty');
     return payload.content;
   };
+
+  const loadItem = async (item: TeamItem): Promise<{ item: TeamItem; content: FileContent }> => {
+    for (let current = item; ;) {
+      try { return { item: current, content: await readItemContent(current) }; }
+      catch (error) {
+        const latest = error instanceof Error && error.message === 'team/item-missing-chunk' ? await getItem(item.teamId, item.id) : current;
+        if (!latest) throw new Error('team/item-gone', { cause: error });
+        if (latest.revision === current.revision) throw error;
+        current = latest;
+      }
+    }
+  };
+  const loadItemContent = async (item: TeamItem) => (await loadItem(item)).content;
 
   const deleteItem = async (item: TeamItem) => {
     await deleteDoc(itemRef(item.teamId, item.id));
@@ -467,7 +516,7 @@ export function createTeamStore(db: Firestore, user: TeamUser) {
     publishItem,
     updateItemInfo,
     replaceItemContent,
-    loadItemContent,
+    loadItem, loadItemContent,
     deleteItem,
   };
 }
@@ -486,6 +535,7 @@ export function teamErrorMessage(error: unknown) {
   if (code.includes('permission-denied')) return 'Bạn không có quyền thực hiện thao tác này trong nhóm.';
   if (code.includes('unavailable') || code.includes('network')) return 'Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.';
   if (code.includes('payload-too-large')) return 'Tài liệu quá lớn để chia sẻ (vượt 256 MB sau khi nén).';
+  if (code.includes('item-gone')) return 'Tài liệu chung này đã bị xoá khỏi nhóm.';
   if (code.includes('missing-chunk') || code.includes('invalid-data')) return 'Dữ liệu mẫu bị thiếu hoặc hỏng. Hãy nhờ người đăng mẫu đăng lại.';
   if (code.includes('failed-precondition')) return 'Máy chủ chưa sẵn sàng cho truy vấn này. Vui lòng thử lại sau ít phút.';
   return 'Chưa thực hiện được. Vui lòng thử lại.';

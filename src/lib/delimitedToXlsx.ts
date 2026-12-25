@@ -1,6 +1,6 @@
 import { columnLetter } from './workbookBasics';
-import { MAX_CELL_TEXT, cellTooLong } from './xlsxShared';
-import { DELIMITER_NAME, inferDelimitedRows, type DelimitedCell, type DelimitedTable } from './delimitedTable';
+import { MAX_CELL_TEXT, cellTooLong, escapeCellText } from './xlsxShared';
+import { ambiguousColumnsNotice, DELIMITER_NAME, inferDelimitedRows, type DelimitedCell, type DelimitedTable } from './delimitedTable';
 
 const MIN_COLUMN_WIDTH = 8;
 const MAX_COLUMN_WIDTH = 60;
@@ -43,7 +43,7 @@ function looksLikeHeader(first: string[], typedFirst: DelimitedCell[]) {
 
 function typeTable(table: DelimitedTable): TypedTable {
   const columns = Math.max(table.columns, 1);
-  const typed = inferDelimitedRows(table.rows, columns, table.delimiter);
+  const typed = inferDelimitedRows(table.rows, columns);
   if (typed.length > 1 && looksLikeHeader(table.rows[0], typed[0])) return { header: uniqueHeaders(table.rows[0], columns), body: typed.slice(1), generatedHeader: false };
   return { header: uniqueHeaders([], columns), body: typed, generatedHeader: true };
 }
@@ -56,7 +56,7 @@ function columnWidths(table: TypedTable) {
   });
 }
 
-const excelValue = (cell: DelimitedCell) => (cell.kind === 'text' ? (cell.value === '' ? null : cell.value) : cell.value);
+const excelValue = (cell: DelimitedCell) => (cell.kind === 'text' ? (cell.value === '' ? null : escapeCellText(cell.value)) : cell.value);
 
 const sheetName = (base: string) => base.replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31).replace(/[\uD800-\uDBFF]$/, '').replace(/^['\s]+|['\s]+$/g, '').replace(/^history$/i, '$&_') || 'Dữ liệu';
 
@@ -76,7 +76,7 @@ export async function delimitedToXlsx(source: DelimitedTable, base: string): Pro
     ref: 'A1',
     headerRow: true,
     style: { theme: TABLE_STYLE, showRowStripes: true },
-    columns: table.header.map((name) => ({ name, filterButton: true })),
+    columns: table.header.map((name) => ({ name: escapeCellText(name), filterButton: true })),
     rows: table.body.length ? table.body.map((row) => row.map(excelValue)) : [table.header.map(() => null)],
   });
   widths.forEach((width, index) => { worksheet.getColumn(index + 1).width = width; });
@@ -106,5 +106,7 @@ export async function delimitedToXlsx(source: DelimitedTable, base: string): Pro
   const warnings = [`Đã tách ${table.body.length.toLocaleString('vi-VN')} dòng × ${table.header.length} cột theo ${DELIMITER_NAME[source.delimiter] ?? `“${source.delimiter}”`}, bảng mã ${source.encoding}. Dòng tiêu đề được cố định, mỗi cột có nút lọc và độ rộng tự căn theo nội dung.`];
   if (table.generatedHeader) warnings.push('Tệp không có dòng tiêu đề nên các cột được đặt tên Cột 1, Cột 2…');
   if (table.body.some((row) => row.some((cell) => cell.kind === 'text' && /^[-+]?0\d|^\d{16,}$/.test(cell.value.trim())))) warnings.push('Mã có số 0 ở đầu hoặc dãy số dài hơn 15 chữ số được giữ nguyên dạng chữ để không mất số.');
+  const ambiguous = ambiguousColumnsNotice(source.rows);
+  if (ambiguous) warnings.push(ambiguous);
   return { blob: new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), warnings };
 }

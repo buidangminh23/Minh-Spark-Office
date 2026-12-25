@@ -1,3 +1,4 @@
+import { usePopoverEscape } from '../../lib/popoverEscape';
 import { useState } from 'react';
 import {
   X,
@@ -44,6 +45,7 @@ export function SlideAnimationPane({
   const animationList = collectSlideAnimations(slide.elements);
 
   const [activeItemMenuId, setActiveItemMenuId] = useState<string | null>(null);
+  usePopoverEscape(activeItemMenuId !== null, () => setActiveItemMenuId(null));
   const [dialogState, setDialogState] = useState<{
     isOpen: boolean;
     element: SlideElement | null;

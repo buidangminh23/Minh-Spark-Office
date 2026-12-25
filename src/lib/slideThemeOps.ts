@@ -1,5 +1,5 @@
 import { SLIDE_THEMES } from './slideThemes';
-import type { PresentationData, SlideBackground, SlideData, SlideElement, SlideTheme, ThemeOverrides } from './slideTypes';
+import type { PresentationData, SlideBackground, SlideData, SlideElement, SlideTextMark, SlideTheme, ThemeOverrides } from './slideTypes';
 
 export const FALLBACK_THEME_ID = 'office-classic';
 
@@ -138,6 +138,13 @@ function remapBackground(background: SlideBackground, from: SlideTheme, to: Slid
   return { ...background, value: remapColor(background.value, from, to) ?? background.value };
 }
 
+function remapMark(mark: SlideTextMark, from: SlideTheme, to: SlideTheme): SlideTextMark {
+  if (!mark?.color && !mark?.fontFamily) return mark;
+  const font = normalize(mark.fontFamily ?? '');
+  const face = font && font === normalize(from.bodyFont) ? to.bodyFont : font && font === normalize(from.titleFont) ? to.titleFont : mark.fontFamily;
+  return { ...mark, ...(mark.color ? { color: remapColor(mark.color, from, to) } : {}), ...(face ? { fontFamily: face } : {}) };
+}
+
 export function remapElementTheme(el: SlideElement, from: SlideTheme, to: SlideTheme): SlideElement {
   const next: SlideElement = {
     ...el,
@@ -152,6 +159,7 @@ export function remapElementTheme(el: SlideElement, from: SlideTheme, to: SlideT
       next.fontFamily = el.isTitle ? to.titleFont : to.bodyFont;
     }
   }
+  if (el.textMarks?.length) next.textMarks = el.textMarks.map((mark) => remapMark(mark, from, to));
   return next;
 }
 

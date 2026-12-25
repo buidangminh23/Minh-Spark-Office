@@ -5,7 +5,6 @@ import {
   excelSerialOfLocalDate,
   findAutoSumRange,
   formatCellsHAlign,
-  isClipboardCurrent,
   maxRowLength,
   minMaxOf,
   parsePastedText,
@@ -51,13 +50,9 @@ test('system paste parses vi-VN and en-US numbers', () => {
   assert.deepEqual(parsePastedText('a\r\nb\r\n'), [[text('a')], [text('b')]]);
 });
 
-test('stale internal clipboard is detected against the system clipboard', () => {
+test('copied values are written as tab separated text', () => {
   const tsv = valuesToTsv([[1, 'a'], [null, 2]]);
   assert.equal(tsv, '1\ta\n\t2');
-  assert.equal(isClipboardCurrent(tsv, '1\ta\r\n\t2\r\n'), true);
-  assert.equal(isClipboardCurrent(tsv, 'copied elsewhere'), false);
-  assert.equal(isClipboardCurrent(tsv, null), true);
-  assert.equal(isClipboardCurrent(null, 'anything'), true);
 });
 
 test('unique sheet names are case-insensitive and stay within 31 characters', () => {

@@ -1,7 +1,6 @@
 import type * as Y from 'yjs';
-import type { SlideTextLink } from '../slideTypes';
-import { updateTextLinks } from '../slideTextLinks';
 import { parseJson, readFlat, type FlatState } from './flatSync';
+import { mergeTextRanges } from './rangeMerge';
 import { isGrid, mergeGrids, sameShape } from './tableMerge';
 import { mergeStrings } from './textMerge';
 
@@ -13,8 +12,32 @@ const TEXT_FIELDS = new Set(['text', 'notes', 'title', 'desc', 'codeContent', 'c
 const TABLE_LAYOUT_FIELDS = ['tableRows', 'tableCols', 'tableCellStyles', 'tableRowHeights', 'tableColumnWidths', 'tableMerges'];
 const LISTS_BY_PLACE = new Set(['tableCellStyles', 'smartArtItems']);
 
+const ORDER_FIELDS = new Set(['', 'elementOrder', 'commentOrder', 'replyOrder']);
+
 const isObject = (value: Json | undefined): value is JsonObject => typeof value === 'object' && value !== null && !Array.isArray(value);
 const same = (a: Json | undefined, b: Json | undefined) => a === b || JSON.stringify(a) === JSON.stringify(b);
+
+function isOrder(value: Json | undefined): value is string[] {
+  return Array.isArray(value) && value.every((id) => typeof id === 'string') && new Set(value).size === value.length;
+}
+
+function mergeOrder(base: string[], local: string[], remote: string[]) {
+  const [mine, theirs] = [new Set(local), new Set(remote)];
+  const kept = base.filter((id) => mine.has(id) && theirs.has(id));
+  const known = new Set(kept);
+  const moved = !same(local.filter((id) => known.has(id)), kept);
+  const [frame, other] = moved ? [local, remote] : [remote, local];
+  const removed = new Set(base.filter((id) => !known.has(id)));
+  const merged = frame.filter((id) => !removed.has(id));
+  const placed = new Set(merged);
+  other.forEach((id, index) => {
+    if (placed.has(id) || removed.has(id)) return;
+    const before = other.slice(0, index).findLast((earlier) => placed.has(earlier));
+    merged.splice(before === undefined ? 0 : merged.indexOf(before) + 1, 0, id);
+    placed.add(id);
+  });
+  return merged;
+}
 
 function itemKey(value: Json | undefined) {
   if (!isObject(value)) return null;
@@ -43,14 +66,6 @@ function mergeEntries(base: Map<string, Json>, local: Map<string, Json>, remote:
   return merged;
 }
 
-function keepLinks(merged: JsonObject, local: JsonObject, remote: JsonObject) {
-  const text = merged.text;
-  if (!Array.isArray(merged.textLinks) || typeof text !== 'string') return merged;
-  const source = same(merged.textLinks, remote.textLinks) ? remote : local;
-  if (typeof source.text !== 'string' || source.text === text) return merged;
-  return { ...merged, textLinks: updateTextLinks(source.text, text, merged.textLinks as unknown as SlideTextLink[]) as unknown as Json };
-}
-
 function keepTableLayout(merged: JsonObject, local: JsonObject, remote: JsonObject) {
   const [data, mine, theirs] = [merged.tableData, local.tableData, remote.tableData];
   if (!isGrid(data) || !isGrid(mine) || !isGrid(theirs) || sameShape(mine, theirs)) return merged;
@@ -70,11 +85,12 @@ export function mergeJson(base: Json | undefined, local: Json | undefined, remot
   if (isObject(local) && isObject(remote)) {
     const origin = isObject(base) ? base : {};
     const merged = Object.fromEntries(mergeEntries(new Map(Object.entries(origin)), new Map(Object.entries(local)), new Map(Object.entries(remote))));
-    return keepTableLayout(keepLinks(merged, local, remote), local, remote);
+    return keepTableLayout(mergeTextRanges(origin, local, remote, merged), local, remote);
   }
   if (typeof base === 'string' && typeof local === 'string' && typeof remote === 'string' && TEXT_FIELDS.has(field)) return mergeStrings(base, local, remote);
   if (field === 'tableData' && isGrid(base) && isGrid(local) && isGrid(remote)) return mergeGrids(base, local, remote) ?? local;
   if (LISTS_BY_PLACE.has(field) && Array.isArray(base) && Array.isArray(local) && Array.isArray(remote)) return mergeByPlace(base, local, remote, field) ?? local;
+  if (ORDER_FIELDS.has(field) && isOrder(base) && isOrder(local) && isOrder(remote)) return mergeOrder(base, local, remote);
   if (Array.isArray(local) && Array.isArray(remote)) {
     const [from, mine, theirs] = [keyedItems(base), keyedItems(local), keyedItems(remote)];
     if (from && mine && theirs) return [...mergeEntries(from, mine, theirs).values()];

@@ -130,7 +130,7 @@ export default function InsertTab() {
             </>
           )}
         </Dropdown>
-        <Dropdown large title="Ký hiệu" trigger={<><Omega size={22} color="#d98e04" /><span>Ký hiệu</span></>} width={260}>
+        <Dropdown large title="Ký hiệu" trigger={<><Omega size={22} color="#b45309" /><span>Ký hiệu</span></>} width={260}>
           {(close) => (
             <>
               <MenuHeading>Dùng gần đây</MenuHeading>
@@ -155,10 +155,10 @@ export default function InsertTab() {
         <Dropdown large title="Chèn hình dạng" trigger={<><Shapes size={22} color="#0891b2" /><span>Hình</span></>} width={320}>
           {(close) => <ShapeGallery onPick={({ id, label, fill, stroke, text }) => { close(); insertMetaImage(ctx, { src: shapeDataUrl({ id, fill, stroke, text }), alt: text || label, meta: { kind: 'shape', id, fill, stroke, text } }); }} />}
         </Dropdown>
-        <Big icon={<Smile size={22} color="#d98e04" />} label="Biểu tượng" title="Chèn biểu tượng, đổi màu và kích thước" onClick={() => ctx.openDialog('icons')} />
+        <Big icon={<Smile size={22} color="#b45309" />} label="Biểu tượng" title="Chèn biểu tượng, đổi màu và kích thước" onClick={() => ctx.openDialog('icons')} />
         <Big icon={<Box size={22} color="#7c3aed" />} label="Mô hình 3D" title="Khối 3D hoặc tệp .obj, .stl, xoay rồi chèn thành ảnh" onClick={() => { ctx.setEditing(null); ctx.openDialog('model3d'); }} />
         <Big icon={<Network size={22} color="#107c41" />} label="SmartArt" title="22 bố cục: danh sách, quy trình, chu kỳ, phân cấp, quan hệ, ma trận, kim tự tháp, dòng thời gian, phễu, toả tròn, bánh răng…" onClick={() => { ctx.setEditing(null); ctx.openDialog('smartart'); }} />
-        <Big icon={<BarChart3 size={22} color="#d98e04" />} label="Biểu đồ" title="Hơn 30 loại biểu đồ: cột, thanh, đường, vùng, tròn, phân tán, bong bóng, cổ phiếu, Pareto, hộp và râu, Gantt, đồng hồ đo…" onClick={() => { ctx.setEditing(null); ctx.openDialog('chart'); }} />
+        <Big icon={<BarChart3 size={22} color="#b45309" />} label="Biểu đồ" title="Hơn 30 loại biểu đồ: cột, thanh, đường, vùng, tròn, phân tán, bong bóng, cổ phiếu, Pareto, hộp và râu, Gantt, đồng hồ đo…" onClick={() => { ctx.setEditing(null); ctx.openDialog('chart'); }} />
         <Dropdown large title="Chụp màn hình" trigger={<><Monitor size={22} color="#2b579a" /><span>Chụp màn hình</span></>}>
           {(close) => (
             <>
@@ -187,7 +187,7 @@ export default function InsertTab() {
       </Group>
 
       <Group label="Bình luận">
-        <Big icon={<MessageSquarePlus size={22} color="#d98e04" />} label="Bình luận" title="Bình luận mới (Ctrl+Alt+M)" onClick={() => void addComment(ctx)} />
+        <Big icon={<MessageSquarePlus size={22} color="#b45309" />} label="Bình luận" title="Bình luận mới (Ctrl+Alt+M)" onClick={() => void addComment(ctx)} />
       </Group>
 
       <Group label="Đầu & chân trang">

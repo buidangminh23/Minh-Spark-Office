@@ -1,6 +1,9 @@
 import { basePage, type DocContent } from '../storage';
 import type { MosWordProject } from './types';
-import { collectNodes, foldText, fullDocText, heading, nodeText, para } from './wordHelpers';
+import {
+  appearsAfter, appearsBefore, blockWithText, collectNodes, foldText, fullDocText, hasColumns, hasEquation, hasPageBreakBefore, heading, markedRuns,
+  hiddenPageNumbers, nodeText, para, showsPageNumbers, wordTableSize,
+} from './wordHelpers';
 
 export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
   {
@@ -60,17 +63,17 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         title: 'Thêm nguồn và chèn Thư mục tham khảo',
         titleEn: 'Add Citation Source and Insert Bibliography',
         instruction: 'Thêm ít nhất một Nguồn tài liệu tham khảo (Source) và chèn khối Thư mục (Bibliography) vào cuối luận văn.',
-        instructionEn: 'Add at least one bibliographic Source and insert a Bibliography block.',
+        instructionEn: 'Add at least one bibliographic Source and insert a Bibliography block at the end of the thesis.',
         ribbonPath: 'Tham chiếu → Quản lý nguồn · Tham chiếu → Thư mục',
         hint: 'Mở thẻ Tham chiếu → Quản lý nguồn để thêm 1 nguồn sách/bài báo, sau đó bấm Thư mục → chọn Tài liệu tham khảo.',
         points: 20,
         check: (content) => {
           const hasSource = (content.page.sources?.length ?? 0) > 0;
-          const hasBib = collectNodes(content.json).some((n) => n.type === 'bibliography');
+          const hasBib = appearsAfter(content, 'Chương 2: Phương pháp đánh giá hiệu năng', (n) => n.type === 'bibliography');
           if (hasSource && hasBib) return { passed: true, detail: `Đã lưu ${content.page.sources?.length} nguồn và chèn Thư mục tham khảo.` };
           const issues: string[] = [];
           if (!hasSource) issues.push('chưa thêm nguồn tài liệu nào');
-          if (!hasBib) issues.push('chưa chèn khối Thư mục tham khảo');
+          if (!hasBib) issues.push('chưa chèn khối Thư mục tham khảo ở cuối luận văn');
           return { passed: false, detail: `Chưa đạt: ${issues.join('; ')}.` };
         },
       },
@@ -101,7 +104,7 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         points: 20,
         check: (content) => {
           const nodes = collectNodes(content.json);
-          const hasEntry = nodes.some((n) => n.type === 'indexEntry');
+          const hasEntry = nodes.some((n) => n.type === 'indexEntry' && String(n.attrs?.term ?? '').trim().length > 0);
           const hasIndex = nodes.some((n) => n.type === 'docIndex');
           if (hasEntry && hasIndex) return { passed: true, detail: 'Đã đánh dấu mục từ khoá và chèn bảng Chỉ mục.' };
           const issues: string[] = [];
@@ -178,19 +181,19 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         domainId: 'word-manage',
         title: 'Bật đầu/chân trang Chẵn – Lẻ khác nhau',
         titleEn: 'Enable Different Odd & Even Pages',
-        instruction: 'Bật tuỳ chọn Trang chẵn/lẻ khác nhau (Different Odd & Even) và nhập đầu trang chẵn chứa “Sổ tay Vận hành”.',
+        instruction: 'Bật tuỳ chọn Trang chẵn lẻ khác nhau (Different Odd & Even) và nhập đầu trang chẵn chứa “Sổ tay Vận hành”.',
         instructionEn: 'Enable Different Odd & Even pages and enter “Sổ tay Vận hành” in the Even page header.',
         copyTokens: ['Sổ tay Vận hành'],
-        ribbonPath: 'Bố cục → Đầu/chân trang → Trang chẵn/lẻ khác nhau',
-        hint: 'Mở hộp thoại Đầu/chân trang, tích chọn Trang chẵn/lẻ khác nhau rồi nhập “Sổ tay Vận hành” vào ô Đầu trang chẵn.',
+        ribbonPath: 'Bố cục → Đầu/chân trang → Trang chẵn lẻ khác nhau',
+        hint: 'Mở hộp thoại Đầu/chân trang, tích chọn Trang chẵn lẻ khác nhau rồi nhập “Sổ tay Vận hành” vào ô “Đầu trang, trang chẵn”.',
         points: 20,
         check: (content) => {
           const oddEven = Boolean(content.page.differentOddEven);
           const evenHdr = foldText(content.page.headerEven ?? '').includes('so tay van hanh');
-          if (oddEven && evenHdr) return { passed: true, detail: 'Đã bật Chẵn/Lẻ khác nhau và điền đầu trang chẵn.' };
+          if (oddEven && evenHdr) return { passed: true, detail: 'Đã bật Trang chẵn lẻ khác nhau và điền đầu trang chẵn.' };
           const issues: string[] = [];
-          if (!oddEven) issues.push('chưa bật Trang chẵn/lẻ khác nhau');
-          if (!evenHdr) issues.push('Đầu trang chẵn chưa chứa “Sổ tay Vận hành”');
+          if (!oddEven) issues.push('chưa bật Trang chẵn lẻ khác nhau');
+          if (!evenHdr) issues.push('Ô “Đầu trang, trang chẵn” chưa chứa “Sổ tay Vận hành”');
           return { passed: false, detail: `Chưa đạt: ${issues.join('; ')}.` };
         },
       },
@@ -202,17 +205,19 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         instruction: 'Cấu hình Số trang bắt đầu đánh số từ trang 3 thay vì 1.',
         instructionEn: 'Set the starting page number to 3.',
         ribbonPath: 'Bố cục → Đầu/chân trang → Bắt đầu từ: 3',
-        hint: 'Trong hộp thoại Đầu/chân trang, đổi ô số trang bắt đầu từ 1 sang 3 rồi lưu.',
+        hint: 'Trong hộp thoại Đầu/chân trang, đổi ô số trang bắt đầu từ 1 sang 3 rồi bấm Áp dụng.',
         points: 20,
         check: (content) =>
-          Number(content.page.pageNumberStart ?? 1) === 3
+          Number(content.page.pageNumberStart ?? 1) === 3 && showsPageNumbers(content)
             ? { passed: true, detail: 'Đã đặt số trang bắt đầu từ 3.' }
-            : { passed: false, detail: `Số trang bắt đầu hiện là ${content.page.pageNumberStart ?? 1}, cần đặt là 3.` },
+            : Number(content.page.pageNumberStart ?? 1) === 3
+              ? hiddenPageNumbers
+              : { passed: false, detail: `Số trang bắt đầu hiện là ${content.page.pageNumberStart ?? 1}, cần đặt là 3.` },
       },
       {
         id: 'we2-t4',
         domainId: 'word-refs',
-        title: 'Chèn Mục lục tự động 2 cấp',
+        title: 'Chèn Mục lục tự động',
         titleEn: 'Insert Automatic Table of Contents',
         instruction: 'Chèn một Mục lục tự động vào đầu sổ tay để điều hướng toàn bộ các quy trình.',
         instructionEn: 'Insert an Automatic Table of Contents at the beginning of the manual.',
@@ -220,9 +225,9 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         hint: 'Mở thẻ Tham chiếu → Mục lục → chọn Mục lục tự động 1 hoặc 2.',
         points: 20,
         check: (content) =>
-          collectNodes(content.json).some((n) => n.type === 'tableOfContents')
+          appearsBefore(content, 'Quy trình khởi động máy chủ', (n) => n.type === 'tableOfContents')
             ? { passed: true, detail: 'Đã chèn Mục lục tự động.' }
-            : { passed: false, detail: 'Chưa chèn Mục lục tự động.' },
+            : { passed: false, detail: 'Chưa có Mục lục tự động ở đầu sổ tay.' },
       },
       {
         id: 'we2-t5',
@@ -235,9 +240,9 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         hint: 'Đặt con trỏ vào dòng “Quy trình sao lưu định kỳ”, vào thẻ Bố cục → bấm Sang trang trước đoạn.',
         points: 20,
         check: (content) =>
-          collectNodes(content.json).some((n) => (n.type === 'heading' || n.type === 'paragraph') && Boolean(n.attrs?.pageBreakBefore))
+          Boolean(blockWithText(content, 'Quy trình sao lưu định kỳ')?.attrs?.pageBreakBefore)
             ? { passed: true, detail: 'Đã bật Sang trang trước đoạn.' }
-            : { passed: false, detail: 'Chưa thấy tiêu đề hoặc đoạn nào bật Sang trang trước đoạn.' },
+            : { passed: false, detail: 'Tiêu đề “Quy trình sao lưu định kỳ” chưa bật Sang trang trước đoạn.' },
       },
     ],
   },
@@ -302,7 +307,7 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         points: 20,
         check: (content) => {
           const wm = foldText(content.page.watermark ?? '');
-          const wmOk = wm.includes('mat') || wm.includes('confidential');
+          const wmOk = /\bmat\b/.test(wm) || wm.includes('confidential');
           const bdOk = Boolean(content.page.pageBorder && content.page.pageBorder !== 'none');
           if (wmOk && bdOk) return { passed: true, detail: 'Đã gắn hình mờ bảo mật và viền trang.' };
           return { passed: false, detail: !wmOk ? 'Chưa gắn hình mờ MẬT / CONFIDENTIAL.' : 'Chưa bật Viền trang.' };
@@ -314,20 +319,15 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         title: 'Chèn bảng tiến độ 4 cột × 4 dòng',
         titleEn: 'Insert a 4×4 payment milestone table',
         instruction: 'Chèn bảng tiến độ thanh toán có tối thiểu 4 cột và 4 dòng tại Điều 2.',
-        instructionEn: 'Insert a payment schedule table with at least 4 columns and 4 rows.',
+        instructionEn: 'Insert a payment schedule table with at least 4 columns and 4 rows under “Điều 2”.',
         ribbonPath: 'Chèn → Bảng',
         hint: 'Vào thẻ Chèn → Bảng → tạo bảng tối thiểu 4 cột × 4 dòng.',
         points: 20,
         check: (content) => {
-          const tables = collectNodes(content.json).filter((n) => n.type === 'table');
-          const ok = tables.some((t) => {
-            const rows = (t.content ?? []).filter((r) => r.type === 'tableRow');
-            const cols = rows.reduce((m, r) => Math.max(m, (r.content ?? []).length), 0);
-            return rows.length >= 4 && cols >= 4;
-          });
+          const ok = appearsAfter(content, 'Điều 2: Tiến độ thanh toán', (n) => n.type === 'table' && wordTableSize(n).rows >= 4 && wordTableSize(n).cols >= 4);
           return ok
             ? { passed: true, detail: 'Đã chèn bảng tối thiểu 4 cột × 4 dòng.' }
-            : { passed: false, detail: 'Chưa có bảng nào đạt kích thước tối thiểu 4 cột × 4 dòng.' };
+            : { passed: false, detail: 'Điều 2 chưa có bảng đạt kích thước tối thiểu 4 cột × 4 dòng.' };
         },
       },
       {
@@ -404,7 +404,7 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         points: 20,
         check: (content) => {
           const land = content.page.orientation === 'landscape';
-          const three = (content.page.columns ?? 1) === 3 || collectNodes(content.json).some((n) => n.type === 'columnSection' && Number(n.attrs?.columns) === 3);
+          const three = hasColumns(content, 3);
           if (land && three) return { passed: true, detail: 'Đã đặt khổ Ngang và chia 3 cột.' };
           return { passed: false, detail: !land ? 'Chưa đổi sang hướng Ngang.' : 'Chưa chia bố cục 3 cột.' };
         },
@@ -438,7 +438,7 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         hint: 'Mở thẻ Chèn → bấm Công thức → chọn công thức dựng sẵn hoặc nhập LaTeX rồi chèn.',
         points: 20,
         check: (content) =>
-          collectNodes(content.json).some((n) => n.type === 'equation')
+          hasEquation(content)
             ? { passed: true, detail: 'Đã chèn công thức toán học.' }
             : { passed: false, detail: 'Chưa chèn công thức toán học.' },
       },
@@ -447,15 +447,15 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         domainId: 'word-manage',
         title: 'Chèn Ngắt trang trước Phụ lục',
         titleEn: 'Insert Page Break before Appendix',
-        instruction: 'Chèn ít nhất một Ngắt trang (Page Break) để tách phần Phụ lục sang trang riêng.',
-        instructionEn: 'Insert a Page Break before the Appendix section.',
+        instruction: 'Chèn ít nhất một Ngắt trang (Page Break) ngay trước “Phụ lục dữ liệu đo kiểm” để phần này sang trang riêng.',
+        instructionEn: 'Insert a Page Break before the “Phụ lục dữ liệu đo kiểm” section.',
         ribbonPath: 'Bố cục → Ngắt → Trang (Ctrl+Enter)',
         hint: 'Đặt con trỏ trước “Phụ lục dữ liệu đo kiểm” và nhấn Ctrl+Enter.',
         points: 20,
         check: (content) =>
-          collectNodes(content.json).some((n) => n.type === 'pageBreak')
+          hasPageBreakBefore(content, 'Phụ lục dữ liệu đo kiểm')
             ? { passed: true, detail: 'Đã chèn ngắt trang tách Phụ lục.' }
-            : { passed: false, detail: 'Chưa chèn ngắt trang.' },
+            : { passed: false, detail: 'Chưa có ngắt trang ngay trước “Phụ lục dữ liệu đo kiểm”.' },
       },
       {
         id: 'we4-t5',
@@ -513,11 +513,10 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         hint: 'Mở thẻ Chèn (Insert) → bấm Trang bìa ở nhóm Trang → chọn một mẫu bìa bất kỳ.',
         points: 20,
         check: (content) => {
-          const nodes = collectNodes(content.json);
-          const hasCover = nodes.some((n) => n.type === 'pageBreak') && nodes.length > 6;
+          const hasCover = Boolean(content.json.content?.[0]?.attrs?.cover);
           return hasCover
             ? { passed: true, detail: 'Đã chèn trang bìa ở đầu tài liệu.' }
-            : { passed: false, detail: 'Chưa phát hiện trang bìa dựng sẵn ở đầu tài liệu.' };
+            : { passed: false, detail: 'Chưa phát hiện trang bìa dựng sẵn ở đầu tài liệu. Một ngắt trang đơn lẻ không phải là trang bìa.' };
         },
       },
       {
@@ -528,7 +527,7 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         instruction: 'Chọn một kiểu Hiệu ứng (Effects) khác “Không hiệu ứng” trong thẻ Thiết kế.',
         instructionEn: 'Apply any Document Effect other than None in the Design tab.',
         ribbonPath: 'Thiết kế → Hiệu ứng',
-        hint: 'Mở thẻ Thiết kế → bấm Hiệu ứng → chọn Đổ bóng, Nhẹ nhàng, hoặc Vát nổi.',
+        hint: 'Mở thẻ Thiết kế → bấm Hiệu ứng → chọn Đổ bóng, Nhẹ nhàng hoặc Vát nổi.',
         points: 20,
         check: (content) =>
           content.page.effect && content.page.effect !== 'none'
@@ -569,9 +568,7 @@ export const MOS_WORD_EXPERT_PROJECTS: MosWordProject[] = [
         hint: 'Chèn 1 siêu liên kết bằng Ctrl+K, sau đó vào Tệp → Thông tin nhập “HoSoNangLuc” vào ô Từ khoá.',
         points: 20,
         check: (content) => {
-          const hasLink = collectNodes(content.json).some(
-            (n) => n.type === 'text' && Array.isArray(n.marks) && n.marks.some((m) => m.type === 'link'),
-          );
+          const hasLink = markedRuns(content, 'link', (attrs) => String(attrs.href ?? '').trim().length > 0).length > 0;
           const hasKw = foldText(content.page.properties?.keywords ?? '').includes('hosonangluc');
           if (hasLink && hasKw) return { passed: true, detail: 'Đã gắn siêu liên kết và thuộc tính Từ khoá.' };
           return { passed: false, detail: !hasLink ? 'Chưa chèn siêu liên kết nào.' : 'Từ khoá chưa chứa “HoSoNangLuc”.' };

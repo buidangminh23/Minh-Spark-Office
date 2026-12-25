@@ -2,7 +2,8 @@ import { chartMarkup, cssValue, escapeHtml, finite } from './slideChartSvg';
 import { activeGeometry, getShapeDef, isFilledPath, shapeDrawing, shapeMaskUrl, TONE_OVERLAYS } from './slideShapes';
 import { iconSvg } from './slideIconImage';
 import { displayText, listMarker } from './slideTextOps';
-import { safeSlideLinkUrl, slideTextSegments } from './slideTextLinks';
+import { safeSlideLinkUrl } from './slideTextLinks';
+import { boxDecoration, capsStyle, decoratesRuns, hasTextRanges, highlightsRuns, lineFormats, pieceStyler, showsBullet, slideTextPieces, withBullet, type PieceStyle } from './slideTextMarks';
 import { tableCellStyle, tableFractions } from './slideTable';
 import { tableSpanLookup } from './slideTableMerge';
 import { masterForSlide } from './slideHeaderFooter';
@@ -38,27 +39,46 @@ export function elementHref(el: SlideElement, slides: SlideData[]): string {
 
 const anchor = (href: string, body: string) => (href ? `<a href="${escapeHtml(href)}"${href.startsWith('#') ? '' : ' target="_blank" rel="noopener noreferrer"'} style="color:inherit">${body}</a>` : body);
 
+const hyphenated = (style: object) => Object.fromEntries(Object.entries(style).map(([name, value]) => [name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`), value as string | number]));
+
+const markedText = (text: string, style: PieceStyle | undefined) => (style ? `<span style="${css(hyphenated(style))}">${escapeHtml(text)}</span>` : escapeHtml(text));
+
 export function textMarkup(el: SlideElement, slideIndex: number, slides: SlideData[]): string {
   const text = displayText(el, slideIndex);
-  const segments = slideTextSegments(text, 0, text.length, el.field ? undefined : el.textLinks);
-  const lines: string[] = [''];
+  const formats = lineFormats(el);
+  const styleOf = pieceStyler(el, units);
   const plain = text.split('\n');
-  for (const segment of segments) {
-    segment.text.split('\n').forEach((part, index) => {
-      if (index) lines.push('');
-      const link = segment.link;
-      if (part) lines[lines.length - 1] += link ? anchor(linkHref({ ...link, kind: link.slideId ? 'slide' : 'url' }, slides), escapeHtml(part)) : escapeHtml(part);
+  let offset = 0;
+  const rows = plain.map((line) => {
+    const start = offset;
+    offset += line.length + 1;
+    const format = formats.get(start);
+    const bulletAt = showsBullet(line, format);
+    const pieces = line ? slideTextPieces(text, start, start + line.length, el.field ? undefined : el.textLinks, el.field ? undefined : el.textMarks) : [];
+    const body = pieces.map((piece) => {
+      const { link, mark } = piece;
+      const content = markedText(withBullet(piece, bulletAt < 0 ? -1 : start + bulletAt, format?.bullet), styleOf({ mark }));
+      return link ? anchor(linkHref({ ...link, kind: link.slideId ? 'slide' : 'url' }, slides), content) : content;
     });
-  }
+    return { body: body.join(''), format };
+  });
   const inner = el.textGradient
     ? css({ 'background-image': el.textGradient, '-webkit-background-clip': 'text', 'background-clip': 'text', color: 'transparent' })
-    : el.highlight ? css({ background: el.highlight }) : '';
-  const indent = Math.max(0, el.indentLevel ?? 0) * INDENT_STEP;
+    : el.highlight && !highlightsRuns(el) ? css({ background: el.highlight }) : '';
   let marker = -1;
-  return lines
-    .map((line, index) => {
+  return rows
+    .map(({ body: line, format }, index) => {
+      const indent = Math.max(0, format?.indentLevel ?? el.indentLevel ?? 0) * INDENT_STEP;
+      const lineStyle = css({
+        [format?.rtl ? 'padding-right' : 'padding-left']: indent ? units(indent) : undefined,
+        ...hyphenated(capsStyle(el.textCaps)),
+        'text-align': format?.textAlign,
+        'line-height': format?.lineHeight,
+        'margin-top': index && format?.spaceBefore ? units(format.spaceBefore) : undefined,
+        'margin-bottom': format?.spaceAfter ? units(format.spaceAfter) : undefined,
+      });
       const bullet = plain[index]?.trim() ? listMarker(el, ++marker) : '';
-      return `<div${indent ? ` style="padding-left:${units(indent)}"` : ''}>${bullet ? `${escapeHtml(bullet)} ` : ''}${inner ? `<span style="${inner}">${line || '&nbsp;'}</span>` : line || '&nbsp;'}</div>`;
+      return `<div${format?.rtl ? ' dir="rtl"' : ''}${lineStyle ? ` style="${lineStyle}"` : ''}>${bullet ? `${escapeHtml(bullet)} ` : ''}${inner ? `<span style="${inner}">${line || '&nbsp;'}</span>` : line || '&nbsp;'}</div>`;
     })
     .join('');
 }
@@ -86,7 +106,7 @@ function tableMarkup(el: SlideElement): string {
 const mediaUrl = (url: string | undefined) => (/^(https?:\/\/|data:(audio|video|image)\/)/i.test(url ?? '') ? url! : '');
 const panel = (body: string, background = '#1E293B', color = '#F8FAFC') => `<div style="width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;border-radius:8px;background:${background};color:${color};font-size:${units(14)};padding:${units(8)}">${body}</div>`;
 
-const richText = (el: SlideElement) => Boolean(el.isBullet || el.indentLevel || el.textLinks?.length || el.field || el.textGradient || el.highlight || (el.textColumns ?? 1) > 1);
+const richText = (el: SlideElement) => Boolean(el.isBullet || el.indentLevel || hasTextRanges(el) || el.textCaps || el.field || el.textGradient || el.highlight || (el.textColumns ?? 1) > 1);
 const richImage = (el: SlideElement) => Boolean(el.crop || el.flipH || el.flipV || el.borderRadius || MASKS[el.imageMask ?? '']);
 
 export function elementMarkup(el: SlideElement, slideIndex: number, slides: SlideData[]): string | undefined {
@@ -167,6 +187,10 @@ export function shapeArt(el: SlideElement): string | undefined {
   const outline = marks ? `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;overflow:visible">${marks}</svg>` : '';
   const flip = el.flipH || el.flipV ? `;transform:scale(${el.flipH ? -1 : 1}, ${el.flipV ? -1 : 1})` : '';
   return `<div style="position:absolute;inset:0${flip}">${filled ? `<div style="position:absolute;inset:0;background:${cssValue(fill)};-webkit-mask:${escapeHtml(mask)};mask:${escapeHtml(mask)}"></div>` : ''}${outline}</div>`;
+}
+
+export function withRunDecoration(el: SlideElement): SlideElement {
+  return boxDecoration(el) !== 'none' && decoratesRuns(el) ? { ...el, textDecoration: 'none', strikethrough: false } : el;
 }
 
 export function withoutDuplicates(el: SlideElement, markup: string | undefined): SlideElement {

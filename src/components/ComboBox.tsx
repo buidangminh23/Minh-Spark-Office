@@ -1,3 +1,4 @@
+import { usePopoverEscape } from '../lib/popoverEscape';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
@@ -84,6 +85,8 @@ export default function ComboBox({ value, options, onCommit, numeric, variant = 
     if (!open || !menu.current) return;
     menu.current.querySelector<HTMLElement>('.combo-item.highlight, .combo-item.active')?.scrollIntoView({ block: 'nearest' });
   }, [open, cursor, place]);
+
+  usePopoverEscape(open, () => { setDraft(null); setOpen(false); });
 
   const show = (next: boolean) => {
     if (next) {

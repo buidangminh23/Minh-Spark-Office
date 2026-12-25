@@ -8,7 +8,7 @@ use std::time::Duration;
 
 const STORE_DELAY: Duration = Duration::from_millis(1500);
 pub(super) const SAVE_FAILED: &str = "Chưa lưu được tài liệu. Nội dung đang soạn vẫn được giữ nguyên, hãy thử lại.";
-const OTHER_COPY: &str = "Bản lưu từ nơi khác trước khi ghi đè";
+const OTHER_COPY: &str = "Bản do cửa sổ khác lưu, trước khi bị thay";
 const BEFORE_RECOVERY: &str = "Bản trước khi mở lại thay đổi chưa lưu";
 
 pub(super) type Then = Box<dyn FnOnce(&App, bool)>;

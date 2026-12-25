@@ -114,6 +114,8 @@ fn unsupported_content_asks_for_the_full_editor() {
     assert_eq!(missing(json!([{"type": "paragraph", "content": [{"type": "text", "text": "a", "marks": [{"type": "insertion"}]}]}]), json!({})), [Missing::TrackedChanges]);
     assert!(!missing(json!([{"type": "somethingNew"}]), json!({})).is_empty());
     assert!(!missing(json!([{"type": "bulletList", "content": [{"type": "paragraph"}]}]), json!({})).is_empty());
+    assert_eq!(missing(json!([{"type": "heading", "attrs": {"level": 1, "numberLabel": "1.", "numberSlot": null}}]), json!({})), [Missing::ListNumbering]);
+    assert!(missing(json!([{"type": "heading", "attrs": {"level": 1, "numberLabel": null, "numberSlot": null}}]), json!({})).is_empty());
     let html = Document::open(br#"{"kind":"doc","json":"<p>a</p>"}"#).unwrap();
     assert!(matches!(html, Opened::NeedsFullEditor(reasons) if reasons == [Missing::Html]));
     assert!(Document::open(br#"{"kind":"sheet"}"#).is_err());

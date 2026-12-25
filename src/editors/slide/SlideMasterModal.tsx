@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useCloseDelay } from './useCloseDelay';
 import { LayoutTemplate, Check, X, ShieldCheck } from 'lucide-react';
+import { usePopoverEscape } from '../../lib/popoverEscape';
 
 interface SlideMasterModalProps {
   isOpen: boolean;
@@ -22,6 +23,7 @@ interface SlideMasterModalProps {
 }
 
 export function SlideMasterModal(props: SlideMasterModalProps) {
+  usePopoverEscape(props.isOpen, props.onClose);
   return props.isOpen ? <SlideMasterForm {...props} /> : null;
 }
 

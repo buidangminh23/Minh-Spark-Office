@@ -6,6 +6,7 @@ import { SlideCanvas } from './SlideCanvas';
 import { slideBaseWidth } from '../../lib/settings/slideOptions';
 import { masterForSlide } from '../../lib/slideHeaderFooter';
 import { printLayoutFor, type PrintLayout } from './slidePaneLogic';
+import { usePopoverEscape } from '../../lib/popoverEscape';
 
 type Layout = PrintLayout;
 
@@ -65,6 +66,7 @@ function NotesPage({ slide, presentation, index, width }: { slide: SlideData; pr
 type Props = { presentation: PresentationData; title: string; activeIndex: number; onClose: () => void };
 
 export function SlidePrintDialog({ presentation, title, activeIndex, onClose }: Props) {
+  usePopoverEscape(true, onClose);
   const [layout, setLayout] = useState<Layout>(() => printLayoutFor(presentation.handoutMaster));
   const [includeHidden, setIncludeHidden] = useState(false);
   const width = slideBaseWidth(presentation.aspectRatio);

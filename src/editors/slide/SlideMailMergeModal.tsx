@@ -4,6 +4,7 @@ import { Users, FileSpreadsheet, X, Check, Sparkles, Lightbulb } from 'lucide-re
 import type { SlideData } from '../../lib/slideTypes';
 import { buildMergedSlides, mergeTagsOf, parseMergeTable } from '../../lib/slideMailMerge';
 import { useCloseDelay } from './useCloseDelay';
+import { usePopoverEscape } from '../../lib/popoverEscape';
 
 interface SlideMailMergeModalProps {
   isOpen: boolean;
@@ -29,6 +30,7 @@ export function SlideMailMergeModal({
   const [isSuccess, closeSoon] = useCloseDelay(isOpen, onClose, 1200);
   const [generatedCount, setGeneratedCount] = useState(0);
 
+  usePopoverEscape(isOpen, onClose);
   if (!isOpen) return null;
 
   const detectedTags = mergeTagsOf(currentSlide);

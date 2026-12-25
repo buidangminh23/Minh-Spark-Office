@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import type { JSONContent } from '@tiptap/react';
 import { FLATTEN_EXTRA } from './docFlattenExtra';
+import { isDeletedText } from '../../lib/docRevisions';
 import { citationLabel, crossRefLabel, docListLines, docListTitle, type DocListKind } from './extensionsExtra';
 
 const LIST_KINDS: DocListKind[] = ['tableOfContents', 'figureList', 'bibliography', 'docIndex', 'endnoteList', 'authorityList'];
@@ -27,8 +28,11 @@ function expandList(editor: Editor, node: JSONContent): JSONContent[] {
   ];
 }
 
-export function flattenForExport(editor: Editor, options: { equationAsText?: boolean } = {}): JSONContent {
+export type FlattenOptions = { equationAsText?: boolean; realNotes?: boolean; numberedHeadings?: boolean; source?: JSONContent };
+
+export function flattenForExport(editor: Editor, options: FlattenOptions = {}): JSONContent {
   const walk = (node: JSONContent): JSONContent[] => {
+    if (options.realNotes && node.type === 'endnoteList') return [];
     if (LIST_KINDS.includes(node.type as DocListKind)) return expandList(editor, node);
     if (node.attrs?.hidden) return [];
     const extra = node.type ? FLATTEN_EXTRA[node.type] : undefined;
@@ -44,7 +48,8 @@ export function flattenForExport(editor: Editor, options: { equationAsText?: boo
     if (!node.content) return [node];
     const content = node.content.flatMap(walk);
     if (!content.length && node.content.length && !TEXTBLOCKS.has(String(node.type))) return [{ ...node, content: [{ type: 'paragraph' }] }];
+    if (options.numberedHeadings && node.type === 'heading' && node.attrs?.numberLabel && !isDeletedText(node)) return [{ ...node, attrs: { ...node.attrs, numberLabel: null }, content: [{ type: 'text', text: `${node.attrs.numberLabel} ` }, ...content] }];
     return [{ ...node, content }];
   };
-  return walk(editor.getJSON())[0];
+  return walk(options.source ?? editor.getJSON())[0];
 }

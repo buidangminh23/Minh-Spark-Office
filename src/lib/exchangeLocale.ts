@@ -23,7 +23,7 @@ function exchangedNumber(text: string, comma: boolean): CellObject {
   if (PLAIN.test(text) && !(comma && /^[-+]?[1-9]\d{0,2}\.\d{3}$/.test(text))) return { t: 'n', v: Number(text) };
   const clock = CLOCK.exec(text);
   if (clock && Number(clock[1]) < 24) return { t: 'n', v: (Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3] ?? 0)) / 86_400, z: clock[3] ? 'h:mm:ss' : 'h:mm' };
-  const cell = inferDelimitedCell(text, comma ? ';' : ',', comma ? 'thousands' : 'decimal');
+  const cell = inferDelimitedCell(text, { decimal: comma ? ',' : '.', fixedDecimals: true });
   if (cell.kind === 'number') return { t: 'n', v: cell.value, ...(cell.format && { z: cell.format }) };
   if (cell.kind === 'date') return { t: 'n', v: (cell.value.getTime() - EPOCH) / DAY, z: cell.format };
   return { t: 's', v: text };

@@ -114,10 +114,25 @@ service cloud.firestore {
       allow update: if validMailCount() && (resource.data.day < usageDay() || request.resource.data.count > resource.data.count);
       match /teams/{teamId}/receipts/{inviteId} {
         allow get: if verifiedSender();
-        allow create: if verifiedSender() && request.resource.data.keys().hasOnly(['claimed'])
-          && request.resource.data.claimed == true
-          && get(inviteDoc(teamId, inviteId)).data.invitedBy == uid
-          && get(inviteDoc(teamId, inviteId)).data.expireAt > request.time;
+        function activeInvite() {
+          let invite = get(inviteDoc(teamId, inviteId)).data;
+          return invite.invitedBy == uid && invite.expireAt > request.time;
+        }
+        function validReceipt() {
+          let data = request.resource.data;
+          return verifiedSender() && data.keys().hasAll(['state', 'attempts', 'at']) && data.keys().hasOnly(['state', 'attempts', 'at'])
+            && data.state in ['pending', 'sent', 'failed'] && data.attempts is int && data.at == request.time;
+        }
+        function coolingDown() {
+          return 'at' in resource.data && request.time <= resource.data.at + (resource.data.get('state', 'sent') == 'failed' ? duration.value(1, 'm') : duration.value(10, 'm'));
+        }
+        allow create: if verifiedSender() && activeInvite() && (
+          (request.resource.data.keys().hasOnly(['claimed']) && request.resource.data.claimed == true)
+          || (validReceipt() && request.resource.data.state == 'pending' && request.resource.data.attempts == 1));
+        allow update: if validReceipt() && (
+          (resource.data.get('state', 'sent') == 'pending' && request.resource.data.state in ['sent', 'failed'] && request.resource.data.attempts == resource.data.attempts)
+          || (request.resource.data.state == 'pending' && request.resource.data.attempts == resource.data.get('attempts', 1) + (resource.data.get('state', 'sent') == 'failed' ? 0 : 1)
+            && request.resource.data.attempts <= 5 && !coolingDown() && activeInvite()));
       }
     }
     function canAcceptInvite(teamId, inviteId, role) {
@@ -163,7 +178,8 @@ service cloud.firestore {
     }
     function validItem(data) {
       return data.keys().hasAll(['type', 'name', 'kind', 'description', 'category', 'authorUid', 'authorName', 'createdAt', 'updatedAt', 'updatedBy', 'updatedByName', 'revision', 'chunkCount', 'compressedBytes', 'uncompressedBytes', 'sha256', 'preview', 'size'])
-        && data.keys().hasOnly(['type', 'name', 'kind', 'description', 'category', 'authorUid', 'authorName', 'createdAt', 'updatedAt', 'updatedBy', 'updatedByName', 'revision', 'chunkCount', 'compressedBytes', 'uncompressedBytes', 'sha256', 'preview', 'size'])
+        && data.keys().hasOnly(['type', 'name', 'kind', 'description', 'category', 'authorUid', 'authorName', 'createdAt', 'updatedAt', 'updatedBy', 'updatedByName', 'revision', 'chunkCount', 'compressedBytes', 'uncompressedBytes', 'sha256', 'preview', 'size', 'liveEpoch'])
+        && (!('liveEpoch' in data) || (data.liveEpoch is int && data.liveEpoch >= 0))
         && data.type in ['template', 'document'] && data.kind in ['doc', 'sheet', 'slide', 'pdf'] && !(data.type == 'document' && data.kind == 'pdf')
         && shortText(data.name, 1, 200) && shortText(data.description, 0, 1000) && shortText(data.category, 0, 60)
         && data.authorUid is string && shortText(data.authorName, 0, 120) && data.createdAt is timestamp
@@ -227,18 +243,30 @@ service cloud.firestore {
       }
 
       match /items/{itemId} {
+        function itemEpoch() {
+          return get(itemDoc(teamId, itemId)).data.get('liveEpoch', 0);
+        }
+        function sameEpoch() {
+          return request.resource.data.get('epoch', 0) == itemEpoch();
+        }
+        function liveHeadDoc() {
+          return /databases/$(database)/documents/teams/$(teamId)/items/$(itemId)/live/head;
+        }
         function liveDocument() {
           return exists(itemDoc(teamId, itemId)) && get(itemDoc(teamId, itemId)).data.type == 'document';
         }
 
         allow read: if isMember(teamId);
         allow create: if itemId.matches('^[A-Za-z0-9_-]{20}$') && myRank(teamId) >= 2 && validItem(request.resource.data)
-          && request.resource.data.authorUid == request.auth.uid && request.resource.data.createdAt == request.time;
+          && request.resource.data.authorUid == request.auth.uid && request.resource.data.createdAt == request.time && request.resource.data.get('liveEpoch', 0) == 0;
         allow update: if (myRank(teamId) >= 2 || (isMember(teamId) && resource.data.type == 'document')) && validItem(request.resource.data)
           && request.resource.data.authorUid == resource.data.authorUid && request.resource.data.createdAt == resource.data.createdAt
           && request.resource.data.type == resource.data.type && request.resource.data.kind == resource.data.kind
           && (resource.data.type == 'document' || resource.data.authorUid == request.auth.uid || myRank(teamId) >= 3)
-          && (request.resource.data.revision != resource.data.revision || sameStoredPayload(request.resource.data, resource.data));
+          && (request.resource.data.revision != resource.data.revision || sameStoredPayload(request.resource.data, resource.data))
+          && (request.resource.data.get('liveEpoch', 0) == resource.data.get('liveEpoch', 0)
+            || (myRank(teamId) >= 2 && resource.data.type == 'document' && request.resource.data.revision != resource.data.revision
+              && request.resource.data.liveEpoch == resource.data.get('liveEpoch', 0) + 1 && !existsAfter(liveHeadDoc())));
         allow delete: if (myRank(teamId) >= 2 && resource.data.authorUid == request.auth.uid) || myRank(teamId) >= 3;
 
         match /chunks/{chunkId} {
@@ -265,7 +293,7 @@ service cloud.firestore {
           allow create, update: if isMember(teamId) && liveDocument() && peerId.matches('^[A-Za-z0-9]{1,128}_[A-Za-z0-9_-]{10}$')
             && peerId.split('_')[0] == request.auth.uid
             && request.resource.data.keys().hasAll(['peerId', 'uid', 'name', 'photoURL', 'color', 'role', 'at'])
-            && request.resource.data.keys().hasOnly(['peerId', 'uid', 'name', 'photoURL', 'color', 'role', 'at'])
+            && request.resource.data.keys().hasOnly(['peerId', 'uid', 'name', 'photoURL', 'color', 'role', 'at', 'epoch']) && sameEpoch()
             && request.resource.data.peerId == peerId && request.resource.data.uid == request.auth.uid
             && shortText(request.resource.data.name, 0, 120) && shortText(request.resource.data.photoURL, 0, 2048)
             && request.resource.data.color is string && request.resource.data.color.matches('^#[0-9a-f]{6}$')
@@ -289,16 +317,17 @@ service cloud.firestore {
 
         match /live/{name} {
           allow read: if isMember(teamId);
-          allow create, update: if isMember(teamId) && liveDocument() && (
-            (name == 'lock' && request.resource.data.keys().hasOnly(['peerId', 'uid', 'at']) && request.resource.data.uid == request.auth.uid
+          allow create, update: if isMember(teamId) && liveDocument() && sameEpoch() && (
+            (name == 'lock' && request.resource.data.keys().hasOnly(['peerId', 'uid', 'at', 'epoch']) && request.resource.data.uid == request.auth.uid
               && request.resource.data.at == request.time)
             || (name == 'head' && request.resource.data.keys().hasAll(['revision', 'chunkCount', 'bytes', 'updatedBy', 'updatedByUid', 'updatedByName', 'at'])
-              && request.resource.data.keys().hasOnly(['revision', 'chunkCount', 'bytes', 'updatedBy', 'updatedByUid', 'updatedByName', 'at'])
+              && request.resource.data.keys().hasOnly(['revision', 'chunkCount', 'bytes', 'updatedBy', 'updatedByUid', 'updatedByName', 'at', 'epoch'])
               && validRevision(request.resource.data.revision) && request.resource.data.chunkCount is int
               && request.resource.data.chunkCount >= 1 && request.resource.data.chunkCount <= 600
               && request.resource.data.bytes is int && request.resource.data.updatedByUid == request.auth.uid
               && shortText(request.resource.data.updatedByName, 0, 120) && request.resource.data.at == request.time));
-          allow delete: if myRank(teamId) >= 3 || (myRank(teamId) >= 2 && !exists(itemDoc(teamId, itemId)));
+          allow delete: if myRank(teamId) >= 3 || (myRank(teamId) >= 2 && !exists(itemDoc(teamId, itemId)))
+            || (name in ['head', 'lock'] && myRank(teamId) >= 2 && liveDocument() && getAfter(itemDoc(teamId, itemId)).data.get('liveEpoch', 0) == itemEpoch() + 1);
         }
 
         match /liveChunks/{chunkId} {

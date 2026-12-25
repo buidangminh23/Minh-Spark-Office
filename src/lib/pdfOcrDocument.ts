@@ -5,11 +5,12 @@ import {
   setTextMatrix, setTextRenderingMode, showText,
   type PDFFont, type PDFOperator, type PDFPage,
 } from 'pdf-lib';
+import { openPdfForEditing, savedPdf } from './pdfLibPages';
 import fontkit, { type Font } from '@pdf-lib/fontkit';
 import type { EditablePdfLine, EditablePdfPage, EditablePdfPageInput } from './pdfOcrTypes';
 
 export type PdfOcrFontLoader = (family: EditablePdfLine['fontFamily'], bold: boolean) => Promise<Uint8Array>;
-type Metadata = Omit<EditablePdfPage, 'pageIndex'> & { version: 1; background: string; scales: number[]; sizes: number[]; contentHash: string };
+type Metadata = Omit<EditablePdfPage, 'pageIndex'> & { version: 1; background: string; scales: number[]; sizes: number[]; baselines?: number[]; contentHash: string };
 type FontCache = Map<string, Promise<{ font: PDFFont; metrics: Font }>>;
 
 const METADATA_KEY = PDFName.of('OfficeOcrV1');
@@ -91,6 +92,7 @@ function getMetadata(page: PDFPage, pageIndex: number): Metadata | null {
   if (meta.version !== 1 || typeof meta.background !== 'string' || !/^OfficeOcrBackground[-\w]{0,50}$/.test(meta.background)
     || !Array.isArray(meta.scales) || meta.scales.length !== meta.lines.length
     || !Array.isArray(meta.sizes) || meta.sizes.length !== meta.lines.length || meta.sizes.some((size) => !finite(size) || size <= 0 || size > MAX_PAGE_SIZE)
+    || (meta.baselines !== undefined && (!Array.isArray(meta.baselines) || meta.baselines.length !== meta.lines.length || meta.baselines.some((value) => !finite(value) || Math.abs(value) > MAX_PAGE_SIZE)))
     || meta.scales.some((scale) => !finite(scale) || scale <= 0 || scale > 1000)) throw invalidMetadata();
   const crop = page.getCropBox();
   if (page.getRotation().angle % 360 || Math.abs(crop.x) > 0.01 || Math.abs(crop.y) > 0.01 || Math.abs(crop.width - meta.width) > 0.01 || Math.abs(crop.height - meta.height) > 0.01) throw new Error('Trang đã xoay hoặc cắt sau OCR. Hãy nhận dạng lại trang trước khi sửa chữ.');
@@ -122,11 +124,23 @@ function getFont(doc: PDFDocument, cache: FontCache, line: EditablePdfLine, load
   return font;
 }
 
+function harmonizeSizes(lines: EditablePdfLine[], sizes: number[]): number[] {
+  return sizes.map((size, index) => {
+    const tolerance = lines[index].text.length < 4 ? 0.4 : 0.18;
+    const peers = sizes.map((value, peer) => ({ value, weight: Math.min(60, lines[peer].text.length) }))
+      .filter(({ value, weight }) => weight > 0 && Math.abs(Math.log(value / size)) <= tolerance).sort((a, b) => a.value - b.value);
+    let remaining = peers.reduce((sum, { weight }) => sum + weight, 0) / 2;
+    for (const { value, weight } of peers) if ((remaining -= weight) <= 0) return value;
+    return size;
+  });
+}
+
 async function renderPage(doc: PDFDocument, page: PDFPage, meta: Metadata, cache: FontCache, loader: PdfOcrFontLoader, preserveScale: boolean) {
   const operators: PDFOperator[] = drawImage(PDFName.of(meta.background), {
     x: 0, y: 0, width: meta.width, height: meta.height, rotate: degrees(0), xSkew: degrees(0), ySkew: degrees(0),
   });
-  for (const [index, line] of meta.lines.entries()) {
+  const measured = [];
+  for (const line of meta.lines) {
     const { font, metrics } = await getFont(doc, cache, line, loader);
     let pen = 0, minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
     for (const glyph of metrics.layout(line.text || 'M').glyphs) {
@@ -137,10 +151,17 @@ async function renderPage(doc: PDFDocument, page: PDFPage, meta: Metadata, cache
       pen += glyph.advanceWidth;
     }
     if (!Number.isFinite(minY)) { minX = 0; maxX = pen || metrics.unitsPerEm; minY = 0; maxY = metrics.ascent; }
-    const fitSize = line.height * metrics.unitsPerEm / (maxY - minY);
-    const size = preserveScale ? Math.min(meta.sizes[index], fitSize) : Math.min(MAX_PAGE_SIZE, fitSize);
-    if (!preserveScale) meta.sizes[index] = size;
-    const baseline = meta.height - line.y - maxY * size / metrics.unitsPerEm;
+    const fitSize = Math.min(MAX_PAGE_SIZE, line.height * metrics.unitsPerEm / (maxY - minY));
+    measured.push({ font, metrics, minX, maxX, maxY, fitSize });
+  }
+  if (!preserveScale) {
+    meta.sizes = harmonizeSizes(meta.lines, measured.map(({ fitSize }) => fitSize));
+    meta.baselines = measured.map(({ metrics, maxY, fitSize }, index) => meta.height - meta.lines[index].y - maxY * fitSize / metrics.unitsPerEm);
+  }
+  for (const [index, line] of meta.lines.entries()) {
+    const { font, metrics, minX, maxX, maxY, fitSize } = measured[index];
+    const size = meta.baselines ? meta.sizes[index] : Math.min(meta.sizes[index], fitSize);
+    const baseline = meta.baselines?.[index] ?? meta.height - line.y - maxY * size / metrics.unitsPerEm;
     const width = (maxX - minX) * size / metrics.unitsPerEm;
     const fit = width > 0 ? line.width / width : 1;
     const scale = preserveScale ? Math.min(meta.scales[index], fit) : Math.min(1000, fit);
@@ -158,14 +179,14 @@ async function renderPage(doc: PDFDocument, page: PDFPage, meta: Metadata, cache
 }
 
 export async function buildEditablePdf(source: ArrayBuffer | undefined, pages: EditablePdfPageInput[], fontLoader: PdfOcrFontLoader = bundledFont): Promise<Uint8Array> {
-  if (!pages.length || pages.length > 1000) throw invalidMetadata();
+  if (!pages.length) throw invalidMetadata();
   const indices = new Set<number>();
   for (const page of pages) {
     validatePage(page);
     if (indices.has(page.pageIndex) || !(page.background instanceof Uint8Array) || !page.background.length || page.background.length > 100 * 1024 * 1024) throw invalidMetadata();
     indices.add(page.pageIndex);
   }
-  const doc = source ? await PDFDocument.load(source, { updateMetadata: false }) : await PDFDocument.create();
+  const doc = source ? await openPdfForEditing(source) : await PDFDocument.create();
   doc.registerFontkit(fontkit);
   if (!source) {
     const ordered = [...pages].sort((a, b) => a.pageIndex - b.pageIndex);
@@ -189,11 +210,11 @@ export async function buildEditablePdf(source: ArrayBuffer | undefined, pages: E
     const meta: Metadata = { version: 1, background, width: input.width, height: input.height, lines: input.lines.map(copyLine), scales: input.lines.map(() => 1), sizes: input.lines.map((line) => line.fontSize), contentHash: '' };
     await renderPage(doc, page, meta, cache, fontLoader, false);
   }
-  return doc.save();
+  return savedPdf(doc, false);
 }
 
 export async function readEditablePdfPages(source: ArrayBuffer | Uint8Array): Promise<EditablePdfPage[]> {
-  const doc = await PDFDocument.load(source, { updateMetadata: false });
+  const doc = await openPdfForEditing(source);
   const result: EditablePdfPage[] = [];
   doc.getPages().forEach((page, index) => {
     try {
@@ -206,7 +227,7 @@ export async function readEditablePdfPages(source: ArrayBuffer | Uint8Array): Pr
 
 export async function updateEditablePdfText(source: ArrayBuffer | Uint8Array, pageIndex: number, lineId: string, text: string, fontLoader: PdfOcrFontLoader = bundledFont): Promise<Uint8Array> {
   if (!Number.isInteger(pageIndex) || pageIndex < 0 || !validText(text)) throw invalidMetadata();
-  const doc = await PDFDocument.load(source, { updateMetadata: false });
+  const doc = await openPdfForEditing(source);
   if (pageIndex >= doc.getPageCount()) throw invalidMetadata();
   const page = doc.getPage(pageIndex);
   const meta = getMetadata(page, pageIndex);
@@ -215,5 +236,5 @@ export async function updateEditablePdfText(source: ArrayBuffer | Uint8Array, pa
   line.text = text;
   doc.registerFontkit(fontkit);
   await renderPage(doc, page, meta, new Map(), fontLoader, true);
-  return doc.save();
+  return savedPdf(doc, false);
 }
