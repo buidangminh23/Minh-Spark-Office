@@ -4,15 +4,19 @@ mod atom;
 mod atomart;
 mod autowidth;
 mod backdrop;
+mod boxedit;
+mod boxes;
 mod breaks;
 mod cells;
 mod citations;
 mod clip;
 mod collate;
+mod columns;
 mod cut;
 mod dates;
 mod doclists;
 mod document;
+mod frames;
 mod dress;
 mod dropcap;
 mod effects;
@@ -22,6 +26,7 @@ mod export;
 mod fields;
 mod find;
 mod flatten;
+mod floats;
 mod flow;
 mod footnotes;
 mod format;
@@ -65,7 +70,10 @@ mod turned;
 mod typednumber;
 mod typing;
 mod units;
+mod trim;
+mod vector;
 mod view;
+mod wrap;
 mod write;
 
 pub use atom::{Atom, AtomKind};
@@ -95,6 +103,9 @@ pub use view::{View, MAX_ZOOM, MIN_ZOOM};
 
 #[cfg(test)]
 mod export_tests;
+mod boxes_tests;
+#[cfg(test)]
+mod picture_tests;
 #[cfg(test)]
 mod fuzz_tests;
 #[cfg(test)]

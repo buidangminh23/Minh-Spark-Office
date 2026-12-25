@@ -30,9 +30,11 @@ pub enum Kind {
     EndNotes,
     Authorities,
     Video,
+    TextBox,
+    Columns,
 }
 
-const NAMES: [(Kind, &str); 22] = [
+const NAMES: [(Kind, &str); 24] = [
     (Kind::Paragraph, "paragraph"),
     (Kind::Heading, "heading"),
     (Kind::CodeBlock, "codeBlock"),
@@ -55,6 +57,8 @@ const NAMES: [(Kind, &str); 22] = [
     (Kind::EndNotes, "endnoteList"),
     (Kind::Authorities, "authorityList"),
     (Kind::Video, "videoEmbed"),
+    (Kind::TextBox, "textBox"),
+    (Kind::Columns, "columnSection"),
 ];
 
 impl Kind {
@@ -88,6 +92,18 @@ impl Kind {
 
     pub fn is_cell(self) -> bool {
         matches!(self, Self::Cell | Self::HeaderCell)
+    }
+
+    pub fn is_box(self) -> bool {
+        matches!(self, Self::TextBox | Self::Columns)
+    }
+
+    pub fn isolates(self) -> bool {
+        self.is_cell() || self == Self::TextBox
+    }
+
+    pub fn holds_group(self) -> bool {
+        self.is_cell() || self.is_box() || self == Self::Quote
     }
 
     pub fn item(self) -> Self {

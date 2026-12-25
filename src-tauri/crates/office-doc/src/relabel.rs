@@ -1,5 +1,6 @@
 use crate::atom::AtomKind;
 use crate::document::Document;
+use crate::floats::Float;
 use crate::footnotes::note_height;
 use crate::ledger::{Entry, Facts, Labels, Ledger};
 use crate::node::Node;
@@ -12,15 +13,24 @@ use std::sync::Arc;
 const PASSES: usize = 4;
 
 impl View {
-    pub(crate) fn slot(&mut self, node: &Arc<Node>, old: Option<Slot>, fonts: &mut Fonts) -> Slot {
+    pub(crate) fn slot(&mut self, node: &Arc<Node>, (old, enters): (Option<Slot>, Vec<Float>), fonts: &mut Fonts) -> Slot {
         let notables = gather(node);
         let known = old.as_ref().map(|slot| slot.labels.clone()).unwrap_or_default();
         let labels = if notables.is_empty() { Labels::default() } else { known };
         let old = old.filter(|slot| labels.is_empty() && slot.labels.is_empty());
-        let laid = self.lay(node, old, &labels, fonts);
-        let mut slot = Slot { node: node.clone(), measure: laid.measure(), laid: Some(laid), notables, labels };
+        let laid = self.lay(node, old, (&labels, &enters), fonts);
+        let mut slot = Slot { node: node.clone(), measure: laid.measure(), leaves: laid.floats.clone(), laid: Some(laid), notables, labels, enters };
         self.settle_notables(&mut slot, fonts);
         slot
+    }
+
+    pub(crate) fn relay(&mut self, index: usize, labels: Labels, enters: Vec<Float>, fonts: &mut Fonts) {
+        let node = self.slots[index].node.clone();
+        let laid = self.lay(&node, None, (&labels, &enters), fonts);
+        let notables = std::mem::take(&mut self.slots[index].notables);
+        let mut slot = Slot { node, measure: laid.measure(), leaves: laid.floats.clone(), laid: Some(laid), notables, labels, enters };
+        self.settle_notables(&mut slot, fonts);
+        self.slots[index] = slot;
     }
 
     fn settle_notables(&self, slot: &mut Slot, fonts: &mut Fonts) {
@@ -58,12 +68,9 @@ impl View {
                 continue;
             }
             changed = true;
-            let laid = self.lay(&self.slots[index].node.clone(), None, &labels, fonts);
-            let node = self.slots[index].node.clone();
-            let notables = std::mem::take(&mut self.slots[index].notables);
-            let mut slot = Slot { node, measure: laid.measure(), laid: Some(laid), notables, labels };
-            self.settle_notables(&mut slot, fonts);
-            self.slots[index] = slot;
+            let enters = self.slots[index].enters.clone();
+            self.relay(index, labels, enters, fonts);
+            self.flow_on(index + 1, fonts);
         }
         changed
     }

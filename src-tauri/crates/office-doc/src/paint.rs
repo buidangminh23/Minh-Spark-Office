@@ -1,5 +1,6 @@
 use crate::breaks::BreakKind;
 use crate::document::{Document, Selection};
+use crate::trim::Effect;
 use crate::flow::QUOTE_BAR;
 use crate::look::Border;
 use crate::margins::PageLines;
@@ -7,8 +8,9 @@ use crate::paginate::Place;
 use crate::pictures::Pictures;
 use crate::sheet::{PageBorder, Sheet};
 use crate::tree::{self, Path, Position};
-use crate::units::{RowUnit, Unit, UnitBody};
+use crate::units::{CellBox, Layer, RowUnit, Unit, UnitBody};
 use crate::view::{View, PAGE_GAP};
+use office_paint::tiny_skia::{Stroke, Transform};
 use office_paint::{Alignment, Color, Fonts, Rect, Surface, TextOptions, TextStyle};
 use std::ops::Range;
 
@@ -27,6 +29,7 @@ const SECTION_DASH: f32 = 3.0;
 const COLUMN_LINE: Color = Color::rgb(0xe1, 0xe5, 0xee);
 const BREAK_LABEL_SIZE: f32 = 10.0;
 const DASH: f32 = 6.0;
+const BEVEL_LINE: f32 = 3.0;
 const BORDER_INSET: f32 = 40.0;
 const CARET: Color = Color::BLACK;
 
@@ -42,6 +45,7 @@ pub(crate) struct Ink<'a, 'b> {
     pub surface: &'a mut Surface<'b>,
     pub pictures: &'a mut Pictures,
     pub selection: &'a Selection,
+    pub effect: Effect,
     pub cells: Option<Vec<Path>>,
     pub marks: &'a [Selection],
     pub current: Option<&'a Selection>,
@@ -94,8 +98,14 @@ impl View {
         }
         let shown = &self.places[start..end];
         let above = shown.partition_point(|place| self.page_top(place.page) + f64::from(place.y + place.height) < top);
+        let above = shown[..above].iter().position(|place| self.reaches(place, top)).unwrap_or(above);
         let within = shown.partition_point(|place| self.page_top(place.page) + f64::from(place.y) < bottom);
         start + self.spanning_start(&shown[..above])..start + within.max(above)
+    }
+
+    fn reaches(&self, place: &Place, top: f64) -> bool {
+        let reach = self.slots[place.slot].measure.units[place.unit].reach;
+        reach > place.height + place.skip && self.page_top(place.page) + f64::from(place.y - place.skip + reach) >= top
     }
 
     fn spanning_start(&self, above: &[Place]) -> usize {
@@ -148,14 +158,12 @@ impl View {
     fn paint_units(&mut self, painter: &mut Painter, places: Range<usize>) {
         let mut pictures = std::mem::take(&mut self.pictures);
         let current = self.current_mark.and_then(|index| self.marks.get(index));
-        let mut ink = Ink { fonts: painter.fonts, surface: painter.surface, pictures: &mut pictures, selection: painter.document.selection(), cells: painter.document.picked_cells().map(|picked| picked.paths()), marks: &self.marks, current };
+        let mut ink = Ink { fonts: painter.fonts, surface: painter.surface, pictures: &mut pictures, selection: painter.document.selection(), effect: self.sheet.effect, cells: painter.document.picked_cells().map(|picked| picked.paths()), marks: &self.marks, current };
         let shown: Vec<Shown> = self.places[places].iter().filter_map(|place| self.shown(place)).collect();
-        for shown in &shown {
-            ink.background(shown);
-        }
-        for shown in &shown {
-            ink.foreground(shown);
-        }
+        shown.iter().for_each(|shown| ink.layer(shown, Layer::Behind));
+        shown.iter().for_each(|shown| ink.background(shown));
+        shown.iter().for_each(|shown| ink.foreground(shown));
+        shown.iter().for_each(|shown| ink.layer(shown, Layer::Front));
         self.pictures = pictures;
     }
 
@@ -257,8 +265,7 @@ impl<'a> Shown<'a> {
     fn inside(&self, row: &'a RowUnit) -> impl Iterator<Item = Shown<'a>> + use<'a, '_> {
         row.cells.iter().filter(|cell| cell.turn.is_none()).flat_map(move |cell| {
             cell.units.iter().map(move |(top, unit)| {
-                let lines = 0..unit.text().map_or(1, |text| text.lines.len());
-                Shown { unit, path: tree::joined(&self.path[..1], &unit.path), x: self.x + cell.x + unit.x, y: self.y + top, lines, room: f32::MAX }
+                Shown { unit, path: tree::joined(&self.path[..1], &unit.path), x: self.x + cell.x + unit.x, y: self.y + top, lines: unit.lines(), room: f32::MAX }
             })
         })
     }
@@ -282,9 +289,7 @@ impl Ink<'_, '_> {
             }
             UnitBody::Row(row) => {
                 for cell in &row.cells {
-                    if let Some(fill) = cell.fill {
-                        self.surface.fill(Rect::new(shown.x + cell.x, shown.y, cell.width, cell.height), fill);
-                    }
+                    self.cell_fill(cell, Rect::new(shown.x + cell.x, shown.y, cell.width, cell.height));
                 }
                 shown.inside(row).for_each(|inner| self.background(&inner));
             }
@@ -301,10 +306,8 @@ impl Ink<'_, '_> {
             UnitBody::PageBreak(BreakKind::Page) => self.page_break(shown),
             UnitBody::PageBreak(kind) => self.section_break(shown, *kind),
             UnitBody::Row(row) => {
-                let scale = self.surface.scale();
                 for cell in &row.cells {
-                    let sides = cell.borders.map(|side| side.map(|(width, color)| ((width as f32 * scale).round().max(1.0) as i32, color)));
-                    paint_sides(self.surface, Rect::new(shown.x + cell.x, shown.y, cell.width, cell.height), &sides);
+                    self.cell_edges(cell, Rect::new(shown.x + cell.x, shown.y, cell.width, cell.height));
                 }
                 shown.inside(row).for_each(|inner| self.foreground(&inner));
                 row.cells.iter().filter(|cell| cell.turn.is_some()).for_each(|cell| self.turned(shown, cell));
@@ -317,6 +320,42 @@ impl Ink<'_, '_> {
                 self.surface.fill(Rect::new(area.x, area.y - spread, area.width, area.height + 2.0 * spread), SELECTED);
             }
         }
+    }
+
+    pub fn layer(&mut self, shown: &Shown, layer: Layer) {
+        match &shown.unit.body {
+            UnitBody::Text(_) => self.afloat(shown, layer),
+            UnitBody::Row(row) => shown.inside(row).for_each(|inner| self.layer(&inner, layer)),
+            _ => {}
+        }
+    }
+
+    fn cell_fill(&mut self, cell: &CellBox, area: Rect) {
+        if cell.radius > 0.0 {
+            self.shades(&self.effect.of_box(), area, (cell.radius, Transform::identity()));
+        }
+        let Some(fill) = cell.fill else { return };
+        if cell.radius > 0.0 {
+            return self.rounded(area, cell.radius, |ink, path| ink.surface.fill_path(path, Transform::identity(), fill));
+        }
+        self.surface.fill(area, fill);
+    }
+
+    fn cell_edges(&mut self, cell: &CellBox, area: Rect) {
+        if cell.radius > 0.0 && self.effect == Effect::Bevel {
+            return self.mitred(area, BEVEL_LINE, (Effect::bevel(), Transform::identity()));
+        }
+        if cell.radius > 0.0 && self.effect == Effect::Soft {
+            return;
+        }
+        if let Some((width, color)) = cell.borders[0].filter(|_| cell.radius > 0.0) {
+            let (width, half) = (width as f32, width as f32 / 2.0);
+            let inside = Rect::new(area.x + half, area.y + half, area.width - width, area.height - width);
+            return self.rounded(inside, cell.radius, |ink, path| ink.surface.stroke_path(path, Transform::identity(), &Stroke { width, ..Stroke::default() }, color));
+        }
+        let scale = self.surface.scale();
+        let sides = cell.borders.map(|side| side.map(|(width, color)| ((width as f32 * scale).round().max(1.0) as i32, color)));
+        paint_sides(self.surface, area, &sides);
     }
 
     pub fn selected(&self, path: &[usize]) -> Option<Range<usize>> {

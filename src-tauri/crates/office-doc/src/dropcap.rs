@@ -1,4 +1,5 @@
 use crate::art::{Art, Part, Placed};
+use crate::floats::overlaid;
 use crate::flow::Flow;
 use crate::look::BlockLook;
 use crate::node::{Kind, Node};
@@ -78,9 +79,11 @@ impl Flow<'_> {
         let shift = if drop.in_margin { size * MARGIN_SHIFT } else { 0.0 };
         let taken = (block.width() + drop.gap - shift).max(0.0);
         let height = drop.above + size * drop.line;
-        unit.art.push(Placed { x: look.pad.0 - shift, y: look.pad.1 + drop.above, art: Art { parts: vec![Part::Text { block, x: 0.0, y: 0.0 }], ..Art::default() } });
+        let beside = frame.shapes.first().map_or(0.0, |shape| shape.x);
+        unit.art.push(Placed { x: look.pad.0 + beside - shift, y: look.pad.1 + drop.above, art: Art { parts: vec![Part::Text { block, x: 0.0, y: 0.0 }], ..Art::default() } });
         if taken > 0.0 {
-            frame.shapes.push(Shape { until: height, x: taken, width: (frame.width - taken).max(1.0) });
+            frame.shapes = overlaid(&frame.shapes, Shape { until: height, x: taken, width: 0.0 }, frame.width);
+            frame.least = height;
         }
         ready.drop_first(letter.len());
     }

@@ -130,6 +130,7 @@ impl Document {
             }
             document.delete_selection();
             match &clip.content {
+                Content::Blocks(blocks) if matches!(&blocks[..], [only] if only.kind.is_box()) => document.insert_block(fresh(&blocks[0])),
                 Content::Inline(inline) => document.insert_inline(inline.clone()),
                 Content::Blocks(_) if document.in_code() => document.insert_inline(Inline::plain(&clip.text, Default::default())),
                 Content::Blocks(blocks) => document.paste_blocks(blocks.iter().map(fresh).collect()),

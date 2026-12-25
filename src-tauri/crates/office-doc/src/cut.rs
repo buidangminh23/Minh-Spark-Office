@@ -1,6 +1,6 @@
 use crate::format::suited;
 use crate::inline::Inline;
-use crate::node::{Blocks, Body, Node};
+use crate::node::{Blocks, Body, Kind, Node};
 use crate::tree::{self, children_mut, edge_leaf, enclosing, node_at, Path, Position};
 use std::sync::Arc;
 
@@ -9,7 +9,7 @@ pub fn shared(left: &[usize], right: &[usize]) -> usize {
 }
 
 fn cell_of(blocks: &Blocks, position: &Position) -> Option<Path> {
-    enclosing(blocks, &position.path, |kind| kind.is_cell())
+    enclosing(blocks, &position.path, Kind::isolates)
 }
 
 pub fn trim_after(node: &mut Arc<Node>, path: &[usize], offset: usize) {

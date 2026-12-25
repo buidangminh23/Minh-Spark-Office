@@ -76,7 +76,11 @@ impl Reader {
         };
         let attrs = self.attrs(Some(kind), fields.raw("attrs"))?;
         let body = self.body(kind, fields.raw("content"), depth)?;
-        Ok(Some(Arc::new(Node { kind, attrs, rest: others(&fields, &NODE_KEYS[..3]), body })))
+        let node = Node { kind, attrs, rest: others(&fields, &NODE_KEYS[..3]), body };
+        if kind.is_box() {
+            support::check_box(&node, &mut self.found);
+        }
+        Ok(Some(Arc::new(node)))
     }
 
     fn body(&mut self, kind: Kind, content: Option<&str>, depth: usize) -> Result<Body, DocError> {

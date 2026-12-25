@@ -1,7 +1,9 @@
 use crate::art::Placed;
+use crate::trim::Dress;
 use crate::flow::{Flow, Room};
 use crate::format::TextAlign;
 use crate::inline::{Inline, Picture};
+use crate::wrap::{Wrap, IMAGE_MARGIN};
 use crate::look::{block_look, BlockLook, Script};
 use crate::node::{Kind, Node};
 use crate::prepare::Prepared;
@@ -11,12 +13,11 @@ use parley::{Affinity, Cursor};
 use std::ops::Range;
 use std::sync::Arc;
 
-pub const IMAGE_MARGIN: f32 = 4.0;
-
 pub struct Frame {
     pub width: f32,
     pub first: f32,
     pub shapes: Vec<Shape>,
+    pub least: f32,
 }
 
 fn alignment(align: TextAlign) -> Alignment {
@@ -25,17 +26,6 @@ fn alignment(align: TextAlign) -> Alignment {
         TextAlign::Center => Alignment::Center,
         TextAlign::Right => Alignment::Right,
         TextAlign::Justify => Alignment::Justify,
-    }
-}
-
-fn size_of(text: &str, around: f32) -> Option<f32> {
-    crate::look::pixels(text, around)
-}
-
-fn length(picture: &Picture, key: &str, around: f32) -> Option<f32> {
-    match picture.attrs.text(key) {
-        Some(text) => size_of(&text, around),
-        None => picture.attrs.number(key).map(|size| size as f32).filter(|size| *size > 0.0),
     }
 }
 
@@ -54,9 +44,14 @@ impl Flow<'_> {
         }
         self.margin(look.before);
         let width = (room.width - look.left - look.right).max(1.0);
+        let (left, inner) = (room.x + look.left + look.pad.0, (width - 2.0 * look.pad.0).max(1.0));
+        self.around = self.shapes_at(left, inner);
+        self.seat = (left, inner, self.top());
         let unit = self.text_unit(inline, &look, width);
         let height = unit.pieces.last().map_or(0.0, |piece| piece.y + piece.height) + look.pad.1;
+        let reach = unit.floats.iter().map(|float| float.area.bottom()).fold(0.0, f32::max);
         let placed = self.emit(room.x + look.left, width, height, UnitBody::Text(unit));
+        placed.reach = reach;
         placed.keep_next = node.kind == Kind::Heading || node.flag("keepNext");
         placed.break_before = node.flag("pageBreakBefore");
         placed.numbered = !node.flag("noLineNumbers");
@@ -65,9 +60,9 @@ impl Flow<'_> {
 
     fn text_unit(&mut self, inline: &Inline, look: &BlockLook, width: f32) -> TextUnit {
         let inner = (width - 2.0 * look.pad.0).max(1.0);
-        let mut unit = TextUnit { pieces: Vec::new(), lines: Vec::new(), art: Vec::new(), pad: look.pad, fill: look.fill, border: look.border };
+        let mut unit = TextUnit { pieces: Vec::new(), lines: Vec::new(), art: Vec::new(), floats: Vec::new(), pad: look.pad, fill: look.fill, border: look.border };
         let mut start = 0;
-        for (range, picture) in inline.images() {
+        for (range, picture) in inline.images().filter(|entry| Wrap::of(&entry.1.attrs).is_in_line()) {
             if range.start > start {
                 self.lines(&mut unit, inline, look, start..range.start, inner);
             }
@@ -88,8 +83,13 @@ impl Flow<'_> {
 
     fn lines(&mut self, unit: &mut TextUnit, inline: &Inline, look: &BlockLook, range: Range<usize>, width: f32) {
         let mut ready = self.prepare(inline, look, &range);
-        let mut frame = Frame { width, first: if range.start == 0 { look.first } else { 0.0 }, shapes: Vec::new() };
         let y = unit.pieces.last().map_or(look.pad.1, |piece| piece.y + piece.height);
+        let afloat = unit.floats.len();
+        for (at, picture) in inline.images().filter(|entry| range.contains(&entry.0.start)) {
+            let spot = if at.start == range.start { (0.0, 0.0) } else { self.spot_in_text(&ready, look, (&range, y, width), at.start) };
+            self.hang(unit, (at, picture), (look.pad.0 + spot.0, y + spot.1));
+        }
+        let mut frame = self.frame(look, &range, y, width);
         if let Some(drop) = look.drop.as_ref().filter(|_| range.start == 0) {
             self.drop_cap(unit, &mut ready, (look, drop), &mut frame);
         }
@@ -109,33 +109,58 @@ impl Flow<'_> {
             let (x, down) = spot_of(&block, hole.range.start);
             unit.art.push(Placed { art, x: look.pad.0 + x, y: y + down });
         }
+        for float in &mut unit.floats[afloat..] {
+            let at = ready.swaps.shown(float.range.start - range.start);
+            float.line = unit.lines.len() + block.layout().lines().position(|line| line.text_range().contains(&at)).unwrap_or(0);
+        }
         let mut top = y;
         for (line, spot) in block.layout().lines().enumerate() {
             let bottom = top + spot.metrics().line_height / self.tools.scale;
             unit.lines.push(LineSpot { piece, line, top, bottom });
             top = bottom;
         }
-        let least = frame.shapes.iter().map(|shape| y + shape.until).fold(top, f32::max);
+        let least = top.max(y + frame.least);
         let words = Words { block, x: look.pad.0, scripts, shadows, washes: ready.washes, underlines: ready.underlines, swaps: ready.swaps };
         unit.pieces.push(TextPiece { range, y, height: least - y, body: PieceBody::Text(Box::new(words)) });
     }
 
+    fn frame(&self, look: &BlockLook, range: &Range<usize>, y: f32, width: f32) -> Frame {
+        let shapes = self.around.iter().filter(|shape| shape.until > y).map(|shape| Shape { until: shape.until - y, ..*shape }).collect();
+        Frame { width, first: if range.start == 0 { look.first } else { 0.0 }, shapes, least: 0.0 }
+    }
+
+    fn spot_in_text(&mut self, ready: &Prepared, look: &BlockLook, (range, y, width): (&Range<usize>, f32, f32), at: usize) -> (f32, f32) {
+        let frame = self.frame(look, range, y, width);
+        let block = self.block(ready, look, &frame, &ready.spans(|run| Some(run.text.clone())));
+        let at = ready.swaps.shown(at - range.start);
+        let before = block.layout().lines().take_while(|line| line.text_range().end <= at && line.text_range().end < ready.text.len());
+        let top = before.map(|line| line.metrics().line_height / self.tools.scale).sum();
+        (spot_of(&block, at).0, top)
+    }
+
+    fn beside(&self, width: f32, room: f32, mut y: f32) -> (f32, f32, f32) {
+        for shape in &self.around {
+            if y < shape.until && width <= shape.width {
+                return (shape.x, shape.width, y);
+            }
+            y = y.max(shape.until);
+        }
+        (0.0, room, y)
+    }
+
     fn image(&mut self, unit: &mut TextUnit, range: Range<usize>, picture: &Arc<Picture>, room: f32) {
-        let (natural_width, natural_height) = self.tools.pictures.natural(picture);
-        let width = length(picture, "width", room);
-        let height = length(picture, "height", room).filter(|_| picture.attrs.text("height").is_none_or(|text| !text.ends_with('%')));
-        let ratio = match (width, height) {
-            (Some(width), Some(height)) => height / width,
-            _ => natural_height / natural_width,
-        };
-        let wanted = width.or_else(|| height.map(|height| height / ratio)).unwrap_or(natural_width);
-        let width = wanted.min(room);
-        let height = width * ratio;
-        let centered = picture.attrs.text("align").as_deref() == Some("center");
-        let x = unit.pad.0 + if centered { (room - width) / 2.0 } else { 0.0 };
+        let (width, height) = self.picture_size(picture, room);
+        let align = picture.attrs.text("align").unwrap_or_default();
+        let spare = Dress::of(&picture.attrs, self.tools.sheet.effect).spare * room;
         let y = unit.pieces.last().map_or(unit.pad.1, |piece| piece.y + piece.height);
-        let total = height + 2.0 * IMAGE_MARGIN;
+        let (left, room, y) = self.beside(width, room, y);
+        let (above, below, share, shift) = match Wrap::of(&picture.attrs) {
+            Wrap::Band { above, below, left } => (above, below, if align == "left" { 0.0 } else if align == "right" { 1.0 } else { 0.5 }, left),
+            _ => (IMAGE_MARGIN, IMAGE_MARGIN + spare, if align == "center" { 0.5 } else { 0.0 }, 0.0),
+        };
+        let x = unit.pad.0 + left + shift + (room - width) * share;
+        let total = (above + height + below).max(1.0);
         unit.lines.push(LineSpot { piece: unit.pieces.len(), line: 0, top: y, bottom: y + total });
-        unit.pieces.push(TextPiece { range, y, height: total, body: PieceBody::Image { picture: picture.clone(), x, width, height } });
+        unit.pieces.push(TextPiece { range, y, height: total, body: PieceBody::Image { picture: picture.clone(), x, top: above, width, height } });
     }
 }

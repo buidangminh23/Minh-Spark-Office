@@ -1,13 +1,14 @@
 use crate::art::{Art, Placed};
 use crate::breaks::{BreakKind, Turn};
 use crate::effects::{LineStyle, Shadow};
+use crate::floats::Float;
 use crate::inline::Picture;
 use crate::look::Border;
 use crate::node::Node;
 use crate::shown::Swaps;
 use crate::tree::Path;
 use crate::turned::Turned;
-use office_paint::{Color, TextBlock};
+use office_paint::{Color, Rect, TextBlock};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -28,6 +29,8 @@ pub struct Unit {
     pub keep_next: bool,
     pub break_before: bool,
     pub numbered: bool,
+    pub reach: f32,
+    pub part: Option<Range<usize>>,
     pub body: UnitBody,
 }
 
@@ -80,9 +83,25 @@ pub struct TextUnit {
     pub pieces: Vec<TextPiece>,
     pub lines: Vec<LineSpot>,
     pub art: Vec<Placed>,
+    pub floats: Vec<Afloat>,
     pub pad: (f32, f32),
     pub fill: Option<Color>,
     pub border: Option<Border>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    Side,
+    Front,
+    Behind,
+}
+
+pub struct Afloat {
+    pub range: Range<usize>,
+    pub line: usize,
+    pub picture: Arc<Picture>,
+    pub area: Rect,
+    pub layer: Layer,
 }
 
 pub struct TextPiece {
@@ -94,7 +113,7 @@ pub struct TextPiece {
 
 pub enum PieceBody {
     Text(Box<Words>),
-    Image { picture: Arc<Picture>, x: f32, width: f32, height: f32 },
+    Image { picture: Arc<Picture>, x: f32, top: f32, width: f32, height: f32 },
 }
 
 pub struct Words {
@@ -125,8 +144,9 @@ pub struct CellBox {
     pub height: f32,
     pub fill: Option<Color>,
     pub borders: [Option<(i32, Color)>; 4],
+    pub radius: f32,
     pub units: Vec<(f32, Unit)>,
-    pub node: Arc<Node>,
+    pub node: Option<Arc<Node>>,
     pub natural: f32,
     pub shift: f32,
     pub turn: Option<Turned>,
@@ -136,11 +156,13 @@ pub struct Laid {
     pub lead: Margin,
     pub trail: Margin,
     pub units: Vec<Unit>,
+    pub floats: Vec<Float>,
 }
 
 pub struct UnitSize {
     pub gap: f32,
     pub height: f32,
+    pub reach: f32,
     pub lines: Box<[f32]>,
     pub notes: Vec<(usize, f32)>,
     pub keep_next: bool,
@@ -178,6 +200,7 @@ impl Unit {
         UnitSize {
             gap: self.gap,
             height: self.height,
+            reach: self.reach.max(self.height),
             lines,
             notes: Vec::new(),
             keep_next: self.keep_next,
@@ -188,6 +211,10 @@ impl Unit {
             repeats: row.map(|row| row.repeats),
             table: row.map_or(0, |row| row.table),
         }
+    }
+
+    pub fn lines(&self) -> Range<usize> {
+        self.part.clone().unwrap_or(0..self.text().map_or(1, |text| text.lines.len()))
     }
 
     pub fn text(&self) -> Option<&TextUnit> {

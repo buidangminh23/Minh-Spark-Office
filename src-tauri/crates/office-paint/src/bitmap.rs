@@ -41,6 +41,27 @@ impl Bitmap {
         &self.pixels
     }
 
+    fn sample(&self, x: f32, y: f32) -> [f32; BYTES_PER_PIXEL] {
+        let (x, y) = ((x - 0.5).clamp(0.0, self.width as f32 - 1.0), (y - 0.5).clamp(0.0, self.height as f32 - 1.0));
+        let (left, top) = (x as usize, y as usize);
+        let (right, bottom) = ((left + 1).min(self.width as usize - 1), (top + 1).min(self.height as usize - 1));
+        let (across, down) = (x.fract(), y.fract());
+        let at = |x: usize, y: usize| &self.pixels[(y * self.width as usize + x) * BYTES_PER_PIXEL..];
+        let (upper, lower) = ((at(left, top), at(right, top)), (at(left, bottom), at(right, bottom)));
+        let mix = |pair: (&[u8], &[u8]), channel: usize| f32::from(pair.0[channel]) * (1.0 - across) + f32::from(pair.1[channel]) * across;
+        std::array::from_fn(|channel| mix(upper, channel) * (1.0 - down) + mix(lower, channel) * down)
+    }
+
+    pub fn remap(&self, width: u32, height: u32, source: impl Fn(f32, f32) -> Option<(f32, f32, f32)>) -> Self {
+        let mut mapped = Self::new(width, height);
+        for (index, pixel) in mapped.pixels.as_chunks_mut::<BYTES_PER_PIXEL>().0.iter_mut().enumerate() {
+            let (x, y) = ((index % width as usize) as f32 + 0.5, (index / width as usize) as f32 + 0.5);
+            let Some((u, v, alpha)) = source(x, y).filter(|found| found.2 > 0.0) else { continue };
+            *pixel = self.sample(u * self.width as f32, v * self.height as f32).map(|channel| (channel * alpha.min(1.0)).round() as u8);
+        }
+        mapped
+    }
+
     pub fn surface(&mut self, scale: f32) -> Surface<'_> {
         Surface::new(&mut self.pixels, self.width, self.height, scale)
     }
@@ -71,6 +92,14 @@ impl Surface<'_> {
 mod tests {
     use super::*;
     use crate::Color;
+
+    #[test]
+    fn a_remapped_bitmap_takes_its_pixels_from_where_it_is_told() {
+        let mut sheet = Bitmap::new(4, 2);
+        sheet.surface(1.0).fill(Rect::new(0.0, 0.0, 2.0, 2.0), Color::BLACK);
+        let turned = sheet.remap(4, 2, |x, y| (y < 1.0).then_some((1.0 - x / 4.0, y / 2.0, 0.5)));
+        assert_eq!(turned.pixels().chunks(4).map(|pixel| pixel[3]).collect::<Vec<_>>(), [0, 0, 128, 128, 0, 0, 0, 0]);
+    }
 
     #[test]
     fn a_layer_is_drawn_turned_and_in_place() {

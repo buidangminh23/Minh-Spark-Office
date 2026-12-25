@@ -189,9 +189,10 @@ impl View {
                 let Some((at, upstream)) = self.position_at(x, y, fonts) else { return Hit::Outside };
                 self.upstream = upstream;
                 let anchor = extend.then(|| document.selection().anchor.clone());
+                let picture = if extend || clicks > 1 { None } else { self.picture_at(x, y, fonts) };
                 document.select(match anchor {
                     Some(anchor) => Selection { anchor, head: at },
-                    None => grown(document, &at, Grain::of_clicks(clicks)),
+                    None => picture.unwrap_or_else(|| grown(document, &at, Grain::of_clicks(clicks))),
                 });
             }
         }

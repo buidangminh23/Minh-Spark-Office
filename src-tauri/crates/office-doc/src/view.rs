@@ -1,6 +1,7 @@
 use crate::arrange::arrange;
 use crate::document::{Document, Selection};
 use crate::fields::Fields;
+use crate::floats::Float;
 use crate::flow::{Flow, Room, Tools};
 use crate::format::{BlockStyle, Format};
 use crate::ledger::Labels;
@@ -33,6 +34,8 @@ pub(crate) struct Slot {
     pub laid: Option<Laid>,
     pub notables: Vec<Notable>,
     pub labels: Labels,
+    pub enters: Vec<Float>,
+    pub leaves: Vec<Float>,
 }
 
 pub struct View {
@@ -129,18 +132,33 @@ impl View {
         let mut old = old.into_iter();
         let mut fresh = Vec::with_capacity(changed.len());
         for node in changed {
-            let mut slot = self.slot(node, old.next(), fonts);
+            let enters = fresh.last().or(self.slots[..head].last()).map(|before: &Slot| before.leaves.clone()).unwrap_or_default();
+            let mut slot = self.slot(node, (old.next(), enters), fonts);
             slot.laid = slot.laid.filter(|_| keep);
             fresh.push(slot);
         }
+        let next = head + fresh.len();
         self.slots.splice(head..head, fresh);
+        self.flow_on(next, fonts);
     }
 
-    pub(crate) fn lay(&mut self, node: &Arc<Node>, old: Option<Slot>, labels: &Labels, fonts: &mut Fonts) -> Laid {
+    pub(crate) fn flow_on(&mut self, from: usize, fonts: &mut Fonts) {
+        for index in from..self.slots.len() {
+            let enters = index.checked_sub(1).map(|before| self.slots[before].leaves.clone()).unwrap_or_default();
+            if self.slots[index].enters == enters {
+                return;
+            }
+            let labels = self.slots[index].labels.clone();
+            self.relay(index, labels, enters, fonts);
+        }
+    }
+
+    pub(crate) fn lay(&mut self, node: &Arc<Node>, old: Option<Slot>, (labels, enters): (&Labels, &[Float]), fonts: &mut Fonts) -> Laid {
         let room = Room::page(self.sheet.column_width());
         let tools = Tools { sheet: &self.sheet, fonts, pictures: &mut self.pictures, labels, scale: self.laid_scale };
         let mut flow = Flow::new(tools, Path::new());
         flow.reuse(old);
+        flow.floats = enters.to_vec();
         flow.node(node, &room);
         flow.finish()
     }
@@ -148,8 +166,8 @@ impl View {
     pub(crate) fn ensure(&mut self, slots: Range<usize>, fonts: &mut Fonts) {
         for index in slots {
             let Some(slot) = self.slots.get(index).filter(|slot| slot.laid.is_none()) else { continue };
-            let (node, labels) = (slot.node.clone(), slot.labels.clone());
-            let laid = self.lay(&node, None, &labels, fonts);
+            let (node, labels, enters) = (slot.node.clone(), slot.labels.clone(), slot.enters.clone());
+            let laid = self.lay(&node, None, (&labels, &enters), fonts);
             self.slots[index].laid = Some(laid);
         }
     }

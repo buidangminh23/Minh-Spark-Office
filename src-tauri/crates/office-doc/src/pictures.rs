@@ -1,4 +1,5 @@
 use crate::inline::Picture;
+use crate::vector;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use image::imageops::FilterType;
@@ -31,6 +32,10 @@ fn key(picture: &Arc<Picture>) -> usize {
     Arc::as_ptr(picture) as usize
 }
 
+fn drawing(picture: &Picture) -> Option<&str> {
+    picture.source().filter(|source| source.starts_with(vector::PREFIX))
+}
+
 fn bytes(picture: &Picture) -> Option<Vec<u8>> {
     let (_, data) = picture.source()?.split_once(',')?;
     STANDARD.decode(data).ok()
@@ -47,6 +52,9 @@ fn turned(bytes: &[u8]) -> Option<(impl ImageDecoder + '_, Orientation)> {
 }
 
 fn dimensions(picture: &Picture) -> Option<(f32, f32)> {
+    if let Some(source) = drawing(picture) {
+        return vector::size(source);
+    }
     let bytes = bytes(picture)?;
     let (decoder, orientation) = turned(&bytes)?;
     let (width, height) = decoder.dimensions();
@@ -56,6 +64,9 @@ fn dimensions(picture: &Picture) -> Option<(f32, f32)> {
 }
 
 fn decode(picture: &Picture, (width, height): (u32, u32)) -> Option<Bitmap> {
+    if let Some(source) = drawing(picture) {
+        return vector::draw(source, (width, height));
+    }
     let bytes = bytes(picture)?;
     let (decoder, orientation) = turned(&bytes)?;
     let mut image = DynamicImage::from_decoder(decoder).ok()?;
@@ -72,6 +83,10 @@ impl Pictures {
         if picture.attrs.number("width").is_some() && picture.attrs.number("height").is_some() {
             return UNREADABLE;
         }
+        self.shape(picture)
+    }
+
+    pub fn shape(&mut self, picture: &Arc<Picture>) -> (f32, f32) {
         self.natural.entry(key(picture)).or_insert_with(|| (picture.clone(), dimensions(picture).unwrap_or(UNREADABLE))).1
     }
 
