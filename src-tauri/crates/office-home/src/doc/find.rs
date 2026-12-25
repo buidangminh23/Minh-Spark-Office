@@ -3,7 +3,8 @@ use office_doc::{Query, Selection};
 
 impl App {
     fn doc_query(&self) -> Query {
-        Query { text: self.docs().get_find_text().into(), match_accents: true, ..Query::default() }
+        let docs = self.docs();
+        Query { text: docs.get_find_text().into(), match_accents: true, match_case: docs.get_find_case(), whole_words: docs.get_find_words(), pattern: docs.get_find_pattern() }
     }
 
     pub(super) fn find_in_doc(&self, backwards: bool) {
@@ -23,6 +24,7 @@ impl App {
         let margins = self.with_writing(|writing| writing.document.found_in_margins(&query)).unwrap_or_default();
         let text = match found.flatten() {
             _ if query.text.is_empty() => String::new(),
+            _ if query.is_broken() => self.text.t("Biểu thức lỗi"),
             None if margins > 0 => self.text.fill("{0} kết quả ở đầu trang và chân trang", &[&margins.to_string()]),
             Some((index, count)) => self.text.fill("Kết quả {0} trên {1}", &[&index.to_string(), &count.to_string()]),
             None => self.text.t("Không tìm thấy kết quả nào"),
@@ -44,13 +46,10 @@ impl App {
             self.docs().set_found(self.text.fill("Đã thay {0} chỗ", &[&count.to_string()]).into());
             return self.show_writing();
         }
-        let here = self.with_writing(|writing| {
-            let here = writing.document.selection().clone();
-            writing.document.find(&query).contains(&here).then_some(here)
+        self.change_doc(|document| {
+            let here = document.selection().clone();
+            document.replace_found(&query, &here, &with);
         });
-        if let Some(here) = here.flatten() {
-            self.change_doc(|document| document.replace(&here, &with));
-        }
         self.find_in_doc(false);
     }
 

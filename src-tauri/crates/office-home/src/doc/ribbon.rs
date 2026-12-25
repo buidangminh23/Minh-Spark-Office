@@ -91,7 +91,7 @@ const HOME: &[Group] = &[
 ];
 
 const INSERT: &[Group] = &[
-    group("Trang", &[opens("Trang bìa ▾", "book-open", INDIGO, Popup::Covers), large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), large("Đường kẻ", "minus", SLATE, Act::Rule)]),
+    group("Trang", &[opens("Trang bìa ▾", "book-open", INDIGO, Popup::Covers), large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), large("Đường kẻ", "minus", SLATE, Act::Rule), opens("Từ tệp ▾", "file-plus", SKY, Popup::DocFiles)]),
     group("Bảng", &[TABLE]),
     group("Minh hoạ", &[PICTURE, opens("Hình ▾", "shapes", ORANGE, Popup::Shapes), opens("Biểu đồ ▾", "chart-column", BLUE, Popup::Charts), opens("SmartArt ▾", "workflow", VIOLET, Popup::Diagrams)]),
     group("Liên kết", &[LINK, with(large("Dấu trang", "bookmark", AMBER, Act::DocForm), "bookmark"), with(large("Tham chiếu chéo", "link-2", BLUE, Act::DocForm), "refer"), with(large("Bình luận", "message-square", GOLD, Act::DocReview), "comment-new")]),
@@ -162,7 +162,7 @@ const ON_TABLE: &[Group] = &[
         after: &[],
     },
     group("Xoá", &[large("Xoá hàng", "rows-3", RED, Act::DeleteRow), large("Xoá cột", "columns-3", RED, Act::DeleteColumn), large("Xoá bảng", "trash-2", RED, Act::DeleteTable)]),
-    group("Kiểu bảng", &[opens("Màu nền ô ▾", "paint-bucket", AMBER, Popup::Fill), opens("Viền và kiểu bảng ▾", "table-properties", GREEN, Popup::TableLook), opens("Gộp ô ▾", "group", VIOLET, Popup::Merging)]),
+    group("Kiểu bảng", &[opens("Màu nền ô ▾", "paint-bucket", AMBER, Popup::Fill), opens("Viền và kiểu bảng ▾", "table-properties", GREEN, Popup::TableLook), opens("Gộp ô ▾", "group", VIOLET, Popup::Merging), opens("Kích thước ▾", "proportions", BLUE, Popup::TableSize)]),
     group("Dữ liệu", &[with(large("Sắp xếp", "list-filter", BLUE, Act::DocTable), "sort"), with(large("Công thức", "sigma", INDIGO, Act::DocTable), "sum"), with(large("Thành chữ", "file-text", SLATE, Act::DocTable), "to-text")]),
 ];
 

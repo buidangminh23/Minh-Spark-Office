@@ -46,6 +46,11 @@ impl Clip {
         (reader.found.is_empty() && !blocks.is_empty()).then_some(Self { content: Content::Blocks(blocks), text })
     }
 
+    pub(crate) fn of_blocks(blocks: Blocks) -> Self {
+        let text = text_of(&blocks, "\n");
+        Self { content: Content::Blocks(blocks), text }
+    }
+
     pub fn html(&self) -> String {
         match &self.content {
             Content::Inline(inline) => crate::html::write_inline(inline),

@@ -12,6 +12,7 @@ impl App {
         match act {
             Act::DocAdd => self.add_to_doc(value),
             Act::DocForm => self.ask_doc_form(value),
+            Act::DocSource => self.source_tool(value),
             Act::DocRefs => self.change_refs(value),
             Act::DocGo => self.go_to_note(value),
             _ => return false,

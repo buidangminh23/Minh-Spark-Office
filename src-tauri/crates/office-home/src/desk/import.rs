@@ -5,6 +5,7 @@ use crate::{drafts, Dialog};
 use office_core::{now_ms, Core, FileKind, FileMeta, Scope};
 use std::path::{Path, PathBuf};
 
+const PREVIEW_LETTERS: usize = 160;
 const MOST_NOTICES: usize = 2;
 const LARGEST_TEXT: usize = 4 * 1024 * 1024;
 const BYTE_ORDER_MARK: char = '\u{feff}';
@@ -72,7 +73,7 @@ fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-fn text_content(file: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn text_content(file: &[u8]) -> Result<Vec<u8>, String> {
     if file.len() > LARGEST_TEXT {
         return Err("the text is too long".to_owned());
     }
@@ -87,6 +88,24 @@ pub(super) fn first_meta(name: String, kind: FileKind, preview: &str, size: usiz
     let now = now_ms();
     let meta = FileMeta { id: String::new(), name, kind, created_at: now, updated_at: now, opened_at: now, starred: false, deleted_at: None, size: size as f64, preview: preview.to_owned() };
     FileMeta { id: drafts::new_file_id(&meta), ..meta }
+}
+
+impl App {
+    pub(crate) fn store_new_docs(&self, files: Vec<(String, String, Vec<u8>)>, then: impl FnOnce(&Self) + Send + 'static) {
+        let scope = self.scope.borrow().clone();
+        self.in_background(
+            move |core| {
+                files.into_iter().try_for_each(|(name, preview, bytes)| {
+                    let preview: String = preview.chars().take(PREVIEW_LETTERS).collect();
+                    core.save_file(&scope, first_meta(name, FileKind::Doc, &preview, bytes.len()), Some(&bytes)).map(drop)
+                })
+            },
+            move |app, stored| match stored {
+                Ok(()) => then(app),
+                Err(_) => app.fail(crate::messages::ACTION_FAILED),
+            },
+        );
+    }
 }
 
 fn take(core: &Core, scope: &Scope, path: &Path) -> Result<Taken, String> {

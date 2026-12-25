@@ -2,11 +2,12 @@ use super::reviewpane::{cut, Shown, Side};
 use super::Writing;
 use crate::app::App;
 use crate::desk::menus::choice;
+use crate::desk::text_content;
 use crate::{Act, PaneRow, PopupRow};
 use office_doc::{Barrier, Difference, Ease, Fault, FaultKind, Position, Proofreader, Selection, Weight};
 use std::cell::RefCell;
 
-const COMPARED_ENDINGS: [&str; 5] = ["docx", "txt", "md", "html", "htm"];
+pub(super) const TEXT_ENDINGS: [&str; 5] = ["docx", "txt", "md", "html", "htm"];
 const MOST_ROWS: usize = 200;
 const WHOLE_SCORE: f64 = 100.0;
 const KINDS: [(FaultKind, &str, f64); 3] = [(FaultKind::Spelling, "Chính tả ({0})", 5.0), (FaultKind::Grammar, "Ngữ pháp ({0})", 4.0), (FaultKind::Style, "Trình bày ({0})", 2.0)];
@@ -65,14 +66,20 @@ fn page_body(page: &str) -> &str {
     &page[start..end]
 }
 
-fn file_text(name: &str, bytes: &[u8]) -> Result<String, String> {
+pub(super) fn file_content(name: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
     let ending = name.rsplit_once('.').map(|(_, ending)| ending.to_ascii_lowercase()).unwrap_or_default();
-    let content = match ending.as_str() {
-        "docx" => office_word::read(bytes).map_err(|error| error.to_string())?.content,
-        "html" | "htm" => serde_json::to_vec(&serde_json::json!({ "kind": "doc", "json": page_body(&plain_text(bytes)?) })).map_err(|error| error.to_string())?,
-        _ => return plain_text(bytes),
-    };
-    older_text(&content)?.ok_or_else(|| "the file uses parts that only the full editor shows".to_owned())
+    match ending.as_str() {
+        "docx" => Ok(office_word::read(bytes).map_err(|error| error.to_string())?.content),
+        "html" | "htm" => serde_json::to_vec(&serde_json::json!({ "kind": "doc", "json": page_body(&plain_text(bytes)?) })).map_err(|error| error.to_string()),
+        _ => text_content(plain_text(bytes)?.as_bytes()),
+    }
+}
+
+fn file_text(name: &str, bytes: &[u8]) -> Result<String, String> {
+    if TEXT_ENDINGS[1..3].iter().any(|ending| name.to_ascii_lowercase().ends_with(ending)) {
+        return plain_text(bytes);
+    }
+    older_text(&file_content(name, bytes)?)?.ok_or_else(|| "the file uses parts that only the full editor shows".to_owned())
 }
 
 fn score(faults: &[Fault], words: usize) -> u32 {
@@ -218,7 +225,7 @@ impl App {
     }
 
     pub(super) fn ask_compared_file(&self) {
-        self.pick_then("Word, TXT, Markdown, HTML", &COMPARED_ENDINGS, false, |app, files| {
+        self.pick_then("Word, TXT, Markdown, HTML", &TEXT_ENDINGS, false, |app, files| {
             for (name, bytes) in files {
                 app.compare_file(name, bytes);
             }

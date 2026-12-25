@@ -12,7 +12,7 @@ const CAPTION_LABELS: [(&str, &str); 5] = [("Hình", "Hình"), ("Bảng", "Bản
 const PLACES: [(&str, &str); 2] = [("Dưới đối tượng đang chọn", "after"), ("Trên đối tượng đang chọn", "before")];
 const RESTARTS: [(&str, &str); 2] = [("Liên tục", "continuous"), ("Đánh lại mỗi trang", "page")];
 const SHOWN: [(&str, &str); 2] = [("Nội dung đích", "text"), ("Số trang đích", "page")];
-const SOURCE_KINDS: [(&str, &str); 5] = [("Sách", "book"), ("Bài báo", "article"), ("Trang web", "web"), ("Báo cáo", "report"), ("Khác", "other")];
+pub(super) const SOURCE_KINDS: [(&str, &str); 5] = [("Sách", "book"), ("Bài báo", "article"), ("Trang web", "web"), ("Báo cáo", "report"), ("Khác", "other")];
 const CATEGORIES: [&str; 8] = ["Hiến pháp", "Bộ luật, Luật", "Nghị định", "Thông tư", "Quyết định", "Án lệ", "Điều ước quốc tế", "Khác"];
 const LEADERS: [(&str, &str); 4] = [("Chấm", "dots"), ("Gạch", "dashes"), ("Gạch liền", "underline"), ("Không có", "none")];
 const LEVELS: [(&str, &str); 6] = [("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5"), ("6", "6")];
@@ -50,7 +50,7 @@ impl App {
             "refer" => self.ask_reference(),
             "foot" | "end" => self.ask_note(name == "end", None),
             "notes" => self.ask_note_numbers(),
-            "source" => self.ask_source(),
+            "source" => self.source_tool(""),
             "caption" => self.ask_caption(),
             "index" => self.ask_index(),
             "authority" => self.ask_authority(),
@@ -147,38 +147,6 @@ impl App {
                 let name = mark.bookmark.clone().unwrap_or_else(|| fresh_id("ref"));
                 Ok(Box::new(move |app| app.change_doc(|document| document.refer_to(&place, &name, (known, show)))))
             }),
-        });
-    }
-
-    fn ask_source(&self) {
-        let year = chrono::Datelike::year(&chrono::Local::now()).to_string();
-        let words = [("Tác giả", ""), ("Tiêu đề", ""), ("Năm", &year), ("Nhà xuất bản", ""), ("Đường dẫn", ""), ("Trang", "")];
-        let fields = std::iter::once(self.page_choice("Loại", &SOURCE_KINDS, "book")).chain(words.iter().map(|(label, value)| text_field(label, value)));
-        self.ask_form(Form {
-            title: "Thêm nguồn mới".into(),
-            text: String::new(),
-            agree: "Thêm và trích dẫn",
-            fields: fields.collect(),
-            submit: Box::new(|app, fields| {
-                let [authors, title, year, publisher, url, pages] = std::array::from_fn(|index| typed(&fields[index + 1]));
-                if authors.is_empty() || title.is_empty() {
-                    return Err(app.text.t("Nhập tác giả và tiêu đề của nguồn."));
-                }
-                let id = fresh_id("src");
-                let source = json!({ "id": id, "type": SOURCE_KINDS[at(&fields[0])].1, "authors": authors, "title": title, "year": year, "publisher": publisher, "url": url, "pages": pages });
-                Ok(Box::new(move |app| app.put_source(source)))
-            }),
-        });
-    }
-
-    fn put_source(&self, source: Value) {
-        let id = source["id"].clone();
-        let sources: Vec<Value> = self.sources().into_iter().chain(std::iter::once(source)).collect();
-        self.change_doc(|document| {
-            document.as_one(|document| {
-                document.set_page("sources", &json!(sources));
-                document.insert_atom(AtomKind::Citation, &json!({ "sourceId": id }));
-            });
         });
     }
 

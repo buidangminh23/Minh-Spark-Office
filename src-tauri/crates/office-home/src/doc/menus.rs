@@ -75,6 +75,8 @@ const EXPORTS: &[Line] = &[
     Rule,
     Do("Định dạng khác…", Act::Full, "Xuất định dạng khác"),
 ];
+const MORE_TABLES: &[Line] = &[Do("Số hàng, số cột khác…", Act::InsertTable, ""), Rule, Do("Chuyển chữ đã chọn thành bảng", Act::DocFile, "text-table"), Do("Từ tệp Excel, CSV…", Act::DocFile, "sheet")];
+const FILES: &[Line] = &[Do("Chèn nội dung từ tệp…", Act::DocFile, "insert"), Do("Ghép tệp vào cuối tài liệu…", Act::DocFile, "merge"), Rule, Do("Tách tài liệu theo đề mục…", Act::DocFile, "split")];
 const PASTES: &[Line] = &[Do("Dán giữ định dạng", Act::Paste, ""), Do("Dán chỉ lấy chữ", Act::PasteValues, "")];
 
 impl App {
@@ -97,7 +99,7 @@ impl App {
             let (rows, columns) = size.split_once('x').unwrap_or_default();
             choice(&self.text.fill("{0} hàng × {1} cột", &[rows, columns]), Act::InsertTable, size, false)
         };
-        TABLES.iter().map(named).chain(std::iter::once(choice(&self.text.t("Số hàng, số cột khác…"), Act::InsertTable, "", false))).collect()
+        TABLES.iter().map(named).chain(self.doc_lines(MORE_TABLES)).collect()
     }
 
     fn margin_rows(&self) -> Vec<PopupRow> {
@@ -130,6 +132,8 @@ impl App {
             Popup::Pens => self.doc_pen_rows(),
             Popup::Charts | Popup::Diagrams => self.figure_rows(popup),
             Popup::TableLook => self.table_look_rows(),
+            Popup::TableSize => self.table_size_rows(),
+            Popup::DocFiles => self.doc_lines(FILES),
             Popup::Merging => self.merging_rows(),
             Popup::Themes | Popup::ThemeColors | Popup::ThemeFonts | Popup::Gaps => self.doc_design_rows(popup),
             Popup::Equations => self.equation_rows(),

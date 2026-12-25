@@ -117,6 +117,10 @@ export component DocBody inherits Rectangle {
         found: Docs.found;
         wanted <=> Docs.find-text;
         swap <=> Docs.replace-text;
+        has-options: true;
+        match-case <=> Docs.find-case;
+        whole-words <=> Docs.find-words;
+        pattern <=> Docs.find-pattern;
         find(backwards) => { Docs.find-next(backwards); }
         replace(all) => { Docs.replace(all); }
         closed => { Docs.close-find(); Editor.focus-turn += 1; }

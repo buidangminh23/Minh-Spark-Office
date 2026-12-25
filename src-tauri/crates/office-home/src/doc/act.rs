@@ -22,6 +22,7 @@ impl App {
             Act::InsertTable => self.put_table(value),
             Act::PageBreak => self.change_doc(Document::insert_page_break),
             Act::DocCover => self.change_cover(value),
+            Act::DocFile => self.doc_file_act(value),
             Act::DocMail => self.ask_mail(value),
             Act::Rule => self.change_doc(Document::insert_rule),
             Act::InsertImage => self.pick_then("PNG, JPG, WebP", &IMAGE_ENDINGS, true, |app, files| {
@@ -59,7 +60,11 @@ impl App {
             Act::DeleteRow => self.change_doc(Document::delete_row),
             Act::DeleteColumn => self.change_doc(Document::delete_column),
             Act::DeleteTable => self.change_doc(Document::delete_table),
-            Act::DocTable => self.doc_table_tool(value),
+            Act::DocTable => {
+                if !self.table_size_tool(value) {
+                    self.doc_table_tool(value);
+                }
+            },
             Act::Fill => self.change_doc(|document| document.set_cell_color((!value.is_empty()).then_some(value))),
             _ => return false,
         }

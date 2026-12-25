@@ -18,6 +18,7 @@ mod show;
 
 pub(crate) use ask::{choice_field, text_field, Deed, Form};
 pub use import::opens_here;
+pub(crate) use import::text_content;
 pub(crate) use paper::{Button, Facts, Paper};
 pub use recovery::Recovery;
 pub(crate) use ribbon::{Group, Item};

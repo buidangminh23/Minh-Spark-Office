@@ -70,7 +70,10 @@ const SOURCES: &[Line] = &[
     Do("Công trình được trích dẫn", Act::DocAdd, r#"bibliography|{"titleText":"CÔNG TRÌNH ĐƯỢC TRÍCH DẪN"}"#),
     Do("Mọi nguồn, kể cả chưa trích dẫn", Act::DocAdd, r#"bibliography|{"titleText":"THƯ MỤC","all":true}"#),
     Do("Chèn thư mục không có tiêu đề", Act::DocAdd, r#"bibliography|{"showTitle":false}"#),
-    Title("Kiểu trích dẫn"),
+    Title("Nguồn trong tài liệu"),
+    Do("Thêm nguồn mới…", Act::DocForm, "source"),
+    Do("Nhập từ tệp BibTeX, RIS…", Act::DocSource, "import"),
+    Do("Xuất ra tệp BibTeX…", Act::DocSource, "export"),
 ];
 const CAPTIONS: &[Line] = &[
     Do("Chèn nhãn…", Act::DocForm, "caption"),
@@ -142,7 +145,7 @@ impl App {
     fn source_rows(&self) -> Vec<PopupRow> {
         let now = self.with_writing(|writing| writing.document.page().text("citationStyle")).flatten().unwrap_or_else(|| CITATION_STYLES[0].to_owned());
         let styles = CITATION_STYLES.iter().map(|style| choice(&style.to_uppercase(), Act::PageSetting, &format!("citationStyle={style}"), now == *style));
-        self.doc_lines(SOURCES).into_iter().chain(styles).collect()
+        [self.doc_lines(SOURCES), self.known_source_rows(MOST_SHOWN), self.doc_lines(&[Title("Kiểu trích dẫn")]), styles.collect()].concat()
     }
 
     pub(super) fn refs_rows(&self, popup: Popup) -> Vec<PopupRow> {

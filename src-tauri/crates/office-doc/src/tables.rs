@@ -62,7 +62,7 @@ impl Grid {
     }
 }
 
-fn new_cell(kind: Kind, columns: usize, widths: Json) -> Arc<Node> {
+pub(crate) fn new_cell(kind: Kind, columns: usize, widths: Json) -> Arc<Node> {
     Node::group(kind, vec![Node::paragraph()]).with(Fields::from([("colspan", Json::from(columns)), ("rowspan", Json::from(1)), ("colwidth", widths)]))
 }
 

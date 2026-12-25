@@ -329,11 +329,33 @@ export component Toggle inherits Rectangle {
     touch := Press { label: root.text; clicked => { root.clicked(); } }
 }
 
+component FindOption inherits Rectangle {
+    in property <string> letters;
+    in property <string> label;
+    in-out property <bool> on;
+    width: 28px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.on ? Ink.accent : touch.has-hover ? #cbd5e1 : transparent;
+    background: root.on ? #dbeafe : touch.has-hover ? #f1f5f9 : transparent;
+    Label { text: root.letters; font-size: 12px; font-weight: 600; color: root.on ? Ink.accent : Ink.soft; horizontal-alignment: center; }
+    touch := Press {
+        label: root.label;
+        accessible-role: checkbox;
+        accessible-checked: root.on;
+        clicked => { root.on = !root.on; }
+    }
+}
+
 export component FindCard inherits Rectangle {
     in property <string> name;
     in property <string> found;
     in-out property <string> wanted;
     in-out property <string> swap;
+    in property <bool> has-options;
+    in-out property <bool> match-case;
+    in-out property <bool> whole-words;
+    in-out property <bool> pattern;
     callback find(bool);
     callback replace(bool);
     callback closed();
@@ -364,5 +386,15 @@ export component FindCard inherits Rectangle {
         PlainButton { compact: true; label: Words.t("Thay"); clicked => { root.replace(false); } }
         PlainButton { compact: true; label: Words.t("Thay tất cả"); clicked => { root.replace(true); } }
     }
-    Label { x: 14px; y: 98px; height: 20px; text: root.found; font-size: 12px; color: Ink.soft; }
+    Label { x: 14px; y: 98px; width: root.width - (root.has-options ? 128px : 28px); height: 20px; text: root.found; font-size: 12px; color: Ink.soft; }
+    if root.has-options: HorizontalLayout {
+        x: root.width - 104px;
+        y: 95px;
+        width: 92px;
+        height: 26px;
+        spacing: 4px;
+        FindOption { letters: "Aa"; label: Words.t("Phân biệt hoa/thường"); on <=> root.match-case; changed on => { root.find(false); } }
+        FindOption { letters: "ab|"; label: Words.t("Khớp nguyên từ"); on <=> root.whole-words; changed on => { root.find(false); } }
+        FindOption { letters: ".*"; label: Words.t("Biểu thức chính quy"); on <=> root.pattern; changed on => { root.find(false); } }
+    }
 }

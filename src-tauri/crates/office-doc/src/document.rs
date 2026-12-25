@@ -137,6 +137,10 @@ impl Document {
         document
     }
 
+    pub(crate) fn with_blocks(&self, blocks: Blocks) -> Self {
+        Self::from_parts(self.file.without(&[COMMENTS]), self.root.clone(), Fields::clone(&self.page), blocks)
+    }
+
     pub fn bytes(&self) -> Result<Vec<u8>, DocError> {
         let mut writer = Writer(Vec::new());
         writer.fields(&self.file, |writer, key| match key {
