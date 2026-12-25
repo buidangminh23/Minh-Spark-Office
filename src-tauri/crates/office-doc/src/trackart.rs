@@ -82,7 +82,7 @@ impl Flow<'_> {
         let style = TextStyle { color: if gone { tints.deleted } else { tints.inserted }, underline: !gone, strike: gone, bold: false, ..look.text.clone() };
         let block = self.tools.fonts.layout(SIGN, &style, &[], TextOptions::default(), self.tools.scale);
         let own = block.layout().get(0).map_or(0.0, |line| line.metrics().baseline / block.scale());
-        let art = Art { parts: vec![Part::Text { block, x: SIGN_GAP, y: -own }], ..Art::default() };
+        let art = Art { parts: vec![Part::Text { block: Box::new(block), x: SIGN_GAP, y: -own }], ..Art::default() };
         unit.art.push(Placed { art, x, y: piece + base });
     }
 }

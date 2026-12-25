@@ -47,7 +47,7 @@ impl Flow<'_> {
     fn number_of_equation(&mut self, label: &str, (width, color): (f32, Color), art: &mut Art) {
         let block = self.line_of(label, &TextStyle { size: NUMBER_SIZE, color, bold: false, italic: false, ..self.tools.sheet.text.clone() }, 1.0);
         let (x, y) = (width - block.width(), (art.below - art.above - block.height()) / 2.0);
-        art.parts.push(Part::Text { block, x, y });
+        art.parts.push(Part::Text { block: Box::new(block), x, y });
     }
 
     fn equation_art(&mut self, equation: &Equation, look: &RunLook, (label, room): (&str, f32)) -> Option<Art> {

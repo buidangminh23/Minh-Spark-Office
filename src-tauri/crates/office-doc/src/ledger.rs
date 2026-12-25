@@ -3,6 +3,7 @@ use crate::citations::{sources, CitationStyle, Source, LOST_SOURCE};
 use crate::dates::format_date;
 use crate::fields::Fields;
 use crate::markers::{letters, roman};
+use crate::merge::is_merge;
 use crate::notable::{Notable, What};
 use crate::tree::Path;
 use chrono::{DateTime, Local};
@@ -19,15 +20,34 @@ pub struct ListLine {
     pub page: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MergeLook {
+    #[default]
+    Usual,
+    Lit,
+    Bare,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MergeSight {
+    pub values: Option<Vec<String>>,
+    pub look: MergeLook,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Labels {
     pub words: Vec<(Path, usize, String)>,
     pub lists: Vec<(Path, Vec<ListLine>)>,
+    pub merge: MergeLook,
 }
 
 impl Labels {
     pub fn word(&self, path: &[usize], offset: usize) -> &str {
-        self.words.iter().find(|entry| entry.1 == offset && entry.0 == path).map_or("", |entry| &entry.2)
+        self.known(path, offset).unwrap_or_default()
+    }
+
+    pub fn known(&self, path: &[usize], offset: usize) -> Option<&str> {
+        self.words.iter().find(|entry| entry.1 == offset && entry.0 == path).map(|entry| entry.2.as_str())
     }
 
     pub fn lines(&self, path: &[usize]) -> &[ListLine] {
@@ -35,7 +55,7 @@ impl Labels {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.words.is_empty() && self.lists.is_empty()
+        self.words.is_empty() && self.lists.is_empty() && self.merge == MergeLook::Usual
     }
 }
 
@@ -51,6 +71,7 @@ pub struct Facts<'a> {
     pub pages: usize,
     pub words: usize,
     pub first_number: usize,
+    pub merge: &'a MergeSight,
 }
 
 pub struct Ledger<'a> {
@@ -170,6 +191,7 @@ impl<'a> Ledger<'a> {
         let mut labels: Vec<Labels> = (0..slots).map(|_| Labels::default()).collect();
         let notes = self.note_words();
         let mut equations = 0;
+        let mut values = self.facts.merge.values.iter().flatten();
         for (index, entry) in self.entries.iter().enumerate() {
             let Notable { path, offset, what, .. } = entry.notable;
             match what {
@@ -178,6 +200,10 @@ impl<'a> Ledger<'a> {
                         equations += 1;
                         labels[entry.slot].words.push((path.clone(), *offset, format!("({equations})")));
                     }
+                }
+                What::Atom(atom) if is_merge(atom) => {
+                    labels[entry.slot].merge = self.facts.merge.look;
+                    labels[entry.slot].words.extend(values.next().map(|value| (path.clone(), *offset, value.clone())));
                 }
                 What::Atom(atom) => {
                     if let Some(word) = notes.get(&(entry.slot, index)).cloned().or_else(|| self.word(atom, entry.page)) {

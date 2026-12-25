@@ -122,6 +122,10 @@ impl Atom {
         if signer.is_empty() { kind.to_owned() } else { format!("{kind}: {signer}") }
     }
 
+    pub(crate) fn merge_name(&self) -> &'static str {
+        named(&MERGE_LABELS, &self.word("kind")).unwrap_or_default()
+    }
+
     fn merge_label(&self) -> String {
         let kind = self.attrs.text("kind").unwrap_or_else(|| "next".to_owned());
         let options: Json = serde_json::from_str(&self.word("options")).unwrap_or_else(|_| json!({}));

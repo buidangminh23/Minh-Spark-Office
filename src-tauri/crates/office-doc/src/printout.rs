@@ -1,4 +1,5 @@
 use crate::document::{Document, Selection};
+use crate::ledger::MergeLook;
 use crate::marks::MarkKind;
 use crate::paint::Painter;
 use crate::tree::{self, Position};
@@ -16,6 +17,7 @@ impl<'a> Printout<'a> {
     pub fn new(document: &'a Document, fonts: &mut Fonts, title: &str, scale: f32) -> Self {
         let mut view = View::unlaid(document, title);
         view.is_plain = true;
+        view.merge.look = MergeLook::Bare;
         view.set_device_scale(scale);
         view.refresh(document, fonts);
         view.resize(view.sheet.width, view.sheet.height);

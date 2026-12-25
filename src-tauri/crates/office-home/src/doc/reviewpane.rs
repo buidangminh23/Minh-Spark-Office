@@ -47,6 +47,17 @@ pub(super) enum Side {
     Faults,
     Barriers,
     Compared,
+    People,
+    Books,
+    Found,
+    Troubles,
+    Drafts,
+}
+
+impl Side {
+    fn is_merge(self) -> bool {
+        matches!(self, Self::People | Self::Books | Self::Found | Self::Troubles | Self::Drafts)
+    }
 }
 
 #[derive(Default)]
@@ -58,6 +69,7 @@ pub(super) struct Pane {
     pub checks: Checks,
 }
 
+#[derive(Default)]
 pub(super) struct Shown {
     pub title: String,
     pub empty: String,
@@ -104,6 +116,7 @@ impl App {
             Side::Faults => self.faults_shown(),
             Side::Barriers => self.barriers_shown(),
             Side::Compared => self.compared_shown(),
+            side => self.merge_shown(side),
         };
         let (docs, pane) = (self.docs(), &self.doc_screen.pane);
         docs.set_pane_title(shown.title.into());
@@ -116,11 +129,14 @@ impl App {
         if value == "close" {
             return self.open_doc_pane(Side::Nothing);
         }
-        self.act(Act::DocReview, value);
+        self.act(if self.doc_side().is_merge() { Act::DocMail } else { Act::DocReview }, value);
     }
 
     pub(super) fn doc_pane_pick(&self, value: &str, (x, y): (f32, f32)) {
         self.doc_screen.pane.picked.replace(value.to_owned());
+        if self.doc_side().is_merge() {
+            return self.pick_in_merge(value, (x, y));
+        }
         self.go_to_picked();
         let popup = match self.doc_screen.pane.side.get() {
             Side::Comments => Popup::OnComment,

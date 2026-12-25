@@ -131,13 +131,13 @@ impl Document {
         Ok(Opened::Ready(Box::new(Self::from_parts(slim(file, &["json", "page"]), slim(root, &["content"]), page, blocks))))
     }
 
-    fn from_parts(file: Fields, root: Fields, page: Fields, blocks: Blocks) -> Self {
+    pub(crate) fn from_parts(file: Fields, root: Fields, page: Fields, blocks: Blocks) -> Self {
         let mut document = Self { file, root, page: Arc::new(page), blocks, selection: Selection::default(), pending: None, open: None, undo: Vec::new(), redo: Vec::new(), revision: 0, saved: 0, heading_series: Vec::new(), tracking: None, unguarded: false };
         document.select(Selection::default());
         document
     }
 
-    pub(crate) fn with_blocks(&self, blocks: Blocks) -> Self {
+    pub(crate) fn copy_of(&self, blocks: Blocks) -> Self {
         Self::from_parts(self.file.without(&[COMMENTS]), self.root.clone(), Fields::clone(&self.page), blocks)
     }
 
@@ -232,6 +232,10 @@ impl Document {
             None => self.file = self.file.without(&[COMMENTS]),
         }
         old
+    }
+
+    pub(crate) fn file_fields(&self) -> &Fields {
+        &self.file
     }
 
     pub(crate) fn file_part(&self, key: &str) -> Option<&str> {

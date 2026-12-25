@@ -128,7 +128,22 @@ const REFERENCES: &[Group] = &[
 
 const MAILINGS: &[Group] = &[
     group("Tạo", &[with(large("Phong bì", "mail", BLUE, Act::DocMail), "envelope"), with(large("Nhãn dán", "layout-grid", TEAL, Act::DocMail), "labels")]),
-    group("Trộn thư", &[web("Bắt đầu trộn", "users", ORANGE), web("Chèn trường", "code-xml", INDIGO), web("Hoàn tất & trộn", "file-check", GREEN)]),
+    group("Bắt đầu trộn thư", &[opens("Bắt đầu trộn ▾", "file-text", ORANGE, Popup::MergeKinds), opens("Chọn danh sách ▾", "users", BLUE, Popup::MergeLists), opens("Sửa danh sách ▾", "list-checks", TEAL, Popup::MergeEdit)]),
+    Group {
+        title: "Soạn & chèn trường",
+        large: &[with(large("Khối địa chỉ", "text-align-start", SLATE, Act::DocMail), "address"), with(large("Dòng chào", "message-square", GOLD, Act::DocMail), "greeting"), opens("Chèn trường ▾", "code-xml", INDIGO, Popup::MergeFields), opens("Quy tắc ▾", "workflow", VIOLET, Popup::MergeRules)],
+        upper: &[compact_opens("Khớp trường ▾", "link-2", INK, Popup::MergeMatch)],
+        lower: &[with(compact("Tô sáng trường", "highlighter", INK, Act::DocMail), "lit"), with(compact("Cập nhật nhãn", "rotate-cw", INK, Act::DocMail), "relabel")],
+        after: &[],
+    },
+    Group {
+        title: "Xem trước",
+        large: &[with(large("Xem kết quả", "eye", BLUE, Act::DocMail), "preview")],
+        upper: &[with(small("Bản ghi đầu", "chevrons-left", INK, Act::DocMail), "go-first"), with(small("Bản ghi trước", "chevron-left", INK, Act::DocMail), "go-back"), with(small("Bản ghi sau", "chevron-right", INK, Act::DocMail), "go-next"), with(small("Bản ghi cuối", "chevrons-right", INK, Act::DocMail), "go-last")],
+        lower: &[with(compact("Tìm người nhận", "search", INK, Act::DocMail), "find"), with(compact("Kiểm tra lỗi", "circle-question-mark", INK, Act::DocMail), "check")],
+        after: &[],
+    },
+    group("Hoàn tất", &[opens("Hoàn tất & trộn ▾", "file-check", GREEN, Popup::MergeFinish)]),
 ];
 
 const REVIEW: &[Group] = &[

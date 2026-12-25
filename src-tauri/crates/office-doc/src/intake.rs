@@ -129,7 +129,7 @@ impl Document {
 
     pub fn parts_by_heading(&self, level: usize) -> Result<Vec<Part>, DocError> {
         let found = sections(&self.blocks, level as f64);
-        found.into_iter().map(|(title, blocks)| Ok(Part { title: title.unwrap_or_default(), preview: text_of(&blocks, "\n"), bytes: self.with_blocks(blocks).bytes()? })).collect()
+        found.into_iter().map(|(title, blocks)| Ok(Part { title: title.unwrap_or_default(), preview: text_of(&blocks, "\n"), bytes: self.copy_of(blocks).bytes()? })).collect()
     }
 
     pub fn as_clip(&self) -> Clip {

@@ -3,6 +3,7 @@ use crate::atom::{Atom, AtomKind};
 use crate::effects::LineStyle;
 use crate::flow::Flow;
 use crate::inline::OBJECT;
+use crate::ledger::MergeLook;
 use crate::look::{RunLook, Script, SCRIPT_SCALE};
 use crate::prepare::Prepared;
 use office_paint::{Color, Rect, TextBlock, TextOptions, TextStyle};
@@ -16,6 +17,9 @@ const MERGE_FILL: Color = Color::rgb(0xee, 0xf2, 0xff);
 const MERGE_INK: Color = Color::rgb(0x43, 0x38, 0xca);
 const STEP_FILL: Color = Color::rgb(0xf1, 0xf5, 0xf9);
 const STEP_INK: Color = Color::rgb(0x47, 0x55, 0x69);
+const VALUE_FILL: Color = Color::rgb(0xfe, 0xf9, 0xc3);
+const VALUE_INK: Color = Color::rgb(0x1f, 0x24, 0x30);
+const LIT_FILL: Color = Color::rgb(0xfd, 0xe0, 0x47);
 const MERGE_SCALE: f32 = 0.95;
 const FLAG: Color = Color::rgb(0xd9, 0x8e, 0x04);
 const FLAG_SIZE: (f32, f32) = (8.0, 12.0);
@@ -87,8 +91,8 @@ impl Flow<'_> {
         let mut parts = vec![Part::Fill { area, color: pill.fill, radius: pill.radius }];
         parts.extend(pill.edge.map(|color| Part::Frame { area, color, radius: pill.radius, width: 1.0 }));
         let start = PILL_PAD + lead.width();
-        parts.push(Part::Text { block: lead, x: PILL_PAD, y: -above });
-        parts.push(Part::Text { block, x: start, y: -above });
+        parts.push(Part::Text { block: Box::new(lead), x: PILL_PAD, y: -above });
+        parts.push(Part::Text { block: Box::new(block), x: start, y: -above });
         Art { width: area.width, above, below: height - above, parts }
     }
 
@@ -116,9 +120,30 @@ impl Flow<'_> {
         parts.push(Part::Fill { area: Rect::new(0.0, below - SIGN_LINE, width, SIGN_LINE), color: FILE_INK, radius: 0.0 });
         parts.push(match picture {
             Some(picture) => Part::Picture { picture, area: Rect::new(left, top, inner.0, inner.1) },
-            None => Part::Text { block, x: left, y: top },
+            None => Part::Text { block: Box::new(block), x: left, y: top },
         });
         Art { width, above, below, parts }
+    }
+
+    fn merged(&self, (offset, atom): (usize, &Atom), look: &RunLook) -> (String, RunLook) {
+        let labels = self.tools.labels;
+        let value = labels.known(&self.path, offset).map(|value| value.replace(|letter: char| letter.is_control() && letter != '\n', " "));
+        let is_step = atom.kind == AtomKind::MergeBlock && matches!(atom.word("kind").as_str(), "" | "next" | "nextif" | "skipif");
+        let (ink, usual) = match (&value, is_step) {
+            (Some(_), _) => (VALUE_INK, VALUE_FILL),
+            (None, true) => (STEP_INK, STEP_FILL),
+            (None, false) => (MERGE_INK, MERGE_FILL),
+        };
+        let wash = match labels.merge {
+            MergeLook::Usual => Some(usual),
+            MergeLook::Lit => Some(LIT_FILL),
+            MergeLook::Bare => look.wash,
+        };
+        let mut own = RunLook { text: TextStyle { color: ink, ..look.text.clone() }, wash, ..look.clone() };
+        if value.is_none() {
+            own.text.size *= MERGE_SCALE;
+        }
+        (value.unwrap_or_else(|| atom.label().replace(char::is_control, " ")), own)
     }
 
     pub fn atom(&mut self, ready: &mut Prepared, (at, offset, room): (usize, usize, f32), atom: &Atom, look: &RunLook) {
@@ -131,10 +156,8 @@ impl Flow<'_> {
             AtomKind::CrossRef => ready.swap(place, &word, &RunLook { underline: Some((LineStyle::Dotted, None)), ..tinted(REFERENCE, look.wash) }),
             AtomKind::DocField => ready.swap(place, &word, &RunLook { wash: look.wash.or(Some(FIELD_FILL)), ..look.clone() }),
             AtomKind::MergeField | AtomKind::MergeBlock => {
-                let step = atom.kind == AtomKind::MergeBlock && matches!(atom.word("kind").as_str(), "" | "next" | "nextif" | "skipif");
-                let mut own = if step { tinted(STEP_INK, Some(STEP_FILL)) } else { tinted(MERGE_INK, Some(MERGE_FILL)) };
-                own.text.size *= MERGE_SCALE;
-                ready.swap(place, &atom.label().replace(char::is_control, " "), &own);
+                let (text, own) = self.merged((offset, atom), look);
+                ready.swap(place, &text, &own);
             }
             AtomKind::IndexEntry | AtomKind::AuthorityEntry => ready.swap(place, "", look),
             AtomKind::Bookmark => ready.hole(flag(), look),
