@@ -2,6 +2,7 @@ import { embedDeviceImage } from './deviceImages';
 import { accountScope, callLibrary, DRAFTS, NativeLibraryError, type LibraryScope } from './nativeLibrary';
 import { cleanMeta } from './nativeWorkspace';
 import { createDraftWorkspaceStorage, createWorkspaceStorage, type FileContent, type FileMeta, type FileVersion, type WorkspaceStorage } from './storage';
+import { moveSourceFiles } from './sourceFiles';
 import { createSyncStateStore } from './syncEngine';
 import type { RemoteRecord, SyncState } from './syncTypes';
 
@@ -95,5 +96,6 @@ export async function importWebLibrary(signedIn: string | null, call: Call = cal
     const sources = { local: createWorkspaceStorage(uid), state: await createSyncStateStore(uid).read() };
     imports.push(await importScope(accountScope(uid), sources, call));
   }
+  await moveSourceFiles(call);
   await call('completeImport', { imports });
 }

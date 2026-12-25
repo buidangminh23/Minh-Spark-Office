@@ -14,7 +14,8 @@ pub mod sample;
 mod snapshot;
 mod text;
 
-pub use actions::{opens_here, MAX_REQUESTS};
+pub use actions::MAX_REQUESTS;
+pub use desk::opens_here;
 pub use app::{App, Launch};
 pub use prefs::Preferences;
 pub use desk::Recovery;

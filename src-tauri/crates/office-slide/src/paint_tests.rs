@@ -3,27 +3,27 @@ use crate::{paint_slide, Document, Painter, Pictures, View};
 use office_paint::{Fonts, Rect, Surface};
 use std::time::Instant;
 
-struct Shot {
-    pixels: Vec<u8>,
-    width: usize,
+pub struct Shot {
+    pub pixels: Vec<u8>,
+    pub width: usize,
 }
 
 impl Shot {
-    fn at(&self, x: usize, y: usize) -> [u8; 3] {
+    pub fn at(&self, x: usize, y: usize) -> [u8; 3] {
         let start = (y * self.width + x) * 4;
         [self.pixels[start], self.pixels[start + 1], self.pixels[start + 2]]
     }
 
-    fn any(&self, xs: std::ops::Range<usize>, ys: std::ops::Range<usize>, wanted: impl Fn([u8; 3]) -> bool) -> bool {
+    pub fn any(&self, xs: std::ops::Range<usize>, ys: std::ops::Range<usize>, wanted: impl Fn([u8; 3]) -> bool) -> bool {
         ys.flat_map(|y| xs.clone().map(move |x| (x, y))).any(|(x, y)| wanted(self.at(x, y)))
     }
 }
 
-fn is_dark([red, green, blue]: [u8; 3]) -> bool {
+pub fn is_dark([red, green, blue]: [u8; 3]) -> bool {
     red < 90 && green < 90 && blue < 110
 }
 
-fn slide(document: &Document, index: usize, width: u32, height: u32) -> Shot {
+pub fn slide(document: &Document, index: usize, width: u32, height: u32) -> Shot {
     let mut pixels = vec![0; (width * height * 4) as usize];
     let (mut fonts, mut pictures) = (Fonts::new(), Pictures::default());
     let mut surface = Surface::new(&mut pixels, width, height, 1.0);
@@ -32,7 +32,7 @@ fn slide(document: &Document, index: usize, width: u32, height: u32) -> Shot {
     Shot { pixels, width: width as usize }
 }
 
-fn elements(json: &str) -> Shot {
+pub fn elements(json: &str) -> Shot {
     slide(&open(&single(json)), 0, 960, 540)
 }
 

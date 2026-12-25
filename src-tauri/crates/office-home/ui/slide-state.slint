@@ -7,7 +7,24 @@ export struct SlideThumb {
     number: int,
     active: bool,
     hidden: bool,
+    section: string,
+    remarks: int,
     picture: image,
+}
+
+export struct PaneRow {
+    label: string,
+    detail: string,
+    value: string,
+    title: bool,
+    on: bool,
+    faded: bool,
+    depth: int,
+}
+
+export struct PaneTool {
+    label: string,
+    value: string,
 }
 
 export struct Caret {
@@ -29,6 +46,11 @@ export global Slides {
     in property <bool> sorting;
     in property <bool> showing;
     in property <bool> ended;
+    in property <bool> pane-shown;
+    in property <string> pane-title;
+    in property <string> pane-empty;
+    in property <[PaneRow]> pane-rows;
+    in property <[PaneTool]> pane-tools;
     in property <Caret> caret;
     in property <SlideCursor> cursor;
     in property <float> scroll-x;
@@ -49,4 +71,6 @@ export global Slides {
     callback show-key(string) -> bool;
     callback step-show(SlideStep);
     callback show-resized();
+    callback pane-pick(string, length, length);
+    callback pane-tool(string);
 }

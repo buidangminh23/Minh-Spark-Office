@@ -65,7 +65,7 @@ const BREAKS: &[Line] = &[
     Do("Trang lẻ", Act::DocBreak, "odd"),
 ];
 const LINE_NUMBERS: &[Line] = &[
-    Do("Không", Act::PageSetting, "lineNumbers=false"),
+    Do("Không có", Act::PageSetting, "lineNumbers=false"),
     Do("Liên tục", Act::PageSetting, "lineNumbers=true;lineNumberMode=continuous"),
     Do("Đánh lại mỗi trang", Act::PageSetting, "lineNumbers=true;lineNumberMode=page"),
     Do("Đánh lại mỗi phần", Act::PageSetting, "lineNumbers=true;lineNumberMode=section"),

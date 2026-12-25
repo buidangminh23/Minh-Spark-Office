@@ -16,14 +16,14 @@ const FILE: &[Group] = &[
             tip(large("Mở tệp PDF", "folder-open", AMBER, Act::ImportFile), "Mở một tệp PDF từ máy vào tài liệu này"),
             tip(large("Lưu", "save", BLUE, Act::Save), "Lưu tài liệu (Ctrl+S)"),
             tip(large("Tải xuống", "download", RED, Act::ExportFile), "Tải tệp PDF về máy"),
-            tip(web("In", "printer", SLATE), "In tài liệu (Ctrl+P)"),
+            tip(large("In", "printer", SLATE, Act::Print), "In tài liệu (Ctrl+P)"),
             tip(web("Chia sẻ", "share-2", SKY), "Gửi tệp PDF qua bảng chia sẻ của hệ thống"),
         ],
     ),
     group(
         "Thông tin",
         &[
-            tip(web("Lịch sử phiên bản", "history", VIOLET), "Xem và xoá các phiên bản đã lưu"),
+            tip(large("Lịch sử phiên bản", "history", VIOLET, Act::History), "Xem và xoá các phiên bản đã lưu"),
             tip(web("Lưu bản chụp", "camera", GREEN), "Lưu một bản chụp của tài liệu vào lịch sử"),
             tip(large("Thuộc tính", "info", DEEP_TEAL, Act::Properties), "Sửa tiêu đề, tác giả, chủ đề và từ khoá lưu trong tệp PDF"),
         ],
@@ -36,7 +36,7 @@ const HOME: &[Group] = &[
         "Tài liệu",
         &[
             tip(large("Lưu", "save", BLUE, Act::Save), "Lưu tài liệu (Ctrl+S)"),
-            tip(web("In", "printer", SLATE), "In tài liệu (Ctrl+P)"),
+            tip(large("In", "printer", SLATE, Act::Print), "In tài liệu (Ctrl+P)"),
             tip(large("Sao chép chữ trang", "copy", SKY, Act::CopyText), "Sao chép toàn bộ chữ của trang đang xem vào bộ nhớ tạm"),
         ],
     ),

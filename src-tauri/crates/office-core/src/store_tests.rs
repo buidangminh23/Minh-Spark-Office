@@ -157,3 +157,17 @@ fn an_upload_from_before_the_import_is_still_ours() {
     let waiting = store.pending(&account()).unwrap();
     assert_eq!((waiting.len(), waiting[0].base.as_deref()), (1, Some("sent-before")));
 }
+
+#[test]
+fn an_original_follows_its_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&folder.path().join("library.db")).unwrap();
+    store.save_original("a", "Hợp đồng.docx", b"PK").unwrap();
+    store.push_chore(&WebChore::CopySource { from: "a".into(), to: "b".into() }).unwrap();
+    store.push_chore(&WebChore::RemoveSource { id: "a".into() }).unwrap();
+    assert!(store.original("a").unwrap().is_none());
+    let copied = store.original("b").unwrap().unwrap();
+    assert_eq!((copied.name.as_str(), copied.bytes.as_slice()), ("Hợp đồng.docx", b"PK".as_slice()));
+    store.remove_original("b").unwrap();
+    assert!(store.original("b").unwrap().is_none());
+}

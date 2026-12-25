@@ -58,6 +58,7 @@ pub struct View {
     pub(crate) current_mark: Option<usize>,
     pub(crate) upstream: bool,
     pub(crate) goal: Option<f32>,
+    pub(crate) is_plain: bool,
 }
 
 impl View {
@@ -88,6 +89,7 @@ impl View {
             current_mark: None,
             upstream: false,
             goal: None,
+            is_plain: false,
         }
     }
 

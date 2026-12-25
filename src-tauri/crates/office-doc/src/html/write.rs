@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 const CELL_STYLE: &str = "border:1px solid #94a3b8;padding:4px 8px;vertical-align:top";
 
-pub(super) fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 

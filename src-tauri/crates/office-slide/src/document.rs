@@ -25,7 +25,15 @@ pub enum Aspect {
 }
 
 impl Aspect {
-    fn read(text: Option<&str>) -> Self {
+    pub const ALL: [(Self, &'static str); 5] = [
+        (Self::Wide, "Màn hình rộng (16:9)"),
+        (Self::Classic, "Chuẩn (4:3)"),
+        (Self::Laptop, "Màn hình 16:10"),
+        (Self::A4, "Giấy A4 (297 x 210 mm)"),
+        (Self::Square, "Vuông (1:1)"),
+    ];
+
+    pub fn read(text: Option<&str>) -> Self {
         match text {
             Some("4:3") => Self::Classic,
             Some("16:10") => Self::Laptop,
@@ -35,7 +43,7 @@ impl Aspect {
         }
     }
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Wide => "16:9",
             Self::Classic => "4:3",
@@ -70,9 +78,10 @@ pub enum Grouping {
     Nudge(Vec<ElementId>),
 }
 
-type Slides = Vec<Arc<Slide>>;
+pub(crate) type Slides = Vec<Arc<Slide>>;
 
 struct Step {
+    deck: Fields,
     slides: Slides,
     focus: Focus,
 }
@@ -237,11 +246,12 @@ impl Document {
 
     fn swap(&mut self, step: Step) -> (Step, Focus) {
         let slides = std::mem::replace(&mut self.slides, step.slides);
+        let deck = std::mem::replace(&mut self.deck, step.deck);
         self.grouping = Grouping::Alone;
         self.revision += 1;
         let slide = step.focus.slide.min(self.slides.len() - 1);
         let elements = step.focus.elements.iter().filter(|id| self.slides[slide].index_of(id).is_some()).cloned().collect();
-        (Step { slides, focus: step.focus }, Focus { slide, elements })
+        (Step { deck, slides, focus: step.focus }, Focus { slide, elements })
     }
 
     pub fn close_group(&mut self) {
@@ -249,11 +259,25 @@ impl Document {
     }
 
     pub(crate) fn apply(&mut self, grouping: Grouping, focus: Focus, slides: Slides) {
+        self.apply_all(grouping, focus, (self.deck.clone(), slides));
+    }
+
+    pub(crate) fn edit_deck(&mut self, change: impl FnOnce(&mut Fields) -> Result<(), SlideError>) -> Result<(), SlideError> {
+        let mut deck = self.deck.clone();
+        change(&mut deck)?;
+        if !deck.is_same(&self.deck) {
+            self.apply_all(Grouping::Alone, Focus::default(), (deck, self.slides.clone()));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn apply_all(&mut self, grouping: Grouping, focus: Focus, (deck, slides): (Fields, Slides)) {
         let before = std::mem::replace(&mut self.slides, slides);
+        let deck = std::mem::replace(&mut self.deck, deck);
         self.undone.clear();
         self.revision += 1;
         if grouping == Grouping::Alone || grouping != self.grouping {
-            self.done.push(Step { slides: before, focus });
+            self.done.push(Step { deck, slides: before, focus });
             let extra = self.done.len().saturating_sub(HISTORY);
             self.done.drain(..extra);
         }

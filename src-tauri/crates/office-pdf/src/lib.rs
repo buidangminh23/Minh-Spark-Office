@@ -22,7 +22,7 @@ pub use merge::merge;
 pub use numbers::{number_pages, NumberFormat, NumberPlace};
 pub use properties::Properties;
 pub use ranges::{page_ranges, unique_pages, PageRange};
-pub use render::{page_texts, paint_page, Area, Picture, Request, Studio, Turn};
+pub use render::{page_texts, paint_page, with_pages, Area, PageSource, Picture, Request, Studio, Turn};
 pub use view::{Spot, View};
 
 pub const MM_TO_PT: f32 = 72.0 / 25.4;

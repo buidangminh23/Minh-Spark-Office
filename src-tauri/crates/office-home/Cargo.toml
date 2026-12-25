@@ -9,10 +9,13 @@ arboard = { version = "3", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 office-core = { path = "../office-core" }
 office-pdf = { path = "../office-pdf" }
+office-print = { path = "../office-print" }
 office-paint = { path = "../office-paint" }
 office-sheet = { path = "../office-sheet" }
 office-slide = { path = "../office-slide" }
 office-doc = { path = "../office-doc" }
+office-word = { path = "../office-word" }
+office-deck = { path = "../office-deck" }
 open = "5"
 png = "0.18"
 rfd = "0.18"

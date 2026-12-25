@@ -3,6 +3,10 @@ use tiny_skia::{FillRule, Paint, Path, Transform};
 
 impl Surface<'_> {
     pub fn paint_path(&mut self, path: &Path, transform: Transform, paint: &Paint, rule: FillRule) {
+        let scale = self.scale();
+        if let Some(tape) = &mut self.tape {
+            return tape.shaded(path, transform, paint, rule, scale);
+        }
         self.with_vector(|pixmap, scale| pixmap.fill_path(path, paint, rule, transform.post_scale(scale, scale), None));
     }
 }

@@ -1,0 +1,207 @@
+use super::Paper;
+use crate::app::App;
+use crate::pdf::Reader;
+use crate::{drafts, Dialog};
+use office_core::{now_ms, Core, FileKind, FileMeta, Scope};
+use std::path::{Path, PathBuf};
+
+const MOST_NOTICES: usize = 2;
+const LARGEST_TEXT: usize = 4 * 1024 * 1024;
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Pdf,
+    Word,
+    PowerPoint,
+    Text,
+}
+
+struct Read {
+    bytes: Vec<u8>,
+    paper: Paper,
+    notices: Vec<String>,
+}
+
+struct Taken {
+    meta: FileMeta,
+    paper: Paper,
+    notices: Vec<String>,
+}
+
+impl Format {
+    fn of(path: &Path) -> Option<Self> {
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "pdf" => Some(Self::Pdf),
+            "docx" => Some(Self::Word),
+            "pptx" => Some(Self::PowerPoint),
+            "txt" => Some(Self::Text),
+            _ => None,
+        }
+    }
+
+    fn keeps_original(self) -> bool {
+        matches!(self, Self::Word | Self::PowerPoint)
+    }
+
+    fn read(self, name: &str, file: Vec<u8>) -> Result<Read, String> {
+        match self {
+            Self::Pdf => {
+                let paper = Paper::Pdf(Box::new(Reader::from_file(file)?));
+                Ok(Read { bytes: paper.bytes()?, paper, notices: Vec::new() })
+            }
+            Self::Word => {
+                let made = office_word::read(&file).map_err(|error| error.to_string())?;
+                opened(FileKind::Doc, made.content, made.notices.iter().map(ToString::to_string).collect())
+            }
+            Self::PowerPoint => {
+                let made = office_deck::read(&file, name).map_err(|error| error.to_string())?;
+                opened(FileKind::Slide, made.content, made.notices.into_iter().map(|notice| notice.message).collect())
+            }
+            Self::Text => opened(FileKind::Doc, text_content(&file)?, Vec::new()),
+        }
+    }
+}
+
+fn opened(kind: FileKind, bytes: Vec<u8>, notices: Vec<String>) -> Result<Read, String> {
+    let paper = Paper::open(kind, &bytes)?.ok_or("the file uses parts that only the full editor shows")?;
+    Ok(Read { bytes, paper, notices })
+}
+
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn text_content(file: &[u8]) -> Result<Vec<u8>, String> {
+    if file.len() > LARGEST_TEXT {
+        return Err("the text is too long".to_owned());
+    }
+    let text = std::str::from_utf8(file).map_err(|error| error.to_string())?.trim_start_matches(BYTE_ORDER_MARK).replace("\r\n", "\n");
+    let blocks = text.split("\n\n").map(|block| block.trim_matches('\n')).filter(|block| !block.is_empty());
+    let html: String = blocks.map(|block| format!("<p>{}</p>", escaped(block).replace('\n', "<br>"))).collect();
+    let html = if html.is_empty() { "<p></p>".to_owned() } else { html };
+    serde_json::to_vec(&serde_json::json!({ "kind": "doc", "json": html })).map_err(|error| error.to_string())
+}
+
+pub(super) fn first_meta(name: String, kind: FileKind, preview: &str, size: usize) -> FileMeta {
+    let now = now_ms();
+    let meta = FileMeta { id: String::new(), name, kind, created_at: now, updated_at: now, opened_at: now, starred: false, deleted_at: None, size: size as f64, preview: preview.to_owned() };
+    FileMeta { id: drafts::new_file_id(&meta), ..meta }
+}
+
+fn take(core: &Core, scope: &Scope, path: &Path) -> Result<Taken, String> {
+    let format = Format::of(path).ok_or("the full editor opens this kind of file")?;
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let file = std::fs::read(path).map_err(|error| error.to_string())?;
+    let original = format.keeps_original().then(|| file.clone());
+    let Read { bytes, paper, notices } = format.read(&name, file)?;
+    let facts = paper.facts();
+    let meta = first_meta(name, facts.kind, facts.preview, bytes.len());
+    let kept = original.map_or(Ok(()), |original| core.save_original(&meta.id, &meta.name, &original));
+    kept.and_then(|()| core.save_file(scope, meta.clone(), Some(&bytes))).map_err(|error| error.code().to_owned())?;
+    Ok(Taken { meta, paper, notices })
+}
+
+pub fn opens_here(paths: &[PathBuf]) -> bool {
+    paths.iter().any(|path| Format::of(path).is_some())
+}
+
+impl App {
+    pub(crate) fn import_files(&self, paths: Vec<PathBuf>) {
+        self.shell().set_dialog(Dialog::Opening);
+        let scope = self.scope.borrow().clone();
+        let target = scope.clone();
+        self.in_background(
+            move |core| paths.into_iter().map(|path| take(core, &target, &path).map_err(|error| (path, error))).collect::<Vec<_>>(),
+            move |app, files| {
+                app.shell().set_dialog(Dialog::None);
+                let mut refused = Vec::new();
+                for file in files {
+                    match file {
+                        Ok(taken) => app.show_taken(taken, scope.clone()),
+                        Err((path, error)) => {
+                            eprintln!("desk: {error}");
+                            refused.push(path);
+                        }
+                    }
+                }
+                app.request(refused.iter().filter_map(|path| Some(format!("import:{}", path.to_str()?))).collect());
+                app.open_waiting();
+            },
+        );
+    }
+
+    fn show_taken(&self, taken: Taken, scope: Scope) {
+        let kind = taken.meta.kind;
+        self.show_document(taken.meta, scope, taken.paper);
+        if kind != FileKind::Pdf {
+            for notice in taken.notices.iter().take(MOST_NOTICES) {
+                self.tell(&self.text.t(notice));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::sheet::tests::{bench, Bench};
+    use office_core::{FileKind, Scope};
+    use serde_json::json;
+    use std::path::PathBuf;
+
+    const LETTER: &str = "<h1>Hợp đồng mẫu</h1><p>Bên A: Nguyễn Văn A</p>";
+
+    fn on_disk(bench: &Bench, name: &str, bytes: &[u8]) -> PathBuf {
+        let path = bench.folder.path().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn word_file() -> Vec<u8> {
+        let content = serde_json::to_vec(&json!({ "kind": "doc", "json": LETTER })).unwrap();
+        office_word::write(&content, "Hợp đồng mẫu", None).unwrap()
+    }
+
+    fn deck_file() -> Vec<u8> {
+        let content = crate::desk::Paper::blank(FileKind::Slide, "Mẫu.pptx").unwrap().bytes().unwrap();
+        office_deck::write(&content, "Mẫu", None).unwrap()
+    }
+
+    fn opened_kind(bench: &Bench) -> FileKind {
+        bench.app.with_tab(|tab| tab.paper.facts().kind).unwrap()
+    }
+
+    #[test]
+    fn office_files_from_the_disk_open_here_and_keep_their_original() {
+        let bench = bench();
+        for (name, file, kind) in [("Hợp đồng.docx", word_file(), FileKind::Doc), ("Báo cáo.PPTX", deck_file(), FileKind::Slide)] {
+            bench.app.open_paths(vec![on_disk(&bench, name, &file)]);
+            assert_eq!(bench.app.editor().get_title(), name);
+            assert!(opened_kind(&bench) == kind, "{name}");
+            let id = bench.app.desk.current.borrow().clone();
+            assert!(bench.core.load_content(&Scope::Drafts, &id).unwrap().is_some());
+            assert_eq!(bench.core.original(&id).unwrap().unwrap().bytes, file);
+        }
+        assert!(bench.launched.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_text_file_becomes_paragraphs() {
+        let made = super::text_content("\u{feff}Dòng <1>\r\nDòng 2\r\n\r\nĐoạn sau".as_bytes()).unwrap();
+        let made: serde_json::Value = serde_json::from_slice(&made).unwrap();
+        assert_eq!(made["json"], "<p>Dòng &lt;1&gt;<br>Dòng 2</p><p>Đoạn sau</p>");
+    }
+
+    #[test]
+    fn only_the_files_this_window_cannot_read_go_to_the_web_editor() {
+        let bench = bench();
+        let text = on_disk(&bench, "Ghi chú.txt", "Xin chào".as_bytes());
+        let table = on_disk(&bench, "Bảng.xlsx", b"PK");
+        let broken = on_disk(&bench, "Hỏng.docx", b"not a document");
+        bench.app.open_paths(vec![text, table.clone(), broken.clone()]);
+        assert_eq!(bench.app.editor().get_title(), "Ghi chú.txt");
+        let launched = bench.launched.borrow();
+        let sent: Vec<&String> = launched.iter().filter(|request| request.starts_with("import:")).collect();
+        assert_eq!(sent, [&format!("import:{}", table.display()), &format!("import:{}", broken.display())]);
+    }
+}

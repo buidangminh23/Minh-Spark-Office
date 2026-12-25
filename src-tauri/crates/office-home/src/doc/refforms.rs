@@ -14,7 +14,7 @@ const RESTARTS: [(&str, &str); 2] = [("Liên tục", "continuous"), ("Đánh l�
 const SHOWN: [(&str, &str); 2] = [("Nội dung đích", "text"), ("Số trang đích", "page")];
 const SOURCE_KINDS: [(&str, &str); 5] = [("Sách", "book"), ("Bài báo", "article"), ("Trang web", "web"), ("Báo cáo", "report"), ("Khác", "other")];
 const CATEGORIES: [&str; 8] = ["Hiến pháp", "Bộ luật, Luật", "Nghị định", "Thông tư", "Quyết định", "Án lệ", "Điều ước quốc tế", "Khác"];
-const LEADERS: [(&str, &str); 4] = [("Chấm", "dots"), ("Gạch", "dashes"), ("Gạch liền", "underline"), ("Không", "none")];
+const LEADERS: [(&str, &str); 4] = [("Chấm", "dots"), ("Gạch", "dashes"), ("Gạch liền", "underline"), ("Không có", "none")];
 const LEVELS: [(&str, &str); 6] = [("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5"), ("6", "6")];
 const CHIP_FIELDS: [(&str, &str, &str); 4] = [("date", "Chip ngày", "Ngày"), ("person", "Chip người", "Người"), ("place", "Chip địa điểm", "Địa điểm"), ("file", "Chip tên tệp", "Tên tệp")];
 const STATUSES: &str = "Chưa bắt đầu, Đang làm, Chờ duyệt, Hoàn thành";
@@ -64,7 +64,7 @@ impl App {
         self.with_writing(|writing| writing.document.selected_text()).unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    fn ask_words(&self, (title, label, value): (&'static str, &str, &str), agree: &'static str, put: impl Fn(&App, String) + 'static) {
+    fn ask_note_words(&self, (title, label, value): (&'static str, &str, &str), agree: &'static str, put: impl Fn(&App, String) + 'static) {
         let put = Rc::new(put);
         self.ask_form(Form {
             title: title.into(),
@@ -92,7 +92,7 @@ impl App {
     fn ask_bookmark(&self, now: Option<(Position, String)>) {
         let (title, agree) = if now.is_some() { ("Sửa dấu trang", "Lưu") } else { ("Dấu trang", "Thêm") };
         let (place, name) = now.map_or((None, String::new()), |(place, name)| (Some(place), name));
-        self.ask_words((title, "Tên (không dấu cách)", &name), agree, move |app, name| app.put_atom(AtomKind::Bookmark, place.as_ref(), json!({ "name": dashed(&name) })));
+        self.ask_note_words((title, "Tên (không dấu cách)", &name), agree, move |app, name| app.put_atom(AtomKind::Bookmark, place.as_ref(), json!({ "name": dashed(&name) })));
     }
 
     fn ask_note(&self, end: bool, now: Option<(Position, String)>) {
@@ -103,7 +103,7 @@ impl App {
             (true, true) => "Sửa chú thích cuối",
         };
         let words = now.as_ref().map(|now| now.1.clone()).unwrap_or_default();
-        self.ask_words((title, "Nội dung chú thích", &words), if now.is_some() { "Lưu" } else { "Chèn" }, move |app, words| match &now {
+        self.ask_note_words((title, "Nội dung chú thích", &words), if now.is_some() { "Lưu" } else { "Chèn" }, move |app, words| match &now {
             Some((place, _)) => app.put_atom(AtomKind::Note, Some(place), json!({ "text": words })),
             None => app.change_doc(|document| document.insert_note(&words, end)),
         });
@@ -286,7 +286,7 @@ impl App {
     }
 
     fn ask_statuses(&self) {
-        self.ask_words(("Danh sách thả xuống", "Các lựa chọn, cách nhau bằng dấu phẩy", STATUSES), "Chèn", |app, words| {
+        self.ask_note_words(("Danh sách thả xuống", "Các lựa chọn, cách nhau bằng dấu phẩy", STATUSES), "Chèn", |app, words| {
             let options: Vec<&str> = words.split(',').map(str::trim).filter(|option| !option.is_empty()).collect();
             if let Some(first) = options.first() {
                 app.put_atom(AtomKind::Chip, None, json!({ "kind": "status", "value": first, "options": options.join("|") }));
@@ -297,7 +297,7 @@ impl App {
     fn ask_chip(&self, kind: &str) {
         let Some((kind, title, label)) = CHIP_FIELDS.iter().find(|chip| chip.0 == kind).copied() else { return };
         let value = if kind == "date" { chrono::Local::now().format("%-d/%-m/%Y").to_string() } else { String::new() };
-        self.ask_words((title, label, &value), "Chèn", move |app, words| app.put_atom(AtomKind::Chip, None, json!({ "kind": kind, "value": words })));
+        self.ask_note_words((title, label, &value), "Chèn", move |app, words| app.put_atom(AtomKind::Chip, None, json!({ "kind": kind, "value": words })));
     }
 
     pub(super) fn edit_atom(&self, place: &Position) -> bool {
@@ -307,8 +307,8 @@ impl App {
             AtomKind::Note => self.ask_note(atom.is_end_note(), Some((place, atom.word("text")))),
             AtomKind::Bookmark => self.ask_bookmark(Some((place, atom.word("name")))),
             AtomKind::Chip => self.edit_chip(place, &atom),
-            AtomKind::Sign => self.ask_words(("Điền trường ký", "Nội dung", &atom.word("value")), "Lưu", move |app, words| app.put_atom(AtomKind::Sign, Some(&place), json!({ "value": words }))),
-            AtomKind::IndexEntry => self.ask_words(("Sửa mục chỉ mục", "Mục", &atom.word("term")), "Lưu", move |app, words| app.put_atom(AtomKind::IndexEntry, Some(&place), json!({ "term": words }))),
+            AtomKind::Sign => self.ask_note_words(("Điền trường ký", "Nội dung", &atom.word("value")), "Lưu", move |app, words| app.put_atom(AtomKind::Sign, Some(&place), json!({ "value": words }))),
+            AtomKind::IndexEntry => self.ask_note_words(("Sửa mục chỉ mục", "Mục", &atom.word("term")), "Lưu", move |app, words| app.put_atom(AtomKind::IndexEntry, Some(&place), json!({ "term": words }))),
             _ => return false,
         }
         true
@@ -318,7 +318,7 @@ impl App {
         let (options, value) = (atom.word("options"), atom.word("value"));
         let options: Vec<String> = options.split('|').filter(|option| !option.is_empty()).map(str::to_owned).collect();
         if options.is_empty() {
-            return self.ask_words(("Sửa chip", "Giá trị", &value), "Lưu", move |app, words| app.put_atom(AtomKind::Chip, Some(&place), json!({ "value": words })));
+            return self.ask_note_words(("Sửa chip", "Giá trị", &value), "Lưu", move |app, words| app.put_atom(AtomKind::Chip, Some(&place), json!({ "value": words })));
         }
         let picked = options.iter().position(|option| *option == value).unwrap_or_default() as i32;
         let field = FormField { picked, ..crate::desk::choice_field("Giá trị", options.iter().map(Into::into).collect()) };

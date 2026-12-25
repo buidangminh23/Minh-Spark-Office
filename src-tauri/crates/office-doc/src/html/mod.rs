@@ -13,4 +13,4 @@ mod write;
 
 pub(crate) use parse::document_of;
 pub(crate) use read::read;
-pub(crate) use write::{write, write_inline};
+pub(crate) use write::{escaped, write, write_inline};

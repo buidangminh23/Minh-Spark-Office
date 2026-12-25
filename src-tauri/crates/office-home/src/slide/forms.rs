@@ -16,7 +16,7 @@ fn shown(value: f64) -> String {
     super::menus::short((value * WHOLE).round() / WHOLE)
 }
 
-fn typed(value: &str) -> Option<f64> {
+pub(super) fn typed(value: &str) -> Option<f64> {
     value.trim().replace(',', ".").parse::<f64>().ok().filter(|value| value.is_finite() && value.abs() <= LARGEST_CM * 2.0)
 }
 

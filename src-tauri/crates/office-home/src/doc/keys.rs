@@ -74,7 +74,7 @@ fn plain_act(text: &str) -> Option<(Act, &'static str)> {
         "=" | "+" => (Act::ZoomIn, ""),
         "-" | "_" => (Act::ZoomOut, ""),
         "0" => (Act::ZoomReset, ""),
-        "p" => (Act::Full, "In / PDF"),
+        "p" => (Act::Print, ""),
         _ => return None,
     })
 }

@@ -64,7 +64,9 @@ impl View {
     pub fn paint(&mut self, painter: &mut Painter) {
         self.refresh(painter.document, painter.fonts);
         let (width, height) = self.visible();
-        painter.surface.fill(Rect::new(0.0, 0.0, width as f32, height as f32), CANVAS);
+        if !self.is_plain {
+            painter.surface.fill(Rect::new(0.0, 0.0, width as f32, height as f32), CANVAS);
+        }
         let (first, last) = (self.page_at(self.scrolled().1), self.page_at(self.scrolled().1 + height));
         for page in first..=last {
             self.paint_page(painter, page);
@@ -114,7 +116,7 @@ impl View {
     fn paint_page(&mut self, painter: &mut Painter, page: usize) {
         let (x, y) = self.on_screen(self.page_left(), self.page_top(page));
         let area = Rect::new(x, y, self.sheet.width, self.sheet.height);
-        for ring in 0..SHADOW_RINGS {
+        for ring in 0..if self.is_plain { 0 } else { SHADOW_RINGS } {
             let spread = f32::from(ring) + 0.5;
             let shadow = Rect::new(area.x - spread, area.y - spread + 2.0, area.width + 2.0 * spread, area.height + 2.0 * spread);
             painter.surface.frame(shadow, 1, SHADOW.with_alpha((SHADOW_RINGS - ring) * 4));
@@ -167,6 +169,9 @@ impl View {
 
     fn shown(&self, place: &Place) -> Option<Shown<'_>> {
         let unit = self.slots[place.slot].laid.as_ref()?.units.get(place.unit)?;
+        if self.is_plain && matches!(unit.body, UnitBody::PageBreak(_)) {
+            return None;
+        }
         let origin = self.origin(place);
         let (x, y) = self.on_screen(origin.0, origin.1);
         Some(Shown { unit, path: tree::joined(&[place.slot], &unit.path), x: x + unit.x, y, lines: place.lines.clone(), room: place.y - self.sheet.top })

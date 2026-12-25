@@ -1,10 +1,12 @@
+use crate::cells::CellSpot;
 use crate::document::Document;
 use crate::element::ElementId;
 use crate::error::SlideError;
 use crate::gestures::Pointer;
+use crate::table::TableLayout;
 use crate::text::TextBody;
 use crate::view::View;
-use office_paint::{Cursor, Fonts, Rect, Selection};
+use office_paint::{BoundingBox, Cursor, Fonts, Rect, Selection};
 use unicode_segmentation::UnicodeSegmentation;
 
 const CARET_WIDTH: f32 = 1.5;
@@ -34,6 +36,11 @@ pub enum Erase {
 pub(crate) struct Editing {
     pub id: ElementId,
     pub selection: Selection,
+    pub cell: Option<CellSpot>,
+}
+
+fn zoomed(spot: Rect, area: Rect, zoom: f32) -> Rect {
+    Rect::new(area.x + spot.x * zoom, area.y + spot.y * zoom, spot.width * zoom, spot.height * zoom)
 }
 
 fn is_mark(letter: char) -> bool {
@@ -60,8 +67,8 @@ fn moved(selection: Selection, body: &TextBody, motion: Motion, extend: bool) ->
     match motion {
         Motion::Left => selection.previous_visual(layout, extend),
         Motion::Right => selection.next_visual(layout, extend),
-        Motion::Up => selection.previous_line(layout, extend),
-        Motion::Down => selection.next_line(layout, extend),
+        Motion::Up => body.block.step_line(&selection, false, extend),
+        Motion::Down => body.block.step_line(&selection, true, extend),
         Motion::WordLeft => selection.previous_visual_word(layout, extend),
         Motion::WordRight => selection.next_visual_word(layout, extend),
         Motion::LineStart => selection.line_start(layout, extend),
@@ -80,7 +87,13 @@ impl View {
     }
 
     pub(crate) fn body(&self, document: &Document, fonts: &mut Fonts, id: &ElementId) -> Result<TextBody, SlideError> {
-        TextBody::of(document.element(self.slide, id)?, fonts, self.page(), true).ok_or(SlideError::NotEditable)
+        let element = document.element(self.slide, id)?;
+        let cell = self.editing.as_ref().filter(|editing| editing.id == *id).and_then(|editing| editing.cell);
+        let body = match cell {
+            Some(cell) => TableLayout::of(element, fonts, self.page()).and_then(|layout| layout.body(cell.at)),
+            None => TextBody::of(element, fonts, self.page(), true),
+        };
+        body.ok_or(SlideError::NotEditable)
     }
 
     fn edited(&self, document: &Document, fonts: &mut Fonts) -> Result<Option<(ElementId, Selection, TextBody)>, SlideError> {
@@ -91,7 +104,8 @@ impl View {
     }
 
     fn keep(&mut self, id: ElementId, selection: Selection) {
-        self.editing = Some(Editing { id, selection });
+        let cell = self.editing.as_ref().and_then(|editing| editing.cell).map(|cell| CellSpot::one(cell.at));
+        self.editing = Some(Editing { id, selection, cell });
     }
 
     pub fn begin_text(&mut self, document: &mut Document, fonts: &mut Fonts, id: &ElementId) -> Result<(), SlideError> {
@@ -99,6 +113,7 @@ impl View {
         if element.is_locked() {
             return Err(SlideError::NotEditable);
         }
+        self.editing = None;
         let body = self.body(document, fonts, id)?;
         document.close_group();
         self.select(vec![id.clone()]);
@@ -115,8 +130,7 @@ impl View {
         let element = document.element(self.slide, id)?;
         let area = self.area_of(element);
         let (x, y) = self.unturned(element, pointer.x, pointer.y);
-        let scale = body.block.scale();
-        Ok((((x - area.x) / self.zoom() - body.x) * scale, ((y - area.y) / self.zoom() - body.y) * scale))
+        Ok(body.inside((x - area.x) / self.zoom(), (y - area.y) / self.zoom()))
     }
 
     pub(crate) fn place_caret(&mut self, document: &Document, fonts: &mut Fonts, pointer: Pointer) -> Result<(), SlideError> {
@@ -134,6 +148,9 @@ impl View {
     }
 
     pub(crate) fn drag_caret(&mut self, document: &Document, fonts: &mut Fonts, pointer: Pointer) -> Result<(), SlideError> {
+        if self.drag_cell(document, fonts, pointer)? {
+            return Ok(());
+        }
         let Some((id, selection, body)) = self.edited(document, fonts)? else { return Ok(()) };
         let (x, y) = self.point_in(document, &id, &body, pointer)?;
         self.keep(id, selection.extend_to_point(body.block.layout(), x, y));
@@ -173,7 +190,10 @@ impl View {
         }
         let mut changed = body.text;
         changed.replace_range(range.clone(), text);
-        document.set_text(self.slide, &id, &changed)?;
+        match self.editing.as_ref().and_then(|editing| editing.cell) {
+            Some(cell) => document.set_cell(self.slide, &id, cell.at, &changed)?,
+            None => document.set_text(self.slide, &id, &changed)?,
+        }
         let at = range.start + text.len();
         let body = self.body(document, fonts, &id)?;
         self.keep(id, Selection::from_byte_index(body.block.layout(), at, Default::default()));
@@ -199,6 +219,9 @@ impl View {
     }
 
     pub fn erase(&mut self, document: &mut Document, fonts: &mut Fonts, erase: Erase) -> Result<(), SlideError> {
+        if self.clear_cells(document)? {
+            return Ok(());
+        }
         let Some((_, selection, body)) = self.edited(document, fonts)? else { return Ok(()) };
         let range = selection.text_range();
         if !range.is_empty() {
@@ -215,17 +238,20 @@ impl View {
     }
 
     pub fn caret(&self, document: &Document, fonts: &mut Fonts) -> Result<Option<Rect>, SlideError> {
+        if self.editing.as_ref().and_then(|editing| editing.cell).is_some_and(CellSpot::is_many) {
+            return Ok(None);
+        }
         let Some((id, selection, body)) = self.edited(document, fonts)? else { return Ok(None) };
         let (area, zoom) = (self.area_of(document.element(self.slide, &id)?), self.zoom());
         let caret = body.block.caret(&selection.focus());
-        let (left, top) = (area.x + (body.x + caret.x0 as f32) * zoom, area.y + (body.y + caret.y0 as f32) * zoom);
-        Ok(Some(Rect::new(left, top, CARET_WIDTH, (caret.y1 - caret.y0) as f32 * zoom)))
+        let spot = body.placed(Rect::new(body.x + caret.x0 as f32, body.y + caret.y0 as f32, CARET_WIDTH / zoom, (caret.y1 - caret.y0) as f32));
+        Ok(Some(zoomed(spot, area, zoom)))
     }
 
     pub(crate) fn selected_lines(&self, document: &Document, fonts: &mut Fonts) -> Result<Vec<Rect>, SlideError> {
         let Some((id, selection, body)) = self.edited(document, fonts)? else { return Ok(Vec::new()) };
         let (area, zoom) = (self.area_of(document.element(self.slide, &id)?), self.zoom());
-        let place = |line: &office_paint::BoundingBox| Rect::new(area.x + (body.x + line.x0 as f32) * zoom, area.y + (body.y + line.y0 as f32) * zoom, (line.x1 - line.x0) as f32 * zoom, (line.y1 - line.y0) as f32 * zoom);
+        let place = |line: &BoundingBox| zoomed(body.placed(Rect::new(body.x + line.x0 as f32, body.y + line.y0 as f32, (line.x1 - line.x0) as f32, (line.y1 - line.y0) as f32)), area, zoom);
         Ok(body.block.selected(&selection).iter().map(place).collect())
     }
 }

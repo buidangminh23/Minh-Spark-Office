@@ -39,6 +39,9 @@ impl App {
             PointerStep::Double => {
                 self.press_slide(DOUBLE, shift);
                 self.release_slide();
+                if self.edit_picked_drawing() {
+                    return;
+                }
                 self.slides_screen.doubled.set(Some(Instant::now()));
             }
             PointerStep::Drag => self.drag_slide(),
@@ -80,6 +83,7 @@ impl App {
             deck.view.release(&mut deck.document);
             deck.document.revision()
         });
+        self.apply_brush();
         if now == Some(before) { self.show_deck() } else { self.touched() }
     }
 

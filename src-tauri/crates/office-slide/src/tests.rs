@@ -1,10 +1,10 @@
 use crate::samples::{deck, ids, open, picture, single, text_of, DECK};
-use crate::{Align, Aspect, Bullet, Document, ElementChange, Focus, Layout, LineStyle, Missing, Opened, Order, SlideError, Spread, TextAlign, TextChange, VerticalAlign, SHAPES};
+use crate::{Align, Aspect, Brush, Bullet, ChartKind, Caps, Direction, Document, ElementChange, Focus, Layout, LineStyle, Missing, Opened, Order, SlideError, Spread, SmartKind, TextAlign, TextCase, TextChange, VerticalAlign, SHAPES};
 use office_paint::Color;
 
 type Edit = fn(&mut Document) -> Result<(), SlideError>;
 
-const EDITS: [(&str, Edit); 33] = [
+const EDITS: [(&str, Edit); 52] = [
     ("add slide", |deck| deck.add_slide(0, Layout::Comparison).map(drop)),
     ("duplicate slide", |deck| deck.duplicate_slide(0).map(drop)),
     ("delete slide", |deck| deck.delete_slide(0).map(drop)),
@@ -38,6 +38,28 @@ const EDITS: [(&str, Edit); 33] = [
     ("bullets", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Bullets(Some(Bullet::Number)))),
     ("text align", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Align(TextAlign::Justify))),
     ("vertical align", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Vertical(VerticalAlign::Bottom))),
+    ("range bold", |deck| deck.format_range(0, &"a".into(), 0..3, &TextChange::Bold(true))),
+    ("range align", |deck| deck.format_range(0, &"a".into(), 0..3, &TextChange::Align(TextAlign::Right))),
+    ("range case", |deck| deck.format_range(0, &"a".into(), 0..3, &TextChange::Case(TextCase::Upper))),
+    ("caps", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Caps(Caps::Small))),
+    ("columns", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Columns(2))),
+    ("direction", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Direction(Some(Direction::Stacked)))),
+    ("spacing", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Spacing(3.0))),
+    ("word art", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::WordArt(3))),
+    ("case", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Case(TextCase::Upper))),
+    ("clear", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Clear)),
+    ("raise", |deck| deck.format_text(0, &ids(&["a"]), &TextChange::Raise(30.0))),
+    ("format painter", |deck| {
+        let brush = Brush::of(deck.element(0, "b")?);
+        deck.paint_format(0, &ids(&["a"]), &brush)
+    }),
+    ("add chart", |deck| deck.add_chart(0, ChartKind::Line).map(|_| ())),
+    ("add smart art", |deck| deck.add_smart_art(0, SmartKind::Cycle).map(|_| ())),
+    ("text to smart art", |deck| deck.set_smart_kind(0, &ids(&["a"]), SmartKind::List)),
+    ("add icon", |deck| deck.add_icon(0, "star").map(|_| ())),
+    ("add formula", |deck| deck.add_formula(0, "x^2").map(|_| ())),
+    ("chart kind", |deck| deck.set_chart_kind(0, &ids(&["e"]), ChartKind::Pie)),
+    ("add word art", |deck| deck.add_word_art(0, 5).map(|_| ())),
 ];
 
 #[test]
@@ -198,13 +220,8 @@ fn an_edit_that_changes_nothing_is_not_a_step() {
 #[test]
 fn what_cannot_be_drawn_asks_for_the_full_editor() {
     let cases = [
-        (r#"{"id":"a","type":"chart"}"#, Missing::Charts),
-        (r#"{"id":"a","type":"video"}"#, Missing::Video),
         (r#"{"id":"a","type":"hologram"}"#, Missing::Other),
-        (r#"{"id":"a","type":"text","textColumns":2}"#, Missing::TextLayouts),
-        (r#"{"id":"a","type":"text","text":"ab","textMarks":[{"start":0,"text":"a","bold":true}]}"#, Missing::TextLayouts),
-        (r#"{"id":"a","type":"text","text":"ab","textParagraphs":[{"start":0,"text":"ab","textAlign":"right"}]}"#, Missing::TextLayouts),
-        (r#"{"id":"a","type":"text","text":"ab","textCaps":"all"}"#, Missing::TextLayouts),
+        (r#"{"id":"a","type":"text","text":"ab","textMarks":[{"start":0,"text":"a","color":"color-mix(in srgb, red, blue)"}]}"#, Missing::Colors),
         (r#"{"id":"a","type":"image","src":"data:image/svg+xml;base64,AAAA"}"#, Missing::Pictures),
         (r#"{"id":"a","type":"image","src":"https://example.com/a.png"}"#, Missing::Pictures),
         (r#"{"id":"a","type":"shape","shapeType":"custom","customPath":"M0 0 ?"}"#, Missing::Shapes),

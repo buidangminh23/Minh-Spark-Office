@@ -38,6 +38,7 @@ fn control_act(text: &str, shift: bool) -> Option<(Act, &'static str)> {
         ("z", false) => Act::Undo,
         ("z", true) | ("y", _) => Act::Redo,
         ("c", false) => Act::Copy,
+        ("c", true) => Act::Painter,
         ("x", false) => Act::Cut,
         ("v", _) => Act::Paste,
         ("a", _) => Act::SelectAll,
@@ -57,7 +58,11 @@ fn control_act(text: &str, shift: bool) -> Option<(Act, &'static str)> {
         ("0", _) => Act::FitWidth,
         (">" | ".", true) => Act::Bigger,
         ("<" | ",", true) => Act::Smaller,
-        ("p" | "h" | "k", _) | ("e", true) => return Some((Act::Full, if text.eq_ignore_ascii_case("p") { "In / PDF" } else if text.eq_ignore_ascii_case("h") { "Thay thế" } else if text.eq_ignore_ascii_case("k") { "Liên kết" } else { "Xuất .pptx" })),
+        ("f", _) => return Some((Act::SlideTool, "find")),
+        ("h", _) => return Some((Act::SlideTool, "replace")),
+        ("k", _) => return Some((Act::SlideTool, "link:url")),
+        ("p", _) => Act::Print,
+        ("e", true) => Act::ExportOffice,
         _ => return None,
     };
     Some((act, ""))
@@ -75,7 +80,7 @@ impl App {
         }
         if control && !alt {
             let Some((act, value)) = control_act(text, shift) else { return false };
-            let value = if value.is_empty() { String::new() } else { self.text.t(value) };
+            let value = if act == Act::Full { self.text.t(value) } else { value.to_owned() };
             self.act(act, &value);
             return true;
         }
@@ -95,9 +100,9 @@ impl App {
         } else if is(text, Key::Return) {
             self.type_on_slide("\n");
         } else if is(text, Key::Tab) {
-            self.act(Act::Indent, "");
+            self.tab_key(false);
         } else if is(text, Key::Backtab) {
-            self.act(Act::Outdent, "");
+            self.tab_key(true);
         } else if is(text, Key::Escape) {
             self.end_text();
             self.touched();
@@ -105,6 +110,13 @@ impl App {
             return false;
         }
         true
+    }
+
+    fn tab_key(&self, backwards: bool) {
+        if self.with_deck(|deck| deck.view.cells(&deck.document).is_some()).unwrap_or_default() {
+            return self.change_deck(|deck, fonts| deck.view.next_cell(&mut deck.document, fonts, backwards).map(|_| ()));
+        }
+        self.act(if backwards { Act::Outdent } else { Act::Indent }, "");
     }
 
     fn object_key(&self, text: &str, shift: bool) -> bool {
@@ -150,7 +162,14 @@ impl App {
             [only] if only.holds_text() && !only.is_locked() => Some(only.id.clone()),
             _ => None,
         });
-        let Some(Some(id)) = id else { return false };
+        let Some(Some(id)) = id else {
+            let mut entered = false;
+            self.look_at_deck(|deck, fonts| {
+                entered = deck.view.begin_first_cell(&mut deck.document, fonts)?;
+                Ok(())
+            });
+            return entered;
+        };
         self.look_at_deck(|deck, fonts| {
             deck.view.begin_text(&mut deck.document, fonts, &id)?;
             deck.view.move_caret(&mut deck.document, fonts, Motion::TextEnd, false)

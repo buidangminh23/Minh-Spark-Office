@@ -1,14 +1,24 @@
 mod act;
 mod clip;
+mod comment_tools;
+mod deck_tools;
+mod design_tools;
+mod draw_tools;
 mod forms;
 mod format;
 mod keys;
 mod menus;
+mod pane;
+mod picture_tools;
 mod pointer;
 mod present;
 mod ribbon;
 mod show;
+mod show_tools;
+mod table_tools;
+mod text_tools;
 mod thumbs;
+mod tools;
 
 pub(crate) use act::{connect, image_type};
 pub(crate) use ribbon::{CONTEXTS, RIBBON};
@@ -19,7 +29,8 @@ use crate::{Act, Kind, SlideThumb, Slides};
 use clip::Copied;
 use office_core::FileKind;
 use office_paint::Fonts;
-use office_slide::{Aspect, Document, Element, ElementId, Opened, Pictures, Slide, SlideError, View};
+use office_slide::{Aspect, Brush, Document, Element, ElementId, Opened, Pictures, Slide, SlideError, View};
+use pane::Pane;
 use present::Show;
 use slint::{ComponentHandle, Image, Timer, VecModel};
 use std::cell::{Cell, RefCell};
@@ -38,10 +49,10 @@ pub(crate) static FACTS: Facts = Facts {
     preview: "23 Slides — Bài thuyết trình phong cách Microsoft PowerPoint",
     saved: "Đã lưu bài thuyết trình",
     buttons: &[
-        header("Lịch sử", "history"),
+        Button { act: Act::History, ..header("Lịch sử", "history") },
         Button { act: Act::Save, ..header("Lưu", "save") },
-        header("Xuất .pptx", "download"),
-        header("In / PDF", "printer"),
+        Button { act: Act::ExportOffice, ..header("Xuất .pptx", "download") },
+        Button { act: Act::Print, ..header("In", "printer") },
         Button { act: Act::Present, filled: true, ..header("Trình chiếu (F5)", "play") },
     ],
     ribbons: &["Tệp", "Trang đầu", "Chèn", "Vẽ", "Thiết kế", "Chuyển tiếp", "Hoạt hình", "Trình chiếu", "Ghi", "Xem lại", "Xem"],
@@ -106,7 +117,9 @@ pub(crate) struct Screen {
     pictures: RefCell<Pictures>,
     painting: Timer,
     copied: RefCell<Option<Copied>>,
+    brush: RefCell<Option<Brush>>,
     show: RefCell<Option<Show>>,
+    pane: Pane,
 }
 
 impl App {
@@ -155,3 +168,5 @@ impl App {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tool_tests;

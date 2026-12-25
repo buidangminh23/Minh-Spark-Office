@@ -5,7 +5,7 @@ use crate::{Act, ItemKind, Popup};
 
 const FILE: &[Group] = &[
     group("Khởi tạo & Nhập", &[web("Kho mẫu", "sparkles", GREEN), large("Tạo trắng", "file-spreadsheet", SKY, Act::Blank), web("Nhập tệp", "upload", INDIGO)]),
-    group("Lưu trữ", &[large("Lưu ngay", "save", GREEN, Act::Save), web("Tạo mốc", "bookmark", AMBER), web("Lịch sử", "history", BLUE)]),
+    group("Lưu trữ", &[large("Lưu ngay", "save", GREEN, Act::Save), web("Tạo mốc", "bookmark", AMBER), large("Lịch sử", "history", BLUE, Act::History)]),
     group(
         "Kết xuất đa định dạng",
         &[

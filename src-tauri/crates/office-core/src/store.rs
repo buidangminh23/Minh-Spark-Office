@@ -1,6 +1,7 @@
 use crate::codec::{parse_versions, write_versions, Packed, Record, Version};
 use crate::error::{CoreError, Result};
 use crate::model::{local_time_label, new_uuid, now_ms, valid_id, FileKind, FileMeta, ImportManifest, ImportProgress, ImportedFile, MetaPatch, Scope, ScopeImport, VersionInfo, WebChore, MAX_VERSIONS};
+use crate::originals::{self, Original};
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -326,6 +327,7 @@ impl Store {
             SCHEMA_VERSION => {}
             _ => return Err(CoreError::new("store/newer-version", version.to_string())),
         }
+        originals::prepare(&transaction)?;
         transaction.commit()?;
         Ok(Self { connection })
     }
@@ -428,6 +430,22 @@ impl Store {
             drop_file(transaction, &scope.key(), id)?;
             queue_change(transaction, scope, id, true)
         })
+    }
+
+    pub fn version_infos(&self, scope: &Scope, id: &str) -> Result<Vec<VersionInfo>> {
+        let mut statement = self.connection.prepare_cached("SELECT id, timestamp, label FROM versions WHERE scope = ?1 AND file_id = ?2 ORDER BY position DESC")?;
+        let infos = statement
+            .query_map([scope.key().as_str(), id], |row| Ok(VersionInfo { id: row.get(0)?, file_id: id.to_owned(), timestamp: row.get(1)?, label: row.get(2)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(infos)
+    }
+
+    pub fn version_content(&self, scope: &Scope, id: &str, version_id: &str) -> Result<Option<Packed>> {
+        let content = self
+            .connection
+            .query_row("SELECT data FROM versions WHERE scope = ?1 AND file_id = ?2 AND id = ?3", [scope.key().as_str(), id, version_id], |row| row.get(0).map(Packed))
+            .optional()?;
+        Ok(content)
     }
 
     pub fn versions(&self, scope: &Scope, id: &str) -> Result<Vec<Version>> {
@@ -544,8 +562,30 @@ impl Store {
 
     pub fn push_chore(&mut self, chore: &WebChore) -> Result<()> {
         let text = serde_json::to_string(chore).map_err(|_| CoreError::invalid_data("chore"))?;
-        self.connection.execute("INSERT INTO chores (chore) VALUES (?1)", [text])?;
-        Ok(())
+        self.write(|transaction| {
+            transaction.execute("INSERT INTO chores (chore) VALUES (?1)", [text])?;
+            match chore {
+                WebChore::CopySource { from, to } => originals::copy(transaction, from, to),
+                WebChore::RemoveSource { id } => originals::remove(transaction, id),
+                WebChore::AutoSave { .. } => Ok(()),
+            }
+        })
+    }
+
+    pub fn save_original(&mut self, id: &str, name: &str, bytes: &[u8]) -> Result<()> {
+        originals::save(&self.connection, id, name, bytes)
+    }
+
+    pub fn original(&self, id: &str) -> Result<Option<Original>> {
+        originals::load(&self.connection, id)
+    }
+
+    pub fn copy_original(&mut self, from: &str, to: &str) -> Result<()> {
+        originals::copy(&self.connection, from, to)
+    }
+
+    pub fn remove_original(&mut self, id: &str) -> Result<()> {
+        originals::remove(&self.connection, id)
     }
 
     pub fn chores(&self) -> Result<Vec<(i64, WebChore)>> {

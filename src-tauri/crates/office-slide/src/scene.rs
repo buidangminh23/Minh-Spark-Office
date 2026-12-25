@@ -48,7 +48,7 @@ impl Scene<'_> {
         }
     }
 
-    fn background(&mut self, surface: &mut Surface, at: (f32, f32), slide: &Slide) {
+    pub fn background(&mut self, surface: &mut Surface, at: (f32, f32), slide: &Slide) {
         let area = Rect::new(0.0, 0.0, self.page.width, SLIDE_HEIGHT);
         surface.fill(Rect::new(at.0, at.1, area.width, area.height), Color::WHITE);
         let Some(value) = slide.fields.get::<Fields>("background").and_then(|background| background.text("value")) else { return };
@@ -73,7 +73,7 @@ impl Scene<'_> {
         surface.image(&picture.bitmap, target, Transform::identity(), 1.0);
     }
 
-    fn element(&mut self, surface: &mut Surface, at: (f32, f32), element: &Element) {
+    pub fn element(&mut self, surface: &mut Surface, at: (f32, f32), element: &Element) {
         let place = box_of(element, self.page.width);
         let (turn, opacity) = (element.rotation() as f32, element.opacity() as f32);
         if place.width <= 0.0 || place.height <= 0.0 || opacity <= 0.0 {
@@ -93,13 +93,13 @@ impl Scene<'_> {
         layer.put(surface, corner, spin, opacity);
     }
 
-    fn at_scale(&mut self, scale: f32, paint: impl FnOnce(&mut Self)) {
+    pub fn at_scale(&mut self, scale: f32, paint: impl FnOnce(&mut Self)) {
         let kept = std::mem::replace(&mut self.page.scale, scale);
         paint(self);
         self.page.scale = kept;
     }
 
-    fn reach(&self, element: &Element, place: Rect, text: Option<&TextBody>) -> Rect {
+    pub fn reach(&self, element: &Element, place: Rect, text: Option<&TextBody>) -> Rect {
         let shade = shadow(element).map_or(0.0, |shadow| shadow.blur * 1.5 + shadow.down.abs());
         let stroke = element.fields.number("strokeWidth").unwrap_or(1.0) as f32;
         let margin = OVERHANG.max(shade).max(stroke);
@@ -109,15 +109,16 @@ impl Scene<'_> {
         Rect::new(-margin, top - margin, place.width + margin * 2.0, bottom - top + margin * 2.0 + mirror)
     }
 
-    fn content(&mut self, surface: &mut Surface, at: (f32, f32), element: &Element, place: Rect, text: Option<&TextBody>) {
+    pub fn content(&mut self, surface: &mut Surface, at: (f32, f32), element: &Element, place: Rect, text: Option<&TextBody>) {
         if let Some(shadow) = shadow(element) {
             self.box_shadow(surface, at, element, place, shadow);
         }
         match element.kind {
             Kind::Shape => paint_shape(surface, at, element, place.width, place.height),
             Kind::Image => self.image(surface, at, element, place),
-            Kind::Table => paint_table(surface, at, element, self.fonts, self.page, (place.width, place.height)),
-            Kind::Text | Kind::Other => {}
+            Kind::Table => paint_table(surface, at, element, self.fonts, self.page),
+            Kind::Other => self.drawing(surface, at, element, place),
+            Kind::Text => {}
         }
         if let Some(body) = text {
             paint_text(surface, self.fonts, at, element, body);

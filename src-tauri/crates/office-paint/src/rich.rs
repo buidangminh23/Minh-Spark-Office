@@ -87,6 +87,6 @@ impl Fonts {
             None => layout.break_all_lines(options.width.map(|width| width * scale)),
         }
         layout.align(options.align, AlignmentOptions::default());
-        TextBlock::new(layout, scale)
+        TextBlock::new(layout, text, scale)
     }
 }

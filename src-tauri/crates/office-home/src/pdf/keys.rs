@@ -13,7 +13,7 @@ fn act_of(text: &str, control: bool, alt: bool) -> Option<Act> {
             "=" | "+" => Some(Act::ZoomIn),
             "-" | "_" => Some(Act::ZoomOut),
             "0" => Some(Act::FitWidth),
-            "p" | "P" => Some(Act::Full),
+            "p" | "P" => Some(Act::Print),
             _ if is(Key::Home) => Some(Act::FirstPage),
             _ if is(Key::End) => Some(Act::LastPage),
             _ => None,
@@ -36,8 +36,7 @@ fn step_of(text: &str, shift: bool, height: f32) -> Option<(f32, f32)> {
 impl App {
     pub(super) fn reader_key(&self, text: &str, control: bool, shift: bool, alt: bool) -> bool {
         if let Some(act) = act_of(text, control, alt) {
-            let value = if act == Act::Full { self.text.t("In") } else { String::new() };
-            self.act(act, &value);
+            self.act(act, "");
             return true;
         }
         if control || alt {

@@ -1,3 +1,4 @@
+use crate::tape::{Mark, Tape};
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, PixmapMut, Stroke, Transform};
 
 const BYTES_PER_PIXEL: usize = 4;
@@ -109,13 +110,29 @@ pub struct Surface<'a> {
     scale: f32,
     clip: Bounds,
     outer: Vec<Bounds>,
+    pub(crate) tape: Option<&'a mut Tape>,
 }
 
 impl<'a> Surface<'a> {
     pub fn new(pixels: &'a mut [u8], width: u32, height: u32, scale: f32) -> Self {
         assert_eq!(pixels.len(), width as usize * height as usize * BYTES_PER_PIXEL, "pixel buffer size");
         let (width, height) = (width as i32, height as i32);
-        Self { pixels, width, height, scale, clip: Bounds { left: 0, top: 0, right: width, bottom: height }, outer: Vec::new() }
+        Self { pixels, width, height, scale, clip: Bounds { left: 0, top: 0, right: width, bottom: height }, outer: Vec::new(), tape: None }
+    }
+
+    pub fn recording(tape: &'a mut Tape, width: f32, height: f32, scale: f32) -> Self {
+        let (width, height) = ((width * scale).ceil() as i32, (height * scale).ceil() as i32);
+        Self { pixels: &mut [], width, height, scale, clip: Bounds { left: 0, top: 0, right: width, bottom: height }, outer: Vec::new(), tape: Some(tape) }
+    }
+
+    pub fn link(&mut self, rect: Rect, address: &str) {
+        if let Some(tape) = &mut self.tape {
+            tape.links.push((rect, address.to_owned()));
+        }
+    }
+
+    pub fn is_recording(&self) -> bool {
+        self.tape.is_some()
     }
 
     pub fn scale(&self) -> f32 {
@@ -130,11 +147,17 @@ impl<'a> Surface<'a> {
     pub fn push_clip(&mut self, rect: Rect) {
         self.outer.push(self.clip);
         self.clip = self.clip.intersect(self.bounds(rect));
+        if let Some(tape) = &mut self.tape {
+            tape.marks.push(Mark::Clip(rect));
+        }
     }
 
     pub fn pop_clip(&mut self) {
         if let Some(outer) = self.outer.pop() {
             self.clip = outer;
+            if let Some(tape) = &mut self.tape {
+                tape.marks.push(Mark::Unclip);
+            }
         }
     }
 
@@ -146,6 +169,10 @@ impl<'a> Surface<'a> {
     fn fill_bounds(&mut self, area: Bounds, color: Color) {
         if area.is_empty() || color.alpha == 0 {
             return;
+        }
+        let device = |value: i32| value as f32 / self.scale;
+        if let Some(tape) = &mut self.tape {
+            return tape.rect(Rect::new(device(area.left), device(area.top), device(area.right - area.left), device(area.bottom - area.top)), color);
         }
         for row in area.top..area.bottom {
             let start = (row * self.width + area.left) as usize * BYTES_PER_PIXEL;
@@ -176,12 +203,18 @@ impl<'a> Surface<'a> {
     }
 
     pub fn fill_path(&mut self, path: &Path, transform: Transform, color: Color) {
+        if let Some(tape) = &mut self.tape {
+            return tape.fill(path, transform, FillRule::Winding, color);
+        }
         self.with_vector(|pixmap, scale| {
             pixmap.fill_path(path, &solid(color), FillRule::Winding, transform.post_scale(scale, scale), None);
         });
     }
 
     pub fn stroke_path(&mut self, path: &Path, transform: Transform, stroke: &Stroke, color: Color) {
+        if let Some(tape) = &mut self.tape {
+            return tape.stroke(path, transform, stroke, color);
+        }
         self.with_vector(|pixmap, scale| {
             pixmap.stroke_path(path, &solid(color), stroke, transform.post_scale(scale, scale), None);
         });
@@ -222,6 +255,9 @@ impl<'a> Surface<'a> {
     }
 
     pub(crate) fn copy_rows(&mut self, left: i32, top: i32, width: usize, opaque: &[u8]) {
+        if let Some(tape) = &mut self.tape {
+            return tape.copied((left, top), width as u32, opaque, self.scale);
+        }
         let height = opaque.len() / BYTES_PER_PIXEL / width.max(1);
         let area = Bounds { left, top, right: left + width as i32, bottom: top + height as i32 }.intersect(self.clip);
         if area.is_empty() {
