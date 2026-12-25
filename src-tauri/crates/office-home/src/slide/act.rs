@@ -108,6 +108,7 @@ impl App {
                 self.end_text();
                 self.slides_screen.painted.borrow_mut().clear();
                 slides.set_sorting(!slides.get_sorting());
+                slides.set_comparing(false);
                 Some(())
             }
             Act::Present => return self.present(None),
@@ -209,6 +210,8 @@ pub(crate) fn connect(app: &Rc<App>) {
     slides.on_pane_tool(wire(app, |app, value: slint::SharedString| app.pane_tool(&value)));
     let run = wire(app, |app, (value, x, y): (slint::SharedString, f32, f32)| app.pane_pick(&value, (x, y)));
     slides.on_pane_pick(move |value, x, y| run((value, x, y)));
+    let run = wire(app, |app, size| app.resize_compared(size));
+    slides.on_compare_resized(move |width, height| run((width, height)));
     connect_show(app, &slides);
     let weak = Rc::downgrade(app);
     slides.on_key(move |text, control, shift, alt| weak.upgrade().is_some_and(|app| app.slide_key(&text, control, shift, alt)));

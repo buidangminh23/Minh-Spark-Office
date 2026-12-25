@@ -1,0 +1,109 @@
+import { Label } from "parts.slint";
+import { Words } from "state.slint";
+import { Editor, Act, Popup } from "editor-state.slint";
+import { Slides } from "slide-state.slint";
+import { Ink, PlainButton, Toggle } from "editor-parts.slint";
+
+component Dot inherits Rectangle {
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+}
+
+component Side inherits Rectangle {
+    in property <string> name;
+    in property <string> told;
+    in property <color> tint;
+    in property <image> picture;
+    in property <string> empty;
+    Dot { x: 0px; y: 8px; background: root.tint; }
+    Label { x: 14px; y: 0px; width: root.width * 0.55; height: 24px; text: root.name; font-size: 12.5px; font-weight: 600; color: Ink.text; }
+    Label { x: root.width * 0.55; y: 0px; width: root.width * 0.45; height: 24px; text: root.told; font-size: 12px; color: Ink.soft; horizontal-alignment: right; }
+    Rectangle {
+        x: 0px;
+        y: 28px;
+        width: root.width;
+        height: root.height - 28px;
+        background: white;
+        border-width: 1px;
+        border-color: #cbd5e1;
+        if root.empty == "": Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: root.picture; image-fit: fill; }
+        if root.empty != "": Label { x: 16px; width: parent.width - 32px; height: parent.height; text: root.empty; font-size: 13px; color: Ink.soft; horizontal-alignment: center; }
+    }
+}
+
+export component CompareView inherits Rectangle {
+    private property <int> focus-turn: Editor.focus-turn;
+    private property <int> sides: Slides.overlaid ? 1 : 2;
+    private property <length> room: (root.width - 32px - (root.sides - 1) * 16px) / root.sides;
+    private property <length> picture-width: max(1px, min(root.room, (root.height - 48px - 60px) * Slides.ratio));
+    private property <length> picture-height: root.picture-width / Slides.ratio;
+    private property <length> left: (root.width - root.picture-width * root.sides - (root.sides - 1) * 16px) / 2;
+    private property <length> top: 48px + max(16px, (root.height - 48px - root.picture-height - 28px) / 2);
+    background: #e2e8f0;
+    changed focus-turn => { keys.focus(); }
+    changed picture-width => { Slides.compare-resized(root.picture-width, root.picture-height); }
+    changed picture-height => { Slides.compare-resized(root.picture-width, root.picture-height); }
+    init => { keys.focus(); Slides.compare-resized(root.picture-width, root.picture-height); }
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape && Editor.popup == Popup.none) {
+                Editor.act(Act.slide-tool, "compare");
+                return accept;
+            }
+            return reject;
+        }
+    }
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: 48px;
+        background: #f8fafc;
+        Rectangle { y: 47px; height: 1px; background: Ink.line; }
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 8px;
+            Label { text: Words.t("Chọn trang so sánh:"); font-size: 12.5px; font-weight: 600; color: Ink.text; }
+            VerticalLayout {
+                alignment: center;
+                picker := PlainButton { label: Slides.compared-name + " ▾"; clicked => { Editor.show-popup(Popup.slide-compared, self.absolute-position.x, self.absolute-position.y + self.height + 4px); } }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout { alignment: center; Toggle { text: Words.t("Song song"); on: !Slides.overlaid; clicked => { Editor.act(Act.slide-tool, "compare:beside"); } } }
+            VerticalLayout { alignment: center; Toggle { text: Words.t("Chồng lớp"); on: Slides.overlaid; clicked => { Editor.act(Act.slide-tool, "compare:over"); } } }
+            VerticalLayout { alignment: center; PlainButton { label: Words.t("Đóng"); clicked => { Editor.act(Act.slide-tool, "compare"); } } }
+        }
+    }
+    if !Slides.overlaid: Side { x: root.left; y: root.top; width: root.picture-width; height: root.picture-height + 28px; name: Words.t("Bản lúc mở"); told: Slides.compared-known ? Slides.compared-old : ""; tint: #ef4444; picture: Slides.compared-before; empty: Slides.compared-known ? "" : Slides.compared-old; }
+    if !Slides.overlaid: Side { x: root.left + root.picture-width + 16px; y: root.top; width: root.picture-width; height: root.picture-height + 28px; name: Words.t("Bản hiện tại"); told: Slides.compared-new; tint: #22c55e; picture: Slides.compared-after; }
+    if Slides.overlaid: Rectangle {
+        x: root.left;
+        y: root.top;
+        width: root.picture-width;
+        height: root.picture-height + 28px;
+        HorizontalLayout {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: 24px;
+            alignment: center;
+            spacing: 6px;
+            VerticalLayout { alignment: center; Dot { background: #ef4444; } }
+            Label { text: Words.t("Bản lúc mở"); font-size: 12px; color: Ink.text; }
+            Rectangle { width: 10px; }
+            VerticalLayout { alignment: center; Dot { background: #22c55e; } }
+            Label { text: Words.t("Bản hiện tại"); font-size: 12px; color: Ink.text; }
+        }
+        Rectangle {
+            x: 0px;
+            y: 28px;
+            width: parent.width;
+            height: parent.height - 28px;
+            border-width: 1px;
+            border-color: #cbd5e1;
+            Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Slides.compared-after; image-fit: fill; }
+        }
+    }
+}

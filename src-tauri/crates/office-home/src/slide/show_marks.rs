@@ -153,6 +153,7 @@ impl App {
     fn follow_spot(&self, spot: &Spot) -> bool {
         let answer = self.with_show(|show, document, _| show.running.follow(document, spot, show.now()));
         let is_dead = matches!(answer, Some(Ok(Answer::Stay)));
+        self.hear_show();
         self.answer_show(answer);
         !is_dead
     }

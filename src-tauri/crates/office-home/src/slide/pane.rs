@@ -11,6 +11,8 @@ pub(super) enum Side {
     Found,
     Comments,
     Effects,
+    Access,
+    Spelling,
 }
 
 #[derive(Default)]
@@ -48,6 +50,8 @@ impl App {
             Side::Found => self.found_pane(),
             Side::Comments => self.comment_pane(),
             Side::Effects => self.effect_pane(),
+            Side::Access => self.access_pane(),
+            Side::Spelling => self.spelling_pane(),
         };
         let slides = self.slides();
         slides.set_pane_title(shown.title.into());
@@ -68,6 +72,8 @@ impl App {
         match self.slides_screen.pane.side.get() {
             Side::Nothing => return,
             Side::Found => return self.pick_slide(value.parse().unwrap_or_default()),
+            Side::Access => return self.go_to_object(value),
+            Side::Spelling => return self.go_to_object(value.rsplit_once(':').map_or(value, |(place, _)| place)),
             Side::Comments => self.show_popup(Popup::SlideComments, x, y),
             Side::Effects => {
                 self.select_effect(value);

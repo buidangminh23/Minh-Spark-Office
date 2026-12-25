@@ -30,7 +30,10 @@ impl App {
             "passing" => self.change_passing(&[PassingChange::Kind(given)]),
             "passing-way" => self.change_passing(&[PassingChange::Way(given)]),
             "passing-mode" => self.change_passing(&[PassingChange::Mode(given)]),
-            "passing-sound" => self.change_passing(&[PassingChange::Sound(given)]),
+            "passing-sound" => {
+                self.change_passing(&[PassingChange::Sound(given)]);
+                self.hear_passing();
+            }
             "passing-loop" => self.change_passing(&[PassingChange::Loops(!self.slide_passing().is_some_and(|passing| passing.loops))]),
             "passing-time" => self.ask_passing(),
             "passing-spread" => {
@@ -38,7 +41,8 @@ impl App {
                 self.tell("Đã áp dụng hiệu ứng chuyển tiếp cho tất cả các trang");
             }
             "passing-play" => {
-                if !self.play_passing() {
+                let (is_heard, is_seen) = (self.hear_passing(), self.play_passing());
+                if !is_heard && !is_seen {
                     self.tell("Trang chiếu này chưa có hiệu ứng chuyển tiếp.");
                 }
             }
