@@ -7,9 +7,23 @@ use office_slide::{AccessIssue, AccessRule, Severity, Slip};
 const REPEATED: &str = "Từ bị lặp liên tiếp";
 const MISSPELLED: &str = "Có thể sai chính tả: nên dùng “{0}”";
 const LONGEST_WORDS: usize = 2000;
+const KIND_NAMES: [(&str, &str); 8] = [
+    ("image", "Hình ảnh"),
+    ("chart", "Biểu đồ"),
+    ("smartart", "SmartArt"),
+    ("3d", "Mô hình 3D"),
+    ("qr", "Mã QR"),
+    ("icon", "Biểu tượng"),
+    ("video", "Video"),
+    ("cameo", "Camera"),
+];
 
 fn place(slide: usize, element: &str) -> String {
     format!("{slide}:{element}")
+}
+
+fn kind_name(value: &str) -> &str {
+    KIND_NAMES.iter().find(|(kind, _)| *kind == value).map_or(value, |(_, name)| name)
 }
 
 impl App {
@@ -36,7 +50,12 @@ impl App {
     }
 
     fn access_row(&self, issue: &AccessIssue, picked: &str) -> PaneRow {
-        let values: Vec<String> = issue.values.iter().map(|value| if issue.rule == AccessRule::MediaCaption { self.text.t(value) } else { value.clone() }).collect();
+        let shown = |value: &String| match issue.rule {
+            AccessRule::MediaCaption => self.text.t(value),
+            AccessRule::AltText => self.text.t(kind_name(value)),
+            _ => value.clone(),
+        };
+        let values: Vec<String> = issue.values.iter().map(shown).collect();
         let values: Vec<&str> = values.iter().map(String::as_str).collect();
         let value = place(issue.slide, issue.element.as_deref().unwrap_or_default());
         let label = format!("{}\n{}", self.text.fill(issue.rule.message(), &values), self.text.t(issue.rule.fix()));

@@ -117,7 +117,10 @@ impl App {
         let faults = self.open_faults();
         let ease = self.doc_screen.pane.checks.checked.borrow().as_ref().map(|checked| checked.ease).unwrap_or_default();
         let average = format!("{:.1}", ease.words_in_sentence);
-        let mut rows = vec![self.title_row(self.text.fill("Điểm {0}/100 · dễ đọc {1}/100 · câu trung bình {2} từ", &[&score(&faults, ease.words).to_string(), &ease.score.to_string(), &average]))];
+        let mut rows = vec![
+            self.title_row(self.text.fill("Điểm {0}/100 · dễ đọc {1}/100", &[&score(&faults, ease.words).to_string(), &ease.score.to_string()])),
+            self.title_row(self.text.fill("Câu trung bình {0} từ", &[&average])),
+        ];
         for (kind, title, _) in KINDS {
             let of_kind: Vec<(usize, &Fault)> = faults.iter().enumerate().filter(|(_, fault)| fault.kind == kind).collect();
             if !of_kind.is_empty() {

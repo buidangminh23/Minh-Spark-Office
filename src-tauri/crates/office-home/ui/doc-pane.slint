@@ -21,7 +21,7 @@ component PaneLine inherits Rectangle {
             VerticalLayout {
                 padding: 9px;
                 spacing: 3px;
-                if root.line.detail != "": Label { text: root.line.detail; font-size: 11px; font-weight: 600; color: Ink.soft; }
+                if root.line.detail != "": Label { text: root.line.detail; font-size: 11px; font-weight: 600; color: Ink.soft; wrap: word-wrap; overflow: clip; }
                 Label { text: root.line.label; font-size: 12.5px; color: root.line.faded ? Ink.soft : Ink.text; wrap: word-wrap; overflow: clip; }
             }
             touch := Press {

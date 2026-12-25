@@ -153,6 +153,16 @@ fn show_sheet(home: &Home) {
             Ok("turn") => editor.invoke_act(Act::TurnRight, "".into()),
             _ => {}
         }
+        for step in std::env::var("NATIVE_HOME_STEPS").unwrap_or_default().split(';') {
+            let (tool, value) = step.split_once(':').unwrap_or((step, ""));
+            match tool {
+                "review" => editor.invoke_act(Act::DocReview, value.into()),
+                "picture" => editor.invoke_act(Act::DocPicture, value.into()),
+                "slide" => editor.invoke_act(Act::SlideTool, value.into()),
+                "agree" => editor.invoke_answer(true),
+                _ => {}
+            }
+        }
         drop(home.window().take_snapshot());
     });
 }
