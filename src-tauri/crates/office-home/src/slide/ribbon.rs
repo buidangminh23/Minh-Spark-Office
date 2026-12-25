@@ -135,7 +135,7 @@ const REVIEW: &[Group] = &[
 
 const VIEW: &[Group] = &[
     group("Dạng xem", &[large("Bộ sắp xếp", "layout-grid", ORANGE, Act::Sorter), large("Ghi chú", "sticky-note", AMBER, Act::Notes), large("Toàn màn hình", "maximize-2", BLUE, Act::FullScreen)]),
-    group("Dạng xem khác", &[tool("Dàn ý", "list", GREEN, "outline"), tool("Trang ghi chú", "file-text", GOLD, "notes-page")]),
+    group("Dạng xem khác", &[tool("Dàn ý", "list", GREEN, "outline"), tool("Trang ghi chú", "file-text", GOLD, "notes-page"), tool("Dạng xem Đọc", "scan-text", SLATE, "reading")]),
     group("Dạng xem cái", &[tool("Bản cái phát tay", "layout-template", INDIGO, "handout-master"), tool("Bản cái ghi chú", "book-open", TEAL, "notes-master")]),
     group("Màu/Thang xám", &[opens("Màu/Thang xám ▾", "blend", SLATE, Popup::SlideTone)]),
     Group {

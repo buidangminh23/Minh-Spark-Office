@@ -1,6 +1,6 @@
 use crate::app::App;
 use crate::{Act, Dialog, Editor, Home, OpenMenu, Popup, Sheets, Shell, SyncMode};
-use slint::{ComponentHandle, Timer};
+use slint::{platform::WindowEvent, ComponentHandle, LogicalPosition, Timer};
 use std::{error::Error, fs::File, io::BufWriter, time::Duration};
 
 const PATH: &str = "NATIVE_HOME_SNAPSHOT";
@@ -85,6 +85,8 @@ fn popup(name: &str) -> Option<Popup> {
         "insert-table" => Popup::InsertTable,
         "on-table" => Popup::OnTable,
         "exports" => Popup::Exports,
+        "slide-exports" => Popup::SlideExports,
+        "slide-tone" => Popup::SlideTone,
         "covers" => Popup::Covers,
         "templates" => Popup::DocTemplates,
         "ink" => Popup::Ink,
@@ -159,12 +161,21 @@ fn show_sheet(home: &Home) {
                 "review" => editor.invoke_act(Act::DocReview, value.into()),
                 "picture" => editor.invoke_act(Act::DocPicture, value.into()),
                 "slide" => editor.invoke_act(Act::SlideTool, value.into()),
+                "present" => editor.invoke_act(Act::Present, value.into()),
+                "show" => home.global::<crate::Slides>().invoke_show_button(value.into()),
+                "point" => point(&home, value),
                 "agree" => editor.invoke_answer(true),
                 _ => {}
             }
         }
         drop(home.window().take_snapshot());
     });
+}
+
+fn point(home: &Home, place: &str) {
+    let mut numbers = place.split(',').filter_map(|part| part.parse::<f32>().ok());
+    let (Some(x), Some(y)) = (numbers.next(), numbers.next()) else { return };
+    home.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
 }
 
 fn settle() -> Duration {

@@ -125,3 +125,13 @@ fn every_export_of_the_menu_gives_its_file() {
     bench.act(Act::ExportFile, "html");
     assert!(bench.app.desk.handed.take().is_empty());
 }
+
+#[test]
+fn the_reading_view_plays_the_current_slide_in_the_window() {
+    let (bench, _) = deck();
+    let slides = bench.app.slides();
+    bench.act(Act::NewSlide, "6");
+    tool(&bench, "reading");
+    assert!(slides.get_showing() && !slides.get_presenter() && slides.get_show_tools());
+    assert!(slides.get_show_place().contains("2 / 2"), "{}", slides.get_show_place());
+}

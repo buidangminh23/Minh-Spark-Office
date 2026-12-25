@@ -50,6 +50,9 @@ impl App {
                 self.cover_with(if slides.get_paging() { Cover::Nothing } else { Cover::Page });
                 self.show_deck();
             }
+            "reading" => {
+                self.present_as(self.with_deck(|deck| deck.view.slide()), |plan| (plan.presenter, plan.is_kiosk, plan.is_windowed) = (false, false, true));
+            }
             "tone" => self.use_tone(given),
             "handout-master" => self.ask_handout_master(),
             "notes-master" => self.ask_notes_master(),
