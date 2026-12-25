@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const DEFAULT_FONT: &str = "Arial";
 const DEFAULT_SIZE: f64 = 12.0;
 const LINK_COLOR: &str = "0563C1";
-const KEYED: [(&str, &str, &str); 10] = [
+pub const KEYED: [(&str, &str, &str); 10] = [
     ("normal", "Normal", "Normal"), ("title", "Title", "Title"), ("subtitle", "Subtitle", "Subtitle"), ("h1", "Heading1", "heading 1"), ("h2", "Heading2", "heading 2"), ("h3", "Heading3", "heading 3"),
     ("h4", "Heading4", "heading 4"), ("h5", "Heading5", "heading 5"), ("h6", "Heading6", "heading 6"), ("quote", "Quote", "Quote"),
 ];
@@ -131,7 +131,7 @@ fn extra_style(entry: (&str, &str, &str), id: &str) -> Element {
     ordered("w:style", parts, STYLE).with("w:type", entry.1).with("w:styleId", id)
 }
 
-fn defaults(page: Attrs<'_>) -> Element {
+pub fn defaults(page: Attrs<'_>) -> Element {
     let font = page.shown("fontFamily").and_then(first_font).unwrap_or_else(|| DEFAULT_FONT.to_owned());
     let size = page.given("fontSize").filter(|size| *size > 0.0).unwrap_or(DEFAULT_SIZE);
     let run = Element::new("w:rPr").holding(fonts(&font)).holding_all(sized((size * 2.0).round() as i64));

@@ -98,3 +98,24 @@ impl Builder {
         Ok(writer.finish()?.into_inner())
     }
 }
+
+pub fn revised(original: &[u8], changed: Builder) -> Result<Vec<u8>, WordError> {
+    let mut source = ZipArchive::new(Cursor::new(original))?;
+    let mut writer = ZipWriter::new(Cursor::new(Vec::with_capacity(original.len())));
+    let mut parts = changed.parts;
+    for index in 0..source.len() {
+        let entry = source.by_index_raw(index)?;
+        let name = entry.name()?.into_owned();
+        let Some(at) = parts.iter().position(|part| part.0 == name) else {
+            writer.raw_copy_file(entry)?;
+            continue;
+        };
+        writer.start_file(name, SimpleFileOptions::default())?;
+        writer.write_all(&parts.remove(at).1)?;
+    }
+    for (name, bytes) in parts {
+        writer.start_file(name, SimpleFileOptions::default())?;
+        writer.write_all(&bytes)?;
+    }
+    Ok(writer.finish()?.into_inner())
+}

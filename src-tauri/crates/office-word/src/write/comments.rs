@@ -50,14 +50,14 @@ fn count(element: &Element, ends: &mut HashMap<String, usize>) {
 }
 
 impl<'a> Notes<'a> {
-    pub fn of(list: &'a Value) -> Self {
+    pub fn of(list: &'a Value, first: usize) -> Self {
         let mut entries: Vec<Entry<'a>> = Vec::new();
         for item in list.as_array().into_iter().flatten() {
             let root = entries.len();
             let replies = item["replies"].as_array().into_iter().flatten();
             for (at, own) in std::iter::once(item).chain(replies).enumerate() {
                 let index = entries.len();
-                entries.push(Entry { id: index.to_string(), paragraph: format!("{:08X}", FIRST_PARAGRAPH + index), parent: (at > 0).then_some(root), resolved: item["resolved"] == true, own: Attrs(own) });
+                entries.push(Entry { id: (first + index).to_string(), paragraph: format!("{:08X}", FIRST_PARAGRAPH + first + index), parent: (at > 0).then_some(root), resolved: item["resolved"] == true, own: Attrs(own) });
             }
         }
         Self { entries, ..Self::default() }
@@ -81,13 +81,13 @@ impl<'a> Notes<'a> {
                 kept.push(node);
                 continue;
             };
-            if let Some(id) = range_id(&child, "commentRangeStart") {
+            if let Some(id) = range_id(&child, "commentRangeStart").filter(|id| self.used.contains(id)) {
                 if ranges.open.insert(id.clone()) {
                     kept.extend(self.thread(&id).into_iter().map(|entry| Node::Element(Element::new("w:commentRangeStart").with("w:id", &entry.id))));
                 }
                 continue;
             }
-            if let Some(id) = range_id(&child, "commentRangeEnd") {
+            if let Some(id) = range_id(&child, "commentRangeEnd").filter(|id| self.used.contains(id)) {
                 let left = ranges.ends.entry(id.clone()).or_default();
                 *left = left.saturating_sub(1);
                 if *left == 0 {

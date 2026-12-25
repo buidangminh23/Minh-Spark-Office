@@ -167,7 +167,7 @@ fn frame(drawing: &Element) -> Frame {
 
 fn natural_ratio(bytes: &[u8]) -> Option<f64> {
     let (width, height) = crate::raster::size(bytes)?;
-    (width > 0.0 && height > 0.0).then(|| height / width)
+    (width > 0.0 && height > 0.0).then_some(height / width)
 }
 
 fn is_stretched(frame: &Frame, ratio: Option<f64>) -> bool {

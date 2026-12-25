@@ -1,9 +1,9 @@
 use super::attrs::Attrs;
 use super::build::{field, paragraph, pieces, run, twips, valued};
-use super::links::Links;
 use super::order::{ordered, PARAGRAPH};
 use super::run::sized;
 use super::section::content_width;
+use super::watermark::watermarked;
 use super::Writer;
 use crate::xml::Element;
 
@@ -26,6 +26,38 @@ impl Zone {
     pub fn root(self) -> &'static str {
         if self == Self::Header { "w:hdr" } else { "w:ftr" }
     }
+
+    pub fn tag(self) -> &'static str {
+        if self == Self::Header { "w:headerReference" } else { "w:footerReference" }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area<'a> {
+    pub zone: Zone,
+    pub kind: &'static str,
+    pub text: &'a str,
+    pub number: Option<usize>,
+}
+
+impl Area<'_> {
+    pub fn is_filled(&self, page: Attrs<'_>) -> bool {
+        !self.text.is_empty() || self.number.is_some() || (self.zone == Zone::Header && watermarked(page))
+    }
+}
+
+pub fn areas(page: Attrs<'_>) -> Vec<Area<'_>> {
+    let mut out = Vec::new();
+    for zone in [Zone::Header, Zone::Footer] {
+        let number = number_of(page, zone);
+        for (kind, suffix, shown) in [("default", "", true), ("first", "First", page.flag("differentFirstPage")), ("even", "Even", page.flag("differentOddEven"))] {
+            let area = Area { zone, kind, text: page.text(&format!("{}{suffix}", zone.name())), number: number.filter(|_| kind != "first") };
+            if shown && (kind != "default" || area.is_filled(page)) {
+                out.push(area);
+            }
+        }
+    }
+    out
 }
 
 pub fn number_of(page: Attrs<'_>, zone: Zone) -> Option<usize> {
@@ -89,7 +121,7 @@ impl Writer<'_> {
     }
 
     pub fn region(&mut self, zone: Zone, text: &str, number: Option<usize>) -> String {
-        let outer = std::mem::replace(&mut self.links, Links::default());
+        let outer = std::mem::take(&mut self.links);
         let mut line = self.line(text, number);
         if zone == Zone::Header {
             line.children.extend(self.watermark().into_iter().map(crate::xml::Node::Element));

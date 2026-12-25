@@ -5,11 +5,12 @@ use super::lists::{body, Item};
 use super::para::ParaLook;
 use super::shapes::Boxed;
 use super::styles::Style;
+use super::trace::{segments, Reached};
 use crate::json::{self, attrs, Attrs};
 use crate::xml::Element;
 use serde_json::{Map, Value};
 
-const CONTAINERS: [&str; 6] = ["sdt", "sdtContent", "customXml", "smartTag", "ins", "moveTo"];
+pub const CONTAINERS: [&str; 6] = ["sdt", "sdtContent", "customXml", "smartTag", "ins", "moveTo"];
 const TOC_GALLERY: &str = "Table of Contents";
 const HEADING_LEVELS: f64 = 6.0;
 
@@ -80,12 +81,15 @@ impl<'a> Paragraph<'a> {
     fn lead(&self, mut look: Attrs, content: Vec<Value>, context: &mut Context<'_>) -> Block {
         if let Some(id) = self.number.as_ref().filter(|_| self.heading == 0) {
             let numbers = context.numbering.next(id, self.level);
+            context.trace.lists.extend(context.numbering.counted(id, self.level).map(str::to_owned));
             return Block::Item(Item { id: id.clone(), level: self.level, numbers, content: vec![json::node("paragraph", look, content)] });
         }
         if self.heading > 0 {
             look.insert("level".to_owned(), self.heading.into());
             if let Some(label) = self.label(context) {
                 look.insert("numberLabel".to_owned(), label.into());
+                let number = self.number.clone().unwrap_or_default();
+                context.trace.headings.entry(self.heading).or_insert((number, self.level));
             }
             return Block::Node(json::node("heading", look, content));
         }
@@ -172,6 +176,12 @@ fn placed(shapes: Vec<Boxed>, align: Option<&Value>, written: &[Vec<Inline>], it
     (before, after)
 }
 
+fn aligned_shapes(shapes: Vec<Boxed>, look: &Attrs) -> Vec<Block> {
+    let align = look.get("textAlign").filter(|align| ["center", "right"].contains(&align.as_str().unwrap_or_default())).cloned().unwrap_or_default();
+    let (before, after) = placed(shapes, Some(&align), &[], false);
+    before.into_iter().chain(after).collect()
+}
+
 fn paragraph_blocks(element: &Element, context: &mut Context<'_>) -> Vec<Block> {
     let paragraph = Paragraph::of(element, context);
     let mut written = write_line(element, &paragraph, context);
@@ -179,9 +189,7 @@ fn paragraph_blocks(element: &Element, context: &mut Context<'_>) -> Vec<Block> 
     let look = paragraph.look(context);
     let count = written.parts.len();
     if only_shapes(&paragraph, &written, &marks) {
-        let align = look.get("textAlign").filter(|align| ["center", "right"].contains(&align.as_str().unwrap_or_default())).cloned().unwrap_or_default();
-        let (before, after) = placed(written.shapes, Some(&align), &[], false);
-        return before.into_iter().chain(after).collect();
+        return aligned_shapes(written.shapes, &look);
     }
     let (before, after) = placed(written.shapes, None, if count == 1 { &written.parts } else { &[] }, paragraph.is_item());
     let mut blocks = before;
@@ -265,7 +273,18 @@ impl Context<'_> {
         for child in parent.elements() {
             blocks(child, self, &mut found);
         }
-        let nodes = body(found, self);
+        let nodes = body(found, self, &mut Vec::new());
+        if nodes.is_empty() { vec![json::paragraph()] } else { nodes }
+    }
+
+    pub fn traced(&mut self, parent: &Element) -> Vec<Value> {
+        let (mut found, mut reached, mut cuts) = (Vec::new(), Vec::new(), Vec::new());
+        for child in parent.elements().filter(|child| !child.is("sectPr")) {
+            blocks(child, self, &mut found);
+            reached.push(Reached { block: found.len(), list: self.trace.lists.len() });
+        }
+        let nodes = body(found, self, &mut cuts);
+        self.trace.segments = segments(&reached, &cuts, &self.trace.lists);
         if nodes.is_empty() { vec![json::paragraph()] } else { nodes }
     }
 }

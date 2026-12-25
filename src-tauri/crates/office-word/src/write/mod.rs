@@ -10,6 +10,7 @@ mod heading;
 mod hosting;
 mod image;
 mod inline;
+mod keep;
 mod labels;
 mod links;
 mod list;
@@ -84,7 +85,7 @@ impl<'a> Writer<'a> {
             sheet: Sheet::fresh(),
             feet: Shelf::new("footnote", 0),
             ends: Shelf::new("endnote", 0),
-            comments: comments::Notes::of(&document["comments"]),
+            comments: comments::Notes::of(&document["comments"], 0),
             outline: Outline::of(story),
             drawings: 0,
             bookmarks: 0,
@@ -107,24 +108,31 @@ impl<'a> Writer<'a> {
         self.files.add(name, root, None);
     }
 
-    fn settled(&mut self, body: &mut Element) {
-        if self.comments.is_empty() {
-            return;
+    fn settle_comments(&mut self, body: &mut Element) {
+        if !self.comments.is_empty() {
+            let styles = (self.style_id("CommentReference"), self.style_id("CommentText"));
+            self.comments.settle(body, styles);
         }
-        let styles = (self.style_id("CommentReference"), self.style_id("CommentText"));
-        self.comments.settle(body, styles);
-        if let Some((main, extended)) = self.comments.documents(self.now) {
-            self.part("comments", main);
-            self.links.typed(EXTENDED_LINK, "commentsExtended.xml");
-            self.files.add("commentsExtended", extended, None);
-        }
+    }
+
+    fn annotate(&mut self, documents: (Element, Element)) {
+        self.part("comments", documents.0);
+        self.links.typed(EXTENDED_LINK, "commentsExtended.xml");
+        self.files.add("commentsExtended", documents.1, None);
+    }
+
+    fn shelves(&mut self) -> [Shelf; 2] {
+        [std::mem::replace(&mut self.feet, Shelf::new("footnote", 0)), std::mem::replace(&mut self.ends, Shelf::new("endnote", 0))]
     }
 
     fn finish(mut self, story: &Value) -> Result<Vec<u8>, WordError> {
         let mut body = self.body(content(story));
-        self.settled(&mut body);
+        self.settle_comments(&mut body);
+        if let Some(documents) = self.comments.documents(self.now) {
+            self.annotate(documents);
+        }
         let noted = (!self.feet.notes.is_empty(), !self.ends.notes.is_empty());
-        for shelf in [std::mem::replace(&mut self.feet, Shelf::new("footnote", 0)), std::mem::replace(&mut self.ends, Shelf::new("endnote", 0))] {
+        for shelf in self.shelves() {
             if !shelf.notes.is_empty() {
                 self.part(&format!("{}s", shelf.kind), shelf.document());
             }
@@ -135,15 +143,19 @@ impl<'a> Writer<'a> {
         }
         self.part("styles", self.sheet.document(self.page));
         self.part("settings", parts::settings(self.page, noted));
-        let color = self.page.color("pageColor").map(|color| Element::new("w:background").with("w:color", color));
+        let color = keep::background(self.page);
         let root = rooted("w:document").holding_all(color).holding(body);
         self.files.add("document", root, Some(self.links));
         parts::package(self.files, self.media.into_files(), &parts::core(self.page, self.title, self.now))
     }
 }
 
-pub fn write(document: &[u8], title: &str, _original: Option<&[u8]>) -> Result<Vec<u8>, WordError> {
+pub fn write(document: &[u8], title: &str, original: Option<&[u8]>) -> Result<Vec<u8>, WordError> {
     let document: Value = serde_json::from_slice(document)?;
-    let story = &document["json"];
-    Writer::fresh(&document, title).finish(story)
+    if let Some(original) = original {
+        if let Some(bytes) = keep::updated(&document, title, original)? {
+            return Ok(bytes);
+        }
+    }
+    Writer::fresh(&document, title).finish(&document["json"])
 }

@@ -73,6 +73,11 @@ impl Numbering {
         self.instances.get(id).map(|instance| Rc::clone(&instance.levels)).unwrap_or_default()
     }
 
+    pub fn counted(&self, id: &str, level: usize) -> Option<&str> {
+        let instance = self.instances.get(id)?;
+        instance.levels.get(&level).is_some_and(|level| level.format != "bullet").then_some(instance.abstract_id.as_str())
+    }
+
     pub fn next(&mut self, id: &str, level: usize) -> Vec<i64> {
         let instance = self.instances.get(id).cloned().unwrap_or_else(|| Instance { abstract_id: format!("num-{id}"), ..Instance::default() });
         let start_of = |at: usize| instance.levels.get(&at).map_or(1, |level| level.start);

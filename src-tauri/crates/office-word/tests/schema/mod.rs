@@ -169,6 +169,17 @@ fn check_links(all: &BTreeMap<String, Vec<u8>>, part: &str, root: &Tag, faults: 
     });
 }
 
+fn check_prefixes(root: &Tag, faults: &mut Vec<String>) {
+    let mut declared = HashSet::from(["xml", "xmlns"]);
+    let mut used = HashSet::new();
+    root.walk(&mut |tag| {
+        declared.extend(tag.attrs.keys().filter_map(|name| name.strip_prefix("xmlns:")));
+        used.extend(std::iter::once(&tag.name).chain(tag.attrs.keys()).filter_map(|name| name.split_once(':')).map(|name| name.0));
+        used.extend(tag.get("mc:Ignorable").split_whitespace());
+    });
+    used.difference(&declared).for_each(|prefix| faults.push(format!("{} uses the unknown prefix {prefix}", root.name)));
+}
+
 fn check_ids(root: &Tag, faults: &mut Vec<String>) {
     for name in ["wp:docPr", "w:bookmarkStart"] {
         let mut seen = HashSet::new();
@@ -201,6 +212,7 @@ pub fn faults(bytes: &[u8]) -> Vec<String> {
         let root = tree(bytes);
         check_links(&all, name, &root, &mut faults);
         check_ids(&root, &mut faults);
+        check_prefixes(&root, &mut faults);
         root.walk(&mut |tag| {
             check_order(tag, &mut faults);
             check_shape(tag, &mut faults);

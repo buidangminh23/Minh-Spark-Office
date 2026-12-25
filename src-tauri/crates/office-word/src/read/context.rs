@@ -3,6 +3,7 @@ use super::inline::Inline;
 use super::numbering::Numbering;
 use super::shapes::Boxed;
 use super::styles::Styles;
+use super::trace::Trace;
 use crate::package::Package;
 use crate::relations::Relations;
 use crate::Notice;
@@ -37,4 +38,5 @@ pub struct Context<'a> {
     pub sections: usize,
     pub depth: usize,
     pub notices: BTreeSet<Notice>,
+    pub trace: Trace,
 }
