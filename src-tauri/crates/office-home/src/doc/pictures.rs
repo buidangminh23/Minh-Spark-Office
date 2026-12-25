@@ -1,5 +1,6 @@
 use super::act::IMAGE_ENDINGS;
 use super::drawing::{shape_source, shapes};
+use super::figureforms::Figure;
 use super::page::{is_color, picked, whole};
 use super::wordart::{word_art_source, BENDS, USUAL_SIZE};
 use crate::app::App;
@@ -12,6 +13,7 @@ use serde_json::{json, Map, Value};
 const FILL: &str = "#dbe6fb";
 const STROKE: &str = "#2b579a";
 const INK: &str = "#1f2430";
+const FULL_WIDTH: &str = "100%";
 const ART_FONT: &str = "Arial";
 const SMALLEST_ART: f64 = 12.0;
 const LARGEST_ART: f64 = 200.0;
@@ -73,6 +75,9 @@ impl App {
     }
 
     fn change_doc_picture(&self, value: &str) {
+        if self.change_figure(value) {
+            return;
+        }
         let (key, wanted) = value.split_once('=').unwrap_or((value, ""));
         match key {
             "shape" => return self.ask_doc_shape(json!({"kind": "shape", "id": wanted, "fill": FILL, "stroke": STROKE, "text": ""}), false),
@@ -110,22 +115,31 @@ impl App {
         if words.is_empty() { self.text.t("Chữ nghệ thuật") } else { words }
     }
 
-    fn put_doc_drawing(&self, (source, alt): (String, &str), spec: &Value, again: bool) {
+    pub(super) fn put_doc_drawing(&self, (source, alt): (String, &str), spec: &Value, again: bool) {
         let attrs = [("src", source.into()), ("alt", alt.into()), ("meta", Value::from(spec.to_string()))];
         if again {
             let changes = attrs.map(|(key, value)| (key.to_owned(), value));
             return self.change_doc(|document| document.change_picture(&Map::from_iter(changes)));
         }
+        let mut attrs = Fields::from(attrs);
+        if spec["kind"].as_str().and_then(Figure::of).is_some() {
+            attrs.set("width", &FULL_WIDTH.into());
+        }
         self.change_doc(|document| {
-            document.insert_picture(Fields::from(attrs));
+            document.insert_picture(attrs);
             document.pick_picture_before();
         });
     }
 
-    pub(super) fn edit_doc_drawing(&self) -> bool {
+    pub(super) fn doc_drawing_spec(&self) -> Option<Value> {
         let meta = self.doc_picture_attr("meta").and_then(|meta| serde_json::from_str::<Value>(meta.as_str()?).ok());
-        let Some(spec) = meta.filter(Value::is_object) else { return false };
+        meta.filter(Value::is_object)
+    }
+
+    pub(super) fn edit_doc_drawing(&self) -> bool {
+        let Some(spec) = self.doc_drawing_spec() else { return false };
         match spec["kind"].as_str() {
+            Some(name) if Figure::of(name).is_some_and(|figure| figure.is_known(&spec)) => self.ask_figure(spec, true),
             Some("shape") => self.ask_doc_shape(spec, true),
             Some("wordart") => self.ask_doc_word_art(spec, true),
             _ => return false,

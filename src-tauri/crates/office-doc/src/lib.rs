@@ -115,7 +115,7 @@ pub use support::Missing;
 pub use tablelook::{Fitting, TableState};
 pub use tree::{Path, Position};
 pub use typing::Unit;
-pub use vector::draws;
+pub use vector::{draw, draws};
 pub use view::{View, MAX_ZOOM, MIN_ZOOM};
 
 #[cfg(test)]

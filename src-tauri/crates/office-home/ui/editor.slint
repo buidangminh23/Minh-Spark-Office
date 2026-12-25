@@ -1,7 +1,7 @@
 import { Theme, Label, Icon, Press } from "parts.slint";
 import { Words } from "state.slint";
 import { Editor, Act, Popup, SaveState, Ask, Kind } from "editor-state.slint";
-import { Ink, PlainButton, IconButton, ToolGroup, PopupLine, Field , Scroller } from "editor-parts.slint";
+import { Ink, PlainButton, Area, IconButton, ToolGroup, PopupLine, Field , Scroller } from "editor-parts.slint";
 import { SheetBody } from "sheet.slint";
 import { SlideBody, ShowLayer } from "slide.slint";
 import { Slides } from "slide-state.slint";
@@ -255,7 +255,15 @@ component AskCard inherits Rectangle {
                 for field[i] in Editor.fields: VerticalLayout {
                     spacing: 5px;
                     if field.label != "": Label { text: field.label; font-size: 12.5px; font-weight: 600; color: Ink.text; overflow: clip; }
-                    if field.choices.length == 0: entry := Field {
+                    if field.lines > 0: Area {
+                        init => { if (i == 0) { self.start(); } }
+                        label: field.label;
+                        text: field.value;
+                        lines: field.lines;
+                        edited(text) => { field.value = text; }
+                        cancelled => { Editor.cancel-ask(); }
+                    }
+                    if field.choices.length == 0 && field.lines == 0: entry := Field {
                         init => { if (i == 0) { self.start(); } }
                         label: field.label != "" ? field.label : Editor.ask-title;
                         text: field.value;

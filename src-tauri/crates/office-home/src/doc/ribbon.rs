@@ -93,7 +93,7 @@ const HOME: &[Group] = &[
 const INSERT: &[Group] = &[
     group("Trang", &[web("Trang bìa", "book-open", INDIGO), large("Ngắt trang", "separator-horizontal", ORANGE, Act::PageBreak), large("Đường kẻ", "minus", SLATE, Act::Rule)]),
     group("Bảng", &[TABLE]),
-    group("Minh hoạ", &[PICTURE, opens("Hình ▾", "shapes", ORANGE, Popup::Shapes), web("Biểu đồ", "chart-column", BLUE), web("SmartArt", "workflow", VIOLET)]),
+    group("Minh hoạ", &[PICTURE, opens("Hình ▾", "shapes", ORANGE, Popup::Shapes), opens("Biểu đồ ▾", "chart-column", BLUE, Popup::Charts), opens("SmartArt ▾", "workflow", VIOLET, Popup::Diagrams)]),
     group("Liên kết", &[LINK, with(large("Dấu trang", "bookmark", AMBER, Act::DocForm), "bookmark"), with(large("Tham chiếu chéo", "link-2", BLUE, Act::DocForm), "refer"), with(large("Bình luận", "message-square", GOLD, Act::DocReview), "comment-new")]),
     group("Đầu & chân trang", &[opens("Đầu và chân trang ▾", "panel-top", SLATE, Popup::PageHeaders), opens("Số trang ▾", "hash", SLATE, Popup::PageNumber)]),
     group("Văn bản", &[opens("Hộp chữ ▾", "text-cursor-input", INDIGO, Popup::TextBoxes), opens("Chữ cái lớn ▾", "type", TEAL, Popup::DropCap), opens("WordArt ▾", "type", ORANGE, Popup::WordArt), opens("Dòng chữ ký ▾", "signature", BLUE, Popup::Signatures), opens("Ngày & giờ ▾", "calendar", TEAL, Popup::Dates), opens("Chip thông minh ▾", "layout-template", GREEN, Popup::Chips)]),

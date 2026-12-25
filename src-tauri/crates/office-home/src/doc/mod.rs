@@ -3,6 +3,8 @@ mod clip;
 mod designmenus;
 mod drawing;
 mod equations;
+mod figureforms;
+mod figures;
 mod find;
 mod format;
 mod forms;

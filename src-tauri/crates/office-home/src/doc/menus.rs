@@ -123,6 +123,7 @@ impl App {
             Popup::Ink => self.doc_lines(&[Do("Màu chữ mặc định", Act::Ink, "")]),
             Popup::Fill => self.doc_lines(&[Do("Không tô nền", Act::Fill, "")]),
             Popup::Pens => self.pen_rows(),
+            Popup::Charts | Popup::Diagrams => self.figure_rows(popup),
             Popup::TableLook => self.table_look_rows(),
             Popup::Merging => self.merging_rows(),
             Popup::Themes | Popup::ThemeColors | Popup::ThemeFonts | Popup::Gaps => self.doc_design_rows(popup),
