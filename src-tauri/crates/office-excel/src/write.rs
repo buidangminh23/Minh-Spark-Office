@@ -1,15 +1,17 @@
+use crate::links::Link;
 use crate::json::{number, push_number, push_text, Style};
 use crate::sheet::{Cell, Column, Row, SheetData, Value, MOST_COLUMNS, MOST_ROWS};
 use crate::strings::Text;
 use crate::styles::{own_style, plain_value, Lock, Styles};
 use serde_json::{json, Value as Json};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use unicode_normalization::UnicodeNormalization;
 
 const FEWEST_ROWS: u32 = 1_000;
 const FEWEST_COLUMNS: u32 = 26;
 const SPARE_ROWS: u32 = 50;
 const SPARE_COLUMNS: u32 = 5;
+const FONT_KEYS: [&str; 8] = ["ff", "fs", "bl", "it", "ul", "st", "va", "cl"];
 const ERROR_TEXTS: [&str; 7] = ["#DIV/0!", "#N/A", "#NAME?", "#NULL!", "#NUM!", "#REF!", "#VALUE!"];
 
 pub struct Named {
@@ -22,6 +24,7 @@ pub struct Named {
 pub struct Made {
     pub json: String,
     pub size: (u32, u32),
+    pub shown_links: HashSet<Box<str>>,
 }
 
 type StyleKey = (Source, Option<usize>, bool);
@@ -91,6 +94,7 @@ struct Layout<'a> {
     merged: HashMap<(u32, u32), bool>,
     looks: Vec<Option<Style>>,
     across: BTreeSet<(u32, u32)>,
+    links: HashMap<(u32, u32), &'a Link>,
 }
 
 impl Layout<'_> {
@@ -101,6 +105,27 @@ impl Layout<'_> {
     fn column_look(&self, column: u32) -> Option<&Style> {
         self.looks.get(column as usize)?.as_ref()
     }
+}
+
+fn link_range(link: &Link, length: usize) -> Json {
+    let mut properties = json!({ "url": link.url });
+    if let Some(tip) = &link.tip {
+        properties["tooltip"] = tip.as_str().into();
+    }
+    json!([{ "startIndex": 0, "endIndex": length as i64 - 1, "rangeId": link.id, "rangeType": 0, "properties": properties }])
+}
+
+fn paragraphs(stream: &str) -> Vec<Json> {
+    stream.encode_utf16().enumerate().filter(|(_, unit)| *unit == u16::from(b'\r')).map(|(index, _)| json!({ "startIndex": index })).collect()
+}
+
+fn linked_text(link: &Link, text: &str, font: Style) -> Json {
+    let text = text.replace("\r\n", "\r").replace('\n', "\r");
+    let length = text.encode_utf16().count();
+    let stream = format!("{text}\r\n");
+    let paragraphs = paragraphs(&stream);
+    let body = json!({ "dataStream": stream, "textRuns": [{ "st": 0, "ed": length, "ts": font }], "paragraphs": paragraphs, "customRanges": link_range(link, length) });
+    json!({ "id": format!("{}-text", link.id), "documentStyle": {}, "body": body })
 }
 
 fn is_plain(column: &Column) -> bool {
@@ -116,16 +141,20 @@ impl<'a> Writer<'a> {
         ((width + (128.0 / self.digit).floor() / 256.0) * self.digit).floor()
     }
 
+    fn own_look(&self, source: Source, column: Option<&Style>) -> Style {
+        let look = match source {
+            Source::Own(format) => self.styles.cell_look(format),
+            Source::Inherited(row, column) => self.styles.empty_look(row, column),
+        };
+        own_style(look, column, &self.normal)
+    }
+
     fn style_id(&mut self, source: Source, column: Option<(usize, &Style)>, is_formula: bool) -> Option<String> {
         let key = (source, column.map(|(format, _)| format), is_formula);
         if let Some(known) = self.known.get(&key) {
             return known.clone();
         }
-        let look = match source {
-            Source::Own(format) => self.styles.cell_look(format),
-            Source::Inherited(row, column) => self.styles.empty_look(row, column),
-        };
-        let mut style = own_style(look, column.map(|(_, look)| look), &self.normal);
+        let mut style = self.own_look(source, column.map(|(_, look)| look));
         if is_formula && !style.contains_key("n") {
             style.extend(plain_value("n").map(|value| ("n".to_owned(), value)));
         }
@@ -175,11 +204,37 @@ impl<'a> Writer<'a> {
             return None;
         }
         stream.push_str("\r\n");
-        let paragraphs: Vec<Json> = stream.encode_utf16().enumerate().filter(|(_, unit)| *unit == u16::from(b'\r')).map(|(index, _)| json!({ "startIndex": index })).collect();
+        let paragraphs = paragraphs(&stream);
         Some(json!({ "id": format!("xl-rich-{address}"), "documentStyle": {}, "body": { "dataStream": stream, "textRuns": runs, "paragraphs": paragraphs } }))
     }
 
-    fn put_value(&self, entries: &mut Entries<'_>, cell: &Cell, address: &str) -> bool {
+    fn linkable_text<'t>(&'t self, cell: &'t Cell) -> Option<&'t str> {
+        let text = match cell.value.as_ref().filter(|_| cell.formula.is_none())? {
+            Value::Error(error) => return Some(error).map(AsRef::as_ref).filter(|error: &&str| !error.is_empty()),
+            Value::Text(text) => text,
+            Value::Shared(index) => &*self.texts.get(*index)?.plain,
+            Value::Rich(text) => &*text.plain,
+            Value::Number(_) | Value::Logical(_) => return None,
+        };
+        (!text.is_empty() && !ERROR_TEXTS.contains(&text)).then_some(text)
+    }
+
+    fn pick_links<'l>(&self, layout: &Layout<'_>, titles: &[(u32, u32, u32)], links: &'l [Link]) -> (HashMap<(u32, u32), &'l Link>, HashSet<Box<str>>) {
+        let (mut places, mut shown) = (HashMap::new(), HashSet::new());
+        for link in links {
+            let area = link.area;
+            let place = (area.top, area.left);
+            let is_whole = area.is_single() || layout.data.merges.contains(&area) || titles.iter().any(|(row, start, end)| (*row, *row, *start, *end) == (area.top, area.bottom, area.left, area.right));
+            let cell = layout.data.rows.get(&place.0).and_then(|row| row.cells.get(&place.1)).filter(|_| layout.merged.get(&place) != Some(&false));
+            if is_whole && !shown.contains(&link.reference) && cell.is_some_and(|cell| self.linkable_text(cell).is_some()) {
+                places.insert(place, link);
+                shown.insert(link.reference.clone());
+            }
+        }
+        (places, shown)
+    }
+
+    fn put_value(&self, entries: &mut Entries<'_>, cell: &Cell, address: &str, link: Option<(&Link, Style)>) -> bool {
         let is_formula = cell.formula.is_some();
         if let Some(formula) = &cell.formula {
             push_text(entries.key("f"), formula);
@@ -205,6 +260,9 @@ impl<'a> Writer<'a> {
                 if !is_formula {
                     entries.put("t", &json!(1));
                 }
+                if let Some((link, font)) = link {
+                    entries.put("p", &linked_text(link, error, font));
+                }
                 return false;
             }
             Some(Value::Text(text)) => {
@@ -221,7 +279,17 @@ impl<'a> Writer<'a> {
                 Some(&**text)
             }
         };
-        if let Some(document) = rich.filter(|_| !is_formula).and_then(|text| self.rich(text, cell.format, address)) {
+        let mut document = rich.filter(|_| !is_formula).and_then(|text| self.rich(text, cell.format, address));
+        if let Some((link, font)) = link {
+            let body = document.as_mut().and_then(|document| document.get_mut("body"));
+            if let Some(body) = body {
+                let length = body["dataStream"].as_str().unwrap_or_default().trim_end_matches("\r\n").encode_utf16().count();
+                body["customRanges"] = link_range(link, length);
+            } else {
+                document = self.linkable_text(cell).map(|text| linked_text(link, text, font));
+            }
+        }
+        if let Some(document) = document {
             entries.put("p", &document);
         }
         !is_formula
@@ -245,7 +313,11 @@ impl<'a> Writer<'a> {
         }
         let mut entries = Entries::open(row.key(&place.1.to_string()));
         let address = format!("{}{}", crate::address::column_name(place.1), place.0 + 1);
-        let is_text = filled.is_some_and(|cell| self.put_value(&mut entries, cell, &address));
+        let link = layout.links.get(&place).map(|link| {
+            let look = self.own_look(source, column.map(|(_, look)| look));
+            (*link, FONT_KEYS.iter().filter_map(|key| Some(((*key).to_owned(), look.get(*key).filter(|value| !value.is_null())?.clone()))).collect())
+        });
+        let is_text = filled.is_some_and(|cell| self.put_value(&mut entries, cell, &address, link));
         if let Some(style) = style {
             push_text(entries.key("s"), &style);
         }
@@ -340,7 +412,7 @@ impl<'a> Writer<'a> {
         if is_empty { String::new() } else { text }
     }
 
-    pub fn sheet(&mut self, named: &Named, data: &SheetData, tagged: bool) -> Made {
+    pub fn sheet(&mut self, named: &Named, data: &SheetData, tagged: bool, links: &[Link]) -> Made {
         let mut extents: BTreeMap<u32, u32> = data.rows.iter().filter_map(|(row, line)| Some((*row, *line.cells.keys().next_back()?))).collect();
         let mut merged = HashMap::new();
         for area in &data.merges {
@@ -351,9 +423,11 @@ impl<'a> Writer<'a> {
             }
         }
         let looks = data.columns.iter().take(MOST_COLUMNS as usize).map(|column| self.styles.column_look(column.format, &self.normal)).collect();
-        let mut layout = Layout { data, merged, looks, across: BTreeSet::new() };
+        let mut layout = Layout { data, merged, looks, across: BTreeSet::new(), links: HashMap::new() };
         let across = spread_titles(self.styles, &layout, &extents);
         layout.across = across.iter().map(|(row, start, _)| (*row, *start)).collect();
+        let (places, shown_links) = self.pick_links(&layout, &across, links);
+        layout.links = places;
 
         let last_row = extents.keys().next_back().copied().max(data.rows.keys().next_back().copied()).map_or(1, |row| (row + 1).min(MOST_ROWS));
         let last_column = extents.values().max().map_or(1, |column| column + 1);
@@ -406,7 +480,7 @@ impl<'a> Writer<'a> {
             sheet.put("custom", &Json::Object(custom));
         }
         sheet.close();
-        Made { json, size: (rows, columns) }
+        Made { json, size: (rows, columns), shown_links }
     }
 }
 

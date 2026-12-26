@@ -12,6 +12,7 @@ const MAX_ENTRIES: usize = 10_000;
 const MAX_PART: u64 = 200 << 20;
 const MAX_TOTAL: u64 = 400 << 20;
 const MAX_ARCHIVE_LETTERS: usize = 32_000_000;
+const HYPERLINK: &str = "hyperlink";
 const THEME_FOLDER: &str = "xl/theme/";
 const REBUILT_PARTS: [&str; 5] = ["xl/vbaProject.bin", "xl/sharedStrings.xml", "xl/styles.xml", "xl/calcChain.xml", "xl/metadata.xml"];
 const REBUILT_FOLDERS: [&str; 3] = ["docProps/", "customXml/", "_rels/"];
@@ -102,10 +103,11 @@ impl<'a> Package<'a> {
         let relation = |entry: &Element| {
             let external = entry.get("TargetMode") == Some("External");
             let target = entry.get("Target")?;
+            let kind = entry.get("Type")?.rsplit('/').next().unwrap_or_default().to_owned();
             Some(Relation {
                 id: entry.get("Id")?.to_owned(),
-                kind: entry.get("Type")?.rsplit('/').next().unwrap_or_default().to_owned(),
-                target: if external { target.to_owned() } else { resolved(part, target) },
+                target: if external || kind == HYPERLINK { target.to_owned() } else { resolved(part, target) },
+                kind,
                 external,
             })
         };

@@ -3,6 +3,7 @@ mod color;
 mod error;
 mod formula;
 mod json;
+mod links;
 mod package;
 mod sheet;
 mod strings;
@@ -12,11 +13,14 @@ mod xml;
 
 pub use error::ExcelError;
 
+use address::Area;
 use color::Theme;
 use json::push_text;
+use links::Target;
 use package::{Package, Relation};
 use serde_json::{json, Map, Value as Json};
 use sheet::SheetData;
+use std::collections::HashSet;
 use styles::{Families, Styles};
 use write::{Named, Writer};
 use xml::Element;
@@ -26,6 +30,8 @@ const STYLES: &str = "xl/styles.xml";
 const APP_VERSION: &str = "0.1.0";
 const LOCALE: &str = "viVN";
 const BUILT_IN_NAME: &str = "_xlnm.";
+const NAMES_RESOURCE: &str = "SHEET_DEFINED_NAME_PLUGIN";
+const FILTER_RESOURCE: &str = "SHEET_FILTER_PLUGIN";
 const AUTOMATION: &str = "urn:minhspark:office:sheet-automation";
 const VIETNAMESE_SCRIPT: &str = "Viet";
 const PLAIN_WORKBOOK_PARTS: [&str; 11] =
@@ -157,7 +163,23 @@ fn without_cells(source: &str) -> Option<String> {
     (!data.is_empty()).then(|| format!("{}<sheetData/>{}", &source[..start], &source[start + data.len()..]))
 }
 
-fn source_package(package: &mut Package<'_>, sheets: &[Listed], mut rewritten: Vec<(String, String)>, tagged: Option<Map<String, Json>>) -> Result<Json, ExcelError> {
+fn without_links(text: &mut String, data: &SheetData, shown: &HashSet<Box<str>>) {
+    let is_shown = |link: &&sheet::Linked| shown.contains(&link.reference);
+    let list = data.link_list.filter(|_| !data.links.is_empty() && data.links.iter().all(|link| is_shown(&link)));
+    let single = data.links.iter().rev().filter(|link| list.is_none() && is_shown(link)).map(|link| link.from_end);
+    let length = text.len();
+    let cut: Vec<_> = list.into_iter().chain(single).collect();
+    for (start, end) in cut {
+        text.replace_range(length - start..length - end, "");
+    }
+}
+
+fn filter_model(area: Area, (rows, columns): (u32, u32)) -> Option<Json> {
+    let is_inside = area.top < rows && area.left < columns;
+    is_inside.then(|| json!({ "ref": { "startRow": area.top, "endRow": area.bottom.min(rows - 1), "startColumn": area.left, "endColumn": area.right.min(columns - 1) }, "filterColumns": [] }))
+}
+
+fn source_package(package: &mut Package<'_>, sheets: &[Listed], mut rewritten: Vec<(String, String)>, tagged: Option<Map<String, Json>>, displayed: Option<Json>) -> Result<Json, ExcelError> {
     if let Some(styles) = package.text(STYLES)?.as_deref().and_then(trimmed_styles) {
         rewritten.push((STYLES.to_owned(), styles));
     }
@@ -166,6 +188,9 @@ fn source_package(package: &mut Package<'_>, sheets: &[Listed], mut rewritten: V
     let mut kept = json!({ "archive": archive, "sheets": paths, "order": sheets.iter().map(|sheet| sheet.path.as_str()).collect::<Vec<_>>() });
     if let Some(tagged) = tagged {
         kept["tagged"] = Json::Object(tagged);
+    }
+    if let Some(displayed) = displayed {
+        kept["displayed"] = displayed;
     }
     Ok(kept)
 }
@@ -193,8 +218,14 @@ pub fn read(file: &[u8], name: &str) -> Result<Vec<u8>, ExcelError> {
     let mut writer = Writer::new(&styles, &texts);
     let mut bodies = String::new();
     let mut sizes = Map::new();
-    for (sheet, data) in sheets.iter().zip(parsed) {
-        let made = writer.sheet(&sheet.named, &data, is_placed);
+    let mut filters = Map::new();
+    let targets: Vec<Target<'_>> = sheets.iter().map(|sheet| Target { id: &sheet.named.id, name: &sheet.named.name }).collect();
+    for (index, (sheet, data)) in sheets.iter().zip(parsed).enumerate() {
+        let relations = if data.links.is_empty() { Vec::new() } else { package.relations(&sheet.path)? };
+        let links = links::usable(&data.links, &relations, &targets, index);
+        let made = writer.sheet(&sheet.named, &data, is_placed, &links);
+        without_links(&mut rewritten[index].1, &data, &made.shown_links);
+        filters.extend(data.filter.and_then(|area| filter_model(area, made.size)).map(|model| (sheet.named.id.clone(), model)));
         if !bodies.is_empty() {
             bodies.push(',');
         }
@@ -206,8 +237,13 @@ pub fn read(file: &[u8], name: &str) -> Result<Vec<u8>, ExcelError> {
     let title = name.rsplit_once('.').map_or(name, |(title, _)| title);
     let order: Vec<&str> = sheets.iter().map(|sheet| sheet.named.id.as_str()).collect();
     let names = defined_names(&workbook, &sheets);
-    let resources = if names.is_empty() { json!([]) } else { json!([{ "name": "SHEET_DEFINED_NAME_PLUGIN", "data": Json::Object(names).to_string() }]) };
-    let package = source_package(&mut package, &sheets, rewritten, is_placed.then_some(sizes))?;
+    let displayed = (!filters.is_empty()).then(|| {
+        let shown: Map<String, Json> = filters.iter().map(|(id, model)| (id.clone(), json!({ "model": model }))).collect();
+        json!({ "filters": shown, "theme": styles.theme().colors() })
+    });
+    let kept = [(NAMES_RESOURCE, names), (FILTER_RESOURCE, filters)];
+    let resources: Vec<Json> = kept.into_iter().filter(|(_, data)| !data.is_empty()).map(|(name, data)| json!({ "name": name, "data": Json::Object(data).to_string() })).collect();
+    let package = source_package(&mut package, &sheets, rewritten, is_placed.then_some(sizes), displayed)?;
     let head = json!({ "id": new_id("wb"), "name": title, "appVersion": APP_VERSION, "locale": LOCALE, "defaultStyle": styles.default_style(), "sheetOrder": order, "resources": resources }).to_string();
     let content = format!(
         "{{\"kind\":\"sheet\",\"workbook\":{},\"styles\":{}}},\"sheets\":{{{bodies}}}}},\"sourcePackage\":{package}}}",

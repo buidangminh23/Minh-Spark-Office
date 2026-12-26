@@ -35,6 +35,10 @@ impl Theme {
         Self(THEME_SLOTS.iter().enumerate().map(slot).collect())
     }
 
+    pub fn colors(&self) -> &[String] {
+        &self.0
+    }
+
     pub fn css(&self, color: Option<&Element>) -> Option<String> {
         let color = color?;
         if let Some(text) = color.get("rgb").filter(|text| !text.is_empty()) {

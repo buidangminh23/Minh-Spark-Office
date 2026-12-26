@@ -10,11 +10,12 @@ use std::collections::{BTreeMap, HashMap};
 pub const MOST_ROWS: u32 = 20_000;
 pub const MOST_COLUMNS: u32 = 500;
 const MOST_MERGES: usize = 100_000;
-const PLAIN_PARTS: [&str; 17] = [
+const PLAIN_PARTS: [&str; 20] = [
     "sheetPr", "dimension", "sheetViews", "sheetFormatPr", "cols", "sheetData", "sheetCalcPr", "mergeCells", "phoneticPr", "printOptions", "pageMargins", "pageSetup", "headerFooter",
-    "rowBreaks", "colBreaks", "ignoredErrors", "smartTags",
+    "rowBreaks", "colBreaks", "ignoredErrors", "smartTags", "hyperlinks", "autoFilter", "sortState",
 ];
-const PLACED_PARTS: [&str; 3] = ["rowBreaks", "colBreaks", "ignoredErrors"];
+const PLACED_PARTS: [&str; 5] = ["rowBreaks", "colBreaks", "ignoredErrors", "hyperlinks", "autoFilter"];
+const CRITERIA: [&str; 6] = ["filters", "customFilters", "top10", "dynamicFilter", "colorFilter", "iconFilter"];
 
 #[derive(Clone, Debug)]
 pub enum Value {
@@ -49,6 +50,15 @@ pub struct Column {
     pub format: usize,
 }
 
+#[derive(Clone, Debug)]
+pub struct Linked {
+    pub reference: Box<str>,
+    pub relation: Option<Box<str>>,
+    pub location: Option<Box<str>>,
+    pub tip: Option<Box<str>>,
+    pub from_end: (usize, usize),
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SheetData {
     pub rows: BTreeMap<u32, Row>,
@@ -63,6 +73,9 @@ pub struct SheetData {
     pub hides_gridlines: bool,
     pub zoom: Option<f64>,
     pub is_placed: bool,
+    pub links: Vec<Linked>,
+    pub link_list: Option<(usize, usize)>,
+    pub filter: Option<Area>,
 }
 
 #[derive(Default)]
@@ -222,6 +235,15 @@ impl<'a> Parser<'a> {
                     self.sheet.merges.push(area);
                 }
             }
+            "hyperlinks" => self.sheet.link_list = Some((self.source.len() - before, 0)),
+            "hyperlink" => {
+                let relation = attrs.iter().find(|entry| entry.0.ends_with(":id")).map(|entry| entry.1.clone());
+                let own = |key: &str| get(key).map(Into::into);
+                let reference = get("ref").unwrap_or_default().into();
+                self.sheet.links.push(Linked { reference, relation, location: own("location"), tip: own("tooltip"), from_end: (self.source.len() - before, 0) });
+            }
+            "autoFilter" => self.sheet.filter = Some(get("ref").and_then(Area::parse).ok_or_else(|| ExcelError::needs("a filter without a range"))?),
+            name if CRITERIA.contains(&name) => return Err(ExcelError::needs("rows hidden by a filter")),
             _ => {}
         }
         Ok(())
@@ -230,6 +252,8 @@ impl<'a> Parser<'a> {
     fn close(&mut self, name: &str, after: usize) -> Result<(), ExcelError> {
         match name {
             "v" | "f" => self.reach = Reach::Nothing,
+            "hyperlinks" => self.sheet.link_list.iter_mut().for_each(|list| list.1 = self.source.len() - after),
+            "hyperlink" => self.sheet.links.last_mut().into_iter().for_each(|link| link.from_end.1 = self.source.len() - after),
             "is" => {
                 let item = self.inline_from.take().map(|from| xml::parse(&self.source[from..after])).transpose()?;
                 if let (Some(cell), Some(item)) = (&mut self.cell, item) {

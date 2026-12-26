@@ -79,7 +79,7 @@ fn values_styles_and_lines_match_the_web_reader() {
 fn parts_this_window_cannot_show_are_refused() {
     let cells = "<sheetData><row r=\"1\"><c r=\"A1\"><v>1</v></c></row></sheetData>";
     for part in [
-        "<sheetProtection sheet=\"1\"/>", "<autoFilter ref=\"A1:A2\"/>", "<conditionalFormatting sqref=\"A1\"/>", "<dataValidations count=\"0\"/>", "<hyperlinks/>", "<drawing r:id=\"rId1\"/>",
+        "<sheetProtection sheet=\"1\"/>", "<autoFilter/>", "<conditionalFormatting sqref=\"A1\"/>", "<dataValidations count=\"0\"/>", "<drawing r:id=\"rId1\"/>",
         "<legacyDrawing r:id=\"rId1\"/>", "<tableParts count=\"1\"/>", "<extLst/>", "<picture r:id=\"rId1\"/>", "<customSheetViews/>",
     ] {
         assert!(matches!(read(&Workbook::of(&format!("{cells}{part}")).bytes(), "a.xlsx"), Err(ExcelError::NeedsFullEditor(_))), "{part}");
@@ -127,4 +127,62 @@ fn the_sample_can_be_written_for_the_web_reader() {
     if let Some(path) = std::env::var_os("EXCEL_SAMPLE") {
         std::fs::write(path, full()).unwrap();
     }
+}
+
+const LINKED: &str = r#"<sheetData><row r="1"><c r="A1" s="1" t="s"><v>0</v></c><c r="B1"><v>5</v></c><c r="C1" t="inlineStr"><is><t>Gọi
+điện</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><r><t>Đậm</t></r><r><rPr><b/></rPr><t> rồi</t></r></is></c></row></sheetData><mergeCells><mergeCell ref="A2:B2"/></mergeCells>"#;
+const LINK_TARGETS: &str = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://a.vn/?x=1&amp;y=2" TargetMode="External"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="tel:0123" TargetMode="External"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="Tep khac.xlsx" TargetMode="External"/></Relationships>"#;
+
+fn linked(links: &str) -> Json {
+    content(&Workbook { extra: vec![("xl/worksheets/_rels/sheet1.xml.rels", LINK_TARGETS)], ..Workbook::of(&format!("{LINKED}{links}<pageMargins left=\"0.7\"/>")) }.bytes())
+}
+
+fn kept_sheet(content: &Json) -> String {
+    use base64::Engine;
+    use std::io::Read;
+    let packed = base64::engine::general_purpose::STANDARD.decode(content["sourcePackage"]["archive"].as_str().unwrap()).unwrap();
+    let mut text = String::new();
+    zip::ZipArchive::new(std::io::Cursor::new(packed)).unwrap().by_name("xl/worksheets/sheet1.xml").unwrap().read_to_string(&mut text).unwrap();
+    text
+}
+
+#[test]
+fn links_reach_the_text_of_their_cell() {
+    let made = linked(r#"<hyperlinks><hyperlink ref="A1" r:id="rId1" tooltip="Mở"/><hyperlink ref="C1" r:id="rId2"/><hyperlink ref="A2:B2" location="'Tính'!$B$1" display="x"/></hyperlinks>"#);
+    let page = sheet(&made, 0);
+    let first = &page["cellData"]["0"]["0"]["p"];
+    assert_eq!((&first["id"], &first["body"]["dataStream"]), (&json!("xl-link-1-1-text"), &json!("Tổng\r\n")));
+    assert_eq!(first["body"]["customRanges"], json!([{ "startIndex": 0, "endIndex": 3, "rangeId": "xl-link-1-1", "rangeType": 0, "properties": { "url": "https://a.vn/?x=1&y=2", "tooltip": "Mở" } }]));
+    assert_eq!(first["body"]["textRuns"][0]["ts"]["bl"], 1);
+    assert_eq!(page["cellData"]["0"]["2"]["p"]["body"]["paragraphs"], json!([{ "startIndex": 3 }, { "startIndex": 8 }]));
+    let rich = &page["cellData"]["1"]["0"]["p"];
+    assert_eq!((&rich["id"], rich["body"]["textRuns"].as_array().unwrap().len()), (&json!("xl-rich-A2"), 2));
+    assert_eq!(rich["body"]["customRanges"][0]["properties"]["url"], format!("#gid={}&range=B1", page["id"].as_str().unwrap()));
+    assert!(!kept_sheet(&made).contains("hyperlink") && kept_sheet(&made).contains("<pageMargins"));
+    assert_eq!(made["sourcePackage"]["tagged"][page["id"].as_str().unwrap()], json!([1000, 26]));
+}
+
+#[test]
+fn links_that_cannot_be_shown_stay_in_the_original() {
+    let made = linked(r#"<hyperlinks><hyperlink ref="A1" r:id="rId3"/><hyperlink ref="B1" r:id="rId1"/><hyperlink ref="C1" r:id="rId2"/><hyperlink ref="A9" location="A1"/></hyperlinks>"#);
+    let page = sheet(&made, 0);
+    assert_eq!((&page["cellData"]["0"]["0"]["p"], &page["cellData"]["0"]["1"]["p"]), (&Json::Null, &Json::Null));
+    assert_eq!(page["cellData"]["0"]["2"]["p"]["body"]["customRanges"][0]["rangeId"], "xl-link-1-3");
+    let kept = kept_sheet(&made);
+    assert!(kept.contains(r#"<hyperlinks><hyperlink ref="A1" r:id="rId3"/><hyperlink ref="B1" r:id="rId1"/><hyperlink ref="A9" location="A1"/></hyperlinks>"#), "{kept}");
+}
+
+#[test]
+fn a_filter_range_without_criteria_is_kept() {
+    let made = content(&Workbook::of(&format!("{LINKED}<autoFilter ref=\"A1:C5000\"><filterColumn colId=\"1\" hiddenButton=\"1\"/></autoFilter>")).bytes());
+    let id = sheet(&made, 0)["id"].as_str().unwrap();
+    let model = json!({ "ref": { "startRow": 0, "endRow": 999, "startColumn": 0, "endColumn": 2 }, "filterColumns": [] });
+    assert_eq!(made["workbook"]["resources"][0]["name"], "SHEET_FILTER_PLUGIN");
+    let kept: Json = serde_json::from_str(made["workbook"]["resources"][0]["data"].as_str().unwrap()).unwrap();
+    assert_eq!(kept[id], model);
+    assert_eq!(made["sourcePackage"]["displayed"]["filters"][id]["model"], model);
+    assert_eq!((&made["sourcePackage"]["displayed"]["theme"][0], &made["sourcePackage"]["displayed"]["theme"][4]), (&json!("FFFFFF"), &json!("4F81BD")));
+    assert!(kept_sheet(&made).contains("hiddenButton"));
+    let filtering = "<autoFilter ref=\"A1:C9\"><filterColumn colId=\"0\"><filters><filter val=\"x\"/></filters></filterColumn></autoFilter>";
+    assert!(refusal(&Workbook::of(&format!("{LINKED}{filtering}")).bytes()).contains("hidden by a filter"));
 }
