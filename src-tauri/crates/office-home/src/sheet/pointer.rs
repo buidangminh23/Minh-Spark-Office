@@ -1,6 +1,6 @@
 use super::entry::Mode;
 use crate::app::App;
-use crate::{GridCursor, PointerStep, Popup};
+use crate::{Act, GridCursor, PointerStep, Popup};
 use office_sheet::{Area, Axis, Hit, Paste, HEADER_HEIGHT, HEADER_WIDTH};
 use slint::TimerMode;
 use std::time::Duration;
@@ -38,7 +38,7 @@ impl App {
     pub(super) fn pointer(&self, step: PointerStep, (x, y): (f32, f32), extend: bool, plain_copy: bool, caret: usize) {
         self.grid.pointer.set((x, y));
         match step {
-            PointerStep::Press => self.press(extend, caret),
+            PointerStep::Press => self.press(extend, plain_copy, caret),
             PointerStep::Context => self.open_context(),
             PointerStep::Drag => self.drag_along(),
             PointerStep::Release => self.release(plain_copy),
@@ -51,15 +51,29 @@ impl App {
         self.with_book(|book| book.view.hit(x, y))
     }
 
-    fn press(&self, extend: bool, caret: usize) {
+    fn press(&self, extend: bool, control: bool, caret: usize) {
         let Some(hit) = self.hit() else { return };
+        let hit = match hit {
+            Hit::Filter(row, column) if self.can_point(caret) => Hit::Cell(row, column),
+            hit => hit,
+        };
         if let (Hit::Cell(row, column), true) = (hit, self.can_point(caret)) {
             self.grid.drag.set(Drag::Point { row, column });
             self.point_at(Area::cell(row, column), caret);
             return self.glide();
         }
         self.commit_entry();
+        if let (Hit::Cell(row, column), true) = (hit, control) {
+            if self.follow_link((row, column)) {
+                return;
+            }
+        }
         let drag = match hit {
+            Hit::Filter(row, column) => {
+                self.with_book(|book| book.view.pick(&book.document, row, column));
+                self.show_place();
+                return self.act(Act::Full, "Lọc");
+            }
             Hit::Corner => {
                 self.pick_all();
                 Drag::None
@@ -134,7 +148,7 @@ impl App {
                 }
                 Popup::OnColumn
             }
-            Hit::Cell(row, column) if !picked.contains(row, column) => {
+            Hit::Cell(row, column) | Hit::Filter(row, column) if !picked.contains(row, column) => {
                 self.with_book(|book| book.view.pick(&book.document, row, column));
                 Popup::OnCell
             }
@@ -142,7 +156,7 @@ impl App {
                 self.pick_all();
                 Popup::OnCell
             }
-            Hit::Cell(..) | Hit::FillHandle => Popup::OnCell,
+            Hit::Cell(..) | Hit::Filter(..) | Hit::FillHandle => Popup::OnCell,
         };
         self.show_place();
         self.fill_popup(popup);
@@ -269,12 +283,15 @@ impl App {
         }
     }
 
-    pub(super) fn hover(&self, x: f32, y: f32) {
+    pub(super) fn hover(&self, x: f32, y: f32, control: bool) {
         let hit = self.with_book(|book| book.view.hit(x, y));
+        let leads = |row, column| control && self.with_book(|book| book.document.link_at(&book.view.sheet, row, column).is_some()) == Some(true);
         self.sheets().set_cursor(match hit {
             Some(Hit::ColumnEdge(_)) => GridCursor::Column,
             Some(Hit::RowEdge(_)) => GridCursor::Row,
             Some(Hit::FillHandle) => GridCursor::Handle,
+            Some(Hit::Filter(..)) => GridCursor::Hand,
+            Some(Hit::Cell(row, column)) if leads(row, column) => GridCursor::Hand,
             _ => GridCursor::Cell,
         });
     }

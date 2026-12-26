@@ -3866,5 +3866,7 @@
   "Tuỳ chỉnh phông…": "Customize Fonts…",
   "Viết hoa đầu câu.": "Sentence case.",
   "CHỮ IN HOA": "UPPERCASE",
-  "In hoa": "Uppercase"
+  "In hoa": "Uppercase",
+  "Mở liên kết": "Open link",
+  "Vị trí mà liên kết này trỏ tới không còn trong bảng tính.": "The place this link points to is no longer in the spreadsheet."
 }

@@ -33,5 +33,5 @@ fn main() -> Result<(), Box<dyn Error>> {
             core.save_version(&Scope::Drafts, id, &content, Some(label))?;
         }
     }
-    run(Options { core, preferences, version: "0.0.0".to_owned(), launch: Box::new(|_| Ok(())), recovery: Recovery::default(), files: Vec::new(), auto_save_changed: Box::new(|_| {}), shown: Box::new(|| {}) })
+    run(Options { core, preferences, version: "0.0.0".to_owned(), launch: Box::new(|_| Ok(())), recovery: Recovery::default(), files: std::env::var_os("SAMPLE_FILE").map(PathBuf::from).into_iter().collect(), auto_save_changed: Box::new(|_| {}), shown: Box::new(|| {}) })
 }

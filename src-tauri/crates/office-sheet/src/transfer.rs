@@ -5,8 +5,9 @@ use crate::document::{Change, Document, Focus};
 use crate::error::SheetError;
 use crate::format::is_moment;
 use crate::formula::{shifted, Relocation};
+use crate::layers::is_layered;
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 pub struct Clip {
@@ -59,7 +60,10 @@ impl Document {
         let lines: Vec<String> = (used.top..=used.bottom)
             .map(|row| (used.left..=used.right).map(|column| quoted(self.shown_at(sheet, row, column).text)).collect::<Vec<_>>().join("\t"))
             .collect();
-        let cells = self.existing(sheet, area)?.into_iter().map(|(row, column, cell)| (row - area.top, column - area.left, cell)).collect();
+        let page = self.sheet(sheet)?;
+        let mut places: BTreeSet<(u32, u32)> = self.existing(sheet, area)?.into_iter().map(|(row, column, _)| (row, column)).collect();
+        places.extend(used.cells().filter(|(row, column)| is_layered(page, *row, *column)));
+        let cells = places.into_iter().filter_map(|(row, column)| Some((row - area.top, column - area.left, self.lifted_cell(page, row, column)?))).collect();
         let merges = self.sheet(sheet)?.merges.iter().copied().filter(|merge| area.contains(merge.top, merge.left) && area.contains(merge.bottom, merge.right)).collect();
         Ok(Clip { sheet: sheet.clone(), area, text: lines.join("\n"), cut, revision: self.revision(), cells, merges })
     }
@@ -85,7 +89,16 @@ impl Document {
                 }
                 let old = next.remove(&(row, column)).unwrap_or_default();
                 let shift = (i64::from(row) - i64::from(clip.area.top) - i64::from((row - target.top) % rows), i64::from(column) - i64::from(clip.area.left) - i64::from((column - target.left) % columns));
-                next.insert((row, column), pasted(source, old, mode, if cut { (0, 0) } else { shift }));
+                let mut cell = pasted(source, old, mode, if cut { (0, 0) } else { shift });
+                if mode != Paste::Values {
+                    let before = (mode == Paste::Formats && cell.rich_text().is_some()).then(|| self.sheet(sheet).ok()?.cell(row, column).map(|old| self.whole_style(sheet, row, column, &old.style))).flatten();
+                    cell.style = self.landed_style(sheet, row, column, &source.style);
+                    if let Some(before) = before {
+                        let after = self.whole_style(sheet, row, column, &cell.style);
+                        cell.follow_font(&before, &after);
+                    }
+                }
+                next.insert((row, column), cell);
             }
         }
         let mut changes: Vec<Change> = next.into_iter().map(|((row, column), cell)| Change::Cell(sheet.clone(), row, column, Some(cell))).collect();
@@ -164,28 +177,29 @@ impl Document {
             let (first, last) = if down { (source.top, source.bottom) } else { (source.left, source.right) };
             let place = |index: u32| if down { (index, lane) } else { (lane, index) };
             let cells: Vec<Cell> = (first..=last).map(place).map(|(row, column)| Ok(self.sheet(sheet)?.cell(row, column).cloned().unwrap_or_default())).collect::<Result<_, SheetError>>()?;
-            let step = series.then(|| self.series_step(&cells)).flatten();
+            let step = series.then(|| self.series_step(sheet, place(first), &cells)).flatten();
             let (start, end) = if down { (target.top, target.bottom) } else { (target.left, target.right) };
             for index in (start..=end).filter(|index| !(first..=last).contains(index)) {
                 let distance = i64::from(index) - i64::from(first);
                 let length = cells.len() as i64;
                 let source = &cells[distance.rem_euclid(length) as usize];
                 let turns = distance.div_euclid(length);
-                let cell = continued(source, step, turns * length, down);
+                let mut cell = continued(source, step, turns * length, down);
                 let (row, column) = place(index);
+                cell.style = self.carried_style(sheet, place(first + distance.rem_euclid(length) as u32), (row, column), &source.style);
                 changes.push(Change::Cell(sheet.clone(), row, column, Some(cell)));
             }
         }
         self.apply(Focus { sheet: sheet.clone(), area: target }, changes)
     }
 
-    fn series_step(&self, cells: &[Cell]) -> Option<f64> {
+    fn series_step(&self, sheet: &str, (row, column): (u32, u32), cells: &[Cell]) -> Option<f64> {
         if cells.iter().any(Cell::is_formula) {
             return None;
         }
         let numbers: Vec<f64> = cells.iter().map(|cell| cell.shown_value().as_number()).collect::<Option<_>>()?;
         if let [_] = numbers.as_slice() {
-            return self.pattern_of(cells.first()).is_some_and(is_moment).then_some(1.0);
+            return self.pattern_at(sheet, row, column).is_some_and(is_moment).then_some(1.0);
         }
         let step = numbers[1] - numbers[0];
         numbers.windows(2).all(|pair| (pair[1] - pair[0] - step).abs() < 1e-9).then_some(step)

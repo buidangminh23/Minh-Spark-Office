@@ -113,7 +113,7 @@ const CLEAR: &[Line] = &[
     Do("Chỉ xoá Định dạng (Giữ nguyên số liệu)", Act::ClearFormats, ""),
     Rule,
     Do("Xoá Ghi chú ô (Cell Notes)", Act::Full, ""),
-    Do("Gỡ Liên kết Hyperlink", Act::Full, ""),
+    Do("Gỡ Liên kết Hyperlink", Act::Unlink, ""),
 ];
 const FREEZE: &[Line] = &[
     Title("Cố định khung cuộn (Freeze Panes)"),
@@ -142,6 +142,7 @@ const ON_CELL: &[Line] = &[
     Do("Định dạng ô… (Ctrl + 1)", Act::Full, ""),
     Do("Ghi chú ô", Act::Full, ""),
 ];
+const ON_LINK: &[Line] = &[Rule, Do("Mở liên kết", Act::Link, ""), Do("Gỡ Liên kết Hyperlink", Act::Unlink, "")];
 const ON_ROW: &[Line] = &[
     Do("Cắt", Act::Cut, ""),
     Do("Sao chép", Act::Copy, ""),
@@ -226,7 +227,9 @@ impl App {
             }
             other => {
                 let range = self.sheets().get_range();
-                lines_of(other).iter().map(|line| self.line_row(line, &range)).collect()
+                let is_linked = other == Popup::OnCell && self.with_book(|book| book.document.link_at(&book.view.sheet, book.view.picked.active.0, book.view.picked.active.1).is_some()) == Some(true);
+                let more = if is_linked { ON_LINK } else { &[] };
+                lines_of(other).iter().chain(more).map(|line| self.line_row(line, &range)).collect()
             }
         }
     }

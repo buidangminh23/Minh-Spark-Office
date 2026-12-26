@@ -323,3 +323,23 @@ fn painting_speed() {
         println!("frame {frame} {:?}", clock.elapsed());
     }
 }
+
+#[test]
+fn a_default_style_lies_under_every_cell_and_the_sheet_wins_over_the_workbook() {
+    let sheet = |default: &str| format!(r#"{{"name":"A","rowCount":9,"columnCount":9,{default}"cellData":{{"0":{{"0":{{"v":1,"t":2,"s":"s1"}}}}}}}}"#);
+    let source = format!(r#"{{"kind":"sheet","workbook":{{"id":"w","defaultStyle":{{"ff":"Arial","fs":13}},"styles":{{"s1":{{"fs":20}}}},"sheetOrder":["a","b"],"sheets":{{"a":{},"b":{}}}}}}}"#, sheet(""), sheet(r#""defaultStyle":{"ff":"Calibri","bl":1},"#));
+    let Opened::Ready(document) = Document::open(source.as_bytes()).unwrap() else { panic!("the workbook needs the full editor") };
+    let look = |sheet: &str, row: u32| {
+        let style = document.shown_style(sheet, row, 0);
+        (style["ff"].clone(), style.get("fs").cloned(), flag(Some(&style), "bl"))
+    };
+    assert_eq!(look("a", 0), (json!("Arial"), Some(json!(20)), false));
+    assert_eq!(look("a", 5), (json!("Arial"), Some(json!(13)), false));
+    assert_eq!(look("b", 5), (json!("Calibri"), None, true));
+}
+
+#[test]
+fn escaped_letters_of_a_number_format_are_shown_without_the_slash() {
+    let shown = |number: f64| crate::format::show(&Value::Number(number), Some(r#"#,##0.0\ "m";\(#,##0.0\)"#), true).text;
+    assert_eq!((shown(1200.0), shown(-1200.0)), ("1.200,0 m".to_owned(), "(1.200,0)".to_owned()));
+}

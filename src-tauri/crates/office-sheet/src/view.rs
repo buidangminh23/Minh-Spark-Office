@@ -5,6 +5,7 @@ use crate::cell::{Cell, StyleRef};
 use crate::document::Document;
 use crate::error::SheetError;
 use crate::formula::Axis;
+use crate::layers::{composed, layer_ids, LayerIds};
 use crate::look::Look;
 use office_paint::{Fonts, Rect, TextBlock};
 use std::collections::HashMap;
@@ -13,6 +14,7 @@ use std::sync::Arc;
 pub const HEADER_HEIGHT: f32 = 22.0;
 pub const HEADER_WIDTH: f32 = 46.0;
 const EDGE_REACH: f32 = 4.0;
+pub(crate) const FILTER_SIZE: f32 = 15.0;
 const HANDLE_REACH: f32 = 5.0;
 const SMALLEST_ZOOM: f32 = 0.25;
 const LARGEST_ZOOM: f32 = 4.0;
@@ -28,6 +30,7 @@ pub enum Hit {
     RowEdge(u32),
     Cell(u32, u32),
     FillHandle,
+    Filter(u32, u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,11 +56,11 @@ pub(crate) struct TextKey {
 
 #[derive(Default)]
 pub(crate) struct Cache {
-    looks: HashMap<StyleRefKey, Arc<Look>>,
+    looks: HashMap<LookKey, Arc<Look>>,
     texts: HashMap<TextKey, (Arc<TextBlock>, Option<Arc<Look>>)>,
 }
 
-type StyleRefKey = [Option<Arc<str>>; 3];
+type LookKey = (SheetId, LayerIds);
 
 impl Cache {
     pub fn text(&mut self, key: TextKey, look: Arc<Look>, build: impl FnOnce() -> TextBlock) -> Arc<TextBlock> {
@@ -84,6 +87,7 @@ pub struct View {
     pub(crate) rows: Offsets,
     pub(crate) columns: Offsets,
     pub(crate) frozen: (u32, u32),
+    pub(crate) filter: Option<Area>,
     pub(crate) scroll: (f64, f64),
     pub(crate) size: (f32, f32),
     pub(crate) zoom: f32,
@@ -100,6 +104,7 @@ impl View {
             rows: Offsets::default(),
             columns: Offsets::default(),
             frozen: (0, 0),
+            filter: None,
             scroll: (0.0, 0.0),
             size: (0.0, 0.0),
             zoom: 1.0,
@@ -114,6 +119,7 @@ impl View {
         let sheet = document.sheet(&self.sheet)?;
         self.rows = Offsets::of(sheet, Axis::Rows);
         self.columns = Offsets::of(sheet, Axis::Columns);
+        self.filter = document.filter_area(&self.sheet);
         let (rows, columns) = sheet.frozen();
         self.frozen = (rows.min(self.rows.count() - 1), columns.min(self.columns.count() - 1));
         let (row, column) = (self.rows.count() - 1, self.columns.count() - 1);
@@ -249,6 +255,13 @@ impl View {
         (self.row_at(y / self.zoom), self.column_at(x / self.zoom))
     }
 
+    pub(crate) fn filter_button(&self, row: u32, column: u32) -> Option<Rect> {
+        self.filter.filter(|area| area.top == row && (area.left..=area.right).contains(&column))?;
+        let cell = self.area_rect(Area::cell(row, column));
+        let size = FILTER_SIZE.min(cell.height - 2.0);
+        (size > 4.0 && cell.width > size + 2.0).then(|| Rect::new((cell.right() - size - 2.0).round(), (cell.bottom() - size - 2.0).round(), size.floor(), size.floor()))
+    }
+
     pub fn hit(&self, x: f32, y: f32) -> Hit {
         let handle = self.rect_of(self.picked.area);
         if (x - handle.right()).abs() < HANDLE_REACH && (y - handle.bottom()).abs() < HANDLE_REACH && self.is_shown(self.picked.area) {
@@ -279,7 +292,11 @@ impl View {
                     Hit::Row(row)
                 }
             }
-            (false, false) => Hit::Cell(self.row_at(y), self.column_at(x)),
+            (false, false) => {
+                let (row, column) = (self.row_at(y), self.column_at(x));
+                let on_button = self.filter_button(row, column).is_some_and(|button| x >= button.x && x < button.right() && y >= button.y && y < button.bottom());
+                if on_button { Hit::Filter(row, column) } else { Hit::Cell(row, column) }
+            }
         }
     }
 
@@ -290,15 +307,15 @@ impl View {
     pub(crate) fn look(&mut self, document: &Document, row: u32, column: u32) -> Arc<Look> {
         let Ok(sheet) = document.sheet(&self.sheet) else { return Arc::new(Look::of(&Style::new())) };
         let cell = sheet.cell(row, column).map(|cell| &cell.style);
-        let line = |line: Option<&crate::book::Line>| line.and_then(|line| line.rest.get("s")).and_then(|style| style.as_str()).map(Arc::from);
-        let layers = [line(sheet.columns.get(&column)), line(sheet.rows.get(&row)), named(cell)];
+        let layers = layer_ids(sheet, row, column);
         if let Some(StyleRef::Inline(style)) = cell {
-            return Arc::new(Look::of(&composed(document, &layers, Some(style))));
+            return Arc::new(Look::of(&composed(document, &self.sheet, &layers, Some(style))));
         }
-        if self.cache.looks.len() >= MOST_CACHED_LOOKS && !self.cache.looks.contains_key(&layers) {
+        let key = (self.sheet.clone(), layers);
+        if self.cache.looks.len() >= MOST_CACHED_LOOKS && !self.cache.looks.contains_key(&key) {
             self.cache.looks.clear();
         }
-        self.cache.looks.entry(layers.clone()).or_insert_with(|| Arc::new(Look::of(&composed(document, &layers, None)))).clone()
+        self.cache.looks.entry(key).or_insert_with_key(|(sheet, layers)| Arc::new(Look::of(&composed(document, sheet, layers, None)))).clone()
     }
 
     pub fn text_width(&mut self, document: &Document, fonts: &mut Fonts, row: u32, column: u32) -> f32 {
@@ -313,6 +330,7 @@ impl View {
     pub fn needed_height(&mut self, document: &Document, fonts: &mut Fonts, row: u32) -> Result<Option<f64>, SheetError> {
         const GAP: f32 = 4.0;
         let cells: Vec<(u32, Cell)> = document.existing(&self.sheet, Area::new(row, 0, row, self.columns.count() - 1))?.into_iter().map(|(_, column, cell)| (column, cell)).collect();
+        let plain = Look::of(&document.book.base_style(&self.sheet)).text.size.max(crate::paint::PLAIN_TEXT_SIZE);
         let mut tallest: Option<f64> = None;
         for (column, cell) in cells {
             if document.sheet(&self.sheet)?.merge_at(row, column).is_some() {
@@ -321,7 +339,7 @@ impl View {
             let look = self.look(document, row, column);
             let text = document.shown_at(&self.sheet, row, column).text;
             let wrapped = look.overflow == crate::look::Overflow::Wrap || text.contains('\n');
-            if cell.value.is_empty() || !(wrapped || look.text.size > crate::paint::PLAIN_TEXT_SIZE) {
+            if cell.value.is_empty() || !(wrapped || look.text.size > plain) {
                 continue;
             }
             let room = (self.columns.size(column) as f32 - look.padding.left - look.padding.right).max(1.0);
@@ -331,19 +349,4 @@ impl View {
         }
         Ok(tallest)
     }
-}
-
-fn named(style: Option<&StyleRef>) -> Option<Arc<str>> {
-    match style {
-        Some(StyleRef::Named(id)) => Some(id.clone()),
-        _ => None,
-    }
-}
-
-fn composed(document: &Document, layers: &StyleRefKey, inline: Option<&Style>) -> Style {
-    let mut style = Style::new();
-    for layer in layers.iter().flatten().filter_map(|id| document.book.styles.get(id)).map(AsRef::as_ref).chain(inline) {
-        style.extend(layer.iter().filter(|(_, value)| !value.is_null()).map(|(key, value)| (key.clone(), value.clone())));
-    }
-    style
 }

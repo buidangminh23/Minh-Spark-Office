@@ -199,8 +199,7 @@ fn number_style(style: &Json) -> Json {
 
 fn cell_text(document: &Document, sheet: &SheetId, (row, column): (u32, u32)) -> String {
     let value = document.value_at(sheet, row, column);
-    let cell = document.sheet(sheet).ok().and_then(|sheet| sheet.cell(row, column));
-    let plain = document.pattern_of(cell).is_none_or(|pattern| [GENERAL_PATTERN, TEXT_PATTERN, ""].contains(&pattern));
+    let plain = document.pattern_at(sheet, row, column).is_none_or(|pattern| [GENERAL_PATTERN, TEXT_PATTERN, ""].contains(&pattern));
     match value {
         Value::Number(number) if plain => (number + 0.0).to_string(),
         _ => document.shown_at(sheet, row, column).text,

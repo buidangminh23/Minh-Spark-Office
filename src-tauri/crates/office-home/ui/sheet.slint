@@ -180,9 +180,7 @@ export component SheetBody inherits Rectangle {
             init => { Sheets.resized(self.width, self.height); }
             Image { x: 0px; y: 0px; width: parent.width; height: parent.height; source: Sheets.picture; image-fit: fill; }
             pad := TouchArea {
-                mouse-cursor: Sheets.cursor == GridCursor.column ? MouseCursor.col-resize : Sheets.cursor == GridCursor.row ? MouseCursor.row-resize : Sheets.cursor == GridCursor.handle ? MouseCursor.crosshair : MouseCursor.default;
-                changed mouse-x => { if (!self.pressed) { Sheets.hover(self.mouse-x, self.mouse-y); } }
-                changed mouse-y => { if (!self.pressed) { Sheets.hover(self.mouse-x, self.mouse-y); } }
+                mouse-cursor: Sheets.cursor == GridCursor.column ? MouseCursor.col-resize : Sheets.cursor == GridCursor.row ? MouseCursor.row-resize : Sheets.cursor == GridCursor.handle ? MouseCursor.crosshair : Sheets.cursor == GridCursor.hand ? MouseCursor.pointer : MouseCursor.default;
                 moved => { Sheets.pointer(PointerStep.drag, self.mouse-x, self.mouse-y, false, false, 0); }
                 double-clicked => { Sheets.pointer(PointerStep.double, self.mouse-x, self.mouse-y, false, false, 0); }
                 pointer-event(event) => {
@@ -195,6 +193,8 @@ export component SheetBody inherits Rectangle {
                         Sheets.pointer(event.button == PointerEventButton.right ? PointerStep.context : PointerStep.press, self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control, bar.has-focus ? bar.cursor-position-byte-offset : cell.cursor-position-byte-offset);
                     } else if (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
                         Sheets.pointer(PointerStep.release, self.mouse-x, self.mouse-y, event.modifiers.shift, event.modifiers.control, 0);
+                    } else if (event.kind == PointerEventKind.move && !self.pressed) {
+                        Sheets.hover(self.mouse-x, self.mouse-y, event.modifiers.control);
                     }
                 }
                 scroll-event(event) => { Sheets.wheel(event.delta-x, event.delta-y, event.modifiers.control); return accept; }

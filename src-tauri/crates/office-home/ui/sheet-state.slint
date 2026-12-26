@@ -1,7 +1,7 @@
 import { SheetTab } from "editor-state.slint";
 
 export enum PointerStep { press, drag, release, context, double }
-export enum GridCursor { cell, column, row, handle }
+export enum GridCursor { cell, column, row, handle, hand }
 
 export struct Spot {
     x: length,
@@ -57,10 +57,12 @@ export global Sheets {
     callback edited();
     callback key(string, bool, bool, bool, int) -> bool;
     callback pointer(PointerStep, length, length, bool, bool, int);
-    callback hover(length, length);
+    callback hover(length, length, bool);
     callback wheel(length, length, bool);
     callback scroll-to(float, float);
     callback resized(length, length);
     callback find-next(bool);
     callback replace(bool);
+
+    public function open-link(address: string) { Platform.open-url(address); }
 }

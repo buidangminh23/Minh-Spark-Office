@@ -10,7 +10,7 @@ use std::time::Duration;
 
 const COUNT_DELAY: Duration = Duration::from_millis(60);
 const DEFAULT_FONT: &str = "Arial";
-const DEFAULT_SIZE: f64 = 11.0;
+pub(super) const DEFAULT_SIZE: f64 = 11.0;
 const PIXELS_PER_POINT: f32 = 4.0 / 3.0;
 const TOP: u64 = 1;
 const MIDDLE: u64 = 2;
@@ -62,16 +62,17 @@ impl Book {
         merged.unwrap_or(Area::cell(row, column))
     }
 
-    pub(super) fn active_style(&self) -> Option<&Style> {
+    pub(super) fn active_style(&self) -> Style {
         let (row, column) = self.view.picked.active;
-        self.document.style_of(self.document.sheet(&self.view.sheet).ok()?.cell(row, column))
+        self.document.shown_style(&self.view.sheet, row, column)
     }
 
     fn tools(&self) -> Tools {
         let style = self.active_style();
+        let style = Some(&style);
         let (row, column) = self.view.picked.active;
         let sheet = self.document.sheet(&self.view.sheet).ok();
-        let pattern = sheet.and_then(|sheet| self.document.pattern_of(sheet.cell(row, column)));
+        let pattern = self.document.pattern_at(&self.view.sheet, row, column);
         let (vertical, horizontal) = (number_of(style, "vt"), number_of(style, "ht"));
         Tools {
             bold: flag(style, "bl"),
@@ -100,6 +101,7 @@ impl Book {
         let area = typing.map_or_else(|| self.active_area(), |typing| typing.area);
         let here = typing.is_none_or(|typing| typing.sheet == self.view.sheet);
         let (rect, style) = (self.view.rect_of(area), self.active_style());
+        let style = Some(&style);
         Spot {
             x: rect.x,
             y: rect.y,

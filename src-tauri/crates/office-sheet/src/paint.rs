@@ -3,6 +3,7 @@ use crate::book::Sheet;
 use crate::cell::{Cell, Value};
 use crate::document::Document;
 use crate::format::Tint;
+use crate::layers::is_layered;
 use crate::look::{text_style, Border, Horizontal, Look, Overflow, Vertical};
 use crate::view::{TextKey, View, HEADER_HEIGHT, HEADER_WIDTH};
 use office_paint::{Alignment, Color, Fonts, Rect, Span, Surface, TextBlock, TextOptions, TextStyle};
@@ -17,6 +18,8 @@ const HEADER_INK: Color = Color::rgb(71, 84, 103);
 const HEADER_PICKED: Color = Color::rgb(211, 236, 222);
 const ACCENT: Color = Color::rgb(16, 124, 65);
 const FREEZE_LINE: Color = Color::rgb(152, 162, 179);
+const FILTER_EDGE: Color = Color::rgb(152, 162, 179);
+const FILTER_ARROW: Color = Color::rgb(71, 84, 103);
 const SHADE_ALPHA: u8 = 26;
 const HEADER_TEXT: f32 = 12.0;
 const HANDLE: f32 = 6.0;
@@ -111,6 +114,11 @@ impl View {
             painter.fonts.draw(painter.surface, &text.block, text.x, text.y);
             painter.surface.pop_clip();
         }
+        if let Some(filter) = self.filter.filter(|filter| pane.rows.contains(&filter.top)) {
+            for column in pane.columns.clone() {
+                self.filter_button(filter.top, column).into_iter().for_each(|button| paint_filter_button(painter.surface, button));
+            }
+        }
     }
 
     fn paint_grid(&self, painter: &mut Painter, pane: &Pane) {
@@ -133,7 +141,7 @@ impl View {
         }
         let merges: Vec<Area> = sheet.merges.iter().copied().filter(|merge| merge.touches(&bounds)).collect();
         for (row, column) in bounds.cells() {
-            let styled = sheet.cell(row, column).is_some() || sheet.rows.get(&row).is_some_and(|line| line.rest.contains_key("s")) || sheet.columns.get(&column).is_some_and(|line| line.rest.contains_key("s"));
+            let styled = sheet.cell(row, column).is_some() || is_layered(sheet, row, column);
             let spilled = !styled && !document.value_at(&self.sheet, row, column).is_empty();
             if !(styled || spilled) || self.rows.size(row) == 0.0 || self.columns.size(column) == 0.0 || merges.iter().any(|merge| merge.contains(row, column)) {
                 continue;
@@ -252,8 +260,13 @@ impl View {
     }
 
     fn paint_borders(&mut self, painter: &mut Painter, sheet: &Sheet, bounds: Area) {
-        for (&row, cells) in sheet.cells.range(bounds.top.saturating_sub(1)..=bounds.bottom + 1) {
-            for (&column, _) in cells.range(bounds.left.saturating_sub(1)..=bounds.right + 1) {
+        let around = Area::new(bounds.top.saturating_sub(1), bounds.left.saturating_sub(1), bounds.bottom + 1, bounds.right + 1);
+        for row in around.top..=around.bottom {
+            let cells = sheet.cells.get(&row);
+            for column in around.left..=around.right {
+                if !cells.is_some_and(|cells| cells.contains_key(&column)) && !is_layered(sheet, row, column) {
+                    continue;
+                }
                 if row >= self.rows.count() || column >= self.columns.count() || self.rows.size(row) == 0.0 || self.columns.size(column) == 0.0 {
                     continue;
                 }
@@ -379,6 +392,18 @@ struct Request<'a> {
     align: Horizontal,
     tint: Option<Tint>,
     rich: Option<&'a Json>,
+}
+
+fn paint_filter_button(surface: &mut Surface, button: Rect) {
+    const ARROW_ROWS: u8 = 4;
+    surface.fill(button, Color::WHITE);
+    surface.frame(button, 1, FILTER_EDGE);
+    let middle = button.x + (button.width / 2.0).floor();
+    let top = button.y + ((button.height - f32::from(ARROW_ROWS)) / 2.0).round();
+    for line in 0..ARROW_ROWS {
+        let half = f32::from(ARROW_ROWS - 1 - line);
+        surface.fill(Rect::new(middle - half, top + f32::from(line), half * 2.0 + 1.0, 1.0), FILTER_ARROW);
+    }
 }
 
 fn horizontal(chosen: Horizontal, value: &Value) -> Horizontal {
