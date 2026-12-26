@@ -5006,6 +5006,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "office-excel"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "quick-xml 0.42.0",
+ "serde_json",
+ "unicode-normalization",
+ "uuid",
+ "zip",
+]
+
+[[package]]
 name = "office-home"
 version = "0.1.0"
 dependencies = [
@@ -5016,6 +5028,7 @@ dependencies = [
  "office-core",
  "office-deck",
  "office-doc",
+ "office-excel",
  "office-paint",
  "office-pdf",
  "office-print",
