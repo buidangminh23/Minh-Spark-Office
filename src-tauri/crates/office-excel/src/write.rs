@@ -373,7 +373,7 @@ impl<'a> Writer<'a> {
         sheet.put("columnCount", &json!(columns));
         let width = data.column_width.map_or_else(|| ((8.0 * self.digit + 5.0) / 8.0).ceil() * 8.0, |width| self.pixels(width));
         sheet.put("defaultColumnWidth", &number(width));
-        sheet.put("defaultRowHeight", &number(data.row_height.map_or(24.0, |height| pixels_of(height))));
+        sheet.put("defaultRowHeight", &number(data.row_height.map_or(24.0, pixels_of)));
         sheet.put("defaultStyle", &Json::Object(self.normal.clone()));
         let mut cells = Entries::open(sheet.key("cellData"));
         for (row, last) in &extents {

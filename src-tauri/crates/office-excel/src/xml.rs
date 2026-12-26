@@ -64,7 +64,7 @@ pub fn broken(error: impl std::fmt::Display) -> ExcelError {
 }
 
 pub fn utf8(bytes: Vec<u8>) -> Result<String, ExcelError> {
-    let wide = |pair: fn([u8; 2]) -> u16| String::from_utf16(&bytes[2..].chunks_exact(2).map(|two| pair([two[0], two[1]])).collect::<Vec<_>>()).map_err(broken);
+    let wide = |pair: fn([u8; 2]) -> u16| String::from_utf16(&bytes[2..].as_chunks::<2>().0.iter().map(|two| pair(*two)).collect::<Vec<_>>()).map_err(broken);
     match bytes.as_slice() {
         [0xff, 0xfe, ..] => wide(u16::from_le_bytes),
         [0xfe, 0xff, ..] => wide(u16::from_be_bytes),
