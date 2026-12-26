@@ -125,6 +125,10 @@ impl Document {
         self.book.uses_vietnamese_numbers()
     }
 
+    pub fn base_style(&self, sheet: &str) -> Style {
+        self.book.base_style(sheet)
+    }
+
     pub fn style_of<'a>(&'a self, cell: Option<&'a Cell>) -> Option<&'a Style> {
         self.book.style(&cell?.style)
     }

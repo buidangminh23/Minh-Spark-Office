@@ -1,5 +1,5 @@
 use super::cells::{data_area, within_used};
-use super::show::font_size;
+use super::show::{font_size, DEFAULT_SIZE};
 use crate::app::App;
 use crate::Act;
 use office_sheet::{flag, set_flag, with_decimals, Area, Axis, Document, Picked, SheetError, SheetId, Style, Value};
@@ -143,13 +143,15 @@ impl App {
     }
 
     fn toggle_flag(&self, key: &str) {
-        let on = self.with_book(|book| !flag(book.active_style(), key)).unwrap_or(true);
+        let on = self.with_book(|book| !flag(Some(&book.active_style()), key)).unwrap_or(true);
         self.restyle(|_, _, style| set_flag(style, key, on));
     }
 
     fn change_size(&self, up: bool) {
+        let usual = self.with_book(|book| font_size(Some(&book.document.base_style(&book.view.sheet)))).unwrap_or(DEFAULT_SIZE);
         self.restyle(|_, _, style| {
-            let next = next_size(font_size(Some(style)), up);
+            let size = if style.contains_key("fs") { font_size(Some(style)) } else { usual };
+            let next = next_size(size, up);
             style.insert("fs".to_owned(), json!(next));
         });
     }

@@ -16,6 +16,8 @@ const NEW_COLUMN_WIDTH: f64 = 96.0;
 const STYLE_ID_LENGTH: usize = 8;
 
 pub type Raw = BTreeMap<String, Box<RawValue>>;
+const DEFAULT_STYLE: &str = "defaultStyle";
+
 pub type SheetId = Arc<str>;
 pub type Style = Map<String, Json>;
 
@@ -265,6 +267,15 @@ impl Book {
         let workbook = to_raw_value(&workbook)?;
         content.insert("workbook", &workbook);
         Ok(serde_json::to_vec(&content)?)
+    }
+
+    pub fn base_style(&self, sheet: &str) -> Style {
+        let own = self.sheets.get(sheet).and_then(|sheet| sheet.rest.get(DEFAULT_STYLE));
+        match own.or_else(|| self.workbook.get(DEFAULT_STYLE)).and_then(|raw| serde_json::from_str(raw.get()).ok()) {
+            Some(Json::Object(style)) => style,
+            Some(Json::String(id)) => self.styles.get(id.as_str()).map(|style| Style::clone(style)).unwrap_or_default(),
+            _ => Style::new(),
+        }
     }
 
     pub fn sheet(&self, id: &str) -> Result<&Sheet, SheetError> {

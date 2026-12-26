@@ -1,6 +1,6 @@
 use crate::address::Area;
 use crate::axis::Offsets;
-use crate::book::{SheetId, Style};
+use crate::book::{Line, Sheet, SheetId, Style};
 use crate::cell::{Cell, StyleRef};
 use crate::document::Document;
 use crate::error::SheetError;
@@ -53,11 +53,12 @@ pub(crate) struct TextKey {
 
 #[derive(Default)]
 pub(crate) struct Cache {
-    looks: HashMap<StyleRefKey, Arc<Look>>,
+    looks: HashMap<LookKey, Arc<Look>>,
     texts: HashMap<TextKey, (Arc<TextBlock>, Option<Arc<Look>>)>,
 }
 
 type StyleRefKey = [Option<Arc<str>>; 3];
+type LookKey = (SheetId, StyleRefKey);
 
 impl Cache {
     pub fn text(&mut self, key: TextKey, look: Arc<Look>, build: impl FnOnce() -> TextBlock) -> Arc<TextBlock> {
@@ -290,15 +291,15 @@ impl View {
     pub(crate) fn look(&mut self, document: &Document, row: u32, column: u32) -> Arc<Look> {
         let Ok(sheet) = document.sheet(&self.sheet) else { return Arc::new(Look::of(&Style::new())) };
         let cell = sheet.cell(row, column).map(|cell| &cell.style);
-        let line = |line: Option<&crate::book::Line>| line.and_then(|line| line.rest.get("s")).and_then(|style| style.as_str()).map(Arc::from);
-        let layers = [line(sheet.columns.get(&column)), line(sheet.rows.get(&row)), named(cell)];
+        let layers = layers(sheet, row, column);
         if let Some(StyleRef::Inline(style)) = cell {
-            return Arc::new(Look::of(&composed(document, &layers, Some(style))));
+            return Arc::new(Look::of(&composed(document, &self.sheet, &layers, Some(style))));
         }
-        if self.cache.looks.len() >= MOST_CACHED_LOOKS && !self.cache.looks.contains_key(&layers) {
+        let key = (self.sheet.clone(), layers);
+        if self.cache.looks.len() >= MOST_CACHED_LOOKS && !self.cache.looks.contains_key(&key) {
             self.cache.looks.clear();
         }
-        self.cache.looks.entry(layers.clone()).or_insert_with(|| Arc::new(Look::of(&composed(document, &layers, None)))).clone()
+        self.cache.looks.entry(key).or_insert_with_key(|(sheet, layers)| Arc::new(Look::of(&composed(document, sheet, layers, None)))).clone()
     }
 
     pub fn text_width(&mut self, document: &Document, fonts: &mut Fonts, row: u32, column: u32) -> f32 {
@@ -313,6 +314,7 @@ impl View {
     pub fn needed_height(&mut self, document: &Document, fonts: &mut Fonts, row: u32) -> Result<Option<f64>, SheetError> {
         const GAP: f32 = 4.0;
         let cells: Vec<(u32, Cell)> = document.existing(&self.sheet, Area::new(row, 0, row, self.columns.count() - 1))?.into_iter().map(|(_, column, cell)| (column, cell)).collect();
+        let plain = Look::of(&document.book.base_style(&self.sheet)).text.size.max(crate::paint::PLAIN_TEXT_SIZE);
         let mut tallest: Option<f64> = None;
         for (column, cell) in cells {
             if document.sheet(&self.sheet)?.merge_at(row, column).is_some() {
@@ -321,7 +323,7 @@ impl View {
             let look = self.look(document, row, column);
             let text = document.shown_at(&self.sheet, row, column).text;
             let wrapped = look.overflow == crate::look::Overflow::Wrap || text.contains('\n');
-            if cell.value.is_empty() || !(wrapped || look.text.size > crate::paint::PLAIN_TEXT_SIZE) {
+            if cell.value.is_empty() || !(wrapped || look.text.size > plain) {
                 continue;
             }
             let room = (self.columns.size(column) as f32 - look.padding.left - look.padding.right).max(1.0);
@@ -333,6 +335,11 @@ impl View {
     }
 }
 
+fn layers(sheet: &Sheet, row: u32, column: u32) -> StyleRefKey {
+    let line = |line: Option<&Line>| line.and_then(|line| line.rest.get("s")).and_then(|style| style.as_str()).map(Arc::from);
+    [line(sheet.columns.get(&column)), line(sheet.rows.get(&row)), named(sheet.cell(row, column).map(|cell| &cell.style))]
+}
+
 fn named(style: Option<&StyleRef>) -> Option<Arc<str>> {
     match style {
         Some(StyleRef::Named(id)) => Some(id.clone()),
@@ -340,10 +347,21 @@ fn named(style: Option<&StyleRef>) -> Option<Arc<str>> {
     }
 }
 
-fn composed(document: &Document, layers: &StyleRefKey, inline: Option<&Style>) -> Style {
-    let mut style = Style::new();
+fn composed(document: &Document, sheet: &str, layers: &StyleRefKey, inline: Option<&Style>) -> Style {
+    let mut style = document.book.base_style(sheet);
     for layer in layers.iter().flatten().filter_map(|id| document.book.styles.get(id)).map(AsRef::as_ref).chain(inline) {
         style.extend(layer.iter().filter(|(_, value)| !value.is_null()).map(|(key, value)| (key.clone(), value.clone())));
     }
     style
+}
+
+impl Document {
+    pub fn shown_style(&self, sheet: &str, row: u32, column: u32) -> Style {
+        let Ok(page) = self.sheet(sheet) else { return Style::new() };
+        let inline = match page.cell(row, column).map(|cell| &cell.style) {
+            Some(StyleRef::Inline(style)) => Some(&**style),
+            _ => None,
+        };
+        composed(self, sheet, &layers(page, row, column), inline)
+    }
 }

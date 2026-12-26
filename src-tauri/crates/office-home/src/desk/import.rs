@@ -14,6 +14,7 @@ const BYTE_ORDER_MARK: char = '\u{feff}';
 enum Format {
     Pdf,
     Word,
+    Excel,
     PowerPoint,
     Text,
 }
@@ -35,6 +36,7 @@ impl Format {
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
             "pdf" => Some(Self::Pdf),
             "docx" => Some(Self::Word),
+            "xlsx" => Some(Self::Excel),
             "pptx" => Some(Self::PowerPoint),
             "txt" => Some(Self::Text),
             _ => None,
@@ -42,7 +44,7 @@ impl Format {
     }
 
     fn keeps_original(self) -> bool {
-        matches!(self, Self::Word | Self::PowerPoint)
+        matches!(self, Self::Word | Self::Excel | Self::PowerPoint)
     }
 
     fn read(self, name: &str, file: Vec<u8>) -> Result<Read, String> {
@@ -55,6 +57,7 @@ impl Format {
                 let made = office_word::read(&file).map_err(|error| error.to_string())?;
                 opened(FileKind::Doc, made.content, made.notices.iter().map(ToString::to_string).collect())
             }
+            Self::Excel => opened(FileKind::Sheet, office_excel::read(&file, name).map_err(|error| error.to_string())?, Vec::new()),
             Self::PowerPoint => {
                 let made = office_deck::read(&file, name).map_err(|error| error.to_string())?;
                 opened(FileKind::Slide, made.content, made.notices.into_iter().map(|notice| notice.message).collect())
@@ -186,6 +189,54 @@ mod tests {
         office_deck::write(&content, "Mẫu", None).unwrap()
     }
 
+    fn workbook_file(sheet: &str) -> Vec<u8> {
+        const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        const LINKS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+        let relation = |id: &str, kind: &str, target: &str| format!(r#"<Relationship Id="{id}" Type="{LINKS}/{kind}" Target="{target}"/>"#);
+        let relations = |list: String| format!(r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{list}</Relationships>"#);
+        let parts = [
+            ("_rels/.rels", relations(relation("rId1", "officeDocument", "xl/workbook.xml"))),
+            ("xl/_rels/workbook.xml.rels", relations(relation("rId1", "worksheet", "worksheets/sheet1.xml") + &relation("rId2", "styles", "styles.xml"))),
+            ("xl/workbook.xml", format!(r#"<workbook xmlns="{MAIN}" xmlns:r="{LINKS}"><sheets><sheet name="Lương" sheetId="1" r:id="rId1"/></sheets></workbook>"#)),
+            ("xl/styles.xml", format!(r##"<styleSheet xmlns="{MAIN}"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.0\ &quot;m&quot;;\(#,##0.0\)"/></numFmts><fonts count="1"><font><b/><sz val="13"/><name val="Times New Roman"/></font></fonts><cellStyleXfs count="1"><xf fontId="0"/></cellStyleXfs><cellXfs count="2"><xf fontId="0"/><xf fontId="0" numFmtId="164"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"##)),
+            ("xl/worksheets/sheet1.xml", format!(r#"<worksheet xmlns="{MAIN}">{sheet}</worksheet>"#)),
+        ];
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (path, text) in parts {
+            writer.start_file(path, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut writer, text.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    const WAGES: &str = r#"<sheetData><row r="1"><c r="A1"><v>1200</v></c><c r="B1" s="1"><f>A1*2</f><v>2400</v></c><c r="C1" s="1"><f>-A1</f><v>-1200</v></c></row></sheetData>"#;
+
+    #[test]
+    fn an_excel_workbook_opens_here_with_its_font_formats_and_formulas() {
+        let bench = bench();
+        bench.app.open_paths(vec![on_disk(&bench, "Lương.xlsx", &workbook_file(WAGES))]);
+        assert!(bench.launched.borrow().is_empty());
+        bench.app.with_tab(|tab| {
+            let crate::desk::Paper::Sheet(book) = &tab.paper else { panic!("the workbook is not a sheet") };
+            let id = book.document.sheets().next().unwrap().id.clone();
+            assert_eq!(book.document.shown_at(&id, 0, 1).text, "2.400,0 m");
+            assert_eq!(book.document.shown_at(&id, 0, 2).text, "(1.200,0)");
+            let style = book.document.shown_style(&id, 40, 5);
+            assert_eq!((&style["ff"], &style["fs"], &style["bl"]), (&json!("Times New Roman"), &json!(13), &json!(1)));
+        });
+    }
+
+    #[test]
+    fn a_workbook_with_filters_or_column_styles_goes_to_the_web_editor() {
+        let bench = bench();
+        let filtered = on_disk(&bench, "Lọc.xlsx", &workbook_file(&format!("{WAGES}<autoFilter ref=\"A1:B1\"/>")));
+        let styled = on_disk(&bench, "Cột.xlsx", &workbook_file(&format!("<cols><col min=\"1\" max=\"1\" width=\"9\" style=\"1\"/></cols>{WAGES}")));
+        bench.app.open_paths(vec![filtered.clone(), styled.clone()]);
+        let launched = bench.launched.borrow();
+        let sent: Vec<&String> = launched.iter().filter(|request| request.starts_with("import:")).collect();
+        assert_eq!(sent, [&format!("import:{}", filtered.display()), &format!("import:{}", styled.display())]);
+    }
+
     fn opened_kind(bench: &Bench) -> FileKind {
         bench.app.with_tab(|tab| tab.paper.facts().kind).unwrap()
     }
@@ -193,7 +244,7 @@ mod tests {
     #[test]
     fn office_files_from_the_disk_open_here_and_keep_their_original() {
         let bench = bench();
-        for (name, file, kind) in [("Hợp đồng.docx", word_file(), FileKind::Doc), ("Báo cáo.PPTX", deck_file(), FileKind::Slide)] {
+        for (name, file, kind) in [("Hợp đồng.docx", word_file(), FileKind::Doc), ("Báo cáo.PPTX", deck_file(), FileKind::Slide), ("Lương.xlsx", workbook_file(WAGES), FileKind::Sheet)] {
             bench.app.open_paths(vec![on_disk(&bench, name, &file)]);
             assert_eq!(bench.app.editor().get_title(), name);
             assert!(opened_kind(&bench) == kind, "{name}");
