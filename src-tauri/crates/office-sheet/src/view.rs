@@ -1,10 +1,11 @@
 use crate::address::Area;
 use crate::axis::Offsets;
-use crate::book::{Line, Sheet, SheetId, Style};
+use crate::book::{SheetId, Style};
 use crate::cell::{Cell, StyleRef};
 use crate::document::Document;
 use crate::error::SheetError;
 use crate::formula::Axis;
+use crate::layers::{composed, layer_ids, LayerIds};
 use crate::look::Look;
 use office_paint::{Fonts, Rect, TextBlock};
 use std::collections::HashMap;
@@ -57,8 +58,7 @@ pub(crate) struct Cache {
     texts: HashMap<TextKey, (Arc<TextBlock>, Option<Arc<Look>>)>,
 }
 
-type StyleRefKey = [Option<Arc<str>>; 3];
-type LookKey = (SheetId, StyleRefKey);
+type LookKey = (SheetId, LayerIds);
 
 impl Cache {
     pub fn text(&mut self, key: TextKey, look: Arc<Look>, build: impl FnOnce() -> TextBlock) -> Arc<TextBlock> {
@@ -291,7 +291,7 @@ impl View {
     pub(crate) fn look(&mut self, document: &Document, row: u32, column: u32) -> Arc<Look> {
         let Ok(sheet) = document.sheet(&self.sheet) else { return Arc::new(Look::of(&Style::new())) };
         let cell = sheet.cell(row, column).map(|cell| &cell.style);
-        let layers = layers(sheet, row, column);
+        let layers = layer_ids(sheet, row, column);
         if let Some(StyleRef::Inline(style)) = cell {
             return Arc::new(Look::of(&composed(document, &self.sheet, &layers, Some(style))));
         }
@@ -332,36 +332,5 @@ impl View {
             tallest = Some(tallest.unwrap_or(0.0).max(f64::from(height.ceil())));
         }
         Ok(tallest)
-    }
-}
-
-fn layers(sheet: &Sheet, row: u32, column: u32) -> StyleRefKey {
-    let line = |line: Option<&Line>| line.and_then(|line| line.rest.get("s")).and_then(|style| style.as_str()).map(Arc::from);
-    [line(sheet.columns.get(&column)), line(sheet.rows.get(&row)), named(sheet.cell(row, column).map(|cell| &cell.style))]
-}
-
-fn named(style: Option<&StyleRef>) -> Option<Arc<str>> {
-    match style {
-        Some(StyleRef::Named(id)) => Some(id.clone()),
-        _ => None,
-    }
-}
-
-fn composed(document: &Document, sheet: &str, layers: &StyleRefKey, inline: Option<&Style>) -> Style {
-    let mut style = document.book.base_style(sheet);
-    for layer in layers.iter().flatten().filter_map(|id| document.book.styles.get(id)).map(AsRef::as_ref).chain(inline) {
-        style.extend(layer.iter().filter(|(_, value)| !value.is_null()).map(|(key, value)| (key.clone(), value.clone())));
-    }
-    style
-}
-
-impl Document {
-    pub fn shown_style(&self, sheet: &str, row: u32, column: u32) -> Style {
-        let Ok(page) = self.sheet(sheet) else { return Style::new() };
-        let inline = match page.cell(row, column).map(|cell| &cell.style) {
-            Some(StyleRef::Inline(style)) => Some(&**style),
-            _ => None,
-        };
-        composed(self, sheet, &layers(page, row, column), inline)
     }
 }

@@ -3,6 +3,7 @@ use crate::book::Sheet;
 use crate::cell::{Cell, Value};
 use crate::document::Document;
 use crate::format::Tint;
+use crate::layers::is_layered;
 use crate::look::{text_style, Border, Horizontal, Look, Overflow, Vertical};
 use crate::view::{TextKey, View, HEADER_HEIGHT, HEADER_WIDTH};
 use office_paint::{Alignment, Color, Fonts, Rect, Span, Surface, TextBlock, TextOptions, TextStyle};
@@ -133,7 +134,7 @@ impl View {
         }
         let merges: Vec<Area> = sheet.merges.iter().copied().filter(|merge| merge.touches(&bounds)).collect();
         for (row, column) in bounds.cells() {
-            let styled = sheet.cell(row, column).is_some() || sheet.rows.get(&row).is_some_and(|line| line.rest.contains_key("s")) || sheet.columns.get(&column).is_some_and(|line| line.rest.contains_key("s"));
+            let styled = sheet.cell(row, column).is_some() || is_layered(sheet, row, column);
             let spilled = !styled && !document.value_at(&self.sheet, row, column).is_empty();
             if !(styled || spilled) || self.rows.size(row) == 0.0 || self.columns.size(column) == 0.0 || merges.iter().any(|merge| merge.contains(row, column)) {
                 continue;
@@ -252,8 +253,13 @@ impl View {
     }
 
     fn paint_borders(&mut self, painter: &mut Painter, sheet: &Sheet, bounds: Area) {
-        for (&row, cells) in sheet.cells.range(bounds.top.saturating_sub(1)..=bounds.bottom + 1) {
-            for (&column, _) in cells.range(bounds.left.saturating_sub(1)..=bounds.right + 1) {
+        let around = Area::new(bounds.top.saturating_sub(1), bounds.left.saturating_sub(1), bounds.bottom + 1, bounds.right + 1);
+        for row in around.top..=around.bottom {
+            let cells = sheet.cells.get(&row);
+            for column in around.left..=around.right {
+                if !cells.is_some_and(|cells| cells.contains_key(&column)) && !is_layered(sheet, row, column) {
+                    continue;
+                }
                 if row >= self.rows.count() || column >= self.columns.count() || self.rows.size(row) == 0.0 || self.columns.size(column) == 0.0 {
                     continue;
                 }

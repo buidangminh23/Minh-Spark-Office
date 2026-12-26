@@ -72,7 +72,7 @@ impl Book {
         let style = Some(&style);
         let (row, column) = self.view.picked.active;
         let sheet = self.document.sheet(&self.view.sheet).ok();
-        let pattern = sheet.and_then(|sheet| self.document.pattern_of(sheet.cell(row, column)));
+        let pattern = self.document.pattern_at(&self.view.sheet, row, column);
         let (vertical, horizontal) = (number_of(style, "vt"), number_of(style, "ht"));
         Tools {
             bold: flag(style, "bl"),

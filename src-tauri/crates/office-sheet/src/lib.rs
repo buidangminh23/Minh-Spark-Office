@@ -8,6 +8,7 @@ mod error;
 mod format;
 mod formula;
 mod input;
+mod layers;
 mod look;
 mod moves;
 mod paint;
@@ -30,6 +31,8 @@ pub use support::Missing;
 pub use transfer::{Clip, Paste};
 pub use view::{Hit, Picked, View, HEADER_HEIGHT, HEADER_WIDTH};
 
+#[cfg(test)]
+mod layer_tests;
 #[cfg(test)]
 mod review_tests;
 #[cfg(test)]

@@ -176,8 +176,7 @@ impl App {
     fn change_decimals(&self, delta: i32) {
         let next = self.with_book(|book| {
             let (row, column) = book.view.picked.active;
-            let sheet = book.document.sheet(&book.view.sheet).ok()?;
-            with_decimals(book.document.pattern_of(sheet.cell(row, column)), delta)
+            with_decimals(book.document.pattern_at(&book.view.sheet, row, column), delta)
         });
         if let Some(Some(pattern)) = next {
             self.set_style("n", &json!({ "pattern": pattern }));

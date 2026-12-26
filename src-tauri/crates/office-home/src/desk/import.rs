@@ -227,14 +227,28 @@ mod tests {
     }
 
     #[test]
-    fn a_workbook_with_filters_or_column_styles_goes_to_the_web_editor() {
+    fn a_column_format_of_a_workbook_reaches_its_empty_cells() {
+        let bench = bench();
+        let columns = "<cols><col min=\"1\" max=\"1\" width=\"9\" style=\"1\"/></cols>";
+        bench.app.open_paths(vec![on_disk(&bench, "Cột.xlsx", &workbook_file(&format!("{columns}{WAGES}")))]);
+        assert!(bench.launched.borrow().is_empty());
+        bench.app.with_tab(|tab| {
+            let crate::desk::Paper::Sheet(book) = &tab.paper else { panic!("the workbook is not a sheet") };
+            let id = book.document.sheets().next().unwrap().id.clone();
+            assert_eq!(book.document.shown_at(&id, 0, 0).text, "1200");
+            assert!(book.document.pattern_at(&id, 7, 0).is_some_and(|pattern| pattern.starts_with("#,##0.0")));
+            assert_eq!(book.document.pattern_at(&id, 7, 1), None);
+        });
+    }
+
+    #[test]
+    fn a_workbook_with_filters_goes_to_the_web_editor() {
         let bench = bench();
         let filtered = on_disk(&bench, "Lọc.xlsx", &workbook_file(&format!("{WAGES}<autoFilter ref=\"A1:B1\"/>")));
-        let styled = on_disk(&bench, "Cột.xlsx", &workbook_file(&format!("<cols><col min=\"1\" max=\"1\" width=\"9\" style=\"1\"/></cols>{WAGES}")));
-        bench.app.open_paths(vec![filtered.clone(), styled.clone()]);
+        bench.app.open_paths(vec![filtered.clone()]);
         let launched = bench.launched.borrow();
         let sent: Vec<&String> = launched.iter().filter(|request| request.starts_with("import:")).collect();
-        assert_eq!(sent, [&format!("import:{}", filtered.display()), &format!("import:{}", styled.display())]);
+        assert_eq!(sent, [&format!("import:{}", filtered.display())]);
     }
 
     fn opened_kind(bench: &Bench) -> FileKind {

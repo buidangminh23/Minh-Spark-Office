@@ -223,7 +223,8 @@ impl Document {
         let mut anchor = self.book.sheet(id)?.cell(area.top, area.left).cloned().unwrap_or_default();
         if let Some((row, column, cell)) = kept.filter(|(row, column, _)| (*row, *column) != (area.top, area.left)) {
             let shift = (i64::from(area.top) - i64::from(row), i64::from(area.left) - i64::from(column));
-            anchor = Cell { formula: cell.formula.as_deref().map(|formula| crate::formula::shifted(formula, shift.0, shift.1).into()), ..cell };
+            let style = self.carried_style(id, (row, column), (area.top, area.left), &cell.style);
+            anchor = Cell { formula: cell.formula.as_deref().map(|formula| crate::formula::shifted(formula, shift.0, shift.1).into()), style, ..cell };
         }
         if center {
             let mut style = self.book.style(&anchor.style).cloned().unwrap_or_default();

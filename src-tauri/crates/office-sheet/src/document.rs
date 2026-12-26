@@ -6,6 +6,7 @@ use crate::error::SheetError;
 use crate::format::{self, Shown, TEXT_PATTERN};
 use crate::formula::{self, Axis};
 use crate::input::{self, Typed};
+use crate::layers;
 use crate::support::{self, Missing};
 use serde_json::value::RawValue;
 use serde_json::{json, Value as Json};
@@ -71,6 +72,7 @@ impl Document {
             return Ok(Opened::NeedsFullEditor(missing));
         }
         let mut document = Self::with(book);
+        layers::name_line_styles(&mut document.book);
         expand_shared_formulas(&mut document.book);
         let saved = SavedResults::of(&document.book);
         if document.calc.rebuild(&mut document.book).is_err() || saved.first_lost(&document.book).is_some() {
@@ -133,10 +135,6 @@ impl Document {
         self.book.style(&cell?.style)
     }
 
-    pub fn pattern_of<'a>(&'a self, cell: Option<&'a Cell>) -> Option<&'a str> {
-        self.style_of(cell)?.get("n")?.get("pattern")?.as_str()
-    }
-
     pub fn value_at(&self, sheet: &SheetId, row: u32, column: u32) -> Value {
         let cell = self.book.sheets.get(sheet).and_then(|sheet| sheet.cell(row, column));
         match cell.map(Cell::shown_value) {
@@ -146,8 +144,7 @@ impl Document {
     }
 
     pub fn shown_at(&self, sheet: &SheetId, row: u32, column: u32) -> Shown {
-        let cell = self.book.sheets.get(sheet).and_then(|sheet| sheet.cell(row, column));
-        format::show(&self.value_at(sheet, row, column), self.pattern_of(cell), self.uses_vietnamese_numbers())
+        format::show(&self.value_at(sheet, row, column), self.pattern_at(sheet, row, column), self.uses_vietnamese_numbers())
     }
 
     pub fn editable_at(&self, sheet: &SheetId, row: u32, column: u32) -> String {
@@ -155,7 +152,7 @@ impl Document {
         if let Some(formula) = &cell.formula {
             return formula.to_string();
         }
-        let text = format::editable(&cell.shown_value(), self.pattern_of(Some(cell)), self.uses_vietnamese_numbers());
+        let text = format::editable(&cell.shown_value(), self.pattern_at(sheet, row, column), self.uses_vietnamese_numbers());
         if cell.is_forced_text() { format!("'{text}") } else { text }
     }
 
@@ -332,7 +329,7 @@ impl Document {
         let mut changes = Vec::with_capacity(texts.len());
         for (row, column, text) in texts {
             let old = self.book.sheet(sheet)?.cell(row, column).cloned();
-            let pattern = self.pattern_of(old.as_ref()).map(str::to_owned);
+            let pattern = self.pattern_at(sheet, row, column).map(str::to_owned);
             let typed = input::parse(&text, vietnamese, pattern.as_deref() == Some(TEXT_PATTERN));
             let typed = if pattern.as_deref().is_some_and(format::is_percent) { as_percent(typed) } else { typed };
             let cell = self.typed_cell(old, typed, format::is_general(pattern.as_deref()));
@@ -386,10 +383,10 @@ impl Document {
         let mut changes = Vec::new();
         for (row, column) in area.cells() {
             let mut cell = self.book.sheet(sheet)?.cell(row, column).cloned().unwrap_or_default();
-            let mut style = self.book.style(&cell.style).cloned().unwrap_or_default();
+            let mut style = self.whole_style(sheet, row, column, &cell.style);
             change(row, column, &mut style);
             style.retain(|_, value| !value.is_null());
-            let next = self.book.intern(style);
+            let next = self.settled_style(sheet, row, column, style);
             if next != cell.style {
                 cell.style = next;
                 changes.push(Change::Cell(sheet.clone(), row, column, Some(cell)));

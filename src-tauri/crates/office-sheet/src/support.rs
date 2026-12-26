@@ -19,7 +19,6 @@ pub enum Missing {
     Protection,
     Tables,
     PrintAreas,
-    ColumnFormats,
     ArrayFormulas,
     Other,
 }
@@ -59,9 +58,6 @@ pub fn missing(book: &Book) -> Result<Vec<Missing>, SheetError> {
         }
     }
     found.extend(tracked_ranges(book)?);
-    if book.sheets.values().flat_map(|sheet| sheet.columns.values()).any(|column| column.rest.get("s").is_some_and(|style| !is_hollow(style))) {
-        found.push(Missing::ColumnFormats);
-    }
     if is_protected(book)? {
         found.push(Missing::Protection);
     }
