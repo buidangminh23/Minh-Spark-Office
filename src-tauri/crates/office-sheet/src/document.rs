@@ -353,9 +353,13 @@ impl Document {
 
     pub(crate) fn typed_cell(&mut self, old: Option<Cell>, typed: Typed, takes_pattern: bool) -> Cell {
         let mut cell = old.unwrap_or_default();
+        let linked = cell.link().is_some().then(|| cell.rich_text().cloned()).flatten();
         match &typed.value {
             Value::Text(text) if typed.forced_text => cell.force_text(text),
             value => cell.replace_content(value.clone(), typed.formula.as_deref().map(Into::into)),
+        }
+        if let Some(linked) = linked {
+            cell.keep_link(linked);
         }
         if let Some(pattern) = typed.pattern.filter(|_| takes_pattern) {
             let mut style = self.book.style(&cell.style).cloned().unwrap_or_default();
@@ -384,8 +388,10 @@ impl Document {
         for (row, column) in area.cells() {
             let mut cell = self.book.sheet(sheet)?.cell(row, column).cloned().unwrap_or_default();
             let mut style = self.whole_style(sheet, row, column, &cell.style);
+            let before = style.clone();
             change(row, column, &mut style);
             style.retain(|_, value| !value.is_null());
+            cell.follow_font(&before, &style);
             let next = self.settled_style(sheet, row, column, style);
             if next != cell.style {
                 cell.style = next;

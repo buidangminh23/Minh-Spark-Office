@@ -18,6 +18,8 @@ const HEADER_INK: Color = Color::rgb(71, 84, 103);
 const HEADER_PICKED: Color = Color::rgb(211, 236, 222);
 const ACCENT: Color = Color::rgb(16, 124, 65);
 const FREEZE_LINE: Color = Color::rgb(152, 162, 179);
+const FILTER_EDGE: Color = Color::rgb(152, 162, 179);
+const FILTER_ARROW: Color = Color::rgb(71, 84, 103);
 const SHADE_ALPHA: u8 = 26;
 const HEADER_TEXT: f32 = 12.0;
 const HANDLE: f32 = 6.0;
@@ -111,6 +113,11 @@ impl View {
             painter.surface.push_clip(text.clip);
             painter.fonts.draw(painter.surface, &text.block, text.x, text.y);
             painter.surface.pop_clip();
+        }
+        if let Some(filter) = self.filter.filter(|filter| pane.rows.contains(&filter.top)) {
+            for column in pane.columns.clone() {
+                self.filter_button(filter.top, column).into_iter().for_each(|button| paint_filter_button(painter.surface, button));
+            }
         }
     }
 
@@ -385,6 +392,18 @@ struct Request<'a> {
     align: Horizontal,
     tint: Option<Tint>,
     rich: Option<&'a Json>,
+}
+
+fn paint_filter_button(surface: &mut Surface, button: Rect) {
+    const ARROW_ROWS: u8 = 4;
+    surface.fill(button, Color::WHITE);
+    surface.frame(button, 1, FILTER_EDGE);
+    let middle = button.x + (button.width / 2.0).floor();
+    let top = button.y + ((button.height - f32::from(ARROW_ROWS)) / 2.0).round();
+    for line in 0..ARROW_ROWS {
+        let half = f32::from(ARROW_ROWS - 1 - line);
+        surface.fill(Rect::new(middle - half, top + f32::from(line), half * 2.0 + 1.0, 1.0), FILTER_ARROW);
+    }
 }
 
 fn horizontal(chosen: Horizontal, value: &Value) -> Horizontal {

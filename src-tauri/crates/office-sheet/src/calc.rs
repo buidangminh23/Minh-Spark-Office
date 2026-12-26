@@ -2,12 +2,13 @@ use crate::address::Area;
 use crate::book::{Book, SheetId};
 use crate::cell::{Cell, Value};
 use crate::error::SheetError;
+use crate::filter::FILTERS;
 use crate::formula::REF_ERROR;
 use ironcalc_base::cell::CellValue;
 use ironcalc_base::types::Cell as EngineCell;
 use ironcalc_base::Model;
 use serde_json::value::{to_raw_value, RawValue};
-use serde_json::Value as Json;
+use serde_json::{Map, Value as Json};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -210,11 +211,16 @@ pub fn defined_names(book: &Book) -> Result<Vec<DefinedName>, SheetError> {
         .collect())
 }
 
-pub fn rewritten_names(book: &Book, removed: Option<&SheetId>, rewrite: impl Fn(&str) -> String) -> Result<Option<Box<RawValue>>, SheetError> {
+pub fn rewritten_resources(book: &Book, removed: Option<&SheetId>, rewrite: impl Fn(&str) -> String, refilter: impl Fn(&mut Map<String, Json>)) -> Result<Option<Box<RawValue>>, SheetError> {
     let Some(raw) = book.workbook.get(RESOURCES) else { return Ok(None) };
     let Some(mut entries) = serde_json::from_str::<Option<Vec<Json>>>(raw.get())? else { return Ok(None) };
     let mut changed = false;
-    for entry in entries.iter_mut().filter(|entry| entry.get("name").and_then(Json::as_str) == Some(DEFINED_NAMES)) {
+    for entry in entries.iter_mut(){
+        let is_filter = match entry.get("name").and_then(Json::as_str) {
+            Some(DEFINED_NAMES) => false,
+            Some(FILTERS) => true,
+            _ => continue,
+        };
         let Some(data) = entry.get_mut("data") else { continue };
         let packed = data.as_str().map(serde_json::from_str::<Json>);
         let mut names = match packed {
@@ -223,6 +229,15 @@ pub fn rewritten_names(book: &Book, removed: Option<&SheetId>, rewrite: impl Fn(
             None => data.clone(),
         };
         let Json::Object(items) = &mut names else { continue };
+        if is_filter {
+            let before = items.clone();
+            refilter(items);
+            if *items != before {
+                *data = if data.is_string() { Json::String(names.to_string()) } else { names };
+                changed = true;
+            }
+            continue;
+        }
         let count = items.len();
         items.retain(|_, item| removed.is_none_or(|sheet| item.get("localSheetId").and_then(Json::as_str) != Some(sheet)));
         let mut touched = items.len() != count;

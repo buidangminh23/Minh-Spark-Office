@@ -14,6 +14,7 @@ use std::sync::Arc;
 pub const HEADER_HEIGHT: f32 = 22.0;
 pub const HEADER_WIDTH: f32 = 46.0;
 const EDGE_REACH: f32 = 4.0;
+pub(crate) const FILTER_SIZE: f32 = 15.0;
 const HANDLE_REACH: f32 = 5.0;
 const SMALLEST_ZOOM: f32 = 0.25;
 const LARGEST_ZOOM: f32 = 4.0;
@@ -29,6 +30,7 @@ pub enum Hit {
     RowEdge(u32),
     Cell(u32, u32),
     FillHandle,
+    Filter(u32, u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +87,7 @@ pub struct View {
     pub(crate) rows: Offsets,
     pub(crate) columns: Offsets,
     pub(crate) frozen: (u32, u32),
+    pub(crate) filter: Option<Area>,
     pub(crate) scroll: (f64, f64),
     pub(crate) size: (f32, f32),
     pub(crate) zoom: f32,
@@ -101,6 +104,7 @@ impl View {
             rows: Offsets::default(),
             columns: Offsets::default(),
             frozen: (0, 0),
+            filter: None,
             scroll: (0.0, 0.0),
             size: (0.0, 0.0),
             zoom: 1.0,
@@ -115,6 +119,7 @@ impl View {
         let sheet = document.sheet(&self.sheet)?;
         self.rows = Offsets::of(sheet, Axis::Rows);
         self.columns = Offsets::of(sheet, Axis::Columns);
+        self.filter = document.filter_area(&self.sheet);
         let (rows, columns) = sheet.frozen();
         self.frozen = (rows.min(self.rows.count() - 1), columns.min(self.columns.count() - 1));
         let (row, column) = (self.rows.count() - 1, self.columns.count() - 1);
@@ -250,6 +255,13 @@ impl View {
         (self.row_at(y / self.zoom), self.column_at(x / self.zoom))
     }
 
+    pub(crate) fn filter_button(&self, row: u32, column: u32) -> Option<Rect> {
+        self.filter.filter(|area| area.top == row && (area.left..=area.right).contains(&column))?;
+        let cell = self.area_rect(Area::cell(row, column));
+        let size = FILTER_SIZE.min(cell.height - 2.0);
+        (size > 4.0 && cell.width > size + 2.0).then(|| Rect::new((cell.right() - size - 2.0).round(), (cell.bottom() - size - 2.0).round(), size.floor(), size.floor()))
+    }
+
     pub fn hit(&self, x: f32, y: f32) -> Hit {
         let handle = self.rect_of(self.picked.area);
         if (x - handle.right()).abs() < HANDLE_REACH && (y - handle.bottom()).abs() < HANDLE_REACH && self.is_shown(self.picked.area) {
@@ -280,7 +292,11 @@ impl View {
                     Hit::Row(row)
                 }
             }
-            (false, false) => Hit::Cell(self.row_at(y), self.column_at(x)),
+            (false, false) => {
+                let (row, column) = (self.row_at(y), self.column_at(x));
+                let on_button = self.filter_button(row, column).is_some_and(|button| x >= button.x && x < button.right() && y >= button.y && y < button.bottom());
+                if on_button { Hit::Filter(row, column) } else { Hit::Cell(row, column) }
+            }
         }
     }
 

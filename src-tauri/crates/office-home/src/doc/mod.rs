@@ -59,6 +59,7 @@ pub(crate) use act::connect;
 pub(crate) use checks::older_text;
 pub(crate) use ribbon::{CONTEXTS, RIBBON};
 
+pub(crate) use pointer::{is_link, NOT_A_LINK};
 use crate::app::App;
 use crate::desk::{header, Button, Facts, Paper};
 use crate::{Act, Docs, Kind};

@@ -167,6 +167,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::sheet::tests::{bench, Bench};
+    use crate::{Act, Ask, GridCursor, PointerStep, Popup};
     use office_core::{FileKind, Scope};
     use serde_json::json;
     use std::path::PathBuf;
@@ -244,11 +245,37 @@ mod tests {
     #[test]
     fn a_workbook_with_filters_goes_to_the_web_editor() {
         let bench = bench();
-        let filtered = on_disk(&bench, "Lọc.xlsx", &workbook_file(&format!("{WAGES}<autoFilter ref=\"A1:B1\"/>")));
+        let filtered = on_disk(&bench, "Lọc.xlsx", &workbook_file(&format!("{WAGES}<autoFilter ref=\"A1:B2\"><filterColumn colId=\"0\"><filters><filter val=\"x\"/></filters></filterColumn></autoFilter>")));
         bench.app.open_paths(vec![filtered.clone()]);
         let launched = bench.launched.borrow();
         let sent: Vec<&String> = launched.iter().filter(|request| request.starts_with("import:")).collect();
         assert_eq!(sent, [&format!("import:{}", filtered.display())]);
+    }
+
+    #[test]
+    fn links_and_filter_buttons_of_a_workbook_work_here() {
+        const LINKED: &str = r#"<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Xem</t></is></c></row></sheetData><autoFilter ref="A1:B5"/><hyperlinks><hyperlink ref="A1" location="C4:D5"/></hyperlinks>"#;
+        let bench = bench();
+        bench.app.open_paths(vec![on_disk(&bench, "Liên kết.xlsx", &workbook_file(LINKED))]);
+        assert!(bench.launched.borrow().is_empty());
+        let sheets = bench.app.sheets();
+        sheets.invoke_resized(1000.0, 500.0);
+        let labels = || bench.app.sheet_menu(Popup::OnCell).rows.iter().map(|row| row.label.to_string()).collect::<Vec<_>>();
+        assert!(labels().contains(&"Mở liên kết".to_owned()));
+        sheets.invoke_hover(60.0, 32.0, true);
+        assert_eq!(sheets.get_cursor(), GridCursor::Hand);
+        sheets.invoke_pointer(PointerStep::Press, 60.0, 32.0, false, true, 0);
+        assert_eq!(sheets.get_range(), "C4:D5");
+        assert!(!labels().contains(&"Mở liên kết".to_owned()));
+        bench.go("A1");
+        bench.act(Act::Unlink, "");
+        assert!(!labels().contains(&"Mở liên kết".to_owned()));
+        let spot = (0..200).map(|step| 60.0 + step as f32).find(|&x| {
+            sheets.invoke_hover(x, 36.0, false);
+            sheets.get_cursor() == GridCursor::Hand
+        });
+        sheets.invoke_pointer(PointerStep::Press, spot.expect("the filter button is shown") + 3.0, 36.0, false, false, 0);
+        assert_eq!(bench.app.editor().get_ask(), Ask::Web);
     }
 
     fn opened_kind(bench: &Bench) -> FileKind {

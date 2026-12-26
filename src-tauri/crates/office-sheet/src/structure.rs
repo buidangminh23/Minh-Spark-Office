@@ -3,9 +3,10 @@ use crate::book::{Freeze, Line, Sheet, SheetId};
 use crate::cell::Cell;
 use crate::document::{Change, Document, Focus};
 use crate::error::SheetError;
-use crate::calc::rewritten_names;
+use crate::calc::rewritten_resources;
+use crate::filter;
 use crate::formula::{renamed, without_sheet, Axis, Structure};
-use serde_json::json;
+use serde_json::{json, Map, Value as Json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -81,7 +82,15 @@ fn restructured(mut sheet: Sheet, structure: &Structure) -> Sheet {
 
 impl Document {
     pub(crate) fn renamed_names(&self, removed: Option<&SheetId>, rewrite: impl Fn(&str) -> String) -> Result<Option<Change>, SheetError> {
-        Ok(rewritten_names(&self.book, removed, rewrite)?.map(|names| Change::Resources(Some(names))))
+        self.renewed_resources(removed, rewrite, |filters| {
+            if let Some(sheet) = removed {
+                filters.remove(sheet.as_ref());
+            }
+        })
+    }
+
+    fn renewed_resources(&self, removed: Option<&SheetId>, rewrite: impl Fn(&str) -> String, refilter: impl Fn(&mut Map<String, Json>)) -> Result<Option<Change>, SheetError> {
+        Ok(rewritten_resources(&self.book, removed, rewrite, refilter)?.map(|resources| Change::Resources(Some(resources))))
     }
 
     fn rewritten_elsewhere(&self, skipped: &SheetId, rewrite: impl Fn(&str, &str) -> String) -> Vec<Change> {
@@ -106,7 +115,7 @@ impl Document {
             copy_line_format(&mut next, &structure);
         }
         changes.push(Change::Sheet(id.clone(), Some(Box::new(next))));
-        changes.extend(self.renamed_names(None, |formula| structure.rewrite(formula, ""))?);
+        changes.extend(self.renewed_resources(None, |formula| structure.rewrite(formula, ""), |filters| filter::restructured(filters, id, &structure))?);
         let last = at + count - 1;
         let area = match axis {
             Axis::Rows => Area::new(at, 0, last, self.book.sheet(id)?.column_count - 1),
@@ -136,7 +145,7 @@ impl Document {
 
     pub fn add_sheet(&mut self, after: &SheetId) -> Result<SheetId, SheetError> {
         let sheet = Sheet::new(&self.free_name("Trang tính ", self.book.order.len() + 1));
-        self.insert_sheet(sheet, after)
+        self.insert_sheet(sheet, after, None)
     }
 
     pub fn duplicate_sheet(&mut self, id: &SheetId) -> Result<SheetId, SheetError> {
@@ -148,16 +157,25 @@ impl Document {
         copy.id = Sheet::new("").id;
         copy.name = name.into();
         copy.hidden = false;
-        self.insert_sheet(copy, id)
+        let new = copy.id.clone();
+        let refilter = |filters: &mut Map<String, Json>| {
+            if let Some(filter) = filters.get(id.as_ref()).cloned() {
+                filters.insert(new.as_ref().to_owned(), filter);
+            }
+        };
+        let resources = self.renewed_resources(None, str::to_owned, refilter)?;
+        self.insert_sheet(copy, id, resources)
     }
 
-    fn insert_sheet(&mut self, sheet: Sheet, after: &SheetId) -> Result<SheetId, SheetError> {
+    fn insert_sheet(&mut self, sheet: Sheet, after: &SheetId, resources: Option<Change>) -> Result<SheetId, SheetError> {
         let id = sheet.id.clone();
         let mut order = self.book.order.clone();
         let place = order.iter().position(|other| other == after).map_or(order.len(), |index| index + 1);
         order.insert(place, id.clone());
         let focus = Focus { sheet: id.clone(), area: Area::cell(0, 0) };
-        self.apply(focus, vec![Change::Sheet(id.clone(), Some(Box::new(sheet))), Change::Order(order)])?;
+        let mut changes = vec![Change::Sheet(id.clone(), Some(Box::new(sheet))), Change::Order(order)];
+        changes.extend(resources);
+        self.apply(focus, changes)?;
         Ok(id)
     }
 

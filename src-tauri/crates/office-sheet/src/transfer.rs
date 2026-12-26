@@ -91,7 +91,12 @@ impl Document {
                 let shift = (i64::from(row) - i64::from(clip.area.top) - i64::from((row - target.top) % rows), i64::from(column) - i64::from(clip.area.left) - i64::from((column - target.left) % columns));
                 let mut cell = pasted(source, old, mode, if cut { (0, 0) } else { shift });
                 if mode != Paste::Values {
+                    let before = (mode == Paste::Formats && cell.rich_text().is_some()).then(|| self.sheet(sheet).ok()?.cell(row, column).map(|old| self.whole_style(sheet, row, column, &old.style))).flatten();
                     cell.style = self.landed_style(sheet, row, column, &source.style);
+                    if let Some(before) = before {
+                        let after = self.whole_style(sheet, row, column, &cell.style);
+                        cell.follow_font(&before, &after);
+                    }
                 }
                 next.insert((row, column), cell);
             }

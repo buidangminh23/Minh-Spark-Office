@@ -10,9 +10,10 @@ const DOUBLE: u32 = 2;
 const TRIPLE: u32 = 3;
 const TRIPLE_WITHIN: Duration = Duration::from_millis(400);
 const SCROLL_EVERY: Duration = Duration::from_millis(40);
+pub(crate) const NOT_A_LINK: &str = "Liên kết này không phải địa chỉ web hoặc thư điện tử nên không mở được.";
 const LINK_STARTS: [&str; 4] = ["http://", "https://", "mailto:", "tel:"];
 
-fn is_link(address: &str) -> bool {
+pub(crate) fn is_link(address: &str) -> bool {
     let address = address.to_lowercase();
     LINK_STARTS.iter().any(|start| address.starts_with(start))
 }
@@ -116,7 +117,7 @@ impl App {
         if is_link(&address) {
             self.docs().invoke_open_link(address.into());
         } else {
-            self.fail("Liên kết này không phải địa chỉ web hoặc thư điện tử nên không mở được.");
+            self.fail(NOT_A_LINK);
         }
         true
     }

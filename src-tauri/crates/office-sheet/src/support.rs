@@ -1,6 +1,8 @@
 use crate::book::{Book, Style};
 use crate::calc::resources;
 use crate::error::SheetError;
+use crate::filter::{self, FILTERS};
+use crate::links::has_only_one_link;
 use serde_json::Value as Json;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -49,7 +51,7 @@ fn resource_kind(name: &str) -> Missing {
 }
 
 pub fn missing(book: &Book) -> Result<Vec<Missing>, SheetError> {
-    let mut found: Vec<Missing> = resources(book)?.into_iter().filter(|(name, data)| name.as_ref() != DEFINED_NAMES && !is_hollow(data)).map(|(name, _)| resource_kind(&name)).collect();
+    let mut found: Vec<Missing> = resources(book)?.into_iter().filter(|(name, data)| name.as_ref() != DEFINED_NAMES && !is_hollow(data) && !(name.as_ref() == FILTERS && filter::is_plain(data))).map(|(name, _)| resource_kind(&name)).collect();
     let extras = [("comments", Missing::Comments), ("macros", Missing::Macros), ("vba", Missing::Macros), ("formButtons", Missing::Macros), ("formImages", Missing::Drawings), ("outlines", Missing::Outlines)];
     for (key, kind) in extras {
         let Some(raw) = book.content.get(key) else { continue };
@@ -100,5 +102,5 @@ fn is_rotated(style: &Style) -> bool {
 fn has_objects(rich: &Json) -> bool {
     let body = rich.get("body");
     let filled = |key: &str| body.and_then(|body| body.get(key)).is_some_and(|items| !is_hollow(items));
-    filled("customBlocks") || filled("customRanges") || filled("tables") || rich.get("drawings").is_some_and(|drawings| !is_hollow(drawings))
+    filled("customBlocks") || (filled("customRanges") && !has_only_one_link(rich)) || filled("tables") || rich.get("drawings").is_some_and(|drawings| !is_hollow(drawings))
 }

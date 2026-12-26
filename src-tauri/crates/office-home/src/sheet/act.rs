@@ -4,12 +4,14 @@ use super::keys::Press;
 use super::Book;
 use crate::app::App;
 use crate::desk::{wire, EDIT_FAILED};
+use crate::doc::{is_link, NOT_A_LINK};
 use crate::{Act, Dialog, Sheets};
-use office_sheet::{Area, Axis, Document, Focus, Paste, SheetError, SheetId};
+use office_sheet::{Area, Axis, Document, Focus, Paste, SheetError, SheetId, Target};
 use slint::ModelRc;
 use std::rc::Rc;
 
 const ZOOM_STEP: f32 = 0.1;
+const LOST_PLACE: &str = "Vị trí mà liên kết này trỏ tới không còn trong bảng tính.";
 const LAST_SHEET: &str = "Bảng tính phải còn ít nhất một trang tính đang hiện.";
 
 impl Book {
@@ -147,7 +149,34 @@ impl App {
             Act::ClearAll => self.wipe(true, true),
             Act::ClearContent => self.wipe(true, false),
             Act::ClearFormats => self.wipe(false, true),
+            Act::Link => {
+                let active = self.with_book(|book| book.view.picked.active).unwrap_or_default();
+                self.follow_link(active);
+            }
+            Act::Unlink => {
+                self.edit(|document, sheet, picked| document.unlink(sheet, picked.area));
+            }
             _ => return false,
+        }
+        true
+    }
+
+    pub(super) fn follow_link(&self, (row, column): (u32, u32)) -> bool {
+        let Some(target) = self.with_book(|book| book.document.link_at(&book.view.sheet, row, column)).flatten() else { return false };
+        match target {
+            Target::Address(address) if is_link(&address) => self.sheets().invoke_open_link(address.into()),
+            Target::Address(_) => self.fail(NOT_A_LINK),
+            Target::Gone => self.fail(LOST_PLACE),
+            Target::Place(sheet, area) => {
+                if self.with_book(|book| book.view.sheet != sheet) == Some(true) {
+                    self.pick_sheet(&sheet);
+                }
+                self.with_book(|book| {
+                    book.view.pick_area(&book.document, area);
+                    book.view.reveal(area.top, area.left);
+                });
+                self.show_place();
+            }
         }
         true
     }
@@ -313,8 +342,8 @@ fn connect_entry(app: &Rc<App>, sheets: &Sheets) {
 fn connect_grid(app: &Rc<App>, sheets: &Sheets) {
     let run = wire(app, |app, (step, at, shift, control, caret): (_, _, _, _, i32)| app.pointer(step, at, shift, control, usize::try_from(caret).unwrap_or_default()));
     sheets.on_pointer(move |step, x, y, shift, control, caret| run((step, (x, y), shift, control, caret)));
-    let run = wire(app, |app, (x, y)| app.hover(x, y));
-    sheets.on_hover(move |x, y| run((x, y)));
+    let run = wire(app, |app, (x, y, control)| app.hover(x, y, control));
+    sheets.on_hover(move |x, y, control| run((x, y, control)));
     let run = wire(app, |app, (x, y, zooming)| app.wheel(x, y, zooming));
     sheets.on_wheel(move |x, y, zooming| run((x, y, zooming)));
     let run = wire(app, |app, (x, y)| app.scroll_to(x, y));
