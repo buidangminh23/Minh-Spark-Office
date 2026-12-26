@@ -59,11 +59,15 @@ fn check_parts(package: &mut Package<'_>) -> Result<(), ExcelError> {
     Ok(())
 }
 
+fn is_empty_lock(part: &Element) -> bool {
+    part.local() == "workbookProtection" && part.attrs.iter().all(|(name, _)| name.starts_with("xmlns"))
+}
+
 fn check_workbook(workbook: &Element) -> Result<(), ExcelError> {
     if &*workbook.name != "workbook" || workbook.get("conformance") == Some("strict") {
         return Err(ExcelError::needs("the strict workbook format"));
     }
-    if let Some(part) = workbook.children.iter().find(|part| !PLAIN_WORKBOOK_PARTS.contains(&part.local())) {
+    if let Some(part) = workbook.children.iter().find(|part| !PLAIN_WORKBOOK_PARTS.contains(&part.local()) && !is_empty_lock(part)) {
         return Err(ExcelError::needs(part.local()));
     }
     if workbook.child("workbookPr").is_some_and(|properties| properties.is_on("date1904")) {

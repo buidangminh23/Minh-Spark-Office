@@ -59,6 +59,8 @@ fn digit_width(styles: &Styles) -> f64 {
     (pixels_of(styles.normal_size()) * share).round().max(1.0)
 }
 
+type PickedLinks<'l> = (HashMap<(u32, u32), &'l Link>, HashSet<Box<str>>);
+
 struct Entries<'a> {
     out: &'a mut String,
     is_first: bool,
@@ -210,7 +212,7 @@ impl<'a> Writer<'a> {
 
     fn linkable_text<'t>(&'t self, cell: &'t Cell) -> Option<&'t str> {
         let text = match cell.value.as_ref().filter(|_| cell.formula.is_none())? {
-            Value::Error(error) => return Some(error).map(AsRef::as_ref).filter(|error: &&str| !error.is_empty()),
+            Value::Error(error) => return (!error.is_empty()).then_some(&**error),
             Value::Text(text) => text,
             Value::Shared(index) => &*self.texts.get(*index)?.plain,
             Value::Rich(text) => &*text.plain,
@@ -219,7 +221,7 @@ impl<'a> Writer<'a> {
         (!text.is_empty() && !ERROR_TEXTS.contains(&text)).then_some(text)
     }
 
-    fn pick_links<'l>(&self, layout: &Layout<'_>, titles: &[(u32, u32, u32)], links: &'l [Link]) -> (HashMap<(u32, u32), &'l Link>, HashSet<Box<str>>) {
+    fn pick_links<'l>(&self, layout: &Layout<'_>, titles: &[(u32, u32, u32)], links: &'l [Link]) -> PickedLinks<'l> {
         let (mut places, mut shown) = (HashMap::new(), HashSet::new());
         for link in links {
             let area = link.area;

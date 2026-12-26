@@ -93,6 +93,7 @@ fn parts_this_window_cannot_show_are_refused() {
     assert!(refusal(&Workbook::of("<sheetData><row r=\"1\" outlineLevel=\"1\"/></sheetData>").bytes()).contains("outlines"));
     assert!(refusal(&Workbook::of(&format!("{cells}<mergeCells><mergeCell ref=\"A1:B2\"/><mergeCell ref=\"B2:C3\"/></mergeCells>")).bytes()).contains("overlapping"));
     assert!(refusal(&Workbook { properties: "<workbookPr date1904=\"1\"/>", ..Workbook::of(cells) }.bytes()).contains("1904"));
+    assert!(read(&Workbook { properties: "<workbookPr/><workbookProtection/>", ..Workbook::of(cells) }.bytes(), "a.xlsx").is_ok());
     assert!(refusal(&Workbook { properties: "<workbookProtection lockStructure=\"1\"/>", ..Workbook::of(cells) }.bytes()).contains("workbookProtection"));
     for part in ["xl/vbaProject.bin", "xl/comments1.xml", "xl/drawings/drawing1.xml", "xl/pivotTables/pivotTable1.xml"] {
         assert!(refusal(&Workbook { extra: vec![(part, "<x/>")], ..Workbook::of(cells) }.bytes()).contains(part));
