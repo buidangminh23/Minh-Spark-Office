@@ -30,6 +30,8 @@ jobs:
         run: npm test
       - name: Lint
         run: npm run lint
+      - name: Module boundaries
+        run: npm run lint:boundaries
       - name: Web build
         run: npx vite build
         env:

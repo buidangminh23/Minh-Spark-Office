@@ -9,6 +9,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "lint:boundaries": "npx --yes -p dependency-cruiser@18.9.1 -p typescript@6.0.3 -- depcruise src api worker --ignore-known",
     "preview": "vite preview",
     "test": "node --import tsx --test tests/*.test.ts",
     "tauri": "tauri",
